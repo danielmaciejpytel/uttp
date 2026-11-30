@@ -4,7 +4,7 @@ $root = Get-UtppProjectRoot
 $game = (Get-UtppGameDir).TrimEnd('\')
 if (Get-Process Cyberpunk2077 -ErrorAction SilentlyContinue) { throw 'Close the game first' }
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
-$backup = Join-Path $root "Backups\2026-10-23\UTPP-disabled-$stamp"
+$backup = Join-Path $root "Backups\$(Get-Date -Format 'yyyy-MM-dd')\UTPP-disabled-$stamp"
 $targets = @()
 foreach ($rel in @('red4ext\plugins\UTPP','r6\scripts\UTPP')) {
     $p = Join-Path $game $rel
