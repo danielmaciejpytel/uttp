@@ -178,7 +178,10 @@ def plan_clips(run_dir: str, pad: float = 2.0, per_cause: int = PER_CAUSE, name_
 
 def default_out(run_dir: str) -> str:
     stamp = os.path.basename(os.path.abspath(run_dir))
-    return os.path.join(PROJECT, 'Media', 'mp4', f'{stamp[:4]}-{stamp[4:6]}-{stamp[6:8]}_niezaliczone_{stamp}')
+    # a run folder is named YYYYMMDD-HHMMSS; any other name (e.g. a test copy called 'run') falls back to today
+    date = (f'{stamp[:4]}-{stamp[4:6]}-{stamp[6:8]}' if len(stamp) >= 8 and stamp[:8].isdigit()
+            else datetime.now().strftime('%Y-%m-%d'))
+    return os.path.join(PROJECT, 'Media', 'mp4', f'{date}_niezaliczone_{stamp}')
 
 
 def make_clips(run_dir: str, out: str = '', pad: float = 2.0, small: bool = True, ffmpeg: str = FFMPEG,
@@ -221,6 +224,12 @@ def make_clips(run_dir: str, out: str = '', pad: float = 2.0, small: bool = True
             continue
         del it['a'], it['b']
         done.append(it)
+    if not done:
+        try:
+            os.rmdir(out)    # nothing came out: do not leave an empty folder in Media
+        except OSError:
+            pass
+        return done
     if os.path.normcase(os.path.dirname(out)) == os.path.normcase(os.path.join(PROJECT, 'Media', 'mp4')):
         add_readme_row(out)
     return done
