@@ -344,7 +344,8 @@ TESTDATA = os.path.join(HERE, 'testdata')
 
 
 class PoseOwnerTests(unittest.TestCase):
-    """gt_log.pose_owner on log fixtures: the load line of the switch file and earlyOwner of the FK counters lines."""
+    """gt_log.pose_owner on log fixtures: the pose write stage load line (and the earlier switch file line) and earlyOwner of the
+    FK counters lines."""
     def owner(self, name):
         return gs.gt_log.pose_owner_of_log(os.path.join(TESTDATA, name))
 
@@ -363,6 +364,14 @@ class PoseOwnerTests(unittest.TestCase):
         po = self.owner('pose_owner_mapping_invalid_catalog.txt')
         self.assertEqual((po['owner'], po['catalog_valid']), ('Mapping', 0))
         self.assertIn('catalogValid=0', gs.gt_log.pose_owner_label(po))
+        # the load line of the default early stage (every session) and of the off switch
+        po = self.owner('pose_owner_stage_mapping.txt')
+        self.assertEqual((po['owner'], po['owner_line'], po['early_owner'], po['catalog_valid'], po['helpers']),
+                         ('Mapping', True, [1], 1, 116))
+        self.assertEqual(gs.gt_log.pose_owner_label(po), 'Mapping')
+        po = self.owner('pose_owner_stage_fk.txt')
+        self.assertEqual((po['owner'], po['owner_line'], po['early_owner']), ('FK', True, [0]))
+        self.assertEqual(gs.gt_log.pose_owner_label(po), 'FK')
         self.assertEqual(self.owner('no_such_file.txt')['owner'], 'unknown')
         self.assertEqual(gs.gt_log.pose_owner_label(None), 'unknown')
 
@@ -374,7 +383,13 @@ class PoseOwnerTests(unittest.TestCase):
         self.assertEqual(po(fk % 1)['owner'], 'conflict')                   # earlyOwner=1 without the load line
         self.assertEqual(po(fk % 0 + fk % 1)['owner'], 'conflict')          # mixed values
         self.assertEqual(po(load + fk % 1 + fk % 1)['owner'], 'Mapping')
-        self.assertEqual(po(load.replace('Mapping', 'FK'))['owner'], 'conflict')
+        self.assertEqual(po(load.replace('Mapping', 'Other'))['owner'], 'conflict')
+        stage = 'UTPP pose write stage: owner=%s catalogValid=%d helpers=%d switchFile=%s\n'
+        self.assertEqual(po(stage % ('Mapping', 1, 116, 'none'))['owner'], 'Mapping')
+        self.assertEqual(po(stage % ('Mapping', 1, 116, 'ignored') + fk % 0)['owner'], 'conflict')
+        self.assertEqual(po(stage % ('FK', 0, 0, 'off'))['owner'], 'FK')       # the load line alone
+        self.assertEqual(po(stage % ('FK', 0, 0, 'off') + fk % 0)['owner'], 'FK')
+        self.assertEqual(po(stage % ('FK', 0, 0, 'off') + fk % 1)['owner'], 'conflict')
 
 
 if __name__ == '__main__':

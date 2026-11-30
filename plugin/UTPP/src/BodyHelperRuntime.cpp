@@ -377,8 +377,8 @@ bool Evaluate(uint8_t* desc,uint8_t* bones,uint32_t count,uint64_t rig,
         Tally(record,Outcome(uint32_t(why)));return false;};
     Active* active=g_active.load(std::memory_order_acquire);
     const bool approved=active&&active->anyApproved;
-    // The hot gate (mm/BodyHelperAdmission.hpp Gate): ragdoll episode = the engine owns V's pose; session owner Mapping (experiment) or,
-    // for an approved bundle only, FK (the shipped default); armed + MM active; descriptor/rig/count identity; TPP perspective
+    // The hot gate (mm/BodyHelperAdmission.hpp Gate): ragdoll episode = the engine owns V's pose; session owner Mapping (default) or,
+    // for an approved bundle only, FK (off switch / rig fallback); armed + MM active; descriptor/rig/count identity; TPP perspective
     // write window; complete mapping-cycle receipt (every required helper still an unmodified native copy); then the body.
     ha::GateInputs gi;
     gi.ragdollGameOwned=ragdoll::GameOwned();

@@ -321,9 +321,9 @@ void Suite(Body& S,const Body& O,const fs::path& work)
     // --- hot path state
     std::vector<float>& original=S.original;
     Bind(S,bones.data(),rigCount);g_hot.armed.store(true);
-    check(earlyruntime::CurrentOwner()==earlyruntime::Owner::FK,L+"session owner is FK (shipped default, no early-pose experiment)");
+    check(earlyruntime::CurrentOwner()==earlyruntime::Owner::FK,L+"session owner is FK (runtime start state; the plugin selects the owner at load)");
 
-    // 1) the shipped situation: FK owner, this body, third person, complete receipt -> exactly the owned helper records are written
+    // 1) FK owner (off switch / rig fallback), this body, third person, complete receipt -> exactly the owned helper records are written
     {
         int64_t now=publish(true,S.bodyType,1.f,-1);
         const bool ok=call(ReceiptAt(now,true),now);

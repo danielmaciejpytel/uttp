@@ -251,8 +251,9 @@ uint32_t ApplyPoseSnapshot(void*, uint8_t* aDesc, uint8_t* bones, uint32_t aCoun
     mm::integ::CaptureGamePoseSample(bones, aCount, aMergedRig, aNow);
     mm::reload_contacts_runtime::Prepared reloadConfig;
     mm::reload_contacts_runtime::Cycle reloadCycle;
-    // Admission (mm::reload_contacts_runtime::Admit): the Mapping owner (opt-in, early-pose.txt) corrects every reload overlay; the default
-    // FK owner corrects only the overlays listed in FkOwnerOverlay and never a purpose-built (authored) reload.
+    // Admission (mm::reload_contacts_runtime::Admit): the Mapping owner (default early stage) corrects every reload overlay; the FK
+    // owner (off switch, or a rig the early stage is not ready for) corrects only the overlays listed in FkOwnerOverlay and never a
+    // purpose-built (authored) reload.
     const auto reloadOwner = earlyruntime::CurrentOwner() == earlyruntime::Owner::Mapping ?
         mm::reload_contacts_runtime::HookOwner::Mapping : mm::reload_contacts_runtime::HookOwner::FK;
     const bool reloadEligible = mm::reload_contacts_runtime::Admit(snap, reloadOwner);

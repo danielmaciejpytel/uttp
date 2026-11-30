@@ -74,7 +74,7 @@ Coverage ReadCoverage() noexcept;
 void Disable() noexcept;
 Counters ReadCounters() noexcept;
 // Cold path: owned + compensated-child hashes of the loaded approved bundle (empty otherwise). The mapping-cycle
-// receipt uses it as the required-helper catalog when no early-pose experiment catalog exists (shipped default).
+// receipt uses it as the required-helper catalog when the early stage is off (FK stage, UTPP_EARLY_POSE_OFF).
 std::vector<uint64_t> RequiredCatalog();
 std::string Status(); // cold path only
 } // namespace utpp::bodyhelperruntime

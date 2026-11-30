@@ -13,8 +13,8 @@ namespace utpp
 using Mapping_t = void* (*)(void*, void*, void*, unsigned int);
 
 void* MappingDetour(void* aGraph, void* aContext, void* aSource, unsigned int aLod);
-// Mapping owner (EarlyPoseRuntime) can perform an explicitly configured early
-// write after original mapping; diagnostic census remains a separate opt-in.
+// Mapping owner (EarlyPoseRuntime, the default pose write stage) performs the
+// early write after original mapping; diagnostic census remains a separate opt-in.
 Mapping_t* MappingOriginalSlot();
 
 namespace posediag

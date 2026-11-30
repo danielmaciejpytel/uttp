@@ -448,22 +448,29 @@ def parse_file(path: str, start_offset=0) -> list[LogLine]:
     return parse_text(data.decode('utf-8', errors='replace'))
 
 
-# Pose owner of a session (which stage of the frame wrote the player's pose). The plugin selects it once at load: the load line below
-# appears only when the switch file selected the early mapping owner; the first "FK counters (tpp)" lines carry earlyOwner (0 = FK,
-# 1 = Mapping). Two runs on different owners are not comparable.
-_OWNER_LINE_RE = re.compile(r'UTPP early pose experiment: owner=(\w+) catalogValid=(\d+) helpers=(\d+)')
+# Pose owner of a session (which stage of the frame wrote the player's pose). The plugin selects it once at load and logs it:
+# "UTPP pose write stage: owner=Mapping|FK ..." (every session since the early stage became the default; earlier plugins logged
+# "UTPP early pose experiment: owner=Mapping ..." only when a switch file selected it, and nothing on FK). The first "FK counters
+# (tpp)" lines carry earlyOwner (0 = FK, 1 = Mapping). Two runs on different owners are not comparable.
+_OWNER_LINE_RE = re.compile(r'UTPP (?:pose write stage|early pose experiment): owner=(\w+) catalogValid=(\d+) helpers=(\d+)')
 _FK_OWNER_RE = re.compile(r'UTPP FK counters \(tpp\):.*?\searlyOwner=(\d+)')
 
 
 def pose_owner(text: str) -> dict:
     """{'owner': 'Mapping' | 'FK' | 'unknown' | 'conflict', 'owner_line', 'early_owner', 'catalog_valid', 'helpers', 'detail'}.
-    Mapping = the load line (owner=Mapping) and no FK counters line that says 0; FK = an FK counters line with earlyOwner=0 and no
-    load line; unknown = neither line (log cut or the body never reached third person); conflict = the two sources disagree."""
+    Mapping = the load line says owner=Mapping and no FK counters line says 0; FK = the load line says owner=FK, or (earlier
+    plugins) no load line and an FK counters line with earlyOwner=0; unknown = neither line (log cut or the body never reached third
+    person); conflict = the two sources disagree."""
     m = _OWNER_LINE_RE.search(text)
     early = sorted({int(x) for x in _FK_OWNER_RE.findall(text)})
     out = {'owner': 'unknown', 'owner_line': bool(m), 'early_owner': early,
            'catalog_valid': int(m.group(2)) if m else None, 'helpers': int(m.group(3)) if m else None, 'detail': ''}
-    if m and m.group(1) != 'Mapping':
+    if m and m.group(1) == 'FK':
+        if early and early != [0]:
+            out.update(owner='conflict', detail='load line says FK, FK counters say earlyOwner=%s' % '/'.join(map(str, early)))
+        else:
+            out['owner'] = 'FK'
+    elif m and m.group(1) != 'Mapping':
         out.update(owner='conflict', detail=f'load line names owner={m.group(1)}')
     elif m and early and early != [1]:
         out.update(owner='conflict', detail='load line says Mapping, FK counters say earlyOwner=%s' % '/'.join(map(str, early)))

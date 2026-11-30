@@ -1,8 +1,9 @@
-// Early owner, opt-in. This file does not install a hook, mutate helper bones,
+// Early owner (the default pose write stage, see OwnerAtLoad). This file does not install a hook, mutate helper bones,
 // or write poses without the caller's explicit apply callback. The owner only
 // changes while disarmed: at load (SelectOwner) and in the arm path, where a rig
 // the early arm step is not ready for is handed to the FK owner (ArmOwnerForRig).
 #include "EarlyPoseRuntime.hpp"
+#include "EarlyPoseCatalog.hpp"
 #include "State.hpp"
 
 #include <algorithm>
@@ -46,6 +47,28 @@ const std::array<uint64_t, 5> kMainAnchors{
     mm::integ::CNameHash("reference_joint"), mm::integ::CNameHash("WeaponLeft"),
     mm::integ::CNameHash("WeaponRight"), mm::integ::CNameHash("LeftEye"), mm::integ::CNameHash("RightEye")};
 } // namespace
+
+SwitchFile ClassifySwitchFile(bool exists, std::string_view firstLine)
+{
+    if (!exists) return SwitchFile::Absent;
+    if (firstLine.size() >= 3 && firstLine.substr(0, 3) == "\xEF\xBB\xBF") firstLine.remove_prefix(3); // UTF-8 BOM
+    while (!firstLine.empty() && (firstLine.back() == '\r' || firstLine.back() == ' ' || firstLine.back() == '\t'))
+        firstLine.remove_suffix(1);
+    while (!firstLine.empty() && (firstLine.front() == ' ' || firstLine.front() == '\t')) firstLine.remove_prefix(1);
+    return firstLine == "UTPP_EARLY_POSE_OFF" ? SwitchFile::Off : SwitchFile::Ignored;
+}
+Owner OwnerAtLoad(SwitchFile file) { return file == SwitchFile::Off ? Owner::FK : Owner::Mapping; }
+const char* SwitchFileName(SwitchFile file)
+{
+    switch (file)
+    {
+    case SwitchFile::Absent: return "none";
+    case SwitchFile::Off: return "off";
+    case SwitchFile::Ignored: return "ignored";
+    }
+    return "?";
+}
+std::span<const uint64_t> BuiltinHelperCatalog() { return {kBuiltinHelperCatalog.data(), kBuiltinHelperCatalog.size()}; }
 
 bool SelectOwner(Owner owner)
 {

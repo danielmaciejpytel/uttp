@@ -513,8 +513,8 @@ void ApplyEarlyMapping(void* aGraph, void* aContext, unsigned int aLod)
         LARGE_INTEGER now{};
         QueryPerformanceCounter(&now);
         // vehicle batch W1 P2 (CAR-5 / MOTO-3 mount, MOTO-6 exit capture): this path runs only when the Mapping owner writes the pose
-        // (opt-in experiment, early-pose.txt; the release owner is FK, see EarlyPoseRuntime.cpp), so
-        // the transition runs here (the FK path does the same for the default FK owner). The perspective gate and the rig check stay
+        // (the default early stage, see EarlyPoseRuntime.hpp OwnerAtLoad), so
+        // the transition runs here (the FK path does the same for the FK owner). The perspective gate and the rig check stay
         // inside FkSide (a denial ends the transition and captures nothing); only the player's full output (count ==
         // playerBones) of the MAIN mapping job (FkSideMapping: main anchors + every transition bone covered, as EvaluateMapping);
         // the helper jobs of the same frame find the core records already written and must not apply the transition again.

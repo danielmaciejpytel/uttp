@@ -1,5 +1,7 @@
 """Offline tests for make_release.py (no game access, no staging). Run: python -I -B Source\\tools\\release\\test_make_release.py"""
+import contextlib
 import importlib.util
+import io
 import os
 import sys
 import tempfile
@@ -329,7 +331,7 @@ class ShipLists(unittest.TestCase):
             self.assertNotIn("ragdoll_poc", p)
             self.assertNotIn("ragdoll_graph", p)
             self.assertFalse(p.endswith("ragdoll.archive") or p.endswith("ragdoll.archive.xl"), p)
-        # the tested behaviour is "early pose experiment off": no early pose file of any name ships
+        # the early pose write stage is built into the DLL: no early pose file of any name ships
         for p in self.all_paths():
             self.assertNotIn("early-pose", p)
             self.assertNotIn("early_pose", p)
@@ -802,107 +804,46 @@ class SkinHelperAudit(unittest.TestCase):
         self.assertNotIn("{", r)
 
 
-class EarlyPoseOption(unittest.TestCase):
-    """--early-pose FILE --early-pose-sha HEX packs the pose owner switch file; without it the package is unchanged."""
-    GOOD = b"UTPP_EARLY_POSE_HELPERS\n0123456789abcdef\nFEDCBA9876543210\n\n"
+class PoseWriteStage(unittest.TestCase):
+    """The early pose write stage is built into the DLL: the DLL must contain its load line, and no early pose file of any name
+    ships (such a file can only switch the stage off)."""
 
     def setUp(self):
         import argparse
-        self.tmp = tempfile.TemporaryDirectory()
-        self.src = Path(self.tmp.name) / "switch.txt"
-        self.src.write_bytes(self.GOOD)
-        self.sha = mr.sha256_bytes(self.GOOD)
         self.args = argparse.Namespace(game=r"X:\nogame", code_tree=r"X:\notree", dll=r"X:\none.dll", dry_run=False, nue=True,
                                        dayof={"melee": "skip", "car": "skip"}, data_roots=[r"X:\nodata"], skin_data_root=r"X:\noskin")
 
-    def tearDown(self):
-        self.tmp.cleanup()
-
-    def test_default_plan_and_texts_unchanged(self):
+    def test_plan_and_readme_have_no_early_pose_file(self):
         rels = {e.rel for e in mr.build_plan(self.args, [])}
         self.assertFalse([r for r in rels if "early-pose" in r.lower() or "early_pose" in r.lower()])
-        self.args.early_pose, self.args.early_pose_sha = None, None
-        self.assertEqual(rels, {e.rel for e in mr.build_plan(self.args, [])})
         for melee in (True, False):
-            self.assertEqual(mr.gen_readme(melee), mr.gen_readme(melee, False, False))
-        self.assertNotIn("early-pose", mr.gen_readme().decode())
-        F = mr.Findings()   # without the option every early pose name fails, the exact switch path included
-        mr.check_required({}, F, {mr.EARLY_POSE_REL})
-        self.assertIn(mr.EARLY_POSE_REL, [i["file"] for i in F.items if i["check"] == "forbidden-file"])
-        F = mr.Findings()
-        mr.check_early_pose(None, F, False)
-        self.assertEqual(F.items, [])
+            self.assertNotIn("early-pose", mr.gen_readme(melee).decode())
 
-    def test_option_packs_the_pinned_file(self):
-        self.args.early_pose, self.args.early_pose_sha = str(self.src), self.sha.upper()
-        errs = []
-        ents = {e.rel: e for e in mr.build_plan(self.args, errs)}
-        self.assertNotIn("early pose", " ".join(errs))
-        e = ents[mr.EARLY_POSE_REL]
-        self.assertEqual((e.kind, e.src, e.expect_sha, e.expect_size), ("data", self.src, self.sha, len(self.GOOD)))
-        names = set(ents)
-        F = mr.Findings()   # expected with the option; any other early pose name still fails
-        mr.check_required({}, F, names, True)
-        self.assertNotIn(mr.EARLY_POSE_REL, [i["file"] for i in F.items if i["check"] == "forbidden-file"])
-        F = mr.Findings()
-        mr.check_required({}, F, names | {mr.P_DLL + "early-pose-experiment.txt"}, True)
-        self.assertEqual([i["file"] for i in F.items if i["check"] == "forbidden-file"], [mr.P_DLL + "early-pose-experiment.txt"])
-        F = mr.Findings()
-        mr.check_early_pose(self.GOOD, F, True)
-        self.assertEqual([(i["level"], i["check"]) for i in F.items], [("INFO", "early-pose")])
-        self.assertIn("2 hashes", F.items[0]["detail"])
-        F = mr.Findings()   # option given, file missing from the package
-        mr.check_early_pose(None, F, True)
-        self.assertEqual([i["level"] for i in F.items], ["FAIL"])
-        self.args.early_pose = str(Path(self.tmp.name) / "missing.txt")
-        errs = []
-        mr.build_plan(self.args, errs)
-        self.assertTrue([x for x in errs if "early pose file" in x])
-
-    def test_content_is_checked_as_the_plugin_parses_it(self):
-        self.assertEqual(mr.check_early_pose_bytes(self.GOOD), [])
-        self.assertEqual(mr.check_early_pose_bytes(self.GOOD.replace(b"\n", b"\r\n")), [])
-        bad = {
-            "header": b"UTPP_EARLY_POSE_V2\n0123456789abcdef\n",
-            "earlier header": b"UTPP_EARLY_POSE_V1\n0123456789abcdef\n",
-            "bom": b"\xef\xbb\xbfUTPP_EARLY_POSE_HELPERS\n0123456789abcdef\n",
-            "off switch": b"UTPP_EARLY_POSE_OFF\n",
-            "short": b"UTPP_EARLY_POSE_HELPERS\n0123456789abcde\n",
-            "not hex": b"UTPP_EARLY_POSE_HELPERS\n0123456789abcdeg\n",
-            "repeat (case)": b"UTPP_EARLY_POSE_HELPERS\n0123456789abcdef\n0123456789ABCDEF\n",
-            "zero": b"UTPP_EARLY_POSE_HELPERS\n0000000000000000\n",
-            "empty": b"UTPP_EARLY_POSE_HELPERS\n",
-            "too many": b"UTPP_EARLY_POSE_HELPERS\n" + b"".join(b"%016x\n" % (i + 1) for i in range(mr.EARLY_POSE_MAX_HASHES + 1)),
-        }
-        for what, data in bad.items():
-            self.assertTrue(mr.check_early_pose_bytes(data), what)
+    def test_every_early_pose_name_fails(self):
+        for name in (mr.EARLY_POSE_REL, mr.P_DLL + "early-pose-experiment.txt", mr.P_DLL + "data/utpp_early_pose.txt"):
             F = mr.Findings()
-            mr.check_early_pose(data, F, True)
-            self.assertIn("FAIL", [i["level"] for i in F.items], what)
-        at_limit = b"UTPP_EARLY_POSE_HELPERS\n" + b"".join(b"%016x\n" % (i + 1) for i in range(mr.EARLY_POSE_MAX_HASHES))
-        self.assertEqual(mr.check_early_pose_bytes(at_limit), [])
+            mr.check_required({}, F, {name})
+            self.assertEqual([i["file"] for i in F.items if i["check"] == "forbidden-file"], [name], name)
 
-    def test_arguments_come_together(self):
-        self.assertEqual(mr.early_pose_args_error(None, None), "")
-        self.assertEqual(mr.early_pose_args_error("f.txt", self.sha), "")
-        self.assertTrue(mr.early_pose_args_error("f.txt", None))
-        self.assertTrue(mr.early_pose_args_error(None, self.sha))
-        self.assertTrue(mr.early_pose_args_error("f.txt", "abc"))
+    def test_dll_must_contain_the_built_in_stage(self):
+        F = mr.Findings()
+        mr.check_pose_stage(b"\x00MZ..." + mr.POSE_STAGE_MARKER + b"%s catalogValid=%d\x00", F)
+        self.assertEqual(F.items, [])
+        for dll in (b"MZ UTPP early pose experiment: owner=Mapping catalogValid=%d\x00", None):  # older DLL / no DLL
+            F = mr.Findings()
+            mr.check_pose_stage(dll, F)
+            self.assertEqual([(i["level"], i["check"]) for i in F.items], [("FAIL", "pose-stage")])
+
+    def test_early_pose_options_are_gone(self):
         argv = sys.argv
-        try:   # refused before anything is read or written
+        try:   # refused by the argument parser before anything is read or written
             sys.argv = ["make_release.py", "--code-tree", r"X:\notree", "--dll", r"X:\none.dll", "--out", r"X:\noout",
-                        "--early-pose", str(self.src)]
-            self.assertEqual(mr.main(), 2)
+                        "--early-pose", "switch.txt"]
+            with self.assertRaises(SystemExit) as cm, contextlib.redirect_stderr(io.StringIO()):
+                mr.main()
+            self.assertEqual(cm.exception.code, 2)
         finally:
             sys.argv = argv
-
-    def test_readme_names_the_file_only_with_the_option(self):
-        on = mr.gen_readme(True, False, True).decode()
-        self.assertIn("early-pose.txt", on)
-        self.assertEqual(on.replace(mr.EARLY_POSE_README.replace("\n", "\r\n"), ""), mr.gen_readme(True).decode())
-        F = mr.Findings()
-        mr.scan_text(mr.README_REL, on, F, True)
-        self.assertEqual([i for i in F.items if i["level"] in ("FAIL", "WARN")], [])
 
 
 if __name__ == "__main__":

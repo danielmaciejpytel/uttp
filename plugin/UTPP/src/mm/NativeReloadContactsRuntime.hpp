@@ -283,9 +283,9 @@ inline constexpr bool ReloadContactsOverlay(int32_t overlay)
     return overlay==static_cast<int32_t>(ov::PoseOverlay::Pistol1H) || overlay==static_cast<int32_t>(ov::PoseOverlay::Pistol2H) ||
            (kReloadContactsRifle && overlay==static_cast<int32_t>(ov::PoseOverlay::Rifle));
 }
-// Pose hook that writes the player's pose this session (EarlyPoseRuntime Owner): the FK hook (default) or the early mapping job.
+// Pose hook that writes the player's pose this session (EarlyPoseRuntime Owner): the early mapping job (default) or the FK hook.
 enum class HookOwner : uint8_t { FK, Mapping };
-// Overlays whose game-clip reloads get the contact correction under the default FK owner. A family is listed only when its offline
+// Overlays whose game-clip reloads get the contact correction under the FK owner. A family is listed only when its offline
 // replay keeps the reload under the anatomy limits on both bodies; every other overlay keeps the game's reload arms. Build switch
 // UTPP_RELOAD_FK_OWNER_RIFLE=1 lists the Rifle overlay. Off by default: on recorded rifle reloads the correction adds single-frame
 // arm steps at some entries and exits (one cause: a shot right after the reload leaves the reload domain and the correction fade

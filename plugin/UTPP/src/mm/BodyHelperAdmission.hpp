@@ -231,8 +231,9 @@ inline Verdict Admit(Mode mode, std::string_view programSha256, std::string_view
     return v;
 }
 
-// Which session owner may precede a helper commit. Mapping: the historical experiment path (unchanged). FK: the shipped
-// default, accepted only for an approved bundle (the core write happens in the FK detour right before the helper commit).
+// Which session owner may precede a helper commit. Mapping: the default early stage (unchanged). FK: the off switch or a rig the
+// early stage is not ready for, accepted only for an approved bundle (the core write happens in the FK detour right before the
+// helper commit).
 inline bool OwnerAllows(bool ownerIsMapping, bool ownerIsFk, bool bundleApproved)
 { return ownerIsMapping || (ownerIsFk && bundleApproved); }
 

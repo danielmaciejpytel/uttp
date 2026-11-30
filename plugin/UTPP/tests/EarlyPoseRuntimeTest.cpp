@@ -107,6 +107,23 @@ int main(int argc, char** argv)
     for (uint64_t h : deformer->source)
         if (std::find(main->source.begin(), main->source.end(), h) == main->source.end()) helpers.push_back(h);
     CHECK(helpers.size() == 116 && main->source.size() >= 73 && main->destination.size() == 619);
+    // The built-in catalog is exactly the deformation-only names of this census (the list the early stage was validated with).
+    {
+        auto census = helpers; std::sort(census.begin(), census.end());
+        const auto builtin = BuiltinHelperCatalog();
+        std::vector<uint64_t> sorted(builtin.begin(), builtin.end()); std::sort(sorted.begin(), sorted.end());
+        CHECK(census == sorted);
+    }
+    // Switch file at load: none or any other content -> the early stage (Mapping); UTPP_EARLY_POSE_OFF -> the FK stage.
+    CHECK(ClassifySwitchFile(false, "") == SwitchFile::Absent && OwnerAtLoad(SwitchFile::Absent) == Owner::Mapping);
+    CHECK(ClassifySwitchFile(false, "UTPP_EARLY_POSE_OFF") == SwitchFile::Absent);
+    CHECK(ClassifySwitchFile(true, "UTPP_EARLY_POSE_HELPERS") == SwitchFile::Ignored); // helper list of earlier packages
+    CHECK(ClassifySwitchFile(true, "UTPP_EARLY_POSE_V1") == SwitchFile::Ignored);
+    CHECK(ClassifySwitchFile(true, "") == SwitchFile::Ignored && OwnerAtLoad(SwitchFile::Ignored) == Owner::Mapping);
+    CHECK(ClassifySwitchFile(true, "UTPP_EARLY_POSE_OFFX") == SwitchFile::Ignored);
+    CHECK(ClassifySwitchFile(true, "UTPP_EARLY_POSE_OFF") == SwitchFile::Off && OwnerAtLoad(SwitchFile::Off) == Owner::FK);
+    CHECK(ClassifySwitchFile(true, "UTPP_EARLY_POSE_OFF\r") == SwitchFile::Off);
+    CHECK(ClassifySwitchFile(true, "\xEF\xBB\xBF" "UTPP_EARLY_POSE_OFF \t") == SwitchFile::Off);
     mm::integ::PoseSnapshot snapshot;
     snapshot.rig = main->mergedRig; snapshot.numBones = 73; snapshot.firstBone = 2;
     snapshot.weight = 1; snapshot.publishTicks = 990;
@@ -126,7 +143,7 @@ int main(int argc, char** argv)
     CHECK(SelectOwner(Owner::Mapping));
     CHECK(EvaluateMapping(mapping, snapshot, 1000, CountApply, &callback) == Result::NotReady);
     CHECK(!PrepareArm(main->mergedRig, 619, main->tag, 0, main->destination, {}));
-    CHECK(PrepareArm(main->mergedRig, 619, main->tag, 0, main->destination, helpers));
+    CHECK(PrepareArm(main->mergedRig, 619, main->tag, 0, main->destination, BuiltinHelperCatalog()));
     g_hot.playerRig.store(main->mergedRig); g_hot.playerBones.store(619);
     g_hot.trackA.store(main->tag); g_hot.trackB.store(0); g_hot.mmActive.store(true);
     g_hot.mmStaleTicks.store(100); g_hot.perspectiveWriteMaxAge.store(100);

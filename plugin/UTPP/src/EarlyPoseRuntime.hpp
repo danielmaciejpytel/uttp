@@ -3,6 +3,7 @@
 #include "mm/GameIntegration.hpp"
 #include <cstdint>
 #include <span>
+#include <string_view>
 
 namespace utpp::earlyruntime
 {
@@ -11,9 +12,19 @@ enum class Result : uint32_t { Applied, WrongOwner, NotReady, IdentityRejected, 
                                SemanticRejected, PerspectiveRejected, CallbackNoWrite };
 constexpr uint32_t kMaxRigBones = 1024;
 
+// Pose write stage chosen at load. Default: the early mapping stage (Owner::Mapping) with the built-in helper catalog
+// (EarlyPoseCatalog.hpp). early-pose.txt in the plugin folder only turns it off: a first line UTPP_EARLY_POSE_OFF selects the FK
+// stage (kept for comparisons). Any other content - the helper lists earlier packages installed there - is ignored.
+enum class SwitchFile : uint32_t { Absent = 0, Off = 1, Ignored = 2 };
+SwitchFile ClassifySwitchFile(bool aExists, std::string_view aFirstLine);
+Owner OwnerAtLoad(SwitchFile aFile);
+const char* SwitchFileName(SwitchFile aFile);
+std::span<const uint64_t> BuiltinHelperCatalog();
+
 // Control-path only. Mode may change ONLY while g_hot.armed == false. The FK
 // integration must check CurrentOwner()==Owner::FK, regardless of whether an
 // individual early mapping invocation succeeds. There is no per-frame fallback.
+// The runtime starts on FK until the plugin selects the owner at load (OwnerAtLoad).
 bool SelectOwner(Owner aOwner);
 Owner CurrentOwner();
 // The owner chosen at load. CurrentOwner() follows it, except while a rig is

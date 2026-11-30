@@ -718,36 +718,32 @@ void Native_PoseCensusDump(RED4ext::IScriptable*, RED4ext::CStackFrame* frame, R
     if (out) *out = RED4ext::CString(result.c_str());
 }
 
-// Explicit local experiment, selected once at DLL load; never a live owner toggle.
-// An invalid opt-in keeps the Mapping request; the arm step then hands each rig to the FK owner (ArmLocked).
-void LoadEarlyPoseExperiment(const std::wstring& dir)
+// Pose write stage, selected once at DLL load; never a live owner toggle (EarlyPoseRuntime.hpp OwnerAtLoad). Default: the early
+// mapping stage with the built-in helper catalog. early-pose.txt starting with UTPP_EARLY_POSE_OFF selects the FK stage; any other
+// content of that file is ignored. A rig the early arm step is not ready for is written by the FK stage (ArmLocked).
+void LoadPoseWriteStage(const std::wstring& dir)
 {
     const auto path = std::filesystem::path(dir) / L"early-pose.txt";
     std::error_code ec;
-    if (!std::filesystem::exists(path, ec)) return;
-
-    std::ifstream input(path);
-    std::string line;
-    const bool hasHeader = bool(std::getline(input, line));
-    if (hasHeader && line == "UTPP_EARLY_POSE_OFF") return;
-    earlyruntime::SelectOwner(earlyruntime::Owner::Mapping);
-    bool valid = hasHeader && (line == "UTPP_EARLY_POSE_HELPERS" || line == "UTPP_EARLY_POSE_V1"); // the earlier header is still read
-    std::vector<uint64_t> hashes;
-    while (valid && std::getline(input, line))
+    const bool exists = std::filesystem::is_regular_file(path, ec);
+    std::string first;
+    if (exists)
     {
-        if (line.empty()) continue;
-        if (line.size() != 16 || line.find_first_not_of("0123456789abcdefABCDEF") != std::string::npos ||
-            hashes.size() == earlyruntime::kMaxRigBones) { valid = false; break; }
-        uint64_t hash = 0;
-        std::istringstream parser(line); parser >> std::hex >> hash;
-        if (!parser || !hash || std::find(hashes.begin(), hashes.end(), hash) != hashes.end())
-            { valid = false; break; }
-        hashes.push_back(hash);
+        std::ifstream input(path, std::ios::binary);
+        std::getline(input, first);
     }
-    valid = valid && !hashes.empty() && !input.bad();
-    if (valid) g_earlyHelperHashes = std::move(hashes);
-    LogInfo("UTPP early pose experiment: owner=Mapping catalogValid=%d helpers=%u restartRequired=1",
-            valid ? 1 : 0, static_cast<uint32_t>(g_earlyHelperHashes.size()));
+    const auto file = earlyruntime::ClassifySwitchFile(exists, first);
+    const auto owner = earlyruntime::OwnerAtLoad(file);
+    earlyruntime::SelectOwner(owner);
+    g_earlyHelperHashes.clear();
+    if (owner == earlyruntime::Owner::Mapping)
+    {
+        const auto catalog = earlyruntime::BuiltinHelperCatalog();
+        g_earlyHelperHashes.assign(catalog.begin(), catalog.end());
+    }
+    LogInfo("UTPP pose write stage: owner=%s catalogValid=%d helpers=%u switchFile=%s",
+            owner == earlyruntime::Owner::Mapping ? "Mapping" : "FK", g_earlyHelperHashes.empty() ? 0 : 1,
+            static_cast<uint32_t>(g_earlyHelperHashes.size()), earlyruntime::SwitchFileName(file));
 }
 
 // One load-time line: every run-time file whose absence changes behaviour without an error, present (1) or absent (0), so a missing
@@ -840,9 +836,19 @@ int32_t ArmLocked(bool aLogAlways)
         std::vector<int16_t> parents;
         if (!ReadRigNamesAndParents(info.metaRig, hashes, parents))
             hashes.clear();
-        // Required-helper catalog of the mapping-cycle receipt: the early-pose experiment list when it exists, otherwise the
-        // owned helpers of the approved helper bundle (shipped default; empty = no receipt, so no helper writes).
-        const std::vector<uint64_t> helperCatalog = g_earlyHelperHashes.empty() ? bodyhelperruntime::RequiredCatalog() : g_earlyHelperHashes;
+        // Owner of this rig, chosen before armed is published (the owner cannot change while armed). When the early arm step is not
+        // ready for this rig (a rig without every catalog helper, an invalid catalog, no mapping hook), the FK owner writes the pose
+        // for this rig instead of nothing; the next arm of a ready rig returns to the early owner.
+        earlyruntime::ArmChoice ownerChoice;
+        const bool mappingRequested = earlyruntime::RequestedOwner() == earlyruntime::Owner::Mapping;
+        if (mappingRequested)
+            earlyruntime::ArmOwnerForRig(g_mappingHooked, reinterpret_cast<uint64_t>(info.metaRig), info.boneCount, info.trackA,
+                                         info.trackB, hashes, g_earlyHelperHashes, ownerChoice);
+        // Required-helper catalog of the mapping-cycle receipt: the built-in early stage catalog when the early stage owns this rig,
+        // otherwise (FK stage: off switch or rig fallback) the owned helpers of the approved helper bundle (empty = no receipt, so no
+        // helper writes).
+        const bool earlyOwnsRig = mappingRequested && ownerChoice.owner == earlyruntime::Owner::Mapping && !g_earlyHelperHashes.empty();
+        const std::vector<uint64_t> helperCatalog = earlyOwnsRig ? g_earlyHelperHashes : bodyhelperruntime::RequiredCatalog();
         const bool cycleReady = posediag::PrepareCycleCensus(reinterpret_cast<uint64_t>(info.metaRig), hashes, helperCatalog);
         {
             // Ragdoll R1m probe: merged-rig indices of Hips / Head / LeftFoot (-1 when absent).
@@ -869,20 +875,14 @@ int32_t ArmLocked(bool aLogAlways)
             LogInfo("UTPP skin helpers arm: %d cycleCensus=%d catalog=%u rigBones=%u (%s)", armed ? 1 : 0, cycleReady ? 1 : 0,
                 static_cast<uint32_t>(helperCatalog.size()), static_cast<uint32_t>(hashes.size()), bodyhelperruntime::Status().c_str());
         }
-        // Owner of this rig, chosen before armed is published (the owner cannot change while armed). When the early arm step is not
-        // ready for this rig (a rig without every catalog helper, an invalid catalog, no mapping hook), the FK owner writes the pose
-        // for this rig instead of nothing; the next arm of a ready rig returns to the early owner.
-        if (earlyruntime::RequestedOwner() == earlyruntime::Owner::Mapping)
+        if (mappingRequested)
         {
-            earlyruntime::ArmChoice choice;
-            earlyruntime::ArmOwnerForRig(g_mappingHooked, reinterpret_cast<uint64_t>(info.metaRig), info.boneCount, info.trackA,
-                                         info.trackB, hashes, g_earlyHelperHashes, choice);
-            LogInfo("UTPP early pose arm: ready=%d rig=%llu bones=%u", choice.fellBack ? 0 : 1,
+            LogInfo("UTPP early pose arm: ready=%d rig=%llu bones=%u", ownerChoice.fellBack ? 0 : 1,
                     reinterpret_cast<uint64_t>(info.metaRig), info.boneCount);
-            if (choice.fellBack)
+            if (ownerChoice.fellBack)
                 LogWarn("UTPP early pose arm: not ready for this rig (mappingHook=%d missingAnchors=%u missingHelpers=%u of %u "
                         "skinHelpers=%d) - the FK owner writes the pose for this rig; the early owner returns when a ready rig is armed",
-                        g_mappingHooked ? 1 : 0, choice.missingAnchors, choice.missingHelpers,
+                        g_mappingHooked ? 1 : 0, ownerChoice.missingAnchors, ownerChoice.missingHelpers,
                         static_cast<uint32_t>(g_earlyHelperHashes.size()), skinHelpersArmed);
         }
         // Shadow skeleton copy for the FK owner: pairs of this rig (0 = the rig has no shadow skeleton of the expected shape).
@@ -4511,7 +4511,7 @@ void OnLoad()
             bodytraceruntime::Init(&BodyTraceContinuousLog, g_bodyTraceFolder);
             posecaptureruntime::Init(&BodyTraceContinuousLog, g_bodyTraceFolder);
             LogOptionalFiles(dir);
-            LoadEarlyPoseExperiment(dir);
+            LoadPoseWriteStage(dir);
             const bool helperLoaded = bodyhelperruntime::Load(dir);
             LogInfo("UTPP skin helpers load: %d %s", helperLoaded ? 1 : 0, bodyhelperruntime::Status().c_str());
             utpp::meleepose::Load(dir + L"data\\"); // melee full pose tables: <dll dir>\data\utpp_melee_pose_female.bin / _male.bin (fail closed)
@@ -4568,18 +4568,19 @@ void OnLoad()
         return;
     }
     g_hooked = true;
-    // Validate() already checked the mapping prologue. This optional hook only observes records.
+    // Validate() already checked the mapping prologue. The mapping hook carries the early pose write stage (default) and the
+    // read-only pose census (default OFF); without it every rig is written by the FK stage.
     g_mappingTarget = base + kRvaMapping;
     if (g_sdk->hooking->Attach(g_handle, g_mappingTarget, reinterpret_cast<void*>(&MappingDetour),
         reinterpret_cast<void**>(MappingOriginalSlot())) && *MappingOriginalSlot())
     {
         g_mappingHooked = true;
-        LogInfo("UTPP read-only pose census hook attached @%p (default OFF)", g_mappingTarget);
+        LogInfo("UTPP pose mapping hook attached @%p (early pose write stage; pose census default OFF)", g_mappingTarget);
     }
     else
     {
         g_mappingTarget = nullptr;
-        LogWarn("UTPP pose census hook unavailable; FK pose correction remains available");
+        LogWarn("UTPP pose mapping hook unavailable; the FK stage writes the pose");
     }
     g_inert = false;
     g_reason = "validated 2.50 (file 3.0.88.46235), prologues and call site match";

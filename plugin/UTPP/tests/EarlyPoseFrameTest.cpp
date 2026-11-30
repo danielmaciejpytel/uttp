@@ -510,7 +510,17 @@ int main(int argc, char** argv)
         std::ofstream(work / "skin_helpers" / "woman" / "binding.dat", std::ios::binary) << g_fx.binding;
     }
     check(br::Load(work.wstring()) && br::ApplyEnabled(), "APPLY bundle loads");
-    g_catalog = br::RequiredCatalog();
+    // The plugin's default: the built-in early stage catalog is the receipt catalog and the early policy; it holds every helper the
+    // bundle owns (the bundle's own catalog only applies under the off switch).
+    {
+        const auto bundle = br::RequiredCatalog();
+        const auto builtin = er::BuiltinHelperCatalog();
+        bool covers = !bundle.empty();
+        for (uint64_t h : bundle) covers = covers && std::find(builtin.begin(), builtin.end(), h) != builtin.end();
+        check(covers, "the built-in early stage catalog holds every helper of the bundle (" + std::to_string(bundle.size()) + " of " +
+                      std::to_string(builtin.size()) + ")");
+        g_catalog.assign(builtin.begin(), builtin.end());
+    }
     check(!g_catalog.empty() && BuildJobs(), "jobs built from the fixture rig");
     check(FindShadow(g_fx, g_shadow), "the fixture rig holds the 24 shadow bones and both shadow toes");
     if (g_failures) return 1;
