@@ -1,0 +1,20 @@
+{
+ "comment": [
+  "Order of the full in-game run: night.py --set full (or --order <this file>). Edit 'order' to change it; --dry-run prints the resolved order.",
+  "An entry is a set (loco, states, playground_traversal, playground_fists ... night.py --help lists them), a scenario of scenarios.json or scenarios_playground.json, a macro (weapon_draw_aim_holster, melee_fists, vehicle_mount_exit ...), or {\"run\": name, \"note\": text}.",
+  "Top to bottom; a scenario reached twice runs once, at its first place. The playground cases run only on the playground site (female save); elsewhere they are skipped."
+ ],
+ "order": [
+  {"run": "playground_traversal", "note": "vaults, jump-ups and climbs of the playground part built for 0.2.5, then the pillar sprint"},
+  {"run": "loco", "note": "the locomotion scenarios of 'all'"},
+  "sprint_dash",
+  "jump_running",
+  "jump_in_place",
+  "slide_sprint",
+  "weapon_draw_aim_holster",
+  "weapon_fire_reload",
+  "melee_fists",
+  {"run": "playground_fists", "note": "fists free strike toward the camera, block orbit, block walk on the open ground"},
+  {"run": "vehicle_mount_exit", "note": "last: the car is summoned and put on the car lane"}
+ ]
+}

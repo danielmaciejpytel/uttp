@@ -59,7 +59,7 @@ def no_crash_probe(calls):
 
 class SetTests(unittest.TestCase):
     def setUp(self):
-        self.sc = load_scenarios(SCEN)
+        self.sc = night.load_all_scenarios(SCEN)       # + the playground cases of the playground sets
 
     def test_sets_resolve_and_validate(self):
         self.assertEqual(len(gn.resolve_sets('loco')), 12)              # walk_toggle (keyboard G) last
@@ -905,6 +905,54 @@ def _trace(ts, loco, clip='Stand_Idle', v=0.0):
             f'loco={loco}')
 
 
+class WeaponWheelSetupTests(unittest.TestCase):
+    """gt_night: WeaponWheel hold timeout from the game's input files vs the pad Y taps; wheel echo parse."""
+
+    def game(self, files: dict) -> str:
+        root = tempfile.mkdtemp()
+        for rel, text in files.items():
+            path = os.path.join(root, *rel.split('/'))
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, 'w', encoding='utf-8') as f:
+                f.write(text)
+        return root
+
+    def test_override_wins_over_the_base_config_and_the_shortest_counts(self):
+        base = {'r6/config/inputContexts.xml': '<x><hold action="WeaponWheel" timeout="0.3" /></x>'}
+        self.assertEqual(gn.weapon_wheel_hold(self.game(base)),
+                         {'timeout': 0.3, 'source': os.path.join('r6', 'config', 'inputContexts.xml'), 'override': False})
+        g = self.game(dict(base, **{'r6/input/a.xml': '<hold timeout="0.2"  action="WeaponWheel"/>',
+                                    'r6/input/b.xml': '<hold action="WeaponWheel" timeout="0.01" />',
+                                    'r6/input/c.xml': '<hold action="Sprint" timeout="0.001" />',
+                                    'r6/input/d.xml': '<hold action="WeaponWheel" timeout="x" /><<broken',
+                                    'r6/input/e.txt': '<hold action="WeaponWheel" timeout="0.001" />'}))
+        self.assertEqual(gn.weapon_wheel_hold(g), {'timeout': 0.01, 'source': os.path.join('r6', 'input', 'b.xml'),
+                                                   'override': True})
+
+    def test_no_game_and_no_config(self):
+        self.assertIsNone(gn.weapon_wheel_hold(''))
+        self.assertIsNone(gn.weapon_wheel_hold(os.path.join(tempfile.mkdtemp(), 'missing')))
+        self.assertEqual(gn.weapon_wheel_hold(self.game({'r6/input/x.xml': '<a/>'}))['timeout'], gn.WHEEL_HOLD_DEFAULT)
+
+    def test_conflict_against_the_scenario_taps(self):
+        sc = load_scenarios(os.path.join(os.path.dirname(os.path.abspath(night.__file__)), 'scenarios.json'))
+        tap = gn.y_tap_hold(sc)
+        self.assertEqual(tap, 0.1)                      # weapon_draw Y tap; the holster taps are 0.08 s
+        self.assertEqual(gn.wheel_conflict({'timeout': 0.3, 'source': 'base'}, tap), '')
+        self.assertIn('WeaponWheel hold timeout 0.01 s (r6\\input\\w.xml)',
+                      gn.wheel_conflict({'timeout': 0.01, 'source': 'r6\\input\\w.xml'}, tap))
+        self.assertEqual(gn.wheel_conflict(None, tap), '')
+        self.assertIsNone(gn.y_tap_hold({}))
+
+    def test_wheel_echo_parse(self):
+        self.assertIs(gn.parse_wheel_open('open=1'), True)
+        self.assertIs(gn.parse_wheel_open('slot0=12 wheel=0 tags= effects='), False)
+        self.assertIsNone(gn.parse_wheel_open('slot0=12 wheel=? tags='))
+        self.assertIsNone(gn.parse_wheel_open(None))
+        self.assertIn('UIRadialContextRequest', gn.wheel_state_cmd())
+        self.assertIn("'[night] WHEEL ok='", gn.wheel_state_cmd())
+
+
 class MacroTests(unittest.TestCase):
     """weapon/vehicle/crouch flows with stubbed play/poll/console; the UTPP log is a temp file; fake clock."""
 
@@ -920,6 +968,7 @@ class MacroTests(unittest.TestCase):
         self.played, self.typed, self.drives = [], [], []
         self.n.type_console = lambda g, cmds, verify_log=None, fast=False: self.typed.extend(cmds) or {}
         self.n.recover = lambda *a, **k: {'suspect': False}
+        self.n.game_dir = ''          # no game input files: no WeaponWheel conflict unless a test sets one
 
     def tearDown(self):
         night.time = self._time
@@ -973,6 +1022,69 @@ class MacroTests(unittest.TestCase):
         self.assertNotIn('weapon_fire', self.played)
         self.assertIn('draw not confirmed', r['fails'][0])
 
+    def _wheel_stub(self, wheel_answers, diag='slot0=1 wheel=1 tags= effects='):
+        """console_verified stub: DRAWDIAG gives `diag` (None = lost), each WHEEL query the next of wheel_answers
+        ('open=1' / 'open=0' / None = lost)."""
+        answers = iter(wheel_answers)
+        self.queries = []
+
+        def cv(pad, g, cmd, echo, label, timeout=3.0):
+            self.queries.append(label)
+            if label == 'weapon/draw-diag':
+                return None if diag is None else f'[night] DRAWDIAG ok=true {diag}'
+            if label.startswith('wheel/'):
+                a = next(answers)
+                return None if a is None else f'[night] WHEEL ok=true {a}'
+            return None
+        self.n.console_verified = cv
+        self.n.play = lambda pad, g, name, plan, sc=None: self.played.append(name) or {'steps': []}
+        self.n.clear_path = lambda pad, g, plan, where: {'result': 'clear'}
+
+    def test_weapon_draw_into_an_open_wheel_closes_it_with_b_and_fails(self):
+        polls = iter([{'weapon': False}] * 3 + [{'weapon': False}])
+        self.n.poll_pos = lambda g, pad=None, timeout=None: next(polls)
+        self._wheel_stub(['open=0'])                      # DRAWDIAG wheel=1, after B the game reports it closed
+        r = self.n.weapon_macro(_Pad(), _G(), {'runs': []})
+        self.assertEqual(r['verdict'], 'FAIL')
+        self.assertEqual(self.played.count('wheel_close'), 1)
+        self.assertLess(self.played.index('wheel_close'), self.played.index('weapon_aim'))   # closed before aiming
+        self.assertTrue(r['fails'][0].startswith('draw not confirmed'), r['fails'])
+        self.assertIn('weapon wheel open after the Y tap (draw), sent B', r['fails'][0])
+        ev = self.n.cycle['wheel_closes'][0]
+        self.assertEqual((ev['open'], ev['open_after'], ev['assumed']), (True, False, False))
+
+    def test_weapon_no_b_when_the_wheel_is_closed_or_unread_without_a_setup_conflict(self):
+        polls = iter([{'weapon': False}] * 4)
+        self.n.poll_pos = lambda g, pad=None, timeout=None: next(polls)
+        self._wheel_stub([], diag='slot0=1 wheel=0 tags= effects=')       # B would crouch: never sent
+        r = self.n.weapon_macro(_Pad(), _G(), {'runs': []})
+        self.assertNotIn('wheel_close', self.played)
+        self.assertEqual(r['fails'], ['draw not confirmed (NightPos w=0)'])
+        self.played.clear()
+        polls = iter([{'weapon': False}] * 4)
+        self.n.poll_pos = lambda g, pad=None, timeout=None: next(polls)
+        self._wheel_stub([None], diag=None)                                 # lost echo, no conflict: no B
+        self.n.weapon_macro(_Pad(), _G(), {'runs': []})
+        self.assertNotIn('wheel_close', self.played)
+
+    def test_weapon_wheel_override_is_reported_and_an_unread_wheel_is_closed(self):
+        game = tempfile.mkdtemp()
+        os.makedirs(os.path.join(game, 'r6', 'input'))
+        with open(os.path.join(game, 'r6', 'input', 'wheel.xml'), 'w', encoding='utf-8') as f:
+            f.write('<bindings>\n  <hold action="WeaponWheel" timeout="0.01" />\n</bindings>\n')
+        self.n.game_dir = game
+        self.assertEqual(gn.y_tap_hold(self.n.scenarios), 0.1)          # the loaded weapon_draw Y tap
+        polls = iter([{'weapon': False}] * 3 + [{'weapon': False}])
+        self.n.poll_pos = lambda g, pad=None, timeout=None: next(polls)
+        # DRAWDIAG lost, wheel unread after B; holster: unread again -> B again (the double tap reopens it)
+        self._wheel_stub([None, None, None, None], diag=None)
+        r = self.n.weapon_macro(_Pad(), _G(), {'runs': []})
+        self.assertEqual(r['verdict'], 'FAIL')
+        self.assertEqual(self.played.count('wheel_close'), 2)
+        self.assertIn('assumed open after the Y tap (draw)', r['fails'][0])
+        self.assertIn('input setup: WeaponWheel hold timeout 0.01 s', r['fails'][-1])
+        self.assertIn(os.path.join('r6', 'input', 'wheel.xml'), r['input_setup'])
+
     def test_clear_path_turns_away_from_an_obstacle(self):
         # probe 1: V moves 0.05 m (bush, Female V 17:37) -> camera +90 deg; probe 2: 1.2 m -> clear
         pts = iter([{'p': (0, 0, 0), 'cf': (0, 1)}, {'p': (0, 0.05, 0), 'cf': (0, 1)},
@@ -988,12 +1100,14 @@ class MacroTests(unittest.TestCase):
         self.assertEqual(len(turns), 1)
         self.assertEqual(self.played, ['clear_probe', 'clear_probe'])
 
-    def _melee_stub(self, script, fists_echo='true', off_echo='true'):
+    def _melee_stub(self, script, fists_echo='true', off_echo='true', wheel_answers=None):
         """play() / console_verified() stubs for melee_macro. `script(name)` gives the log lines for a played scenario
         name or for the pseudo names 'fists_cmd' / 'fists_off_cmd' (the console commands); an echo value of None =
-        the console command was lost (no echo)."""
+        the console command was lost (no echo). wheel_answers: the weapon wheel queries in order ('open=1' /
+        'open=0' / None = lost; lost when the list runs out)."""
         self.played.clear()
         self.order, self.cv = [], []
+        self.wheel_answers = iter(wheel_answers or [])
 
         def play(pad, g, name, plan, sc=None):
             self.played.append(name)
@@ -1003,6 +1117,10 @@ class MacroTests(unittest.TestCase):
             return {'steps': []}
 
         def console_verified(pad, g, cmd, echo, label, timeout=3.0):
+            if label.startswith('wheel/'):              # weapon wheel state query: the next of self.wheel_answers
+                self.order.append(label)
+                a = next(self.wheel_answers, None)
+                return None if a is None else f'[night] WHEEL ok=true {a}'
             self.cv.append((label, cmd))
             name, tag, val = (('fists_cmd', 'FISTS', fists_echo) if cmd == gn.FISTS_CMD
                               else ('fists_off_cmd', 'FISTS_OFF', off_echo))
@@ -1110,6 +1228,44 @@ class MacroTests(unittest.TestCase):
         self.assertEqual(r['verdict'], 'FAIL')
         self.assertIn('still active', r['fails'][0])
         self.assertIn('FISTS_OFF and the Y double tap', r['fails'][0])
+        self.assertNotIn('wheel_close', self.played)        # wheel unread, no input conflict: B would crouch
+
+    def _wheel_conflict_game(self):
+        game = tempfile.mkdtemp()
+        os.makedirs(os.path.join(game, 'r6', 'input'))
+        with open(os.path.join(game, 'r6', 'input', 'wheel.xml'), 'w', encoding='utf-8') as f:
+            f.write('<bindings>\n  <hold action="WeaponWheel" timeout="0.01" />\n</bindings>\n')
+        self.n.game_dir = game
+        self.n._wheel_note = None          # wheel_setup() is cached once per run: read the new input files
+
+    def test_melee_holster_closes_the_wheel_it_opened(self):
+        # the Y double tap did not clear melee and the game reports the wheel open: B before anything else
+        self._melee_stub(lambda n: [] if n in ('fists_off_cmd', 'melee_holster') else self._melee_ok(n),
+                         wheel_answers=['open=1', 'open=0'])
+        r = self.n.melee_macro(_Pad(), _G(), {'runs': []})
+        self.assertEqual(self.played[-2:], ['melee_holster', 'wheel_close'])
+        self.assertIn('weapon wheel open after the Y tap (melee_holster), sent B', r['fails'][0])
+        # input conflict: the double tap cleared melee, but it opened the wheel anyway -> closed and reported
+        self.n.cycle = {'name': 't', 'steps': []}
+        self._wheel_conflict_game()
+        self._melee_stub(lambda n: [] if n == 'fists_off_cmd' else self._melee_ok(n), wheel_answers=[None, None])
+        r = self.n.melee_macro(_Pad(), _G(), {'runs': []})
+        self.assertEqual(self.played[-2:], ['melee_holster', 'wheel_close'])
+        self.assertEqual(r['verdict'], 'FAIL')
+        self.assertIn('assumed open after the Y tap (melee_holster)', r['fails'][0])
+        self.assertIn('input setup: WeaponWheel hold timeout 0.01 s', r['fails'][0])
+        self.assertTrue(r['checks'][-1]['mask_off_ok'])
+
+    def test_weapon_already_drawn_under_the_conflict_closes_the_wheel_before_aiming(self):
+        self._wheel_conflict_game()
+        polls = iter([{'weapon': True}, {'weapon': False}])          # w=1 at once: the draw is "confirmed"
+        self.n.poll_pos = lambda g, pad=None, timeout=None: next(polls)
+        self._wheel_stub(['open=1', 'open=0', None, None])
+        r = self.n.weapon_macro(_Pad(), _G(), {'runs': []})
+        self.assertLess(self.played.index('wheel_close'), self.played.index('weapon_aim'))
+        self.assertEqual(self.played.count('wheel_close'), 2)          # after the draw and after the holster
+        self.assertEqual(r['verdict'], 'FAIL')
+        self.assertIn('weapon wheel open after the Y tap (draw), sent B', r['fails'][0])
 
     def test_melee_no_cet_fists_opt_out(self):
         self.n.args.cet_fists = False

@@ -3,6 +3,8 @@
   python Source\\tools\\gametest\\night.py --dry-run [--set loco,sprint_dash,weapon_draw_aim_holster,vehicle_mount_exit]   (also: --set aim_probe and --set melee_fists_target, not in 'all')
   python Source\\tools\\gametest\\night.py --dry-run --set melee_weapons   (melee_knife, melee_katana, melee_blunt, melee_baton, melee_bat, melee_hammer, melee_mantis; see gt_melee_weapons.py; not in 'all')
   python Source\\tools\\gametest\\night.py --dry-run --set ranged_families   (one weapon per ranged family, draw .. holster; --ranged-families / --ranged-records; see gt_ranged_families.py; not in 'all')
+  python Source\\tools\\gametest\\night.py --dry-run --set playground_traversal   (test-playground cases: playground_traversal, playground_fists, playground; see gt_playground_cases.py; playground site only; their diagnostic logs: until around the cases unless --diag is given; not in 'all')
+  python Source\\tools\\gametest\\night.py --dry-run --set full [--order run_order.json]   (the configurable full order; --dry-run prints it resolved)
   python Source\\tools\\gametest\\night.py --go --cycles 3 --set all --db utpp_base
          [--install 0.5.8 "note" --cet-mods utpp_core,utpp_body] [--cet "Game.UTPPSetMMTurnCommit(true)"]
 
@@ -89,6 +91,14 @@ ended and a leftover crash reporter closed. The cycle ends as "game froze": its 
 judged (summary.json "game_froze"); the selected save and the settings are restored as after any failed cycle.
 
 Session modes:
+ - --site auto|playground|legacy: where the scenarios run. playground (auto with the playground save, Female V ManualSave-116):
+   V is teleported to the site home of playground_sites.json and faced to the camera yaw before every scenario (checked: V's
+   yaw read back within 30 deg of the camera), the camera heading of each walking scenario is chosen from the playground
+   layout so the whole route stays on the floor and clear of boxes (the look-ahead walk is then skipped: 'route clear by
+   layout'), vehicle_mount_exit summons the player's own car by script and teleports it onto the site's car lane
+   (summon_teleport; the vehicle vault macro uses the scripted car spawned next to V, codeware), and the weapon macros
+   get a ranged weapon by script once per cycle (holstered again, so the pad draw test starts holstered). legacy (auto with
+   any other save, also --body keep): start point where V stands, --home-radius returns, look-ahead walks.
  - --body female|male|both: that body's save is made the newest (select_save.py, times only, backup first) with the game closed and
    put back exactly after the run on every exit path; a game that is already running is never closed for it (the run refuses); a
    leftover selection of an earlier runner session is restored first at every start; "both" = one launch per body and one
@@ -156,6 +166,9 @@ import gt_melee_weapons as gw  # noqa: E402
 import gt_ranged_families as rf  # noqa: E402
 import gt_traversal as gtv  # noqa: E402
 import gt_night as gn  # noqa: E402
+import gt_playground as gpg  # noqa: E402
+import gt_playground_cases as pgc  # noqa: E402
+import gt_run_order as ro  # noqa: E402
 import run as gt_run  # noqa: E402
 import failure_clips  # noqa: E402
 import gt_budget as gb  # noqa: E402
@@ -191,6 +204,19 @@ FINE_ALIGN_RATE = 30.0              # their start rate (deg/s), learned per run 
 MOUNT_MAX_DIST_M = 4.0              # further from the car centre than this: no X (the approach did not arrive)
 APPROACH_SIDESTEPS = 2              # steps aside around an obstacle on the way to the car
 MOUNT_SPOTS_FILE = os.path.join(NIGHT_ROOT, 'mount_spots.json')   # car-frame spot where X last worked, per V body
+# playground: walls all round, so the player's own car (summon / dpad) cannot drive in, and the scripted (codeware) car is not
+# a registered player vehicle, so the game never offers its exit: vehicle_mount_exit is skipped there, not failed
+PLAYGROUND_VEHICLE_SKIP = 'playground: the own car is not confirmed on the car lane (summon_teleport)'
+# playground car (summon_teleport): the player's own car is summoned by script, its entity read from the summon blackboard and
+# teleported onto the site's car lane; V then stands this far to the left of it (driver side), facing along the lane
+SUMMON_FIND_S = 20.0               # the summoned entity must be readable within this time
+SUMMON_POLL_S = 1.0
+SUMMON_LANE_TOL_M = 2.0            # the car position (POS v=) after the teleport within this of the lane point = confirmed
+DRIVER_SIDE_M = 2.5
+PG_CASE_SKIP = 'playground case: needs the playground site (female save); this run is on the legacy site'
+PG_MISSES_MAX = 2                  # playground cases in a row whose start could not be set up: the rest is skipped
+PG_UNUSABLE_SKIP = 'playground cases unusable this cycle'   # + the reason: misses in a row, build lacks options, no diag
+PG_CONFIG_SKIP = 'config_mismatch'  # an option the cases rely on (gt_playground_cases.EXPECTED) is at another value
 MOUNT_PULSE_MAX_S = 2.0
 MOUNT_PULSE_MPS = 1.0              # V's walk speed at stick 0.45 (scaled with the stick)
 APPROACH_STUCK_M = 0.1
@@ -203,7 +229,7 @@ CLEAR_PROBE_S = 0.6
 CLEAR_PROBE_STICK = 0.6
 CLEAR_MIN_MOVE_M = 0.3
 sys.path.insert(0, os.path.join(HERE, '..'))
-from utpp_paths import game_dir  # noqa: E402
+from utpp_paths import game_dir, project_root  # noqa: E402
 
 GAME_DIR = game_dir(required=False) or ''
 GAME_EXE_PATH = os.path.join(GAME_DIR, 'bin', 'x64', GAME_EXE)
@@ -450,7 +476,7 @@ class Night:
     def __init__(self, args, runner=subprocess.run):
         self.args = args
         self.runner = runner
-        self.scenarios = load_scenarios(args.scenario_file)
+        self.scenarios = load_all_scenarios(args.scenario_file)
         self.names = gn.resolve_sets(args.set)
         self.run_args = gt_run.build_parser().parse_args(
             ['--keep-pad', '--cet-input-rel', args.cet_input_rel, '--scenario-file', args.scenario_file,
@@ -489,7 +515,8 @@ class Night:
         self.home = None                       # (x, y, z) where V stood on foot when the scenarios began (--home-radius)
         self.early = gt_flow.EarlyStop(getattr(args, 'early_stop', 2))
         self.deep_check = None                 # background thread: full decode of the recording after the quit
-        self.body = None                       # --body: 'female' | 'male' | None (the game's own save)
+        self.body = None                       # --body: 'female' | 'male' | None (the game's own save); door_spot fills it from the log
+        self.body_arg = None                   # the --body of this run as asked (None = keep): the site is resolved from it
         self.graphics_settings = None          # tests point these at temporary files
         self.graphics_state_dir = None
         self.graphics_applied = False          # this session applied (or found applied) the test profile: put back at its end
@@ -498,6 +525,13 @@ class Night:
         self.freeze_info = None                # evidence of this cycle's freeze (None = the game did not freeze)
         self.launched_pids: set = set()        # game processes this run started: the only ones it ends
         self.current_scenario = None           # 'name#run' of the scenario being played
+        self.site = None                       # --site of the cycle: {'name': 'playground' | 'legacy', 'cfg', 'layout'}
+        self.ranged_ready = None               # playground: the ranged weapon step of the cycle ran (its record)
+        self.facing_name = None                # the scenario / macro about to run: its facing on the playground (facing_for)
+        self.pg_unusable = None                # playground cases: why the remaining cases of the cycle are SKIP (None = usable)
+        self.pg_misses = 0                     # playground cases in a row whose start could not be set up
+        self.pg_expected = None                # the options the playground cases rely on, read before the first case of a cycle
+        self.pg_diag = None                    # ledger entry of the diagnostic logs switched on around a block of playground cases
 
     # -- bookkeeping --
     def log(self, msg: str) -> None:
@@ -1346,6 +1380,7 @@ class Night:
                 self.log(f'[arm] NightAuto retry: {"on" if self.auto_pos else "LOST again - console polls"}')
             self.apply_diag(g, info)
             self.apply_session_settings(g, info)
+            info['input_setup'] = self.wheel_setup() or 'ok'
             if getattr(self.args, 'background', False):
                 try:
                     info['bg_input'] = self.bg_input(True, 'after arming')
@@ -1814,6 +1849,58 @@ class Night:
             guard.wait(0.8)
         return spec
 
+    def wheel_setup(self) -> str:
+        """Once per run: the game's WeaponWheel hold timeout against the pad Y taps of the weapon macros (input files
+        are only read). '' = no conflict; otherwise why a Y tap opens the wheel (an input override in the game folder:
+        the pad draw / holster cannot pass, a setup problem, not the mod)."""
+        if getattr(self, '_wheel_note', None) is None:
+            hold = gn.weapon_wheel_hold(getattr(self, 'game_dir', GAME_DIR))
+            tap = gn.y_tap_hold(getattr(self, 'scenarios', None) or {})
+            self._wheel_note = gn.wheel_conflict(hold, tap)
+            if hold:
+                self.log(f'[input] WeaponWheel hold timeout {hold["timeout"]:g} s ({hold["source"]}), pad Y tap '
+                         f'{tap if tap is not None else "-"} s: '
+                         + (f'CONFLICT - {self._wheel_note}; pad draw / holster checks will fail (game input setup)'
+                            if self._wheel_note else 'ok'))
+        return self._wheel_note
+
+    def wheel_open(self, pad, guard, where: str) -> bool | None:
+        """Weapon wheel open? Read from the game (gn.wheel_state_cmd); None = no echo."""
+        echo = self.console_verified(pad, guard, gn.wheel_state_cmd(), lambda t: '[night] WHEEL ok=' in t,
+                                     f'wheel/{where}')
+        ok, res = gw.echo_of(echo, 'WHEEL')
+        return gn.parse_wheel_open(res) if ok else None
+
+    def wheel_close_if_open(self, pad, guard, plan: dict, where: str, known: bool | None = None) -> dict:
+        """Close the weapon wheel after a pad Y tap that did not draw / holster. B (--wheel-close) is sent when the game
+        reports the wheel open (`known` = already read, e.g. DRAWDIAG wheel=), or when the state could not be read and
+        the input setup makes a Y tap open the wheel (wheel_setup). Otherwise nothing is sent: with no menu open B
+        crouches / dodges. The state is read again after B; one record per call in cycle['wheel_closes']."""
+        ev = {'where': where, 'at': datetime.now(), 'open': known if known is not None else
+              self.wheel_open(pad, guard, where)}
+        assumed = ev['open'] is None and bool(self.wheel_setup())
+        if ev['open'] or assumed:
+            ev['assumed'] = assumed
+            ev['closed_with'] = self.press_close(pad, guard, plan)
+            ev['open_after'] = self.wheel_open(pad, guard, f'{where}/after')
+            after = {True: 'STILL OPEN', False: 'closed', None: 'state unread'}[ev['open_after']]
+            self.log(f'[wheel] {where}: weapon wheel '
+                     + ('open (game flag)' if ev['open'] else 'state unread, assumed open (input setup)')
+                     + f' -> sent {ev["closed_with"]}; after: {after}')
+        self.cycle.setdefault('wheel_closes', []).append(ev)
+        return ev
+
+    def melee_holster_wheel(self, pad, guard, plan: dict, where: str, cleared: bool) -> str:
+        """After the melee_holster Y double tap: close the weapon wheel when the tap did not clear melee, or always
+        under the input conflict (wheel_setup), where the tap opens the wheel whatever else it did. '' = nothing sent."""
+        if cleared and not self.wheel_setup():
+            return ''
+        ev = self.wheel_close_if_open(pad, guard, plan, where)
+        if not ev.get('closed_with'):
+            return ''
+        return (f'weapon wheel {"open" if ev["open"] else "assumed open"} after the Y tap ({where}), '
+                f'sent {ev["closed_with"]}' + (', still open' if ev.get('open_after') else ''))
+
     def recover(self, pad, guard, plan: dict, where: str, sc=None, res=None, log_off: int | None = None,
                 probe: bool = False) -> dict:
         """Weapon wheel / menu recovery, sent at most once per call.
@@ -1992,10 +2079,14 @@ class Night:
             raise CycleError(f'unknown --vehicle-spawn mode {mode!r}')
         ep['events'].append({'spawn': mode, 'at': datetime.now()})
 
-    def vehicle_spawn_modes(self) -> list[str]:
+    def vehicle_spawn_modes(self, purpose: str = 'any') -> list[str]:
         """--vehicle-spawn in order. With --background the keyboard modes (vtap, vhold) are left out and the pad's own vehicle
         call (dpad) takes their place at the front: the run sends no key. An order given without keyboard modes is kept as it is
-        (a scripted car only: --vehicle-spawn codeware)."""
+        (a scripted car only: --vehicle-spawn codeware). Playground (walls all round, no car can drive in): purpose 'mount'
+        (vehicle_mount_exit) = summon_teleport only (the player's own car, put on the car lane by script: a scripted codeware
+        car offers no game exit); anything else = the scripted car next to V (codeware)."""
+        if self.on_playground():
+            return ['summon_teleport'] if purpose == 'mount' else ['codeware']
         modes = [m.strip() for m in self.args.vehicle_spawn.split(',') if m.strip()]
         if getattr(self.args, 'background', False):
             kept = [m for m in modes if m not in ('vtap', 'vhold')]
@@ -2006,13 +2097,18 @@ class Night:
             modes = kept
         return modes
 
-    def locate_vehicle(self, pad, guard, plan: dict, ep: dict) -> dict | None:
+    def locate_vehicle(self, pad, guard, plan: dict, ep: dict, purpose: str = 'any') -> dict | None:
         """Spawn by the configured modes in order until a vehicle position is reported (entity verified)."""
-        modes = self.vehicle_spawn_modes()
+        modes = self.vehicle_spawn_modes(purpose)
         if modes and modes[0] != 'codeware':
             # a Codeware car from an earlier attempt would be reported first (src=tag): remove it
             self.console(pad, guard, [gn.DESPAWN_CMD])
         for mode in modes:
+            if mode == 'summon_teleport':
+                pos = self.summon_teleport(pad, guard, ep)
+                if pos is not None:
+                    return pos
+                continue
             self.spawn_vehicle(pad, guard, plan, mode, ep)
             if mode in ('vtap', 'vhold', 'summon', 'dpad'):   # these spawn far away and DRIVE in: wait for a real arrival
                 pos = self.wait_arrival(pad, guard, ep, mode)
@@ -2118,6 +2214,7 @@ class Night:
         """Draw, aim, holster (fire=False) or draw, aimed shots, reload, holster (fire=True; parts weapon_fire,
         weapon_reload). Both verify draw and holster by NightPos / log."""
         res = {'checks': []}
+        ranged = self.ensure_ranged_weapon(pad, guard)
 
         def verify(expect_drawn: bool, off: int) -> tuple:
             """Confirmation window >= --weapon-window s with up to 3 NightPos polls (0.5 s settle each); a later
@@ -2138,9 +2235,32 @@ class Night:
                                   'evidence': why, 'polls': polls})
             return ok, why
 
+        setup = self.wheel_setup()
+        if setup:
+            res['input_setup'] = setup
+        wheel_notes = []
+
+        def close_wheel(where: str, known: bool | None = None) -> None:
+            """A Y tap that did not take may have opened the weapon wheel: close it before the next part is played
+            into it (2026-11-30: the wheel stayed open for 40 s, the stick moved the wheel selection, not V)."""
+            ev = self.wheel_close_if_open(pad, guard, plan, where, known)
+            if ev.get('closed_with'):
+                wheel_notes.append(f'weapon wheel {"open" if ev["open"] else "assumed open"} after the Y tap ({where}), '
+                                   f'sent {ev["closed_with"]}' + (', still open' if ev.get('open_after') else ''))
+
         off = file_size(self.utpp_log)
         self.play(pad, guard, 'weapon_draw', plan)
         drawn, why_d = verify(True, off)
+        if drawn is not True:
+            # read-only evidence for a pad draw that did not take (restriction tags, slot 0, wheel, status effects)
+            echo = self.console_verified(pad, guard, rf.draw_diag_cmd(), lambda t: '[night] DRAWDIAG ok=' in t,
+                                         'weapon/draw-diag')
+            ok_dg, res_dg = gw.echo_of(echo, 'DRAWDIAG')
+            res['draw_diag'] = res_dg[:400] if ok_dg else None
+            self.log(f'[weapon] draw not confirmed - state: ok={ok_dg} {res_dg[:400] or "no echo"}')
+            close_wheel('draw', gn.parse_wheel_open(res_dg) if ok_dg else None)
+        elif setup:     # a weapon already out confirms the draw, but under the conflict the Y tap still opened the wheel
+            close_wheel('draw')
         if not fire:
             self.play_walking(pad, guard, plan, 'weapon_aim')
         elif drawn is not False:   # shots without a drawn weapon would be punches
@@ -2153,17 +2273,30 @@ class Night:
         off = file_size(self.utpp_log)
         self.play(pad, guard, 'weapon_holster', plan)
         holstered, why_h = verify(False, off)
+        if holstered is not True or setup:      # with the input conflict the double tap opens the wheel even at w=0
+            close_wheel('holster')
         if holstered is False:  # one more double tap
             off = file_size(self.utpp_log)
             self.play(pad, guard, 'weapon_holster', plan)
             holstered, why_h = verify(False, off)
+            if holstered is not True or setup:
+                close_wheel('holster retry')
         walked = self.play_walking(pad, guard, plan, 'weapon_walk')
         self.recover(pad, guard, plan, 'weapon_walk', self.scenarios['weapon_walk'], walked['res'], walked['off'])
         fails = []
         if drawn is not True:
-            fails.append(f'draw not confirmed ({why_d})')
+            fails.append(f'draw not confirmed ({why_d})' + (f'; playground weapon step failed ({ranged_step_text(ranged)})'
+                                                           if ranged and not ranged.get('ok') else ''))
         if holstered is not True:
             fails.append(f'holster not confirmed ({why_h})')
+        if wheel_notes:
+            res['wheel'] = wheel_notes
+            if fails:
+                fails[-1] += '; ' + '; '.join(wheel_notes)
+            else:          # the weapon states passed, but a Y tap opened the wheel: the pad path is not clean
+                fails.append('; '.join(wheel_notes))
+        if fails and setup:
+            fails[-1] += f'; input setup: {setup}'
         res['verdict'] = 'FAIL' if fails else 'PASS'
         res['fails'] = fails
         self.log(f'[weapon] {res["verdict"]}' + (f': {"; ".join(fails)}' if fails else ''))
@@ -2275,10 +2408,17 @@ class Night:
             st = phase('melee_holster', off, done=lambda x: not x['active_now'], window_s=gn.MELEE_OFF_WINDOW_S)
             cleared = not st['active_now']
             res['checks'][-1]['mask_off_ok'] = cleared
+            wheel_note = self.melee_holster_wheel(pad, guard, plan, 'melee_holster', cleared)
+            if wheel_note:
+                res['wheel'] = wheel_note
             if not cleared:
                 fails.append(f'melee_holster: melee mask still active {gn.MELEE_OFF_WINDOW_S:.0f} s after '
                              + ('FISTS_OFF and the Y double tap' if self.args.cet_fists else 'the Y double tap')
-                             + ' (no "MMMASK off" / melee bits still set)')
+                             + ' (no "MMMASK off" / melee bits still set)' + (f'; {wheel_note}' if wheel_note else ''))
+            elif wheel_note:
+                fails.append(f'melee_holster: {wheel_note}')
+            if wheel_note and self.wheel_setup():
+                fails[-1] += f'; input setup: {self.wheel_setup()}'
             elif self.args.cet_fists:
                 warns.append('fists_off_cmd did not clear melee; the Y double tap did')
         if fists_entry is not None and cleared:
@@ -2453,8 +2593,13 @@ class Night:
                         off = file_size(self.utpp_log)
                         self.play(pad, guard, 'melee_holster', plan)
                         _, ms = window(off, done=lambda x: not x['active_now'], window_s=gn.MELEE_OFF_WINDOW_S)
+                        wheel_note = self.melee_holster_wheel(pad, guard, plan, 'melee_holster/cleanup',
+                                                              not ms['active_now'])
                         if ms['active_now']:
-                            warns.append('melee mask still active after FISTS_OFF and the Y double tap')
+                            warns.append('melee mask still active after FISTS_OFF and the Y double tap'
+                                         + (f'; {wheel_note}' if wheel_note else ''))
+                        elif wheel_note:
+                            warns.append(f'melee_holster (cleanup): {wheel_note}')
                     st['fists'] = False
                     if led.get('fists') is not None:
                         self.settings.mark_restored(led['fists'])
@@ -2650,6 +2795,7 @@ class Night:
                 self.log(f'[aimprobe] {name}: cleanup error {e!r}')
                 return None
 
+        self.ensure_ranged_weapon(pad, guard)
         pos = self.poll_pos(guard, pad)
         if pos and pos.get('weapon') is False:
             self.log('[aimprobe] NightPos w=0 -> weapon_draw first')
@@ -2870,11 +3016,593 @@ class Night:
             self.log('[home] start point %.1f, %.1f, %.1f (V is put back when farther than %g m)'
                      % (self.home + (float(self.args.home_radius),)))
 
+    # -- test site (--site) --
+    def resolve_site(self) -> dict:
+        """The site of this cycle (--site; auto = playground when the body's save is the playground save of
+        playground_sites.json, legacy otherwise, also for --body keep). A missing layout file keeps the playground site but
+        without the route check (the look-ahead walk is used). Kept in self.site and cycle['site'], one line in night.log."""
+        choice = getattr(self.args, 'site', 'auto') or 'auto'
+        sites, err = None, ''
+        try:
+            sites = gpg.load_sites()
+        except (OSError, ValueError) as e:
+            err = f'{type(e).__name__}: {e}'
+        body = self.body_arg              # the asked --body, never the body read from the log (door_spot) in an earlier cycle
+        name = gpg.resolve_site(choice, body, sites, gt_session.BODY_SAVES)
+        if name == 'playground' and sites is None:
+            self.log(f'[site] playground_sites.json not usable ({err}) -> legacy')
+            name = 'legacy'
+        elif choice == 'playground' and name == 'legacy':
+            self.log(f'[site] --site playground refused for --body {body}: its save {gt_session.BODY_SAVES.get(body)} is not the '
+                     f'playground save {sites["playground"]["save"]} -> legacy')
+        if name == 'playground' and sites['playground']['weapon']['family'] not in rf.FAMILIES:
+            self.log(f'[site] playground_sites.json: weapon family {sites["playground"]["weapon"]["family"]!r} unknown '
+                     f'(known: {", ".join(sorted(rf.FAMILIES))}) -> legacy')
+            name = 'legacy'
+        self.site = {'name': name, 'cfg': None, 'layout': None}
+        info = {'choice': choice, 'name': name, 'body': body}
+        if name == 'playground':
+            cfg = sites['playground']
+            layout, where = gpg.load_layout(cfg, project_root())
+            self.site.update(cfg=cfg, layout=layout)
+            info.update(save=cfg['save'], home=cfg['home'], car=cfg['car'], layout=cfg['layout'],
+                        layout_loaded=layout is not None, weapon=cfg['weapon']['record'])
+            self.log(f'[site] playground ({choice}): home {", ".join(f"{v:.1f}" for v in cfg["home"])}, car lane '
+                     f'{", ".join(f"{v:.1f}" for v in cfg["car"]["at"])} yaw {cfg["car"]["yaw"]:g}, layout '
+                     + ('loaded (' + str(len(layout.solid)) + ' obstacles)' if layout else f'NOT loaded - {where}; the look-ahead walk is used'))
+        else:
+            self.log(f'[site] legacy ({choice}, body {body or "keep"})')
+        if self.cycle is not None:
+            self.cycle['site'] = info
+        return self.site
+
+    def on_playground(self) -> bool:
+        return (getattr(self, 'site', None) or {}).get('name') == 'playground'
+
+    def facing_for(self, *names) -> dict:
+        """The facing of the first of `names` (a macro part, the macro / scenario) in the site's facing table, else the site
+        default, else 'camera' (gt_playground.facing_of): {'spec', 'mode', 'offset', 'why', 'source'}."""
+        cfg = (getattr(self, 'site', None) or {}).get('cfg') if self.on_playground() else None
+        return gpg.facing_of(cfg, [n for n in names if n])
+
+    def face_camera(self, pad, guard, why: str, at=None, part: str | None = None) -> tuple[dict, dict | None]:
+        """Playground: V is teleported to `at` (default the start point) and turned as the facing of the scenario says
+        (facing_for(part, self.facing_name)): 'camera' = the camera yaw, so a scenario does not begin with a 180 deg turn of V;
+        'camera+N' = the camera yaw + N deg; 'keep' = V keeps her yaw (only the position is reset). Then V's yaw is read back
+        (FACE echo: the POS line has no player yaw) and compared with the target yaw from the camera of a POS line written
+        after the teleport (gap < gn.FACE_MAX_GAP_DEG; a larger gap - the camera still moved - teleports once more at the newer
+        camera yaw, then a warning line; 'keep' has no target, nothing is compared). 'yaw_applied' only says the teleport set
+        that yaw; whether the body still refaces is read from the next walking attempt (note_reface, 'reface_after_teleport').
+        Returns (record, newest position); the record goes to cycle['site_facing']. at='here': where V stands now."""
+        fc = self.facing_for(part, getattr(self, 'facing_name', None))
+        keep, off = fc['mode'] == 'keep', fc['offset'] or 0.0
+        target_name = 'her own yaw' if keep else ('the camera' if not off else f'the camera {off:+g} deg')
+        info = {'why': why, 'teleported': False, 'yaw_applied': False, 'facing': fc['spec'], 'facing_source': fc['source']}
+        self.cycle.setdefault('site_facing', []).append(info)
+        try:
+            pos = self.poll_pos(guard, pad, newer_than=datetime.now())    # a line from before a camera pulse has an old yaw
+        except ScenarioTimeout:
+            pos = None
+        if not pos or not pos.get('cf') or pos.get('mounted'):
+            info['skip'] = 'mounted' if pos and pos.get('mounted') else 'no position'
+            self.log(f'[site] {why}: {info["skip"]} - V not put back')
+            return info, pos
+        at = tuple(pos['p'][:3]) if at == 'here' else tuple(at or self.home)
+        cam = gpg.yaw_of_forward(*pos['cf'])
+        info.update(cam_yaw=round(cam, 1), dist_before_m=None if gn.home_distance(pos, at) is None else round(gn.home_distance(pos, at), 1))
+        new = cam2 = pl = gap = dist = None
+        for attempt in range(2):
+            want = None if keep else gpg.wrap_deg(cam + off)
+            text = self.console_verified(pad, guard, gn.home_cmd(at, want), lambda t: gn.HOME_ECHO in t, 'home', 3.0)
+            if text is None or gn.HOME_ECHO + 'true' not in text:
+                self.log(f'[site] {why}: the teleport to the start point did not run')
+                return info, (new or pos)
+            info['teleported'] = True
+            guard.wait(gn.HOME_SETTLE_S)
+            self.last_known = None
+            t_after = datetime.now()
+            pl = gn.face_yaw(self.console_verified(pad, guard, gn.face_read_cmd(), lambda t: gn.FACE_ECHO in t, 'face', 3.0))
+            try:
+                new = self.poll_pos(guard, pad, newer_than=t_after)
+            except ScenarioTimeout:
+                new = None
+            cam2 = gpg.yaw_of_forward(*new['cf']) if new and new.get('cf') else None
+            dist = gn.home_distance(new, at)
+            gap = gpg.yaw_gap(pl, cam2 + off) if pl is not None and cam2 is not None and not keep else None
+            info.update(player_yaw=pl, cam_yaw_after=None if cam2 is None else round(cam2, 1),
+                        gap_deg=None if gap is None else round(gap, 1), dist_m=None if dist is None else round(dist, 2),
+                        yaw_applied=True if keep else (gap is not None and gap < gn.FACE_MAX_GAP_DEG))
+            if info['yaw_applied'] or gap is None or attempt:
+                break
+            info['first_gap_deg'] = round(gap, 1)
+            self.log(f'[site] {why}: camera {cam2:.0f} deg after the teleport, V {gap:.0f} deg from {target_name} -> once more '
+                     'at the newer yaw')
+            cam = cam2
+        if keep:
+            state = f'facing keep: yaw V {pl if pl is not None else "not read"} kept'
+        elif gap is not None:
+            state = (f'yaw V {pl:.0f} / camera {cam2:.0f} deg' + (f' (target {gpg.wrap_deg(cam2 + off):.0f})' if off else '')
+                     + f', gap {gap:.0f} deg')
+        else:
+            state = f'yaw V {pl if pl is not None else "not read"} / camera {"not read" if cam2 is None else f"{cam2:.0f}"}'
+        self.log(f'[site] {why}: V at the start point' + (f' ({dist:.1f} m)' if dist is not None else '') + f', {state}'
+                 + ('' if info['yaw_applied'] else f' - WARNING: V does not face {target_name} (gap >= {gn.FACE_MAX_GAP_DEG:g} deg '
+                    'or unread)'))
+        return info, (new or pos)
+
+    def note_reface(self, name: str, off: int) -> None:
+        """Playground, after a walking attempt: the FACE echo only reads back the yaw the teleport wrote, so whether the body
+        still turned round is read from the attempt's first REFACE_SCAN_S s of MMTRACE clips (a Reface_Start_*_180 clip ->
+        'reface_after_teleport' on the newest site_facing record; a WARNING line only when V was faced to the camera itself -
+        with another facing the turn may be what the scenario starts with)."""
+        if not self.on_playground() or not self.utpp_log:
+            return
+        last = (self.cycle.get('site_facing') or [None])[-1]
+        if not last or not last.get('teleported'):
+            return
+        clip = gn.first_reface_180(read_since(self.utpp_log, off), gn.REFACE_SCAN_S)
+        last['reface_after_teleport'] = clip
+        if clip and last.get('facing', 'camera') == 'camera':
+            self.log(f'[site] {name}: WARNING - the body still turned round after the facing teleport ({clip})')
+        elif clip:
+            self.log(f'[site] {name}: reface clip {clip} after the facing teleport (facing {last.get("facing")}: expected)')
+
+    # -- test playground cases (gt_playground_cases: sets playground_traversal, playground_fists, playground) --
+    def pg_send(self, pad, guard, cmd: str, tag: str, label: str) -> str | None:
+        return self.console_verified(pad, guard, cmd, lambda t: f'[night] {tag} ok=' in t, label)
+
+    def pg_fail(self, why: str):
+        """A case that cannot start costs that case only (ScenarioTimeout is caught per scenario); PG_MISSES_MAX in a row =
+        the playground itself is not usable: the remaining cases of the cycle are SKIP (pg_unusable), the other scenarios run."""
+        self.pg_misses += 1
+        if self.pg_misses >= PG_MISSES_MAX:
+            self.pg_unusable = f'{PG_MISSES_MAX} cases in a row could not start (last: {why})'
+            self.log(f'[pg] {PG_MISSES_MAX} cases in a row could not start: the remaining playground cases of this cycle are '
+                     'skipped, the other scenarios run on')
+        raise ScenarioTimeout(why)
+
+    def pg_options_warn_only(self) -> bool:
+        return bool(getattr(self.args, 'playground_options_warn', False))
+
+    def pg_expected_check(self, pad, guard) -> dict:
+        """Once per cycle before the first playground case: the options the cases rely on (gt_playground_cases.EXPECTED) are
+        READ, never set. A key the build does not know (not in the echo, or nil) or an unanswered read makes the playground
+        unusable for the cycle (pg_unusable 'build lacks <keys>' / 'options not readable': every case SKIP); a key at another
+        value is a config mismatch (each case SKIP with 'config_mismatch', see playground_case). --playground-options-warn:
+        only a WARNING line, the cases are played and judged. Kept in cycle['playground_expected']."""
+        if self.pg_expected is not None:
+            return self.pg_expected
+        keys = list(pgc.EXPECTED)
+        got: dict = {}
+        unread = []
+        for k in range(0, len(keys), 7):           # short batches: one long echo line is cut off
+            part = keys[k:k + 7]
+            r = gs.parse_get(self.pg_send(pad, guard, gs.get_cmd(part), 'SETGET', f'pg_expected_get{k // 7}'), part)
+            if r is None:
+                unread += part
+            else:
+                got.update(r)
+        diff = pgc.expected_differences(got)
+        missing = [k for k in keys if k not in got and k not in unread]
+        differs = {k: {'expected': e, 'read': g} for k, (e, g) in diff.items() if k in got}
+        warn = self.pg_options_warn_only()
+        self.pg_expected = exp = {'read': got, 'differs': differs, 'missing': missing, 'unread': unread, 'warn_only': warn}
+        self.cycle['playground_expected'] = exp
+        problems = ([f'build lacks {missing}'] if missing else []) + ([f'options not readable (no echo): {unread}'] if unread
+                                                                       else [])
+        if differs:
+            self.log('[pg] options not at the values the playground cases expect: '
+                     + ', '.join(f'{k}={d["read"]!r} (expected {d["expected"]!r})' for k, d in differs.items())
+                     + (' - WARNING only (--playground-options-warn)' if warn else ' - the cases are SKIP (config_mismatch)'))
+        if problems and warn:
+            self.log(f'[pg] WARNING: {"; ".join(problems)} (--playground-options-warn: the cases are played)')
+        elif problems:
+            self.pg_unusable = '; '.join(problems)
+            self.log(f'[pg] {self.pg_unusable}: the playground cases of this cycle are skipped, the other scenarios run on')
+        if not differs and not problems:
+            self.log(f'[pg] the options the playground cases rely on are at the expected values ({len(got)} read)')
+        return exp
+
+    def pg_diag_on(self, pad, guard) -> None:
+        """--diag not given and a set with playground cases (args.diag_auto): the diagnostic logs (the case proofs) are set to
+        'until' through the settings ledger before a block of playground cases on the playground site, and put back by
+        pg_diag_off when the next scenario is not a playground case, so the other scenarios keep the logging of the session.
+        A failed switch makes the playground unusable for the cycle (no proof lines could be written)."""
+        if not getattr(self.args, 'diag_auto', False) or self.pg_diag is not None or not self.on_playground() \
+                or self.pg_unusable:
+            return
+        ent = self.settings.apply(self.settings_io(pad, guard), gs.DIAG_KEY, gs.DIAG_VALUES['until'], 'pg_diag',
+                                  deps=gs.DIAG_DEPS)
+        self.pg_diag = ent
+        self.cycle.setdefault('playground_diag', []).append({'on': ent['state'], 'previous': ent['previous'],
+                                                             'note': ent['note']})
+        if ent['state'] != 'applied':
+            self.pg_unusable = f'the diagnostic logs could not be switched on ({ent["note"]})'
+            self.log(f'[pg] {self.pg_unusable}: the playground cases of this cycle are skipped')
+        else:
+            self.log('[pg] diagnostic logs "until" for the playground cases (put back after the last case of the block)')
+
+    def pg_diag_off(self, pad, guard) -> None:
+        """Puts back what pg_diag_on changed (a lost echo leaves the ledger entry open: restored before ExitGame)."""
+        ent, self.pg_diag = self.pg_diag, None
+        if not ent or ent['state'] != 'applied':
+            return
+        ok, info = gs.parse_set(self.settings_io(pad, guard).run(gs.set_cmd([(k, v) for k, v in ent['previous']]), 'SETSET',
+                                                                 'pg_diag_restore'))
+        rec = (self.cycle.get('playground_diag') or [{}])[-1]
+        if ok is True:
+            self.settings.mark_restored(ent)
+            rec['off'] = 'restored'
+            self.log('[pg] diagnostic logs put back after the playground cases')
+        else:
+            rec['off'] = 'not confirmed'
+            self.log('[pg] putting the diagnostic logs back is not confirmed ' + (f'({info})' if info else '(no echo)')
+                     + ': the ledger does it before ExitGame')
+
+    def pg_empty_hands(self, pad, guard, name: str) -> None:
+        """Before a traversal case: a weapon or the fists still out (POS w=1, e.g. after a reordered fists case) is put away by
+        script (UnequipWeapon) and w=0 awaited up to 4 s; the outcome is a log line, the case is played either way."""
+        try:
+            pos = self.poll_pos(guard, pad, newer_than=datetime.now())
+        except ScenarioTimeout:
+            pos = None
+        if not pos or pos.get('weapon') is not True:
+            return
+        self.pg_send(pad, guard, gn.FISTS_OFF_CMD, 'FISTS_OFF', 'pg_hands_empty')
+        end = time.monotonic() + 4.0
+        while time.monotonic() < end:
+            guard.wait(0.5)
+            try:
+                pos = self.poll_pos(guard, pad, newer_than=datetime.now())
+            except ScenarioTimeout:
+                pos = None
+            if pos and pos.get('weapon') is False:
+                self.log(f'[pg] {name}: hands emptied by script before the case (POS w=0)')
+                return
+        self.log(f'[pg] {name}: WARNING - the hands are not confirmed empty before the case')
+
+    def pg_teleport(self, pad, guard, name: str, c: dict, wait: float = 1.8) -> dict:
+        x, y, z = c['xyz']
+        pos = None
+        for _ in range(2):
+            text = self.pg_send(pad, guard, pgc.teleport_cmd(name, (x, y, z + pgc.TELEPORT_LIFT_M), c['yaw']), pgc.TP_TAG,
+                                'pg_teleport')
+            if text is None or f'[night] {pgc.TP_TAG} ok=true' not in text:
+                continue
+            guard.wait(wait)
+            self.last_known = None
+            try:
+                pos = self.poll_pos(guard, pad, timeout=3.0, newer_than=datetime.now())
+            except ScenarioTimeout:
+                pos = None
+            if pos and pos.get('p') and math.dist(pos['p'][:2], (x, y)) < pgc.START_TOL_M and \
+                    abs(pos['p'][2] - z) < pgc.START_TOL_M:
+                return pos
+        self.pg_fail(f'playground: {name}: V is not at the start ({x:.2f}, {y:.2f}, {z:.2f}) after the teleport: '
+                     f'{pos and pos.get("p")}')
+
+    def pg_prepare(self, pad, guard, plan: dict, name: str, c: dict, rec: dict):
+        """Teleport to the case start facing along the course, camera along the course (fine pulses), teleport again, the
+        scenario with the left stick rotated by the remaining camera error (camera-relative movement)."""
+        pad.release()
+        target = pgc.course_target(c)
+        pos = self.pg_teleport(pad, guard, name, c, wait=2.5)
+        if not pos.get('cf') or abs(gn.bearing_deg(pos['p'][:2], pos['cf'], target)) >= pgc.CAMERA_TOL_DEG:
+            self.camera_align(pad, guard, plan, pos, target, {'events': []}, tol=pgc.CAMERA_TOL_DEG, why='pg-align', fine=True,
+                              pulses=12)
+        self.level_camera(pad, guard, plan)
+        pos = self.pg_teleport(pad, guard, name, c)            # the alignment pulses leave V where and how she started
+        off = gn.bearing_deg(pos['p'][:2], pos['cf'], target) if pos.get('cf') else 180.0
+        if abs(off) > pgc.CAMERA_MAX_DEG:
+            self.pg_fail(f'playground: {name}: camera {off:.0f} deg off the course after the alignment')
+        rec['start_pos'] = [round(v, 2) for v in pos['p']]
+        rec['camera_off_deg'] = round(off, 1)
+        self.log(f'[pg] {name}: at {tuple(round(v, 2) for v in pos["p"])}, camera off course {off:+.1f} deg (stick rotated)')
+        return pgc.rotate_scenario(self.scenarios[name], off)
+
+    def playground_case(self, pad, guard, plan: dict, name: str, rec: dict) -> dict:
+        """One test-playground case (see gt_playground_cases): set up the start (pg_prepare), fists by script for a fists case
+        (put away again by script right after the case, a ledger entry covers a lost echo), the PGRUN mark, the pad input,
+        then the verdict from the UTPP log lines after the mark (pgc.judge). Before the first case of a cycle the options the
+        cases rely on are read (pg_expected_check). Fills and returns `rec`: 'verdict' PASS | FAIL | SKIP (legacy site,
+        playground unusable, config_mismatch), 'fails', 'checks', 'config_mismatch', 'start_pos', 'camera_off_deg'."""
+        if not self.on_playground():
+            rec.update(verdict='SKIP', skip_reason=PG_CASE_SKIP)
+            self.log(f'[pg] {name}: skipped ({PG_CASE_SKIP})')
+            return rec
+        c = pgc.case_of(name, self.site['cfg']['anchor'])
+        rec['case'] = {'kind': c['kind'], 'start': list(c['xyz']), 'yaw': c['yaw'], 'note': c['note']}
+        exp = None if self.pg_unusable else self.pg_expected_check(pad, guard)
+        if self.pg_unusable:
+            rec.update(verdict='SKIP', skip_reason=f'{PG_UNUSABLE_SKIP}: {self.pg_unusable}')
+            self.log(f'[pg] {name}: skipped ({self.pg_unusable})')
+            return rec
+        if exp['differs']:
+            rec['config_mismatch'] = exp['differs']
+            if not exp['warn_only']:
+                rec.update(verdict='SKIP', skip_reason=f'{PG_CONFIG_SKIP}: ' + ', '.join(
+                    f'{k}={d["read"]!r} (expected {d["expected"]!r})' for k, d in exp['differs'].items()))
+                self.log(f'[pg] {name}: skipped ({rec["skip_reason"]})')
+                return rec
+        if c['kind'] != 'fists':
+            self.pg_empty_hands(pad, guard, name)
+        sc = self.pg_prepare(pad, guard, plan, name, c, rec)
+        entry = None
+        try:
+            if c['kind'] == 'fists':      # registered before the request: the cleanup also covers a lost echo
+                entry = self.settings.register('equipment.fists', 'away', 'raised', name, volatile=True,
+                                               restore=(gn.FISTS_OFF_CMD, 'FISTS_OFF'))
+                text = self.pg_send(pad, guard, gn.FISTS_CMD, 'FISTS', 'pg_fists')
+                if text is None or '[night] FISTS ok=true' not in text:
+                    self.pg_fail(f'playground: {name}: the fists request is not confirmed')
+                guard.wait(1.5)
+            self.pg_misses = 0              # the case could start (a lost fists echo above still counts as a miss)
+            off = file_size(self.utpp_log)
+            self.pg_send(pad, guard, pgc.mark_cmd(name), pgc.MARK_TAG, 'pg_mark')
+            pad.release()
+            self.play(pad, guard, name, plan, sc)
+            guard.wait(pgc.SETTLE_S)
+            j = pgc.judge(name, read_since(self.utpp_log, off) if self.utpp_log else '')
+        finally:
+            if entry is not None:
+                pad.release()
+                text = self.pg_send(pad, guard, gn.FISTS_OFF_CMD, 'FISTS_OFF', 'pg_fists_off')
+                if text and '[night] FISTS_OFF ok=true' in text:
+                    self.settings.mark_restored(entry)
+                else:
+                    self.log(f'[pg] {name}: putting the fists away is not confirmed (the ledger does it before ExitGame)')
+        rec.update(verdict=j['verdict'], fails=j['fails'], checks=j['checks'])
+        self.log(f'[pg] {name}: {j["verdict"]}' + (f' - {"; ".join(j["fails"])}' if j['fails'] else
+                                                   f' ({len(j["checks"])} checks found)'))
+        return rec
+
+    def summon_teleport(self, pad, guard, ep: dict) -> dict | None:
+        """Playground car for vehicle_mount_exit (spawn mode summon_teleport): the player's own car is summoned by script
+        (gn.SPAWN_SUMMON_CMD), its entity read from the summon blackboard (as mount_cmd finds it) until it exists
+        (SUMMON_FIND_S), teleported onto the site's car lane (gn.summon_teleport_cmd, echo VEHTP found=1 before=.. bike=..) and
+        once more after a second (a car still driving its summon route), then V is put DRIVER_SIDE_M m to its left facing along
+        the lane. A failed summon command (ok=false) ends it at once; a summon the game refused (accepted=false, e.g. a no-summon
+        area) gets one blackboard read only: an entity found there is an earlier active vehicle, used and recorded as 'reused'.
+        Confirmed when a fresh POS line reports the vehicle within SUMMON_LANE_TOL_M of the lane point. Returns that position,
+        None = not confirmed (the reason in ep['summon_teleport']['why'])."""
+        car = self.site['cfg']['car']
+        lane, yaw = tuple(float(v) for v in car['at'][:3]), float(car['yaw'])
+        rec = ep['summon_teleport'] = {'lane': [round(v, 2) for v in lane], 'yaw': yaw, 'ok': False}
+        ep['events'].append({'spawn': 'summon_teleport', 'at': datetime.now()})
+
+        def fail(why: str) -> None:
+            rec['why'] = why
+            self.log(f'[vehicle] summon_teleport: {why}')
+
+        text = self.console_verified(pad, guard, gn.SPAWN_SUMMON_CMD, lambda t: '[night] SPAWN summon ok=' in t,
+                                     'spawn/summon_teleport')
+        summon = gn.parse_summon(text)
+        rec['summon'] = summon
+        self.log(f'[vehicle] summon_teleport: summon ' + (f'ok={summon["ok"]} accepted={summon["accepted"]}' if summon
+                                                         else 'echo LOST'))
+        if summon is None:
+            fail('the summon command was lost (no echo)')
+            return None
+        if not summon['ok']:
+            fail('the summon command failed (ok=false)')
+            return None
+        # refused: no new car comes, one read shows whether an earlier active vehicle is still on the blackboard
+        end, tp, polls = time.monotonic() + (SUMMON_FIND_S if summon['accepted'] else 0.0), None, 0
+        while True:
+            polls += 1
+            tp = gn.parse_vehtp(self.console_verified(pad, guard, gn.summon_teleport_cmd(lane, yaw),
+                                                      lambda t: gn.VEHTP_ECHO in t, 'vehicle/summon_tp'))
+            if tp and tp['found']:
+                break
+            if tp and not tp['ok']:
+                fail(f'the teleport of the summoned vehicle failed: {tp["text"]}')
+                return None
+            if time.monotonic() >= end:
+                fail(f'no summoned vehicle entity within {SUMMON_FIND_S:g} s ({polls} reads)' if summon['accepted'] else
+                     'the summon was refused (accepted=false) and no earlier vehicle is on the summon blackboard')
+                return None
+            guard.wait(SUMMON_POLL_S)
+        rec.update(polls=polls, pos_before_tp=[round(v, 2) for v in tp['before']], bike=tp['bike'],
+                   reused=not summon['accepted'])
+        if not summon['accepted']:
+            self.log('[vehicle] summon_teleport: summon refused - the vehicle still on the summon blackboard is REUSED '
+                     f'(was at {rec["pos_before_tp"]}, bike={tp["bike"]})')
+        if tp['bike']:
+            self.log('[vehicle] summon_teleport: WARNING - the vehicle put on the car lane is a motorcycle')
+        guard.wait(1.0)
+        tp2 = gn.parse_vehtp(self.console_verified(pad, guard, gn.summon_teleport_cmd(lane, yaw), lambda t: gn.VEHTP_ECHO in t,
+                                                   'vehicle/summon_tp'))
+        if tp2 and tp2['found']:
+            rec['second_pos_before_tp'] = [round(v, 2) for v in tp2['before']]
+        fx, fy = gpg.forward_of_yaw(yaw)
+        rx, ry = fy, -fx
+        spot = (lane[0] - rx * DRIVER_SIDE_M, lane[1] - ry * DRIVER_SIDE_M, lane[2])
+        text = self.console_verified(pad, guard, gn.home_cmd(spot, yaw), lambda t: gn.HOME_ECHO in t, 'home', 3.0)
+        rec['v_spot'] = [round(v, 2) for v in spot]
+        rec['v_placed'] = text is not None and gn.HOME_ECHO + 'true' in text
+        guard.wait(gn.HOME_SETTLE_S)
+        self.last_known = None
+        try:
+            pos = self.poll_pos(guard, pad, newer_than=datetime.now())
+        except ScenarioTimeout:
+            pos = None
+        v = (pos or {}).get('v')
+        d = math.hypot(v[0] - lane[0], v[1] - lane[1]) if v else None
+        rec.update(pos_src=(pos or {}).get('src'), lane_dist_m=None if d is None else round(d, 2))
+        if not rec['v_placed']:
+            fail('V was not put next to the car (teleport echo missing)')
+            return None
+        if d is None or d > SUMMON_LANE_TOL_M:
+            fail('the car is not on the lane after the teleport (' + (f'POS v= {d:.1f} m from it, src {pos.get("src")}' if d is not None
+                                                                     else 'no vehicle in the POS line') + ')')
+            return None
+        rec['ok'] = True
+        ep['events'].append({'vehicle_found': pos.get('src'), 'by': 'summon_teleport', 'found_dist_m': round(d, 2)})
+        self.log(f'[vehicle] summon_teleport: own car on the lane ({d:.2f} m from {lane[0]:.1f}, {lane[1]:.1f}; entity found after '
+                 f'{polls} reads), V at the driver side {spot[0]:.1f}, {spot[1]:.1f}')
+        return pos
+
+    def ensure_ranged_weapon(self, pad, guard) -> dict | None:
+        """Playground, once per cycle, before the weapon macros: the playground save has nothing in the weapon slot, so the pad
+        draw (Y) drew nothing. The site's ranged weapon is picked (n= copies, ammo= before), given when missing and drawn by
+        script (gt_ranged_families commands; hand read up to DRAW_POLLS times, one re-draw), then holstered by script and a POS
+        line with w=0 awaited: the pad draw test starts holstered with a weapon in the slot. Legacy: nothing (the save's own
+        weapon is drawn). The record goes to cycle['ranged_weapon']."""
+        if not self.on_playground() or getattr(self, 'ranged_ready', None) is not None:
+            return getattr(self, 'ranged_ready', None)
+        w = self.site['cfg']['weapon']
+        fam, rec = rf.FAMILIES[w['family']], w['record']
+        info = {'record': rec, 'ok': False}
+        self.ranged_ready = info
+        self.cycle['ranged_weapon'] = info
+
+        def cmd(tag: str, text: str, label: str) -> tuple:
+            ok, res = None, ''
+            for _ in (1, 2):    # a lost command is sent once more (every one is safe to repeat)
+                echo = self.console_verified(pad, guard, text, lambda t, tg=tag: f'[night] {tg} ok=' in t, f'site/{label}')
+                ok, res = gw.echo_of(echo, tag)
+                if ok is not None:
+                    break
+            return ok, res
+
+        ok, res = cmd('RF_PICK', rf.pick_cmd(fam, [rec]), 'pick')
+        picked = rf.parse_pick(res) if ok else None
+        info['pick'] = {'n': picked['n'], 'ammo': picked['ammo']} if picked else (res[:160] or 'no echo')
+        self.log(f'[site] ranged weapon pick {rec}: ' + (f'n={picked["n"]} ammo={picked["ammo"]}' if picked else
+                                                          f'ok={ok} {res[:160] or "no echo"}'))
+        if not picked:
+            return info
+        ok, res = cmd('RF_GIVE', rf.give_cmd(fam, rec), 'give')
+        given = rf.parse_give(res) if ok else None
+        info['give'] = given or (res[:160] or 'no echo')
+        self.log(f'[site] ranged weapon give: ' + (f'{given["how"]} n={given["n_before"]}->{given["n_after"]} '
+                                                   f'ammo={given["ammo_before"]}->{given["ammo_after"]}' if given else
+                                                   f'ok={ok} {res[:160] or "no echo"}'))
+        hand = None
+        for attempt in range(2):            # one re-draw at most
+            for _ in range(rf.DRAW_POLLS):
+                ok, res = cmd('RF_HAND', rf.hand_cmd(rec), 'hand')
+                hand = rf.parse_hand(res) if ok else None
+                if hand and hand['match']:
+                    break
+                guard.wait(0.6)
+            if hand and hand['match']:
+                break
+            if attempt == 0:
+                cmd('RF_GIVE', rf.give_cmd(fam, rec), 'redraw')
+        info['in_hand'] = bool(hand and hand['match'])
+        # the pad draw (Y) takes the weapon from the first weapon slot; a scripted draw does not put it there
+        ok, res = cmd('RF_SLOT', rf.slot_cmd(rec, equip=True), 'slot')
+        slot = rf.parse_slot(res) if ok else None
+        for _ in range(rf.DRAW_POLLS):
+            if slot and slot['match']:
+                break
+            guard.wait(0.6)
+            ok, res = cmd('RF_SLOT', rf.slot_cmd(rec, equip=False), 'slot-read')
+            slot = rf.parse_slot(res) if ok else None
+        info['in_slot'] = bool(slot and slot['match'])
+        self.log(f'[site] ranged weapon {rec}: in the first weapon slot {"yes" if info["in_slot"] else "NO"}'
+                 + (f' (slot hash {slot["hash"]})' if slot and not slot['match'] else '' if slot else f' ({res[:160] or "no echo"})'))
+        ok, res = cmd('RF_HOLSTER', rf.holster_cmd(), 'holster')
+        t0, end, holstered = datetime.now(), time.monotonic() + 6.0, None
+        while True:
+            try:
+                pos = self.poll_pos(guard, pad, newer_than=t0)
+            except ScenarioTimeout:
+                pos = None
+            if pos and pos.get('weapon') is not None:
+                holstered = pos['weapon'] is False
+            if holstered or time.monotonic() >= end:
+                break
+            guard.wait(0.5)
+        info['holstered'] = holstered
+        info['ok'] = info['in_hand'] and info['in_slot'] and holstered is True
+        self.log(f'[site] ranged weapon {rec}: in the hand {"yes" if info["in_hand"] else "NO"}'
+                 + (f' (hand hash {hand["hash"]})' if hand and not hand['match'] else '')
+                 + f', holstered by script {"yes (POS w=0)" if holstered else "NOT confirmed" if holstered is None else "NO (POS w=1)"}')
+        return info
+
+    def at_home(self, pos: dict | None, tol: float = 0.5) -> bool:
+        d = gn.home_distance(pos, self.home)
+        return d is not None and d < tol
+
+    def placed_at_home(self, rec: dict, pos: dict | None, info: dict, where: str) -> bool:
+        """layout_route: the layout check is made from the start point, so it holds only when face_camera put V there."""
+        if rec.get('teleported') and not rec.get('skip') and self.at_home(pos):
+            return True
+        info['result'] = 'V not at the start point'
+        self.log(f'[clear] {where}: V was not put at the start point ('
+                 + (rec.get('skip') or ('teleport did not run' if not rec.get('teleported') else 'position off')) + ') -> look-ahead walk')
+        return False
+
+    def layout_route(self, pad, guard, plan: dict, where: str, sc, out: dict) -> bool:
+        """Playground route check (_clear_path): V back at the start point facing the camera, the scenario's route
+        (gt_night.route_estimate polyline, camera frame) checked against the playground layout (gt_playground: capsule
+        0.4 m, 0.15-1.9 m above the floor, walls included) for camera headings 0, +-45, +-90 .. deg from the current one (each
+        also at +- --align-tol); the camera is turned to the first heading that fits and V faced again. True = the route is
+        clear by layout and the look-ahead walk is not needed; False = fall back to it (no layout, no position, no heading
+        fits or the turned camera does not fit). Fills out['layout']."""
+        layout = (self.site or {}).get('layout') if self.on_playground() else None
+        if layout is None or self.home is None:
+            return False
+        pts: list = []
+        gn.route_estimate(sc, self.speeds, self.cam_rate, self.cam_sign, points=pts)
+        info = out['layout'] = {'home': [round(v, 2) for v in self.home[:2]]}
+        pos = self.poll_pos(guard, pad)
+        last = (self.cycle.get('site_facing') or [{}])[-1]
+        fresh = (pos and pos.get('cf') and last.get('yaw_applied') and last.get('cam_yaw_after') is not None
+                 and self.at_home(pos) and gpg.yaw_gap(gpg.yaw_of_forward(*pos['cf']), last['cam_yaw_after']) < 5.0)
+        if not fresh:     # V is not standing at the start point facing the camera (a macro part, a repeat): put him there
+            rec, pos = self.face_camera(pad, guard, f'{where}: route check', part=where)
+            if not self.placed_at_home(rec, pos, info, where):
+                return False
+        if not pos or not pos.get('cf') or not pos.get('p'):
+            info['result'] = 'no position'
+            return False
+        cam = gpg.yaw_of_forward(*pos['cf'])
+        ch = gpg.choose_heading(layout, self.home, pts, cam, float(self.args.align_tol))
+        info.update(cam_yaw=round(cam, 1), route_m=ch['route_m'], heading=ch['heading'], offset=ch['offset'],
+                    rejected=ch['rejected'])
+        if ch['heading'] is None:
+            info['result'] = 'no heading'
+            self.log(f'[clear] {where}: no camera heading keeps the {ch["route_m"]} m route clear by layout '
+                     f'(first blocks: {", ".join(f"{r["offset"]:+.0f} deg {r["by"]} at {r["along_m"]} m" for r in ch["rejected"][:3])}) '
+                     '-> look-ahead walk')
+            return False
+        if ch['offset']:
+            fx, fy = gpg.forward_of_yaw(ch['heading'])
+            target = (pos['p'][0] + fx * 10.0, pos['p'][1] + fy * 10.0)
+            self.camera_align(pad, guard, plan, pos, target, {'events': []}, why=f'layout heading {where}')
+            try:          # the settled camera from a line written after the turn (camera_align may return an older one)
+                pos = self.poll_pos(guard, pad, newer_than=datetime.now())
+            except ScenarioTimeout:
+                pos = None
+            cam2 = gpg.yaw_of_forward(*pos['cf']) if pos and pos.get('cf') else None
+            info['cam_yaw_turned'] = None if cam2 is None else round(cam2, 1)
+            blk = (gpg.route_fits(layout, self.home, gpg.resample(pts), cam2) if cam2 is not None
+                   else {'by': 'camera not read', 'along_m': 0.0})
+            if blk is not None:
+                info.update(result='blocked after the turn', after_turn=blk)
+                self.log(f'[clear] {where}: camera settled at {cam2 if cam2 is None else round(cam2)} deg, the route meets '
+                         f'{blk["by"]} at {blk["along_m"]} m by layout -> look-ahead walk')
+                return False
+            rec, pos = self.face_camera(pad, guard, f'{where}: faced after the camera turn', part=where)
+            if not self.placed_at_home(rec, pos, info, where):
+                return False
+        info['result'] = 'clear'
+        out['result'] = 'clear'
+        out['probes'].append({'turn': 0, 'moved_m': None, 'layout': True})
+        self.log(f'[clear] {where}: route clear by layout ({ch["route_m"]} m, camera heading {ch["heading"]:+.0f} deg, '
+                 f'turned {ch["offset"]:+.0f} deg) - look-ahead walk skipped')
+        return True
+
     def keep_near_home(self, pad, guard, plan, why: str, force: bool = False) -> bool:
         """The scenarios move V forward and never back, so a long session drifts hundreds of metres from where it began
         (2026-11-14: three Female sessions walked into a place where the game takes the weapon away). When V is on foot and
         farther than --home-radius m from the start point (`force`: farther than 5 m), V is teleported back there, facing as
         before. True = V was put back. Each return is recorded in cycle['home_returns']."""
+        if self.on_playground() and self.home is not None:   # always back home, facing the camera
+            return self.face_camera(pad, guard, why)[0].get('teleported', False)
         radius = float(getattr(self.args, 'home_radius', 0.0) or 0.0)
         if radius <= 0.0 or not self.auto_pos:
             return False
@@ -3016,15 +3744,15 @@ class Night:
         if self.scenario_deadline is not None:
             self.scenario_deadline += seconds
 
-    def clear_path(self, pad, guard, plan: dict, where: str) -> dict:
+    def clear_path(self, pad, guard, plan: dict, where: str, after_block: bool = False) -> dict:
         """Before a walking scenario: the probe (see _clear_path); its time goes to the scenario's probe column."""
         t0 = time.monotonic()
         try:
-            return self._clear_path(pad, guard, plan, where)
+            return self._clear_path(pad, guard, plan, where, after_block)
         finally:
             self.budget.add('probe', time.monotonic() - t0)
 
-    def _clear_path(self, pad, guard, plan: dict, where: str) -> dict:
+    def _clear_path(self, pad, guard, plan: dict, where: str, after_block: bool = False) -> dict:
         """Make sure the ground ahead is open before a walking scenario (NightPos / NightAuto positions).
 
         Long route (gt_night.route_estimate: net displacement or longest straight leg > gn.ROUTE_LONG_M): the look-ahead
@@ -3033,9 +3761,18 @@ class Night:
         Blocked (< CLEAR_MIN_MOVE_M, Female V 17:37 walked into a bush: capsule 0.07 m/s with the stick at 0.8 for 9 s)
         -> turn the camera 90 deg and probe again, up to 3 turns (look-ahead: 3 directions). The walking scenarios
         steer relative to the camera, so the scored walk then starts into open ground. Returns the probe record (also
-        kept in the cycle)."""
+        kept in the cycle). after_block (the repeat of a blocked attempt) on the playground: V back at the start point, then
+        the look-ahead walk instead of the layout check - the layout called this route clear, so the blocker is not in it."""
         out = {'where': where, 'probes': []}
         sc = self.scenarios.get(where)
+        if sc is not None and self.on_playground():
+            if after_block:
+                out['after_block'] = True
+                self.face_camera(pad, guard, f'{where}: repeat after a block', part=where)
+                self.log(f'[clear] {where}: repeat after a block - the layout missed the blocker -> look-ahead walk')
+            elif self.layout_route(pad, guard, plan, where, sc, out):
+                self.cycle.setdefault('clear_path', []).append(out)
+                return out
         la = None
         if sc is not None:
             la = gn.lookahead_plan(gn.route_estimate(sc, self.speeds, self.cam_rate, self.cam_sign), self.speeds)
@@ -3136,7 +3873,11 @@ class Night:
 
     def face_forward(self, pad, guard, plan: dict, la: dict) -> None:
         """A short push in the route direction turns V forward again (after a walk back with the reversed stick he faces
-        backwards), then he stands still."""
+        backwards), then he stands still. Playground: that push does not turn V (2026-11-30 runs), V is put back at the start
+        point facing the camera instead (face_camera, in place: the probe checked the ground from where V stands)."""
+        if self.on_playground() and self.home is not None:
+            self.face_camera(pad, guard, 'face forward after the look-ahead', at='here')
+            return
         sx, sy = la['stick']
         k = 0.35 / max(math.hypot(sx, sy), 0.01)        # a small stick: turn, do not travel
         fx, fy = round(sx * k, 4), round(sy * k, 4)
@@ -3261,6 +4002,7 @@ class Night:
         if clear:
             self.clear_path(pad, guard, plan, name)
         att = self.play_attempt(pad, guard, plan, name, key_crouch)
+        self.note_reface(name, att['off'])
         att['discarded'] = None
         rep = self.attempt_blocked(name, att)
         if rep is None:
@@ -3289,9 +4031,10 @@ class Night:
                     self.crouch_toggle(pad, guard, 'standing')
         with self.budget.timed('wait'):
             guard.wait(1.0)
-        self.clear_path(pad, guard, plan, name)
+        self.clear_path(pad, guard, plan, name, after_block=True)
         self.extend_deadline(time.monotonic() - t_in)
         att2 = self.play_attempt(pad, guard, plan, name, key_crouch)
+        self.note_reface(name, att2['off'])
         att2['discarded'] = detail
         rep2 = self.attempt_blocked(name, att2)
         if rep2 is not None:
@@ -3790,7 +4533,15 @@ class Night:
             out.append(ep)
             if self.ensure_unmounted(pad, guard, plan, f'before attempt {rep}'):
                 ep['events'].append({'forced_exit_before': True})
-            pos = self.locate_vehicle(pad, guard, plan, ep)
+            pos = self.locate_vehicle(pad, guard, plan, ep, purpose='mount')
+            if not pos and self.on_playground() and rep == 1:
+                # the player's own car could not be put on the playground: not a mount / exit failure
+                why = (ep.get('summon_teleport') or {}).get('why') or 'not confirmed'
+                ep['end'] = datetime.now()
+                self.log(f'[vehicle] playground: summon_teleport failed ({why}) -> vehicle_mount_exit SKIP')
+                self.console(pad, guard, [gn.DESPAWN_CMD])
+                return {'episodes': out, 'verdict': 'SKIP', 'skip_reason': PLAYGROUND_VEHICLE_SKIP,
+                        'skip_detail': f'summon_teleport: {why}', 'fails': []}
             if not pos:
                 ep['error'], ep['end'] = 'no vehicle located by any spawn mode', datetime.now()
                 self.log(f'[vehicle] #{rep}: {ep["error"]}')
@@ -3902,6 +4653,9 @@ class Night:
         records = []
         self.weapon_blocks = []          # ForceEmptyHands entries seen in the plugin log during this cycle
         self.cycle['weapon_blocks'] = []
+        self.ranged_ready = None         # a fresh launch: the playground weapon step runs again
+        self.pg_misses, self.pg_expected, self.pg_unusable, self.pg_diag = 0, None, None, None   # playground cases: per cycle
+        self.resolve_site()
         guard = self.guard()
         pad = None
         self.start_load()
@@ -3924,21 +4678,40 @@ class Night:
             self.level_camera(pad, guard, plan)
             # next to the vehicle the save began in the reload button is the mount button: the on-foot sets start a few
             # metres away from it, and that place becomes the start point (the car and traversal sets need V at the car)
-            if self.left_vehicle_this_cycle and not any(n in ('vehicle_mount_exit', gtv.SET_NAME) for n in self.names):
+            if self.left_vehicle_this_cycle and not self.on_playground() and \
+                    not any(n in ('vehicle_mount_exit', gtv.SET_NAME) for n in self.names):
                 try:
                     guard.wait(1.2)        # the newest position line is then from after the exit
                     self.leave_car(pad, guard, plan, seconds=1.2, blind=True)   # about 7 m: out of reach of the mount prompt
                     self.level_camera(pad, guard, plan)
                 except NeedsKeyboard as e:
                     self.log(f'[scenarios] walking away from the vehicle skipped: {e}')
-            self.move_to_home_at(pad, guard)
-            self.note_home(pad, guard)
+            if self.on_playground():
+                # the start point is the site home (or --home-at); V is put there, facing the camera, before every scenario
+                at = parse_home_at(getattr(self.args, 'home_at', '')) or tuple(self.site['cfg']['home'])
+                self.home = tuple(float(v) for v in at)
+                self.cycle['home'] = [round(v, 2) for v in self.home]
+                self.log('[home] playground start point %.1f, %.1f, %.1f (V is put back there facing the camera before every '
+                         'scenario)' % self.home)
+            else:
+                self.move_to_home_at(pad, guard)
+                self.note_home(pad, guard)
             with TimerResolution():
                 for name in self.names:
                     for r in range(1, self.args.repeat + 1):
                         self.check_continue()
-                        if name not in ('vehicle_mount_exit', gtv.SET_NAME):   # those work at the vehicle, wherever it is
+                        self.facing_name = name      # face_camera looks the facing up by the part, then by this name
+                        if self.on_playground() and not pgc.is_case(name):
+                            fc = self.facing_for(name)
+                            self.log(f'[site] {name}: facing {fc["spec"]} ({fc["source"]})')
+                        # the vehicle and traversal sets work at the vehicle, wherever it is; a playground case is
+                        # teleported to its own start
+                        if name not in ('vehicle_mount_exit', gtv.SET_NAME) and not pgc.is_case(name):
                             self.keep_near_home(pad, guard, plan, f'before {name}')
+                        if pgc.is_case(name):           # the diagnostic logs only around a block of playground cases
+                            self.pg_diag_on(pad, guard)
+                        else:
+                            self.pg_diag_off(pad, guard)
                         t_scen = time.monotonic()
                         self.budget.begin(f'{name}#{r}')
                         live = None            # a walking scenario that ran: (play result, log offset) for the early-stop check
@@ -3957,6 +4730,8 @@ class Night:
                             limit = max(limit, gw.time_limit_s(name))
                         if name in rf.SET_MEMBERS:
                             limit = max(limit, rf.set_time_limit_s(self.args))
+                        if pgc.is_case(name):         # + teleports, camera alignment, fists
+                            limit += pgc.PREP_S
                         self.scenario_deadline = time.monotonic() + limit
                         self.log(f'[scenarios] {name} run {r}')
                         self.current_scenario = f'{name}#{r}'
@@ -3966,7 +4741,10 @@ class Night:
                                 raise NeedsKeyboard(f'{name} uses keyboard input')
                             if name == 'vehicle_mount_exit':
                                 rec.update(self.vehicle_macro(pad, guard, plan))
-                                self.leave_car(pad, guard, plan)
+                                if rec.get('verdict') == 'SKIP':
+                                    self.log(f'[scenarios] {name}: skipped ({rec.get("skip_reason")}; {rec.get("skip_detail")})')
+                                else:
+                                    self.leave_car(pad, guard, plan)
                             elif name == 'weapon_draw_aim_holster' or name in gn.FIRING_MACROS:
                                 rec.update(self.weapon_macro(pad, guard, plan, fire=name in gn.FIRING_MACROS))
                             elif name == 'melee_fists':
@@ -3983,6 +4761,8 @@ class Night:
                                 rec.update(self.shoulder_key_macro(pad, guard))
                             elif name == 'aim_probe':
                                 rec.update(self.aim_probe_macro(pad, guard, plan))
+                            elif pgc.is_case(name):         # no clear-path / blocked repeat / wheel recovery
+                                self.playground_case(pad, guard, plan, name, rec)   # fills rec while it runs
                             else:
                                 sc = self.scenarios[name]
                                 key_crouch = self.args.crouch_button == 'key' and bool(gn.crouch_toggle_steps(sc))
@@ -4011,7 +4791,8 @@ class Night:
                             self.log(f'[scenarios] {name}: {e}')
                             self.scenario_deadline = None
                             pad.release()
-                            self.recover(pad, guard, plan, f'after timeout of {name}', probe=True)
+                            if not pgc.is_case(name):   # the next case teleports to its own start
+                                self.recover(pad, guard, plan, f'after timeout of {name}', probe=True)
                         finally:
                             self.scenario_deadline = None
                         rec['end'] = datetime.now()
@@ -4028,6 +4809,7 @@ class Night:
                             why = self.early.note(f'{name}#{r}', self.live_invalid_cause(live[0], live[1]))
                             if why:
                                 self.stop_early(why, name, r)
+            self.pg_diag_off(pad, guard)        # the set ended with a playground case (any other way out: the ledger restore)
         except GuardError as e:
             self.done(st, 'failed', error=str(e))
             raise (StopNight if is_user_stop(str(e)) else CycleError)(str(e))
@@ -4139,6 +4921,9 @@ class Night:
                                          for s in self.cycle.get('scenarios', [])
                                          if s.get('verdict') and f'{s["name"]}#{s["run"]}' not in not_judged},
                    'recoveries': self.cycle.get('recoveries', [])}
+        if getattr(self, '_wheel_note', None):   # pad draw / holster FAILs come from the game input setup, not the mod
+            summary['input_setup_conflict'] = self._wheel_note
+            self.log(f'[collect] input setup CONFLICT: {self._wheel_note} (pad Y draw / holster FAILs are setup)')
         # which stage wrote the pose in this session (gt_log.pose_owner): runs on different owners are not comparable
         summary['pose_owner'] = self.cycle['pose_owner'] = gt_log.pose_owner_of_log(utpp_copy)
         self.log(f'[collect] pose owner: {gt_log.pose_owner_label(summary["pose_owner"])}')
@@ -4289,6 +5074,10 @@ class Night:
                 'recorder_warning': (rec or {}).get('warning'),
                 'keyboard_skips': [f'{s["name"]}#{s["run"]}' for s in self.cycle.get('scenarios', [])
                                    if s.get('skip_reason') == 'needs keyboard']}
+        site_skips = [f'{s["name"]}#{s["run"]}' for s in self.cycle.get('scenarios', [])
+                      if s.get('skip_reason') == PLAYGROUND_VEHICLE_SKIP]
+        if site_skips:
+            summary['site_skips'] = {'scenarios': site_skips, 'reason': PLAYGROUND_VEHICLE_SKIP}
         summary['machine_load'] = self.cycle.get('machine_load')
         summary['session_settings'] = self.cycle.get('session_settings')
         summary['settings'] = {'ledger': self.settings.record(), 'left': self.cycle.get('settings_left'),
@@ -4651,6 +5440,19 @@ class Night:
 
 # ---------------------------------------------------------------------------------------------- dry run
 
+def load_all_scenarios(scenario_file: str) -> dict:
+    """The scenario file plus the test-playground cases (gt_playground_cases.SCENARIO_FILE, merged; a name in both = error).
+    The playground file is skipped when it is the given file itself or missing."""
+    scenarios = load_scenarios(scenario_file)
+    extra = pgc.SCENARIO_FILE
+    if os.path.isfile(extra) and os.path.abspath(extra) != os.path.abspath(scenario_file):
+        try:
+            scenarios = pgc.merge_scenarios(scenarios, load_scenarios(extra))
+        except ValueError as e:
+            raise SystemExit(str(e))
+    return scenarios
+
+
 def night_pids_dry() -> list[int]:
     """Game processes for the dry run's read-only checks."""
     try:
@@ -4658,6 +5460,94 @@ def night_pids_dry() -> list[int]:
         return Win32Api().list_pids(GAME_EXE)
     except Exception:  # noqa: BLE001
         return []
+
+
+def walking_parts(names: list, scenarios: dict) -> list[tuple[str, str]]:
+    """(scenario or macro, walked part) for every part of the set that runs through clear_path: plain scenarios with a stick
+    window and the walking parts of the macros (the car parts and the recovery probe are not walked from the start point)."""
+    out = []
+    for n in names:
+        if pgc.is_case(n):      # playground cases start from their own teleport, not from the start point
+            continue
+        if n in scenarios:
+            out += [(n, n)] if gn.stick_windows(scenarios[n]) else []
+        elif n != 'vehicle_mount_exit':
+            out += [(n, p) for p in gn.MACROS.get(n, []) if p not in gn.RECOVERY_PARTS and p in scenarios
+                    and gn.commands_movement(scenarios[p])]
+    return out
+
+
+def ranged_step_text(info: dict) -> str:
+    """Short text of the playground weapon step record (Night.ensure_ranged_weapon) for a fail line."""
+    parts = [f'{k}={info[k]}' for k in ('pick', 'give', 'in_hand', 'holstered') if k in info]
+    return f'{info.get("record")}: ' + (', '.join(parts) if parts else 'no step ran')
+
+
+def site_plan_lines(args, scenarios: dict, names: list) -> list[str]:
+    """--dry-run: the site per body and, on the playground, the camera heading the layout gives each walking part (start camera
+    yaw 0, each heading carried into the next part; the live camera rate and speeds differ a little)."""
+    choice = getattr(args, 'site', 'auto')
+    try:
+        sites = gpg.load_sites()
+    except (OSError, ValueError) as e:
+        return [f'     site ({choice}): playground_sites.json not usable ({type(e).__name__}: {e}) -> legacy']
+    out = []
+    for b in gt_session.bodies_of(args.body) or [None]:
+        name = gpg.resolve_site(choice, b, sites, gt_session.BODY_SAVES)
+        label = f'{b} = {gt_session.BODY_SAVES[b]}' if b else 'keep'
+        if name == 'legacy':
+            out.append(f'     site ({label}): legacy ({choice}) - start point where V stands, put back when farther than '
+                       f'--home-radius {args.home_radius:g} m, look-ahead walk before the walking scenarios, vehicle spawn modes '
+                       f'{args.vehicle_spawn}')
+            continue
+        cfg = sites['playground']
+        home = parse_home_at(getattr(args, 'home_at', '')) or tuple(cfg['home'])
+        car = cfg['car']
+        out.append(f'     site ({label}): playground ({choice}) - home {home[0]:.1f}, {home[1]:.1f}, {home[2]:.1f}: V put back and '
+                   f'turned as the facing of the scenario says before every scenario (yaw read back, gap < '
+                   f'{gn.FACE_MAX_GAP_DEG:g} deg; a 180 deg reface clip in the first {gn.REFACE_SCAN_S:g} s of the walk is a '
+                   f'warning with facing camera); car lane {car["at"][0]:.1f}, {car["at"][1]:.1f} yaw {car["yaw"]:g}'
+                   + ('; vehicle_mount_exit: spawn mode summon_teleport (own car summoned, its entity awaited up to '
+                      f'{SUMMON_FIND_S:g} s, teleported onto the car lane, V put {DRIVER_SIDE_M:g} m to its left; not confirmed '
+                      f'within {SUMMON_LANE_TOL_M:g} m = SKIP ({PLAYGROUND_VEHICLE_SKIP}))' if 'vehicle_mount_exit' in names
+                      else '; scripted cars (vehicle vault macro): codeware spawn next to V')
+                   + f'; ranged weapon '
+                   f'{cfg["weapon"]["record"]} picked / given / holstered by script once per cycle before the weapon macros')
+        plain = [n for n in names if not pgc.is_case(n) and n not in ('vehicle_mount_exit', gtv.SET_NAME)]
+        if plain:
+            out.append('       facing per scenario (site default ' + str((cfg.get('facing') or {}).get('default', gpg.FACING_DEFAULT))
+                       + '): ' + ', '.join(f'{n}={gpg.facing_of(cfg, [n])["spec"]}' for n in plain))
+        cases = [n for n in names if pgc.is_case(n)]
+        if cases:
+            out.append(f'       playground cases ({len(cases)}): teleport to the case start, camera along the course (tol '
+                       f'{pgc.CAMERA_TOL_DEG:g} deg, > {pgc.CAMERA_MAX_DEG:g} = case fails), stick rotated by the rest, proofs '
+                       'from the UTPP log after the PGRUN mark; no clear-path / blocked repeat / wheel recovery')
+            for n in cases:
+                c = pgc.case_of(n, cfg['anchor'])
+                dur = scenarios[n].duration if n in scenarios else 0.0
+                out.append(f'         {n}: {c["kind"]}, start {c["xyz"][0]:.2f}, {c["xyz"][1]:.2f}, {c["xyz"][2]:.2f} yaw '
+                           f'{c["yaw"]:g}, {len(c["proof"]) + len(c["absent"])} proofs, input {dur:.1f} s (limit +{pgc.PREP_S:g} s)')
+        layout, where = gpg.load_layout(cfg, project_root())
+        if layout is None:
+            out.append(f'       layout: {where} -> the look-ahead walk is used')
+            continue
+        out.append(f'       layout {cfg["layout"]}: {len(layout.solid)} obstacles in the band {gpg.BAND[0]}-{gpg.BAND[1]} m, '
+                   f'capsule {gpg.CAPSULE_R} m, headings +-{args.align_tol:g} deg checked; camera heading per walking part '
+                   '(start yaw 0, carried on):')
+        cam = 0.0
+        for n, part in walking_parts(names, scenarios):
+            pts: list = []
+            gn.route_estimate(scenarios[part], points=pts)
+            ch = gpg.choose_heading(layout, home, pts, cam, float(args.align_tol))
+            tag = part if part == n else f'{n}/{part}'
+            if ch['heading'] is None:
+                first = ch['rejected'][0] if ch['rejected'] else {}
+                out.append(f'         {tag}: route {ch["route_m"]} m -> NO heading fits (e.g. {first.get("by")} at '
+                           f'{first.get("along_m")} m) -> look-ahead walk')
+                continue
+            cam = ch['heading']
+            out.append(f'         {tag}: route {ch["route_m"]} m -> camera yaw {ch["heading"]:+.0f} deg (turn {ch["offset"]:+.0f})')
+    return out
 
 
 def dry_run(args) -> int:
@@ -4669,10 +5559,29 @@ def dry_run(args) -> int:
         ok = ok and bool(good)
         print(f'[{"OK" if good else "!!"}] {label}' + (f': {detail}' if detail else ''))
 
-    scenarios = load_scenarios(args.scenario_file)
+    scenarios = load_all_scenarios(args.scenario_file)
     names = gn.resolve_sets(args.set)
     errs = gn.validate_sets(names, scenarios)
     item('scenario set', not errs, f'{names}' + (f' ERR {errs}' if errs else ''))
+    if getattr(args, 'run_order', None):
+        before = ro.parts_before_full(getattr(args, 'set_spec', ''))
+        print('\n'.join(ro.plan_lines(args.run_order['entries'], gn.resolve_sets, args.run_order['path'],
+                                      gn.resolve_sets(before) if before else ())))
+    if any(pgc.is_case(n) for n in names):
+        problem = pg_diag_problem(args)
+        if getattr(args, 'diag_auto', False):
+            detail = f'--diag {args.diag} for the session; diagnostic logs "until" only around each block of playground cases'
+        elif args.diag == 'until':
+            detail = '--diag until for the whole session'
+        elif problem:
+            detail = f'--diag {args.diag} -> --go refuses: the case proofs are diagnostic log lines'
+        else:
+            detail = f'--diag {args.diag}: no body of this run is on the playground site (the cases are SKIP)'
+        item('playground cases: diagnostic logs', problem is None, detail)
+        conflicts = pg_session_conflicts(args)
+        item('playground cases: session settings match the options they rely on', not conflicts,
+             'yes' if not conflicts else ', '.join(f'{k}={v!r} (expected {e!r})' for k, (v, e) in conflicts.items())
+             + ' -> those cases are SKIP (config_mismatch) unless --playground-options-warn')
     total = sum(scenarios[n].duration for n in names if n in scenarios) * args.repeat
     print(f'     pad input time ~{total:.0f} s plus macros; cycles={args.cycles}; scenario timeout '
           f'{args.scenario_timeout:.0f} s; max wall {args.max_wall_hours} h')
@@ -4719,6 +5628,8 @@ def dry_run(args) -> int:
     print('     body: ' + (', '.join(f'{b} = {gt_session.BODY_SAVES[b]}' for b in bodies) + ' (select_save.py before each launch with the '
                            'game closed, exact restore after each run on every exit path; one launch per body, one summary '
                            'body_summary_<time>.txt)' if bodies else 'keep (the game starts with its own newest save)'))
+    for ln in site_plan_lines(args, scenarios, names):
+        print(ln)
     print('     graphics: ' + (('low before the launch (graphics_profile.py --apply), kept after the session (--graphics-keep)'
                                    if args.graphics_keep else 'low before the launch (graphics_profile.py --apply), put back '
                                    'when the session ends (game closed)') if args.graphics == 'low' else 'keep'))
@@ -4964,6 +5875,22 @@ class _ExplicitCapture(argparse.Action):
         namespace.capture_explicit = True
 
 
+class _ExplicitDiag(argparse.Action):
+    """--diag <mode>: store it and remember that it was given (otherwise playground cases get until around their block)."""
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        setattr(namespace, self.dest, values)
+        namespace.diag_explicit = True
+
+
+class _ExplicitSet(argparse.Action):
+    """--set <spec>: store it and remember that it was given (--order alone means --set full)."""
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        setattr(namespace, self.dest, values)
+        namespace.set_explicit = True
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument('--go', action='store_true', help='really run (input, launch, quit, install, record)')
@@ -4975,7 +5902,21 @@ def build_parser() -> argparse.ArgumentParser:
                    help='game handling on STOP file / signal / wall limit')
     p.add_argument('--dry-run', action='store_true', help='read-only prerequisite checks and the plan')
     p.add_argument('--cycles', type=int, default=1)
-    p.add_argument('--set', default='loco', help='comma list of sets/scenarios: ' + ', '.join(gn.SETS))
+    p.add_argument('--set', default='loco', action=_ExplicitSet,
+                   help='comma list of sets/scenarios: ' + ', '.join(gn.SETS) + '; full = the configurable full order of '
+                        '--order (run_order.json: entries run top to bottom, a scenario reached twice runs once; --dry-run '
+                        'prints the resolved order). playground_traversal / playground_fists / playground = the test-playground '
+                        'cases (gt_playground_cases; playground site only, elsewhere SKIP; diagnostic logs until around the '
+                        'cases when --diag is not given)')
+    p.add_argument('--order', default='', metavar='FILE',
+                   help='the order file of --set full (default run_order.json next to night.py). Format: {"order": [entry, '
+                        '...]}, an entry = a set, macro or scenario name, or {"run": name, "note": text}; unknown names are '
+                        'an error. --order without --set means --set full')
+    p.add_argument('--playground-options-warn', action='store_true',
+                   help='playground cases: the options they rely on (gt_playground_cases.EXPECTED) are always read once per '
+                        'cycle before the first case (nothing is set); by default an option the build lacks skips every case '
+                        '(build lacks ...) and an option at another value skips each case (config_mismatch). With this flag '
+                        'both are only a WARNING line and the cases are played and judged')
     p.add_argument('--repeat', type=int, default=1, help='runs of each scenario per cycle')
     p.add_argument('--db', default='utpp_base', help='UTPPLoadDatabase name')
     p.add_argument('--cet', default='', help='extra CET commands after arming, ";;"-separated')
@@ -5051,7 +5992,11 @@ def build_parser() -> argparse.ArgumentParser:
                    help='spawn modes tried in order: vtap (tap V: call the selected vehicle), vhold (hold V, Down arrow, '
                         'release V = confirm; the car drives in, cycle 10 ~90 s), '
                         'summon (CET SpawnActivePlayerVehicle, also drives in; cycle 12: may report a phantom position), '
-                        'codeware (CET Codeware entity next to V: cycle 9 - no exit offered), dpad (pad D-pad right)')
+                        'codeware (CET Codeware entity next to V: cycle 9 - no exit offered), dpad (pad D-pad right). On the '
+                        'playground site this list is not used: vehicle_mount_exit uses summon_teleport (the own car summoned '
+                        'by script and teleported onto the car lane, V put at its driver side; not confirmed = SKIP) and the '
+                        'vehicle vault macro the scripted car codeware, spawned next to wherever V stands; summon_teleport '
+                        'cannot be chosen here')
     p.add_argument('--arrival-max', type=float, default=120.0, help='max wait for a vhold/summon car to drive in')
     p.add_argument('--arrival-dist', type=float, default=15.0, help='an arrived car must park within this many m')
     p.add_argument('--mount-try-f', action='store_true', help='after the X presses also try keyboard F')
@@ -5168,11 +6113,22 @@ def build_parser() -> argparse.ArgumentParser:
                    help='X,Y,Z: after V left the start vehicle, V is teleported there (facing as before) and that place becomes the '
                         'start point that --home-radius returns to (a known spot of a scenario, e.g. next to a curb); empty = '
                         'where V stands')
+    p.add_argument('--site', default='auto', choices=list(gpg.SITE_CHOICES),
+                   help='where the scenarios run: playground = the test playground of playground_sites.json (V put back to its '
+                        'home and turned by the facing of the scenario before every scenario - "facing" in playground_sites.json: '
+                        'camera, camera+N / camera-N, keep; a macro part, then its macro, then the default - camera heading per '
+                        'walking scenario chosen from the '
+                        'playground layout so the whole route is free, car on the site car lane by script only, a ranged weapon '
+                        'given by script once per cycle before the weapon macros); legacy = start point where V stands, '
+                        '--home-radius returns, look-ahead walks; auto (default) = playground when the body\'s save is the '
+                        'playground save (female), legacy otherwise (male, --body keep)')
     p.add_argument('--animation-pack', default='', choices=[''] + list(gs.PACK_VALUES),
                    help="the mod's animation pack option of the session: utpp | game, set after arming through the same ledger and "
                         'put back before ExitGame; empty (default) = the option is not touched')
-    p.add_argument('--diag', default='keep', choices=['keep', 'off', 'timed', 'until'],
-                   help="the mod's diagnostic logs option: keep = do not touch (default); off | timed (5 minutes) | until = set "
+    p.add_argument('--diag', default='keep', choices=['keep', 'off', 'timed', 'until'], action=_ExplicitDiag,
+                   help="the mod's diagnostic logs option: keep = do not touch (default; without --diag a set with "
+                        "playground cases gets until around each block of those cases only: their proofs are diagnostic log "
+                        "lines); off | timed (5 minutes) | until = set "
                         'at arm and put back (previous value read first) before every ExitGame and on every exit path; if the '
                         'game is gone first the change stays in pending_restore.json and the next launch restores it')
     p.add_argument('--pose-baseline', default='',
@@ -5216,7 +6172,61 @@ def finalize_args(args):
     the test command module is there)."""
     if getattr(args, 'background', False) and not getattr(args, 'cmd_channel_explicit', False):
         args.cmd_channel = 'auto'
+    order = getattr(args, 'order', '') or ''
+    if order and not getattr(args, 'set_explicit', False):
+        args.set = ro.FULL
+    args.run_order = None
+    if order and not ro.uses_full(getattr(args, 'set', '')):
+        raise SystemExit(f'--order needs --set full (or no --set): --set {args.set!r} does not use the order file')
+    if ro.uses_full(getattr(args, 'set', '')):
+        path = order or ro.ORDER_FILE
+        try:
+            entries = ro.load_order(path)
+        except ro.OrderError as e:
+            raise SystemExit(str(e))
+        errs = ro.validate_order(entries, gn.SETS, gn.MACROS, load_all_scenarios(args.scenario_file), path)
+        if errs:
+            raise SystemExit('; '.join(errs))
+        args.set_spec = args.set
+        args.run_order = {'path': path, 'entries': entries}
+        args.set = ro.expand_spec(args.set, entries)
+    # no --diag and a set with playground cases: args.diag stays as it is for the session; the cases get 'until' only around
+    # their own block (Night.pg_diag_on / pg_diag_off), so the other scenarios keep the logging load of earlier runs
+    args.diag_auto = not getattr(args, 'diag_explicit', False) and \
+        any(pgc.is_case(n) for n in gn.resolve_sets(getattr(args, 'set', '')))
     return args
+
+
+def playground_body_of(args) -> bool:
+    """True when a body of the run (--body, keep = the game's own save) resolves to the playground site (--site)."""
+    try:
+        sites = gpg.load_sites()
+        bodies = gt_session.bodies_of(args.body) or [None]
+    except (OSError, ValueError, gt_session.SessionError):
+        return False
+    return any(gpg.resolve_site(getattr(args, 'site', 'auto') or 'auto', b, sites, gt_session.BODY_SAVES) == 'playground'
+               for b in bodies)
+
+
+def pg_diag_problem(args) -> str | None:
+    """An explicit --diag other than until with playground cases that run on the playground site: their proofs (diagnostic
+    log lines) would not be written. None = fine (no cases, --diag not given: until around the cases, or no playground body)."""
+    if not any(pgc.is_case(n) for n in gn.resolve_sets(args.set)) or getattr(args, 'diag_auto', False) \
+            or args.diag == 'until' or not playground_body_of(args):
+        return None
+    return f'playground cases with --diag {args.diag}: their proofs are diagnostic log lines (give --diag until or leave --diag out)'
+
+
+def pg_session_conflicts(args) -> dict:
+    """{key: (session value, expected)} where the session settings plan (--settings and its overrides) pins an option the
+    playground cases rely on to another value: those cases would be SKIP (config_mismatch)."""
+    try:
+        plan = dict(gs.session_plan(getattr(args, 'settings', gs.SETTINGS_AUTHOR), session_overrides(args)))
+    except ValueError:
+        return {}
+    diff = pgc.expected_differences({k: v for k, v in plan.items() if k in pgc.EXPECTED},
+                                    {k: v for k, v in pgc.EXPECTED.items() if k in plan})
+    return {k: (g, e) for k, (e, g) in diff.items()}
 
 
 def validate_args(args) -> list[str]:
@@ -5332,8 +6342,17 @@ def main(argv=None) -> int:
     args = finalize_args(build_parser().parse_args(argv))
     if args.dry_run:
         return dry_run(args)
-    scenarios = load_scenarios(args.scenario_file)
+    scenarios = load_all_scenarios(args.scenario_file)
     errs = gn.validate_sets(gn.resolve_sets(args.set), scenarios) + validate_args(args)
+    problem = pg_diag_problem(args) if args.go else None
+    if problem:
+        errs.append(problem)
+    try:
+        unknown = gpg.facing_unknown(gpg.load_sites().get('playground'), set(scenarios) | set(gn.MACROS))
+    except (OSError, ValueError):
+        unknown = []
+    if unknown:
+        errs.append(f'playground_sites.json facing: not a scenario or macro: {unknown}')
     if errs:
         raise SystemExit('; '.join(errs))
     if not args.go:
@@ -5376,7 +6395,7 @@ def main(argv=None) -> int:
                     print(f'[body] {body}: {e}')
                     results.append({'cycle': None, 'body': body, 'result': f'not started: {e}', 'saves': {'select_error': str(e)}})
                     break
-            night.body = body
+            night.body = night.body_arg = body
             try:
                 stop = run_cycles(night, args, results, body)
             finally:

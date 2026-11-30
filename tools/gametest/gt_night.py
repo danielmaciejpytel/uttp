@@ -75,6 +75,10 @@ SETS.update(_rf.SET_MEMBERS)
 import gt_traversal as _gtv  # noqa: E402
 MACROS[_gtv.SET_NAME] = list(_gtv.PARTS)
 SETS[_gtv.SET_NAME] = [_gtv.SET_NAME]
+# test playground cases (gt_playground_cases.py; not in 'all'): vaults, jump-ups and climbs over the playground boxes, the
+# pillar sprint and three fists cases; plain scenarios of scenarios_playground.json (night.py merges it with scenarios.json)
+import gt_playground_cases as _pgc  # noqa: E402
+SETS.update(_pgc.SET_MEMBERS)
 
 
 def resolve_sets(spec: str) -> list[str]:
@@ -147,6 +151,52 @@ SPAWN_CODEWARE_CMD = (
 SPAWN_SUMMON_CMD = ("local ok,r=pcall(function() return Game.GetVehicleSystem():SpawnActivePlayerVehicle() end) "
                     "Game.UTPPLogLine('[night] SPAWN summon ok='..tostring(ok)..' r='..tostring(r))")
 SPAWN_CMD = SPAWN_CODEWARE_CMD
+SPAWN_SUMMON_RE = re.compile(r'\[night\] SPAWN summon ok=(\w+) r=(\S+)')
+# playground (night.py summon_teleport): the summoned player vehicle - found like mount_cmd finds it, through the summon
+# blackboard (VehicleSummonDataDef.SummonedVehicleEntityID, GameInstance.FindEntityByID) - is teleported onto the car lane
+VEHTP_ECHO = '[night] VEHTP ok='
+VEHTP_RE = re.compile(r'\[night\] VEHTP ok=(\w+) (.*)')
+VEHTP_BEFORE_RE = re.compile(r'found=1 before=(-?[\d.]+),(-?[\d.]+),(-?[\d.]+)')
+VEHTP_BIKE_RE = re.compile(r'\bbike=(true|false|nil)\b')
+
+
+def summon_teleport_cmd(at, yaw: float) -> str:
+    """The summoned player vehicle teleported to `at` (x, y, z; z + 0.3) facing game yaw `yaw`. Echo
+    '[night] VEHTP ok=true found=0' (no summoned entity yet) or '... found=1 before=<x>,<y>,<z> bike=<true|false|nil>': its
+    position read in the same call, which is BEFORE the teleport (applied on a later frame; the position after it comes from
+    the next POS line), and whether it is a motorcycle (IsA vehicleBikeBaseObject; nil = that read failed)."""
+    x, y, z = (float(v) for v in at[:3])
+    return ("local ok,e=pcall(function() local d=GetAllBlackboardDefs().VehicleSummonData "
+            "local v=Game.FindEntityByID(Game.GetBlackboardSystem():Get(d):GetEntityID(d.SummonedVehicleEntityID)) "
+            "if not v then return 'found=0' end "
+            "local okb,bk=pcall(function() return v:IsA('vehicleBikeBaseObject') end) "
+            "local p=v:GetWorldPosition() "
+            f"Game.GetTeleportationFacility():Teleport(v,Vector4.new({x:.2f},{y:.2f},{z + 0.3:.2f},1),EulerAngles.new(0,0,{float(yaw):.1f})) "
+            "return string.format('found=1 before=%.2f,%.2f,%.2f bike=%s',p.x,p.y,p.z,okb and tostring(bk) or 'nil') end) "
+            "Game.UTPPLogLine('[night] VEHTP ok='..tostring(ok)..' '..tostring(e))")
+
+
+def parse_summon(text: str | None) -> dict | None:
+    """The last summon echo: {'ok': bool, 'accepted': bool (SpawnActivePlayerVehicle returned true)}; None = no echo."""
+    found = None
+    for m in SPAWN_SUMMON_RE.finditer(text or ''):
+        found = m
+    return {'ok': found.group(1) == 'true', 'accepted': found.group(2) == 'true'} if found else None
+
+
+def parse_vehtp(text: str | None) -> dict | None:
+    """The last VEHTP echo: {'ok': bool, 'found': bool, 'before': (x, y, z) | None (position before the teleport),
+    'bike': True | False | None (unknown), 'text'}; None = no echo."""
+    found = None
+    for m in VEHTP_RE.finditer(text or ''):
+        found = m
+    if not found:
+        return None
+    rest = found.group(2).strip()
+    at = VEHTP_BEFORE_RE.search(rest)
+    bike = VEHTP_BIKE_RE.search(rest)
+    return {'ok': found.group(1) == 'true', 'found': bool(at), 'before': tuple(float(v) for v in at.groups()) if at else None,
+            'bike': None if not bike or bike.group(1) == 'nil' else bike.group(1) == 'true', 'text': rest[:160]}
 # Scripted exit = the game's own ExitWithTeleport (vehicleTransition.script:967-997): UnmountingRequest with the
 # player's MountingInfo (IMountingFacility.GetMountingInfoSingleWithObjects, orphans.script:22320) and an instant
 # MountEventData (psmImports.script:2-8), IMountingFacility.Unmount (orphans.script:22332, UnmountingRequest :35890),
@@ -606,6 +656,85 @@ def reload_episodes(log_text: str) -> list[float]:
     """Durations (s) of the reload episodes a log window holds ('UTPPMotion RELOAD episode ... dur=', written when a
     reload ends; only present with the reload diagnostics on). Empty = none seen (no proof either way)."""
     return [float(m.group(1)) for m in _RELOAD_EPISODE_RE.finditer(log_text)]
+
+
+WHEEL_HOLD_DEFAULT = 0.3        # r6\config\inputContexts.xml <hold action="WeaponWheel" timeout="0.3" /> (game 2.5)
+WHEEL_TAP_MARGIN = 0.05         # the game sees a pad tap up to ~3 polls longer or shorter than it is sent
+WHEEL_TAP_SCENARIOS = ('weapon_draw', 'weapon_holster', 'melee_holster')
+_WHEEL_HOLD_RE = re.compile(r'<hold\b(?=[^>]*\baction\s*=\s*"WeaponWheel")[^>]*?\btimeout\s*=\s*"([0-9]*\.?[0-9]+)"',
+                            re.IGNORECASE)
+
+
+def _wheel_timeouts(path: str) -> list:
+    try:
+        with open(path, encoding='utf-8', errors='replace') as f:
+            text = f.read()
+    except OSError:
+        return []
+    out = []
+    for m in _WHEEL_HOLD_RE.finditer(text):
+        try:
+            out.append(float(m.group(1)))
+        except ValueError:
+            pass
+    return out
+
+
+def weapon_wheel_hold(game: str | None) -> dict | None:
+    """Effective WeaponWheel hold timeout of the game's input config (files are only read).
+
+    Y on the pad is both SwitchItem_Button (tap = draw / double tap = holster) and WeaponWheel_Button (hold = wheel).
+    An r6\\input\\*.xml override wins over r6\\config\\inputContexts.xml; with several overrides the shortest counts.
+    Returns {'timeout', 'source' (relative path or 'default'), 'override'}; None without a game folder."""
+    if not game or not os.path.isdir(game):
+        return None
+    found = []
+    inp = os.path.join(game, 'r6', 'input')
+    try:
+        names = sorted(n for n in os.listdir(inp) if n.lower().endswith('.xml'))
+    except OSError:
+        names = []
+    for n in names:
+        found += [(t, os.path.join('r6', 'input', n)) for t in _wheel_timeouts(os.path.join(inp, n))]
+    if found:
+        t, src = min(found)
+        return {'timeout': t, 'source': src, 'override': True}
+    base = os.path.join('r6', 'config', 'inputContexts.xml')
+    ts = _wheel_timeouts(os.path.join(game, base))
+    return {'timeout': ts[0], 'source': base, 'override': False} if ts else \
+        {'timeout': WHEEL_HOLD_DEFAULT, 'source': 'default', 'override': False}
+
+
+def y_tap_hold(scenarios: dict, names=WHEEL_TAP_SCENARIOS) -> float | None:
+    """Longest Y press of the pad weapon taps (draw, holster double tap); None when none is loaded."""
+    holds = [b.hold for nm in names if nm in (scenarios or {}) for s in scenarios[nm].steps for b in s.buttons
+             if b.button == 'Y']
+    return max(holds) if holds else None
+
+
+def wheel_conflict(hold: dict | None, tap: float | None) -> str:
+    """'' or why a pad Y tap of `tap` s opens the weapon wheel instead of drawing / holstering."""
+    if not hold or tap is None or hold['timeout'] >= tap + WHEEL_TAP_MARGIN:
+        return ''
+    return (f'WeaponWheel hold timeout {hold["timeout"]:g} s ({hold["source"]}) is not above the pad Y tap '
+            f'{tap:g} s: a Y tap opens the weapon wheel')
+
+
+def wheel_state_cmd() -> str:
+    """Read-only: is the weapon wheel open (UI_QuickSlotsData.UIRadialContextRequest, the flag the game's own
+    scripts read)? Echo `[night] WHEEL ok=.. open=0|1`."""
+    return ("local ok,e=pcall(function() local d=GetAllBlackboardDefs().UI_QuickSlotsData "
+            "return Game.GetBlackboardSystem():Get(d):GetBool(d.UIRadialContextRequest) and 'open=1' or 'open=0' end) "
+            "Game.UTPPLogLine('[night] WHEEL ok='..tostring(ok)..' '..tostring(e))")
+
+
+_WHEEL_OPEN_RE = re.compile(r'\b(?:open|wheel)=([01])\b')
+
+
+def parse_wheel_open(res: str | None) -> bool | None:
+    """open=1 / wheel=1 (WHEEL or DRAWDIAG echo) -> True, 0 -> False, missing -> None."""
+    m = _WHEEL_OPEN_RE.search(res or '')
+    return m.group(1) == '1' if m else None
 
 
 def weapon_state(pos: dict | None, log_text: str, expect_drawn: bool) -> tuple[bool | None, str]:
@@ -1475,13 +1604,56 @@ FORCE_EMPTY_UPPER_BODY = 5       # UpperBody state ForceEmptyHands in the POS li
 UB_RE = re.compile(r'\[night\] POS .*?\bub=(-?\d+)')
 
 
-def home_cmd(home) -> str:
-    """Console command that puts V back at `home` (x, y, z), facing as now; echo '[night] HOME ok=<bool> <error>'."""
+def home_cmd(home, yaw: float | None = None) -> str:
+    """Console command that puts V back at `home` (x, y, z), facing as now (yaw None) or facing game yaw `yaw` (deg, 0 = +Y,
+    counter-clockwise); echo '[night] HOME ok=<bool> <error>'."""
     x, y, z = (float(v) for v in home[:3])
+    face = 'p:GetWorldYaw()' if yaw is None else f'{float(yaw):.1f}'
     return ("local ok,e=pcall(function() local p=Game.GetPlayer() "
             f"Game.GetTeleportationFacility():Teleport(p,Vector4.new({x:.2f},{y:.2f},{z + 0.3:.2f},1),"
-            "EulerAngles.new(0,0,p:GetWorldYaw())) end) "
+            f"EulerAngles.new(0,0,{face})) end) "
             "Game.UTPPLogLine('[night] HOME ok='..tostring(ok)..' '..tostring(e))")
+
+
+FACE_ECHO = '[night] FACE ok='
+FACE_RE = re.compile(r'\[night\] FACE ok=true yaw=(-?[\d.]+)')
+FACE_MAX_GAP_DEG = 30.0          # playground: V's yaw within this of the camera yaw after the facing teleport
+
+
+def face_read_cmd() -> str:
+    """Read-only: V's world yaw (the POS line has no player yaw). Echo '[night] FACE ok=<bool> yaw=<deg>'."""
+    return ("local ok,e=pcall(function() return string.format('%.1f',Game.GetPlayer():GetWorldYaw()) end) "
+            "Game.UTPPLogLine('[night] FACE ok='..tostring(ok)..' yaw='..tostring(e))")
+
+
+def face_yaw(text: str | None) -> float | None:
+    """V's yaw from the last FACE echo, or None."""
+    found = None
+    for m in FACE_RE.finditer(text or ''):
+        found = m
+    return float(found.group(1)) if found else None
+
+
+REFACE_SCAN_S = 3.0              # playground: the first seconds of a walking attempt scanned for a 180 deg reface clip
+REFACE_180_RE = re.compile(r'MMTRACE.*?\bclip=(\S*Reface_Start\S*_180\S*)')
+
+
+def first_reface_180(text: str, window_s: float = REFACE_SCAN_S) -> str | None:
+    """The first Reface_Start_*_180 clip of an MMTRACE line within `window_s` s of the first timestamped line of `text`
+    (a log slice from the start of an attempt), or None."""
+    t0 = None
+    for line in text.splitlines():
+        m = LOGTS_RE.match(line)
+        if not m:
+            continue
+        ts = datetime.strptime(m.group(1)[:23], '%Y-%m-%d %H:%M:%S.%f')
+        t0 = t0 or ts
+        if (ts - t0).total_seconds() > window_s:
+            return None
+        c = REFACE_180_RE.search(line)
+        if c:
+            return c.group(1)
+    return None
 
 
 def home_distance(pos: dict | None, home) -> float | None:
@@ -1884,13 +2056,14 @@ def _wrap_deg(a: float) -> float:
 
 
 def route_estimate(sc, speeds: dict | None = None, cam_rate: float = CAMERA_RATE_DEG_S, cam_sign: float = 1.0,
-                   dt: float = 1.0 / 30, min_stick: float = STALL_STICK_MIN) -> dict:
+                   dt: float = 1.0 / 30, min_stick: float = STALL_STICK_MIN, points: list | None = None) -> dict:
     """Estimated route of a scenario from its stick tracks, in the camera frame at the scenario start (x right,
     y forward, m). The left stick is camera-relative, so the right stick (camera yaw rate cam_rate deg/s per unit,
     sign cam_sign) rotates it; the speed per sample is speed_for(stick, sprint, speeds) and an L3 press toggles
     sprint (released stick = sprint off). A leg is a run of samples whose heading stays within LEG_TURN_DEG of the
     leg so far. Returns {'net': (x, y), 'net_m', 'path_m', 'leg_m', 'leg_s', 'leg_heading_deg' (+ = right of the
-    camera forward), 'leg_start': (x, y)}; zeros when the stick never moves V."""
+    camera forward), 'leg_start': (x, y)}; zeros when the stick never moves V. `points` (a list) receives the (x, y) route
+    position of every moving sample, in order (the route polyline of the playground check, gt_playground)."""
     yaw, sprint, prev_l3 = 0.0, False, False
     x = y = path = 0.0
     legs: list = []
@@ -1922,6 +2095,8 @@ def route_estimate(sc, speeds: dict | None = None, cam_rate: float = CAMERA_RATE
         x += ux * step
         y += uy * step
         path += step
+        if points is not None:
+            points.append((x, y))
     out = {'net': (round(x, 2), round(y, 2)), 'net_m': round(math.hypot(x, y), 2), 'path_m': round(path, 2),
            'leg_m': 0.0, 'leg_s': 0.0, 'leg_heading_deg': 0.0, 'leg_start': (0.0, 0.0)}
     if legs:

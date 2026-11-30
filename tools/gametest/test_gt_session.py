@@ -33,7 +33,7 @@ class SavesBase(unittest.TestCase):
         self.lines: list[str] = []
         self.running: list[int] = []
         base = 1_700_000_000 * 10 ** 9
-        for i, name in enumerate(('ManualSave-106', 'ManualSave-114', 'ManualSave-115')):
+        for i, name in enumerate(('ManualSave-106', 'ManualSave-114', 'ManualSave-115', 'ManualSave-116')):
             d = os.path.join(self.saves, name)
             os.makedirs(d)
             for fn in ('sav.dat', 'metadata.9.json', 'screenshot.png'):
@@ -71,7 +71,7 @@ class BodyTests(unittest.TestCase):
         self.assertEqual(gs.bodies_of('both'), ['female', 'male'])
         with self.assertRaises(gs.SessionError):
             gs.bodies_of('child')
-        self.assertEqual(gs.BODY_SAVES, {'female': 'ManualSave-115', 'male': 'ManualSave-106'})
+        self.assertEqual(gs.BODY_SAVES, {'female': 'ManualSave-116', 'male': 'ManualSave-106'})
 
     def test_min_idle_default_follows_background(self):
         self.assertEqual(gs.effective_min_idle(SimpleNamespace(min_idle=None, background=False)), 120.0)
@@ -82,7 +82,7 @@ class BodyTests(unittest.TestCase):
 
 class SaveSessionTests(SavesBase):
     def test_select_makes_the_body_newest_and_restore_puts_every_time_back_exactly(self):
-        self.assertEqual(self.newest(), 'ManualSave-115')
+        self.assertEqual(self.newest(), 'ManualSave-116')
         s = self.session()
         s.select('male')
         self.assertEqual(self.newest(), 'ManualSave-106')                      # the male save is now the newest
@@ -92,11 +92,11 @@ class SaveSessionTests(SavesBase):
         self.assertEqual(res['code'], 0)
         self.assertEqual(self.times(), self.before)                          # every file and folder time, to the nanosecond
         self.assertFalse(os.path.exists(s.marker) or os.path.exists(self.state))
-        self.assertEqual(self.newest(), 'ManualSave-115')
+        self.assertEqual(self.newest(), 'ManualSave-116')
 
     def test_both_bodies_one_after_the_other_each_restored(self):
         s = self.session()
-        for body, save in (('female', 'ManualSave-115'), ('male', 'ManualSave-106')):
+        for body, save in (('female', 'ManualSave-116'), ('male', 'ManualSave-106')):
             s.select(body)
             self.assertEqual(self.newest(), save)
             s.restore()

@@ -1,0 +1,14 @@
+[2026-11-25 18:11:52.349] [info    ] [ 61672] [UTPP] UTPP CET [night] PGRUN case=pg_t07_drop_run
+[2026-11-25 18:11:55.299] [info    ] [178896] [UTPP] UTPP trav: action=9 h=1.00 ext=0.21 depth=0.21 back=4.50 v=3.9 kind=0 decision=Vault result=Ok(-) montage=AM_M_Neutral_Traversal_Vault_1_0_run_F_Lfoot start=19 window=0 foot=0 rank=1 floor=4.50 rays=4.50/4.50 bz=-3.50 drop=1
+[2026-11-25 18:11:55.299] [info    ] [178896] [UTPP] UTPP CET [utpp_jump_probe] game vault 
+[2026-11-25 18:11:55.300] [info    ] [178896] [UTPP] UTPP trav contact: depth=0.21 handL=-1--1 handR=25-30 root=0.00 leg=0.00 gameHands=0 grabL=0.00,-0.16,0.00 grabR=0.00,0.20,0.00 aimL=0.00,0.00,0.00 aimR=0.04,-0.32,0.02
+[2026-11-25 18:11:55.312] [info    ] [ 61672] [UTPP] UTPP CET [utpp_camera] camera vault rise ON (LocomotionDetailed 9, pitch -6.7)
+[2026-11-25 18:11:58.828] [info    ] [ 61672] [UTPP] UTPP CET [utpp_camera] camera vault rise OFF (vaults 1, peak 1.20 m, tilt 25.0 deg, shortest boom 0.90 of full, drop ahead)
+[2026-11-25 18:10:32.506] [info    ] [ 61672] [UTPP] UTPP CET [night] PGRUN case=pg_t02_hurdle_walk
+[2026-11-25 18:10:36.115] [info    ] [186596] [UTPP] UTPP CET [utpp_jump_probe] hold start v=1.6 reach=1.64 found=1 dist=1.04 h=1 depth=0.15 floor=1 kind=hurdle
+[2026-11-25 18:10:36.148] [info    ] [186596] [UTPP] UTPP trav: action=8 h=1.00 ext=0.21 depth=0.21 back=1.00 v=1.6 kind=0 decision=Mantle result=Ok(-) montage=AM_M_Neutral_Traversal_Mantle_1_0_walk_F_Rfoot start=23 window=0 foot=1 rank=1
+[2026-11-25 18:10:36.148] [info    ] [186596] [UTPP] UTPP CET [utpp_jump_probe] game climb after a hold of 0.03 s
+[2026-11-25 18:10:36.148] [info    ] [186596] [UTPP] UTPP trav contact: depth=0.21 handL=-1--1 handR=31-40 root=0.00 leg=0.00 gameHands=0 grabL=0.00,-0.16,0.00 grabR=0.00,0.20,0.00 aimL=0.00,0.00,0.00 aimR=0.04,0.19,0.02
+[2026-11-25 18:10:36.989] [info    ] [ 71364] [UTPP] UTPP MMAIR phase=Recover was=LandApproach action=none mode=clips detail=-1 onG=1 stale=0 vz=0.00 dist=-2.00 fall=0 ttl=-1.00 known=0 own=1 contact=0.00 rate=1.00 ep=1 to=0 falls=1 lands=1 hb=0 resets=0
+[2026-11-25 18:12:10.583] [info    ] [ 61672] [UTPP] UTPP CET [night] PGRUN case=pg_p01_pillar_sprint
+

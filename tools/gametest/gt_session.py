@@ -26,7 +26,7 @@ import graphics_profile  # noqa: E402
 import gt_log  # noqa: E402
 import select_save  # noqa: E402
 
-BODY_SAVES = {'female': 'ManualSave-115', 'male': 'ManualSave-106'}
+BODY_SAVES = {'female': 'ManualSave-116', 'male': 'ManualSave-106'}
 POSE_BODY = {'female': 'woman', 'male': 'man'}          # the name of the body in the pose recording
 BODY_CHOICES = ('keep', 'female', 'male', 'both')
 MARKER_NAME = 'body_session.json'

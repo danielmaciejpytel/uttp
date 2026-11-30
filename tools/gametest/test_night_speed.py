@@ -431,7 +431,7 @@ class MainBodyTests(unittest.TestCase):
         out_root = os.path.join(d, 'night')
         events = []
         saves = os.path.join(d, 'saves')
-        for name in ('ManualSave-106', 'ManualSave-115'):
+        for name in ('ManualSave-106', 'ManualSave-116'):
             os.makedirs(os.path.join(saves, name))
             with open(os.path.join(saves, name, 'sav.dat'), 'wb') as f:
                 f.write(b'x')
@@ -470,7 +470,7 @@ class MainBodyTests(unittest.TestCase):
         with open(os.path.join(out_root, files[-1]), encoding='utf-8') as f:
             results = json.load(f)
         self.assertEqual([r['body'] for r in results], ['female', 'male'])
-        for r, save in zip(results, ('ManualSave-115', 'ManualSave-106')):
+        for r, save in zip(results, ('ManualSave-116', 'ManualSave-106')):
             self.assertEqual(r['saves']['select']['save'], save)
             self.assertEqual((r['saves']['restore']['code'], r['saves']['restore']['restored']), (0, True))
 
@@ -490,8 +490,8 @@ class MainBodyTests(unittest.TestCase):
         d = tempfile.mkdtemp(prefix='mb_')
         self.addCleanup(lambda: __import__('shutil').rmtree(d, ignore_errors=True))
         saves = os.path.join(d, 'saves')
-        os.makedirs(os.path.join(saves, 'ManualSave-115'))
-        with open(os.path.join(saves, 'ManualSave-115', 'sav.dat'), 'wb') as f:
+        os.makedirs(os.path.join(saves, 'ManualSave-116'))
+        with open(os.path.join(saves, 'ManualSave-116', 'sav.dat'), 'wb') as f:
             f.write(b'x')
         state = os.path.join(d, 'state.json')
         real_session = gt_session.SaveSession
@@ -587,7 +587,7 @@ class BodyCheckTests(PoseBaselineBodyTests):
     def test_the_summary_of_both_bodies_shows_a_mismatch_and_the_save_results(self):
         import gt_session as gsn
         digests = {'female': {'run': 'r1', 'result': 'ok', 'pose_body': 'woman', 'scenarios': {}, 'perf': None, 'skipped': None,
-                              'body_mismatch': None, 'saves': {'select': {'save': 'ManualSave-115'},
+                              'body_mismatch': None, 'saves': {'select': {'save': 'ManualSave-116'},
                                                                'restore': {'code': 0, 'restored': True, 'lines': []}}},
                    'male': {'run': 'r2', 'result': 'ok', 'pose_body': 'woman', 'scenarios': {}, 'perf': None, 'skipped': None,
                             'body_mismatch': 'x', 'saves': {'select': {'save': 'ManualSave-106'},
@@ -596,7 +596,7 @@ class BodyCheckTests(PoseBaselineBodyTests):
         text = chr(10).join(gsn.side_by_side_lines(digests))
         self.assertIn('male: !!! BODY MISMATCH', text)
         self.assertNotIn('female: !!! BODY MISMATCH', text)
-        self.assertIn('female: save ManualSave-115 selected; restore code 0, restored=True', text)
+        self.assertIn('female: save ManualSave-116 selected; restore code 0, restored=True', text)
         self.assertIn('male: save ManualSave-106 selected; restore code 3', text)
         self.assertIn('!!! ManualSave-106  changed by the game since it was selected', text)
 

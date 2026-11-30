@@ -317,6 +317,47 @@ def hand_cmd(rec: str | None = None) -> str:
             "Game.UTPPLogLine('[night] RF_HAND ok='..tostring(ok)..' '..tostring(e))")
 
 
+SLOT_RE = re.compile(r'slot=(-?\d+) match=([01]) queued=([01])')
+
+
+def slot_cmd(rec: str, equip: bool) -> str:
+    """The first weapon slot (the one the pad draw takes the weapon from). equip=True queues an EquipRequest of the owned copy
+    of `rec` into slot 0 when the slot holds something else; equip=False only reads. Echo `[night] RF_SLOT ok=..
+    slot=<TweakDBID hash in slot 0, 0 = empty> match=<1 when it is `rec`> queued=<1 when a request was queued>`."""
+    return ("local ok,e=pcall(function() local p=Game.GetPlayer() local ts=Game.GetTransactionSystem() " + _LUA_IDS
+            + "local es=Game.GetScriptableSystemsContainer():Get('EquipmentSystem') "
+            "local area=Enum.new('gamedataEquipmentArea','Weapon') local tdb=TweakDBID.new('" + rec + "') "
+            "local cur=es:GetItemInEquipSlot(p,area,0) local h=0 if cur and ItemID.IsValid(cur) then h=ItemID.GetTDBID(cur).hash end "
+            "local q=0 if " + ('true' if equip else 'false') + " and h~=tdb.hash then local have=ids(tdb) "
+            "if #have==0 then error('item not in the inventory') end "
+            "local r=EquipRequest.new() r.owner=p r.itemID=have[1] r.slotIndex=0 es:QueueRequest(r) q=1 end "
+            "return 'slot='..h..' match='..(h==tdb.hash and 1 or 0)..' queued='..q end) "
+            "Game.UTPPLogLine('[night] RF_SLOT ok='..tostring(ok)..' '..tostring(e))")
+
+
+def draw_diag_cmd() -> str:
+    """Read-only state after a pad draw that did not take: weapon slot 0, gameplay-restriction tags and the applied
+    status effects of the player, and whether the weapon wheel is open. Echo
+    `[night] DRAWDIAG ok=.. slot0=<hash> wheel=<0|1|?> tags=<a,b> effects=<id;id>`."""
+    return ("local ok,e=pcall(function() local p=Game.GetPlayer() local h,tags,fx=0,'','' "
+            "pcall(function() local es=Game.GetScriptableSystemsContainer():Get('EquipmentSystem') "
+            "local cur=es:GetItemInEquipSlot(p,Enum.new('gamedataEquipmentArea','Weapon'),0) "
+            "if cur and ItemID.IsValid(cur) then h=ItemID.GetTDBID(cur).hash end end) "
+            "for _,t in ipairs({'NoCombat','VehicleScene','NoWeapons','FirearmsNoUnequip','NoCameraControl','Fists'}) do "
+            "pcall(function() if StatusEffectSystem.ObjectHasStatusEffectWithTag(p,t) then tags=tags..t..',' end end) end "
+            "pcall(function() for _,s in ipairs(Game.GetStatusEffectSystem():GetAppliedEffects(p:GetEntityID())) do "
+            "fx=fx..TDBID.ToStringDEBUG(s:GetRecord():GetID())..';' end end) "
+            "local wh='?' pcall(function() local d=GetAllBlackboardDefs().UI_QuickSlotsData "
+            "wh=Game.GetBlackboardSystem():Get(d):GetBool(d.UIRadialContextRequest) and '1' or '0' end) "
+            "return 'slot0='..h..' wheel='..wh..' tags='..tags..' effects='..fx end) "
+            "Game.UTPPLogLine('[night] DRAWDIAG ok='..tostring(ok)..' '..tostring(e))")
+
+
+def parse_slot(res: str) -> dict | None:
+    m = SLOT_RE.search(res or '')
+    return {'hash': int(m.group(1)), 'match': m.group(2) == '1', 'queued': m.group(3) == '1'} if m else None
+
+
 def holster_cmd() -> str:
     """UnequipWeapon request. Echo `[night] RF_HOLSTER ok=..`."""
     return gw.holster_cmd().replace('MW_HOLSTER', 'RF_HOLSTER')
