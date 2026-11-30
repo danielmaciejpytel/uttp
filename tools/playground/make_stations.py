@@ -92,7 +92,8 @@ def cluster(boxes):
 def build(layout, anchor):
     boxes = layout['boxes']
     floor = next(b for b in boxes if b['name'] == 'floor')
-    solid = [b for b in boxes if b['name'] != 'floor' and top(b) > 0.15]
+    # the ceiling spans the whole floor high above it; it is no obstacle for a standing point
+    solid = [b for b in boxes if b['name'] not in ('floor', 'ceiling') and top(b) > 0.15]
     st = []
 
     # open run: floor grid point with the most clearance
