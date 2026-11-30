@@ -147,11 +147,62 @@ SPAWN_CODEWARE_CMD = (
     "s.position=Vector4.new(a.x+r.x*3+f.x*2,a.y+r.y*3+f.y*2,a.z+0.3,1) s.orientation=EulerAngles.new(0,0,f:ToRotation().yaw):ToQuat() "
     "s.alwaysSpawned=true s.persistState=false s.persistSpawn=false s.tags={'" + NIGHT_TAG + "'} "
     "return des:CreateEntity(s) end) Game.UTPPLogLine('[night] SPAWN codeware ok='..tostring(ok)..' '..tostring(e))")
-# fallback 1: the game's own summon (the car drives up to V)
-SPAWN_SUMMON_CMD = ("local ok,r=pcall(function() return Game.GetVehicleSystem():SpawnActivePlayerVehicle() end) "
-                    "Game.UTPPLogLine('[night] SPAWN summon ok='..tostring(ok)..' r='..tostring(r))")
+# fallback 1: the game's own summon (the car drives up to V). SpawnActivePlayerVehicle takes `opt vehicleType` and an
+# omitted enum is 0 = Bike (vehicleSystem.script:6, orphans.script:5296), so the type is always given: first the active type
+# of the quick slots (what the game's own summon passes, quickSlotsManager.script:870), then Car, then SpawnPlayerVehicle
+# with the first unlocked car record and spawnOnlyOnValidRoad=false (vehicleSystem.script:8). Echo
+# '[night] SPAWN summon ok=<pcall> r=<accepted> via=<variant>' (via=none: every variant refused).
+SPAWN_SUMMON_CMD = (
+    "local via='none' local ok,r=pcall(function() local vs=Game.GetVehicleSystem() local p=Game.GetPlayer() "
+    "local t=nil pcall(function() t=p:GetQuickSlotsManager():GetActiveVehicleType() end) "
+    "if t~=nil and vs:SpawnActivePlayerVehicle(t) then via='active:'..tostring(t) return true end "
+    "if vs:SpawnActivePlayerVehicle(gamedataVehicleType.Car) then via='car' return true end "
+    "local l=vs:GetPlayerUnlockedVehicles() for i=1,#l do "
+    "if l[i].vehicleType==gamedataVehicleType.Car and vs:SpawnPlayerVehicle(gamedataVehicleType.Car,l[i].recordID,false) then "
+    "via='unlocked:'..TDBID.ToStringDEBUG(l[i].recordID) return true end end return false end) "
+    "Game.UTPPLogLine('[night] SPAWN summon ok='..tostring(ok)..' r='..tostring(r)..' via='..via)")
+
+
+def spawn_codeware_at_cmd(at, yaw: float) -> str:
+    """Playground fallback when the game refuses every summon (the native call refused with all its gates open, 2026-12-01):
+    a Codeware car of the player's active CAR record (else FALLBACK_VEHICLE) at `at` (z + 0.3) facing game yaw `yaw`, tagged
+    NIGHT_TAG like SPAWN_CODEWARE_CMD (found by NightPos as src=tag). The game's own F-hold exit worked on such a car
+    (run 20261007-153316). Echo '[night] SPAWN codeware ok=<bool> <entity id or error>'."""
+    x, y, z = (float(v) for v in at[:3])
+    return ("local ok,e=pcall(function() local des=Game.GetDynamicEntitySystem() des:DeleteTagged('" + NIGHT_TAG + "') "
+            "local id=nil pcall(function() id=Game.GetVehicleSystem():GetActivePlayerVehicle(gamedataVehicleType.Car).recordID end) "
+            "if not id or id.hash==0 then id=TweakDBID.new('" + FALLBACK_VEHICLE + "') end "
+            f"local s=DynamicEntitySpec.new() s.recordID=id s.position=Vector4.new({x:.2f},{y:.2f},{z + 0.3:.2f},1) "
+            f"s.orientation=EulerAngles.new(0,0,{float(yaw):.1f}):ToQuat() "
+            "s.alwaysSpawned=true s.persistState=false s.persistSpawn=false s.tags={'" + NIGHT_TAG + "'} "
+            "return des:CreateEntity(s) end) Game.UTPPLogLine('[night] SPAWN codeware ok='..tostring(ok)..' '..tostring(e))")
+
+
+# a refused summon: the state the game's summon gates read (vehicleSystem.script:65-108, quickSlotsManager.script:862-885),
+# one '[night] SUMPROBE <name>=<value>' line each, so the cause can be read from the log
+SUMMON_PROBE_CMD = (
+    "pcall(function() local function L(s) pcall(function() Game.UTPPLogLine('[night] SUMPROBE '..s) end) end "
+    "local function T(n,f) local ok,r=pcall(f) L(n..'='..(ok and tostring(r) or ('ERR '..tostring(r)))) end "
+    "local vs=Game.GetVehicleSystem() local p=Game.GetPlayer() local g=p:GetGame() "
+    "local d=GetAllBlackboardDefs().VehicleSummonData local bb=Game.GetBlackboardSystem():Get(d) "
+    "T('fact_unlock_car_hud_dpad',function() return Game.GetQuestsSystem():GetFactStr('unlock_car_hud_dpad') end) "
+    "T('garageState',function() return bb:GetUint(d.GarageState) end) "
+    "T('summonState',function() return bb:GetUint(d.SummonState) end) "
+    "T('qsmActiveType',function() return p:GetQuickSlotsManager():GetActiveVehicleType() end) "
+    "for _,n in ipairs({'Bike','Car'}) do local t=gamedataVehicleType[n] "
+    "T('active'..n,function() local a=vs:GetActivePlayerVehicle(t) return TDBID.ToStringDEBUG(a.recordID)..' unlocked='..tostring(a.isUnlocked) end) "
+    "T('cooldown'..n,function() return vs:IsActivePlayerVehicleOnCooldown(t) end) end "
+    "T('unlocked',function() local l=vs:GetPlayerUnlockedVehicles() local s=tostring(#l)..':' "
+    "for i=1,math.min(#l,6) do s=s..' '..TDBID.ToStringDEBUG(l[i].recordID)..'/'..tostring(l[i].vehicleType) end return s end) "
+    "T('restricted',function() return VehicleSystem.IsSummoningVehiclesRestricted() end) end)")
+SUMPROBE_RE = re.compile(r'\[night\] SUMPROBE (\w+)=(.*)')
+# walk toggle without a key (G has no pad binding): the event the game's G listener queues (player.script:1266-1271)
+WALK_TOGGLE_CMD = (
+    "local ok,e=pcall(function() local ev=PSMPostponedParameterBool.new() ev.id=CName.new('ToggleWalkInputRegistered') "
+    "ev.aspect=gamestateMachineParameterAspect.Permanent ev.value=true Game.GetPlayer():QueueEvent(ev) end) "
+    "Game.UTPPLogLine('[night] WALKTOGGLE ok='..tostring(ok)..' '..tostring(e))")
 SPAWN_CMD = SPAWN_CODEWARE_CMD
-SPAWN_SUMMON_RE = re.compile(r'\[night\] SPAWN summon ok=(\w+) r=(\S+)')
+SPAWN_SUMMON_RE = re.compile(r'\[night\] SPAWN summon ok=(\w+) r=(\S+)(?: via=(\S+))?')
 # playground (night.py summon_teleport): the summoned player vehicle - found like mount_cmd finds it, through the summon
 # blackboard (VehicleSummonDataDef.SummonedVehicleEntityID, GameInstance.FindEntityByID) - is teleported onto the car lane
 VEHTP_ECHO = '[night] VEHTP ok='
@@ -181,7 +232,7 @@ def parse_summon(text: str | None) -> dict | None:
     found = None
     for m in SPAWN_SUMMON_RE.finditer(text or ''):
         found = m
-    return {'ok': found.group(1) == 'true', 'accepted': found.group(2) == 'true'} if found else None
+    return {'ok': found.group(1) == 'true', 'accepted': found.group(2) == 'true', 'via': found.group(3)} if found else None
 
 
 def parse_vehtp(text: str | None) -> dict | None:

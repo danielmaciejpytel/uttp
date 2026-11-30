@@ -333,12 +333,28 @@ class PlaygroundNight(unittest.TestCase):
         self.assertIn('ok=false', ep['summon_teleport']['why'])
         self.assertEqual([lab for lab, _ in n.sent], ['spawn/summon_teleport'])
         n = self.make()                                   # refused, nothing on the blackboard: one read, no 20 s wait
-        n.replies['summon_teleport'] = '[night] SPAWN summon ok=true r=false'
+        n.replies['summon_teleport'] = '[night] SPAWN summon ok=true r=false via=none'
+        n.replies['summon_probe'] = '[night] SUMPROBE garageState=1\n[night] SUMPROBE restricted=false'
         n.replies['summon_tp'] = '[night] VEHTP ok=true found=0'
+        n.replies['codeware_lane'] = '[night] SPAWN codeware ok=false nil'
         ep = {'events': []}
         self.assertIsNone(n.summon_teleport(None, Guard(), ep))
         self.assertIn('refused', ep['summon_teleport']['why'])
-        self.assertEqual([lab for lab, _ in n.sent], ['spawn/summon_teleport', 'vehicle/summon_tp'])
+        self.assertIn('Codeware car on the lane was not confirmed', ep['summon_teleport']['why'])
+        self.assertEqual(ep['summon_teleport']['probe'], {'garageState': '1', 'restricted': 'false'})
+        self.assertEqual([lab for lab, _ in n.sent], ['spawn/summon_teleport', 'spawn/summon_probe', 'vehicle/summon_tp',
+                                                      'spawn/codeware_lane'])
+        n = self.make()                                   # refused, nothing there: the Codeware car on the lane is used
+        n.replies['summon_teleport'] = '[night] SPAWN summon ok=true r=false via=none'
+        n.replies['summon_probe'] = '[night] SUMPROBE restricted=false'
+        n.replies['summon_tp'] = '[night] VEHTP ok=true found=0'
+        n.replies['codeware_lane'] = '[night] SPAWN codeware ok=true 123'
+        n.args.spawn_wait = 0.0
+        n.answers = [vpos(110.0, 187.5, v=(110.3, 190.2, 50.0))]
+        ep = {'events': []}
+        self.assertIsNotNone(n.summon_teleport(None, Guard(), ep))
+        self.assertEqual((ep['summon_teleport']['codeware_car'], ep['summon_teleport']['reused']), (True, False))
+        self.assertNotIn('summon_tp', [lab.split('/')[-1] for lab, _ in n.sent][3:])   # no second blackboard teleport
         n = self.make()                                   # refused, an earlier vehicle still there: used, marked reused
         n.replies['summon_teleport'] = '[night] SPAWN summon ok=true r=false'
         n.replies['summon_tp'] = '[night] VEHTP ok=true found=1 before=1.00,2.00,3.00 bike=true'
@@ -364,7 +380,10 @@ class PlaygroundNight(unittest.TestCase):
         self.assertIn('not on the lane', ep['summon_teleport']['why'])
 
     def test_parse_echoes(self):
-        self.assertEqual(gn.parse_summon('x [night] SPAWN summon ok=true r=false'), {'ok': True, 'accepted': False})
+        self.assertEqual(gn.parse_summon('x [night] SPAWN summon ok=true r=false'),
+                         {'ok': True, 'accepted': False, 'via': None})
+        self.assertEqual(gn.parse_summon('[night] SPAWN summon ok=true r=true via=car'),
+                         {'ok': True, 'accepted': True, 'via': 'car'})
         self.assertIsNone(gn.parse_summon(None))
         tp = gn.parse_vehtp('[night] VEHTP ok=true found=1 before=1.50,-2.00,3.25 bike=false')
         self.assertEqual((tp['ok'], tp['found'], tp['before'], tp['bike']), (True, True, (1.5, -2.0, 3.25), False))

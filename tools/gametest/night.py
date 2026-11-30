@@ -1932,19 +1932,36 @@ class Night:
         self.cycle.setdefault('recoveries', []).append(ev)
         return ev
 
+    def pad_tap(self, pad, guard, button: str, hold: float = 0.08) -> None:
+        """One pad button tap through a one-step scenario (not recorded in the plan runs); the pad is neutral otherwise."""
+        sc = parse_scenario(f'tap_{button.lower()}', {'steps': [{'name': 'tap', 'duration': 0.1 + hold + 0.15,
+                                                                 'ls': [[0, 0, 0]], 'rs': [[0, 0, 0]],
+                                                                 'buttons': [{'t': 0.1, 'button': button, 'hold': hold}],
+                                                                 'metrics': False}]})
+        res = gt_run.run_scenario(sc, pad, guard)
+        self.touched()
+        if res['aborted']:
+            raise (StopNight if is_user_stop(res['aborted']) else CycleError)(res['aborted'])
+
     def crouch_toggle(self, pad, guard, want: str) -> dict:
-        """Crouch / uncrouch by keyboard C (ToggleCrouch IK_C), verified by MMTRACE stance; one retry."""
+        """Crouch / uncrouch by keyboard C (ToggleCrouch IK_C) - with --background by the pad crouch toggle (R3 tap,
+        gn.CROUCH_PAD_BUTTONS) - verified by MMTRACE stance; one retry."""
         out = {'want': want, 'taps': 0, 'confirmed': False, 'start': datetime.now()}
+        bg = bool(getattr(self.args, 'background', False))
         for _ in range(2):
             off = file_size(self.utpp_log)
-            self.tap_key(pad, guard, gn.SCAN_C, self.args.crouch_key_hold)
+            if bg:
+                self.pad_tap(pad, guard, gn.CROUCH_PAD_BUTTONS[0], self.args.crouch_key_hold)
+            else:
+                self.tap_key(pad, guard, gn.SCAN_C, self.args.crouch_key_hold)
             out['taps'] += 1
             if wait_for_log(self.utpp_log, off, lambda t: gn.stance_seen(gt_log.parse_text(t), want),
                             self.args.crouch_verify, sleep=guard.wait, clock=time.monotonic):
                 out['confirmed'] = True
                 break
         out['end'] = datetime.now()
-        self.log(f'[crouch] {want}: {"confirmed" if out["confirmed"] else "NOT confirmed"} after {out["taps"]} C tap(s)')
+        self.log(f'[crouch] {want}: {"confirmed" if out["confirmed"] else "NOT confirmed"} after {out["taps"]} '
+                 + ('pad R3' if bg else 'C') + ' tap(s)')
         return out
 
     def walk_toggle_tap(self, pad, guard, want: bool, why: str) -> dict:
@@ -1958,7 +1975,13 @@ class Night:
         else:
             for _ in range(2):
                 off = file_size(self.utpp_log)
-                self.tap_key(pad, guard, KEYS['G'], 0.08)
+                if getattr(self.args, 'background', False):
+                    # no pad binding: the event the game's own G listener queues (gn.WALK_TOGGLE_CMD), also a toggle
+                    if pad is not None:
+                        pad.release()
+                    self.console(pad, guard, [gn.WALK_TOGGLE_CMD])
+                else:
+                    self.tap_key(pad, guard, KEYS['G'], 0.08)
                 out['taps'] += 1
                 seen = wait_for_log(self.utpp_log, off, lambda t: gn.walk_toggled(t) is not None, self.args.crouch_verify,
                                     sleep=guard.wait, clock=time.monotonic)
@@ -2083,8 +2106,9 @@ class Night:
         """--vehicle-spawn in order. With --background the keyboard modes (vtap, vhold) are left out and the pad's own vehicle
         call (dpad) takes their place at the front: the run sends no key. An order given without keyboard modes is kept as it is
         (a scripted car only: --vehicle-spawn codeware). Playground (walls all round, no car can drive in): purpose 'mount'
-        (vehicle_mount_exit) = summon_teleport only (the player's own car, put on the car lane by script: a scripted codeware
-        car offers no game exit); anything else = the scripted car next to V (codeware)."""
+        (vehicle_mount_exit) = summon_teleport only (the player's own car, put on the car lane by script; when the game refuses
+        the summon, the active car record as a Codeware car on the lane - its game exit worked in run 20261007-153316);
+        anything else = the scripted car next to V (codeware)."""
         if self.on_playground():
             return ['summon_teleport'] if purpose == 'mount' else ['codeware']
         modes = [m.strip() for m in self.args.vehicle_spawn.split(',') if m.strip()]
@@ -3378,8 +3402,15 @@ class Night:
                                      'spawn/summon_teleport')
         summon = gn.parse_summon(text)
         rec['summon'] = summon
-        self.log(f'[vehicle] summon_teleport: summon ' + (f'ok={summon["ok"]} accepted={summon["accepted"]}' if summon
-                                                         else 'echo LOST'))
+        self.log(f'[vehicle] summon_teleport: summon ' + (f'ok={summon["ok"]} accepted={summon["accepted"]} '
+                                                         f'via={summon.get("via")}' if summon else 'echo LOST'))
+        if summon and summon['ok'] and not summon['accepted']:
+            # every typed variant refused: the state of the game's summon gates goes into the log and the episode
+            probe = dict(gn.SUMPROBE_RE.findall(self.console_verified(
+                pad, guard, gn.SUMMON_PROBE_CMD, lambda t: '[night] SUMPROBE restricted=' in t, 'spawn/summon_probe') or ''))
+            rec['probe'] = probe
+            self.log('[vehicle] summon_teleport: refused summon state: '
+                     + (' '.join(f'{k}={v.strip()}' for k, v in probe.items()) or 'no SUMPROBE line'))
         if summon is None:
             fail('the summon command was lost (no echo)')
             return None
@@ -3387,7 +3418,7 @@ class Night:
             fail('the summon command failed (ok=false)')
             return None
         # refused: no new car comes, one read shows whether an earlier active vehicle is still on the blackboard
-        end, tp, polls = time.monotonic() + (SUMMON_FIND_S if summon['accepted'] else 0.0), None, 0
+        end, tp, polls, codeware = time.monotonic() + (SUMMON_FIND_S if summon['accepted'] else 0.0), None, 0, False
         while True:
             polls += 1
             tp = gn.parse_vehtp(self.console_verified(pad, guard, gn.summon_teleport_cmd(lane, yaw),
@@ -3398,22 +3429,37 @@ class Night:
                 fail(f'the teleport of the summoned vehicle failed: {tp["text"]}')
                 return None
             if time.monotonic() >= end:
-                fail(f'no summoned vehicle entity within {SUMMON_FIND_S:g} s ({polls} reads)' if summon['accepted'] else
-                     'the summon was refused (accepted=false) and no earlier vehicle is on the summon blackboard')
-                return None
+                if summon['accepted']:
+                    fail(f'no summoned vehicle entity within {SUMMON_FIND_S:g} s ({polls} reads)')
+                    return None
+                # the game refused every summon variant and no earlier vehicle is there: the player's active car record as a
+                # Codeware car straight on the lane (gn.spawn_codeware_at_cmd)
+                text = self.console_verified(pad, guard, gn.spawn_codeware_at_cmd(lane, yaw),
+                                             lambda t: '[night] SPAWN codeware ok=' in t, 'spawn/codeware_lane')
+                rec['codeware'] = (text or '').strip().splitlines()[-1][-160:] if text else None
+                if not text or '[night] SPAWN codeware ok=true' not in text:
+                    fail('the summon was refused (accepted=false), no earlier vehicle on the summon blackboard and the '
+                         'Codeware car on the lane was not confirmed' + (f' ({rec["codeware"]})' if text else ' (no echo)'))
+                    return None
+                self.log('[vehicle] summon_teleport: summon refused - the active car record spawned on the lane as a '
+                         'Codeware car instead')
+                codeware = True
+                guard.wait(self.args.spawn_wait)
+                break
             guard.wait(SUMMON_POLL_S)
-        rec.update(polls=polls, pos_before_tp=[round(v, 2) for v in tp['before']], bike=tp['bike'],
-                   reused=not summon['accepted'])
-        if not summon['accepted']:
-            self.log('[vehicle] summon_teleport: summon refused - the vehicle still on the summon blackboard is REUSED '
-                     f'(was at {rec["pos_before_tp"]}, bike={tp["bike"]})')
-        if tp['bike']:
-            self.log('[vehicle] summon_teleport: WARNING - the vehicle put on the car lane is a motorcycle')
-        guard.wait(1.0)
-        tp2 = gn.parse_vehtp(self.console_verified(pad, guard, gn.summon_teleport_cmd(lane, yaw), lambda t: gn.VEHTP_ECHO in t,
-                                                   'vehicle/summon_tp'))
-        if tp2 and tp2['found']:
-            rec['second_pos_before_tp'] = [round(v, 2) for v in tp2['before']]
+        rec.update(polls=polls, codeware_car=codeware, reused=not summon['accepted'] and not codeware)
+        if not codeware:
+            rec.update(pos_before_tp=[round(v, 2) for v in tp['before']], bike=tp['bike'])
+            if not summon['accepted']:
+                self.log('[vehicle] summon_teleport: summon refused - the vehicle still on the summon blackboard is REUSED '
+                         f'(was at {rec["pos_before_tp"]}, bike={tp["bike"]})')
+            if tp['bike']:
+                self.log('[vehicle] summon_teleport: WARNING - the vehicle put on the car lane is a motorcycle')
+            guard.wait(1.0)
+            tp2 = gn.parse_vehtp(self.console_verified(pad, guard, gn.summon_teleport_cmd(lane, yaw),
+                                                       lambda t: gn.VEHTP_ECHO in t, 'vehicle/summon_tp'))
+            if tp2 and tp2['found']:
+                rec['second_pos_before_tp'] = [round(v, 2) for v in tp2['before']]
         fx, fy = gpg.forward_of_yaw(yaw)
         rx, ry = fy, -fx
         spot = (lane[0] - rx * DRIVER_SIDE_M, lane[1] - ry * DRIVER_SIDE_M, lane[2])
@@ -4607,10 +4653,16 @@ class Night:
     def scenario_needs_keyboard(self, name: str) -> bool:
         """Scenarios that always press keys (skipped with --background before they start; any other key press of a
         scenario is refused at the api and skips it the same way)."""
-        if name == 'shoulder_key' or self.scenario_key_steps(name):
+        bg = bool(getattr(self.args, 'background', False))
+        keys = self.scenario_key_steps(name)
+        if bg:      # G (walk toggle) goes through the command channel there (walk_toggle_tap)
+            sc = self.scenarios.get(name)
+            keys = [st.name for st in sc.steps if st.key and st.key.upper() != 'G'] if sc is not None else []
+        if name == 'shoulder_key' or keys:
             return True
         sc = self.scenarios.get(name)
-        return sc is not None and self.args.crouch_button == 'key' and bool(gn.crouch_toggle_steps(sc))
+        # with --background the crouch toggle steps use the pad R3 tap (crouch_toggle)
+        return sc is not None and self.args.crouch_button == 'key' and not bg and bool(gn.crouch_toggle_steps(sc))
 
     def scenario_key_steps(self, name: str) -> list[str]:
         """Names of the steps of scenario `name` that tap a keyboard key ("key" in scenarios.json); [] = pad only."""
@@ -5695,16 +5747,21 @@ def dry_run(args) -> int:
           'a summary line (weapon_draw first if NightPos shows w=0)')
     print(f'     wheel/menu recovery: --wheel-close {args.wheel_close} once, only after |stick|>=0.7 for >=1.5 s '
           'with |v|<0.3')
-    print(f'     crouch: {"keyboard C (scan 0x2E) + MMTRACE loco check" if args.crouch_button == "key" else "pad B hold"}')
+    bg = bool(getattr(args, 'background', False))
+    print('     crouch: ' + ('pad B hold' if args.crouch_button != 'key' else
+                             'pad R3 tap (--background) + MMTRACE loco check' if bg else
+                             'keyboard C (scan 0x2E) + MMTRACE loco check'))
     for n in names:
         keyed = [st for st in scenarios[n].steps if st.key] if n in scenarios else []
         if keyed:
-            print(f'     {n}: keyboard ' + ', '.join(f'{st.key} (scan 0x{KEYS[st.key]:02X}) at the start of step {st.name}'
-                                             for st in keyed)
-                  + (' - walk toggle on, verified by "[utpp_walk] walkToggled=1" (a second tap only without any walk line); '
-                     'after the scenario G again only while the newest walk line says walkToggled=1'
+            only_g = all(st.key.upper() == 'G' for st in keyed)
+            print(f'     {n}: ' + ', '.join((f'{st.key} as the walk toggle event (command channel)' if bg and st.key.upper() == 'G'
+                                             else f'keyboard {st.key} (scan 0x{KEYS[st.key]:02X})')
+                                            + f' at the start of step {st.name}' for st in keyed)
+                  + (' - walk toggle on, verified by "[utpp_walk] walkToggled=1" (a second send only without any walk line); '
+                     'after the scenario again only while the newest walk line says walkToggled=1'
                      if any(st.key == 'G' for st in keyed) else '')
-                  + ('; SKIPPED with --background (needs the keyboard)' if getattr(args, 'background', False) else
+                  + ('' if bg and only_g else '; SKIPPED with --background (needs the keyboard)' if bg else
                      '; needs the keyboard (skipped with --background)'))
     print(f'     vehicle approach: door point lon {args.door_lon} / lat {args.door_lat} m (car frame, left = driver), '
           f'car-frame waypoints around the ends (>= {gn.CLEAR_LAT} m clearance), stop within 0.8 m and lat 0.9-1.7; '
@@ -6194,9 +6251,10 @@ def finalize_args(args):
     # their own block (Night.pg_diag_on / pg_diag_off), so the other scenarios keep the logging load of earlier runs
     names = gn.resolve_sets(getattr(args, 'set', ''))
     args.diag_auto = not getattr(args, 'diag_explicit', False) and any(pgc.is_case(n) for n in names)
-    # the other scenarios are scored from the 'UTPP MOTION' trace lines (mm.trace, part of the diagnostic logs): with the
-    # logs off in the game every walking scenario is invalid, so a mixed set gets 'until' for the whole session instead
-    if args.diag_auto and any(not pgc.is_case(n) for n in names):
+    # the other scenarios are scored from the 'UTPP MOTION' trace lines and the walk / crouch checks read log lines (mm.trace
+    # and the rest of the diagnostic logs): with the logs off in the game they are all invalid, so without an explicit --diag
+    # a set with any such scenario gets 'until' for the whole session (put back before ExitGame)
+    if not getattr(args, 'diag_explicit', False) and any(not pgc.is_case(n) for n in names):
         args.diag, args.diag_auto = 'until', False
     return args
 

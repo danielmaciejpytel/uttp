@@ -689,7 +689,10 @@ class VehicleGeometryTests(unittest.TestCase):
     def test_commands_reference_verified_api(self):
         self.assertIn("GetSingleton('inkMenuScenario'):GetSystemRequestsHandler():ExitGame()", gn.QUIT_CMD)
         self.assertIn('GetDynamicEntitySystem()', gn.SPAWN_CODEWARE_CMD)
-        self.assertIn('SpawnActivePlayerVehicle()', gn.SPAWN_SUMMON_CMD)
+        # the type is always given (an omitted opt enum = Bike)
+        self.assertIn('SpawnActivePlayerVehicle(gamedataVehicleType.Car)', gn.SPAWN_SUMMON_CMD)
+        self.assertNotIn('SpawnActivePlayerVehicle()', gn.SPAWN_SUMMON_CMD)
+        self.assertIn("CName.new('ToggleWalkInputRegistered')", gn.WALK_TOGGLE_CMD)
         self.assertEqual(gn.arm_cmds('v3')[-1], 'Game.UTPPLoadDatabase("v3")')
         self.assertEqual(gn.NIGHTPOS_CMD, 'GetMod("utpp_core").NightPos("UTPPNight")')
         self.assertIn('mf:Unmount(r)', gn.UNMOUNT_CMD)
@@ -4140,7 +4143,9 @@ class CommandChannelNightTests(unittest.TestCase):
             n.hold_key(g, 0x2E, 0.05)
         self.assertTrue(n.scenario_needs_keyboard('shoulder_key'))
         crouch = next(k for k, sc in n.scenarios.items() if gn.crouch_toggle_steps(sc))
-        self.assertTrue(n.scenario_needs_keyboard(crouch))
+        self.assertFalse(n.scenario_needs_keyboard(crouch))      # background: the crouch toggle is the pad R3 tap
+        if 'walk_toggle' in n.scenarios:                          # background: G goes through the command channel
+            self.assertFalse(n.scenario_needs_keyboard('walk_toggle'))
         self.assertFalse(n.scenario_needs_keyboard('walk_forward_stop') if 'walk_forward_stop' in n.scenarios else False)
         # vehicle exit without keys: straight to the scripted unmount
         n.cycle = {'steps': []}
