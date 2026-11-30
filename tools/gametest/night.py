@@ -16,7 +16,7 @@ One cycle (Research\\logs\\night\\<cycle-ts>\\cycle.json records every step with
                   .ExitGame via GetSingleton('inkMenuScenario'); never saves), wait --quit-timeout s, then
                   `taskkill /IM`, after --kill-grace s `taskkill /F /IM`; the path used is logged.
  2 install        optional: install_cet_mods.py <mods> (game closed; rc != 0 aborts). Release content is installed
-                  with Source\tools\install\install_verified_stage.ps1, not from here.
+                  with Source\\tools\\install\\install_verified_stage.ps1, not from here.
  3 launch         --launch steam (Start-Process steam://rungameid/1091500) | exe (bin\\x64\\Cyberpunk2077.exe, cwd
                   bin\\x64); wait for the process, a new utpp-*.log and a gameplay line; --launch-timeout s, one retry.
  4 arm            focus, Game.UTPPSetMMEnabled(true), Game.UTPPSetMMTrace(true), Game.UTPPLoadDatabase("<db>")
@@ -6192,8 +6192,12 @@ def finalize_args(args):
         args.set = ro.expand_spec(args.set, entries)
     # no --diag and a set with playground cases: args.diag stays as it is for the session; the cases get 'until' only around
     # their own block (Night.pg_diag_on / pg_diag_off), so the other scenarios keep the logging load of earlier runs
-    args.diag_auto = not getattr(args, 'diag_explicit', False) and \
-        any(pgc.is_case(n) for n in gn.resolve_sets(getattr(args, 'set', '')))
+    names = gn.resolve_sets(getattr(args, 'set', ''))
+    args.diag_auto = not getattr(args, 'diag_explicit', False) and any(pgc.is_case(n) for n in names)
+    # the other scenarios are scored from the 'UTPP MOTION' trace lines (mm.trace, part of the diagnostic logs): with the
+    # logs off in the game every walking scenario is invalid, so a mixed set gets 'until' for the whole session instead
+    if args.diag_auto and any(not pgc.is_case(n) for n in names):
+        args.diag, args.diag_auto = 'until', False
     return args
 
 

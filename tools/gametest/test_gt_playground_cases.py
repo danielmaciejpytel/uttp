@@ -506,7 +506,8 @@ class PlaygroundNight(unittest.TestCase):
         self.assertEqual((args.diag, args.diag_auto), ('keep', False))
         self.assertFalse(fin('--set', 'loco').diag_auto)
         args = fin('--set', 'full', '--body', 'both')
-        self.assertEqual((args.diag, args.diag_auto, night.pg_diag_problem(args)), ('keep', True, None))
+        # a mixed set: the walking scenarios are scored from the trace lines, so 'until' for the whole session
+        self.assertEqual((args.diag, args.diag_auto, night.pg_diag_problem(args)), ('until', False, None))
         # an explicit --diag other than until: refused only when a body of the run is on the playground site
         self.assertIn('--diag off', night.pg_diag_problem(fin('--set', 'full', '--body', 'female', '--diag', 'off')))
         self.assertIn('--diag off', night.pg_diag_problem(fin('--set', 'full', '--body', 'both', '--diag', 'off')))
