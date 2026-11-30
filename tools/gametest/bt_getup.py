@@ -24,7 +24,7 @@ import time
 
 sys.dont_write_bytecode = True
 
-DEFAULT_METRIC = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', 'Build', 'wt-integ-r6', 'tools', 'ragdoll', 'getup_metric.py')
+DEFAULT_METRIC = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'ragdoll', 'getup_metric.py')
 
 
 def trace_files(d):

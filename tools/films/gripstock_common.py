@@ -31,7 +31,7 @@ TMP = os.path.join(WORK, '_tmp')
 BIN = os.path.join(WORK, 'bin')
 DATA = {'woman': (os.path.join(WC.DATA, 'utpp_motion_woman.utppmm'), os.path.join(WC.DATA, 'utpp_overlays_woman.utppov'),
                   os.path.join(WC.DATA, 'utpp_style_weights_woman.txt')),
-        'man': (os.path.join(WC.ROOT, 'Data', 'motion', 'utpp_motion_man.utppmm'), os.path.join(WC.ROOT, 'Data', 'motion', 'utpp_overlays_man.utppov'),
+        'man': (os.path.join(WC.ROOT, 'Data', 'utpp_motion_man.utppmm'), os.path.join(WC.ROOT, 'Data', 'motion', 'utpp_overlays_man.utppov'),
                 os.path.join(WC.ROOT, 'Data', 'motion', 'utpp_style_weights_man.txt'))}
 RECOIL = os.path.join(WC.ROOT, 'Data', 'recoil')
 PROFILE = {'ajax': 12, 'copperhead': 13, 'sidewinder': 14, 'masamune': 15, 'shingen': 16, 'pulsar': 17, 'saratoga': 18, 'senkoh': 19, 'defender': 23, 'dian': 24, 'warden': 25, 'borg4a': 26, 'hercules': 27}
