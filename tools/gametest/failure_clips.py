@@ -235,11 +235,11 @@ def make_clips(run_dir: str, out: str = '', pad: float = 2.0, small: bool = True
     return done
 
 
-def media_folder(run_dir: str, ext: str, media_root: str = MEDIA) -> str:
+def media_folder(run_dir: str, ext: str, media_root: str = '') -> str:
     """Media\\<ext>\\<YYYY-MM-DD>_night-<stamp>: the date comes from the run's stamp (YYYYMMDD-HHMMSS), not from today."""
     stamp = os.path.basename(os.path.abspath(run_dir))
     day = f'{stamp[:4]}-{stamp[4:6]}-{stamp[6:8]}' if re.match(r'\d{8}-\d{6}', stamp) else f'{datetime.now():%Y-%m-%d}'
-    return os.path.join(media_root, ext, f'{day}_night-{stamp}')
+    return os.path.join(media_root or MEDIA, ext, f'{day}_night-{stamp}')
 
 
 def _unique(dest: str) -> str:
@@ -257,7 +257,7 @@ def _inside(path: str, folder: str) -> bool:
     return os.path.normcase(os.path.abspath(path)).startswith(os.path.normcase(os.path.abspath(folder)) + os.sep)
 
 
-def move_to_media(run_dir: str, summary: dict, media_root: str = MEDIA, log=print) -> dict:
+def move_to_media(run_dir: str, summary: dict, media_root: str = '', log=print) -> dict:
     """Media rule: the recording and the sheet images of a night run go to Media\\mp4 / Media\\png.
 
     - rec_*.mp4 (summary['recording']['path'], else any rec_*.mp4 of the run folder) -> Media\\mp4\\<date>_night-<stamp>\\;

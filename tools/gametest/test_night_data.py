@@ -16,6 +16,7 @@ from datetime import datetime
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
+import failure_clips as fc  # noqa: E402
 import gt_collect as gc  # noqa: E402
 import gt_settings as gs  # noqa: E402
 import night  # noqa: E402
@@ -46,6 +47,9 @@ class Base(unittest.TestCase):
         self._time = night.time
         night.time = tn.FakeTime()
         self.root = tempfile.mkdtemp(prefix='nd_')
+        # clips and the Media move of a finished run go to the temp root, never to the project's Media
+        self._fc = fc.PROJECT, fc.MEDIA
+        fc.PROJECT, fc.MEDIA = self.root, os.path.join(self.root, 'Media')
         self.game = os.path.join(self.root, 'game_logs')
         self.run_dir = os.path.join(self.root, 'run')
         os.makedirs(self.game)
@@ -57,6 +61,7 @@ class Base(unittest.TestCase):
 
     def tearDown(self):
         night.time = self._time
+        fc.PROJECT, fc.MEDIA = self._fc
         shutil.rmtree(self.root, ignore_errors=True)
 
     def make(self, *extra):
