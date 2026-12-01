@@ -68,7 +68,6 @@ return {
     ["camera.vaultRise"] = "0.59999999999999998",
     ["camera.worldCamera"] = "true",
     ["camera.worldCameraRetry"] = "true",
-    ["camera.worldMovePredict"] = "true",
     ["camera.zoomUnarmed.boomFrame"] = "0.5",
     ["camera.zoomUnarmed.boomPitchScale"] = "0.25",
     ["camera.zoomUnarmed.distance"] = "1.75",
@@ -387,7 +386,6 @@ return {
     "apply camera.decoupleLocomotion(true,\"ok\")",
     "apply camera.predictBodyTurn(false,\"ok\")",
     "apply camera.worldCamera(true,\"ok\")",
-    "apply camera.worldMovePredict(true,\"ok\")",
     "apply camera.worldCameraRetry(true,\"ok\")",
     "apply camera.trace(false,\"ok\")",
     "apply camera.aim.distance(1.5,\"ok\")",
@@ -607,7 +605,6 @@ return {
     "apply camera.decoupleLocomotion(true,\"ok\")",
     "apply camera.predictBodyTurn(false,\"ok\")",
     "apply camera.worldCamera(true,\"ok\")",
-    "apply camera.worldMovePredict(true,\"ok\")",
     "apply camera.worldCameraRetry(true,\"ok\")",
     "apply camera.trace(false,\"ok\")",
     "apply camera.aim.distance(1.5,\"ok\")",
@@ -1283,14 +1280,6 @@ return {
       ["type"] = "bool"
     },
     ["camera.worldCameraRetry"] = {
-      ["default"] = "true",
-      ["hasApply"] = true,
-      ["hold"] = false,
-      ["onOff"] = false,
-      ["section"] = "camera",
-      ["type"] = "bool"
-    },
-    ["camera.worldMovePredict"] = {
       ["default"] = "true",
       ["hasApply"] = true,
       ["hold"] = false,
@@ -2569,7 +2558,6 @@ return {
     ["camera.vaultRise"] = "0.59999999999999998",
     ["camera.worldCamera"] = "true",
     ["camera.worldCameraRetry"] = "true",
-    ["camera.worldMovePredict"] = "true",
     ["camera.zoomUnarmed.boomFrame"] = "0.5",
     ["camera.zoomUnarmed.boomPitchScale"] = "0.25",
     ["camera.zoomUnarmed.distance"] = "1.75",
@@ -2874,7 +2862,6 @@ return {
     "camera.decoupleLocomotion",
     "camera.predictBodyTurn",
     "camera.worldCamera",
-    "camera.worldMovePredict",
     "camera.worldCameraRetry",
     "camera.trace",
     "camera.aim.distance",
@@ -3082,7 +3069,6 @@ return {
     "camera.decoupleLocomotion",
     "camera.predictBodyTurn",
     "camera.worldCamera",
-    "camera.worldMovePredict",
     "camera.worldCameraRetry",
     "camera.trace",
     "camera.aim.distance",
@@ -3280,7 +3266,6 @@ return {
     "apply camera.decoupleLocomotion(true,\"ok\")",
     "apply camera.predictBodyTurn(false,\"ok\")",
     "apply camera.worldCamera(true,\"ok\")",
-    "apply camera.worldMovePredict(true,\"ok\")",
     "apply camera.worldCameraRetry(true,\"ok\")",
     "apply camera.trace(false,\"ok\")",
     "apply camera.aim.distance(1.5,\"ok\")",
@@ -3488,7 +3473,6 @@ camera.aim.enabled=true\r\
 camera.decoupleLocomotion=true\r\
 camera.predictBodyTurn=false\r\
 camera.worldCamera=true\r\
-camera.worldMovePredict=true\r\
 camera.worldCameraRetry=true\r\
 camera.trace=false\r\
 camera.aim.distance=1.5\r\
@@ -3660,7 +3644,6 @@ vehicle.jumpOutSidePush=true\r\
       "camera.decoupleLocomotion",
       "camera.predictBodyTurn",
       "camera.worldCamera",
-      "camera.worldMovePredict",
       "camera.worldCameraRetry",
       "camera.trace",
       "camera.aim.distance",
@@ -3886,7 +3869,6 @@ vehicle.jumpOutSidePush=true\r\
     ["camera.vaultRise"] = "0.59999999999999998",
     ["camera.worldCamera"] = "true",
     ["camera.worldCameraRetry"] = "true",
-    ["camera.worldMovePredict"] = "true",
     ["camera.zoomUnarmed.boomFrame"] = "0.5",
     ["camera.zoomUnarmed.boomPitchScale"] = "0.25",
     ["camera.zoomUnarmed.distance"] = "1.75",
@@ -4160,7 +4142,6 @@ camera.aim.enabled=true\r\
 camera.decoupleLocomotion=true\r\
 camera.predictBodyTurn=false\r\
 camera.worldCamera=true\r\
-camera.worldMovePredict=true\r\
 camera.worldCameraRetry=true\r\
 camera.trace=false\r\
 camera.aim.distance=1.5\r\
@@ -4360,7 +4341,6 @@ other.module=42\r\
     "/utpp/camera|switch|camera.decoupleLocomotion",
     "/utpp/camera|switch|camera.predictBodyTurn",
     "/utpp/camera|switch|camera.worldCamera",
-    "/utpp/camera|switch|camera.worldMovePredict",
     "/utpp/camera|switch|camera.worldCameraRetry",
     "/utpp/camera|switch|camera.trace",
     "/utpp/camera|float|camera.aim.distance",

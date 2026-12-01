@@ -149,13 +149,11 @@ M.CM = CM
 M.cfg = CM.config()
 M.profiles = {}
 for i, p in ipairs(CM.DEFAULT_PROFILES) do M.profiles[i] = CM.copyProfile(p) end
-M.MOVE_PREDICT_FADE = 0.3 -- s, camera.worldMovePredict fade-in after a vehicle hold / camera switch
 M.rt = { profileIndex = 2, profileCount = 3, zoom = 0, freeHeld = false, override = nil, body = true, audio = true,
          fppWithWeapon = true, mouseScale = 0, startTpp = false, profileBlend = 0.5, poseNudge = true,
          aimReturn = true, aimReturnBlend = 0.35,
          trace = false, -- camera.trace (10 Hz camTrace lines in third person)
          worldCamera = true, -- camera.worldCamera (separate camera entity in world space)
-         worldMovePredict = true, -- camera.worldMovePredict (world camera written at V's position after this frame's move)
          worldCameraRetry = true, -- a failed world camera is spawned again (WC_FAIL_RETRY s, WC_FAIL_MAX times)
          -- "Vehicle" added - the vault over a parked car put the camera inside the body (hits=0 in camTrace);
          -- with the group the boom shortens (hits 2-3, 2.8 -> 1.8 m) and returns after the landing
@@ -2006,16 +2004,6 @@ function M.RegisterSettings(core)
       v = v ~= false
       if v ~= (M.rt.worldCamera ~= false) then M.Log("world camera setting -> " .. tostring(v)) end
       M.rt.worldCamera = v
-    end })
-  R({ key = "camera.worldMovePredict", section = "camera", type = "bool", default = true,
-    label = "World camera: follow V's move of this frame",
-    desc = "The camera is placed before the game moves V in the frame. On: it is placed where V will be drawn (V's position plus "
-      .. "velocity times the frame time), so V no longer jumps a few centimetres against the camera when the frame time changes "
-      .. "(a long frame). Off: placed at V's position before the move.",
-    apply = function(v)
-      v = v ~= false
-      if v ~= (M.rt.worldMovePredict ~= false) then M.Log("world camera move prediction setting -> " .. tostring(v)) end
-      M.rt.worldMovePredict = v
     end })
   R({ key = "camera.worldCameraRetry", section = "camera", type = "bool", default = true,
     label = "World camera: retry after a failure",
@@ -4591,27 +4579,8 @@ if type(registerForEvent) == "function" then
             if useW then
               -- world camera: the world pose as is (no entity space, no turn prediction)
               local wq = (kind == "orbit") and res.q or CM.qFromYawPitch(wyaw, wpitch)
-              -- (camera.worldMovePredict) this script runs before the game moves V in the frame and the mesh is drawn after the
-              -- move: V's capsule step of the frame is velocity * frame time (measured: residual p99 0.5 cm), so the world pose
-              -- is shifted by it. Without the shift the camera trails V by one frame of motion, invisible at a steady frame time,
-              -- but a frame time change (a long frame) makes V jump 5-15 cm against the camera for one frame.
-              -- Only for the orbit, faded in over MOVE_PREDICT_FADE s after a vehicle hold / release or a camera switch: V's
-              -- velocity jumps when V leaves a vehicle, and the release blend must start with the camera's own speed.
-              local wp = wpos
-              G.movePred = 0
-              local mpOn = M.rt.worldMovePredict ~= false and kind == "orbit" and not vh.held and not freeze
-              G.movePredW = mpOn and math.min(1, (G.movePredW or 0) + dt / M.MOVE_PREDICT_FADE) or 0
-              if mpOn and G.movePredW > 0 and dt > 0 and dt < 0.25 then
-                local okV, v = pcall(function() return player:GetVelocity() end)
-                if okV and v ~= nil then
-                  local sx, sy = (v.x or 0) * dt * G.movePredW, (v.y or 0) * dt * G.movePredW
-                  wp = CM.v3(wpos.x + sx, wpos.y + sy, wpos.z)
-                  G.movePred = math.sqrt(sx * sx + sy * sy)
-                end
-              end
-              cam:SetLocalTransform(V4(wp), Quaternion.new(wq.i, wq.j, wq.k, wq.r))
+              cam:SetLocalTransform(V4(wpos), Quaternion.new(wq.i, wq.j, wq.k, wq.r))
             else
-              G.movePredW = 0 -- component camera: no move prediction; a later switch to the world camera fades it in
               local lp, lq = res.localPos, res.localQ
               if kind ~= "orbit" then lp, lq = CM.toLocal(ppos, playerQ, wpos, CM.qFromYawPitch(wyaw, wpitch))
               elseif (G.pred or 0) ~= 0 then lp, lq = CM.toLocal(ppos, CM.qmul(CM.qFromYawPitch(G.pred, 0), playerQ), wpos, res.q) end

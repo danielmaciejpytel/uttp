@@ -2126,23 +2126,6 @@ do
     check("W: the written pose is world space around V at (100, 50, 10) and looks along V (yaw 37)",
           CM.dist(W.wc.wp, W.pos) > 1.0 and CM.dist(W.wc.wp, W.pos) < 6 and math.abs(CM.wrapDeg(camYaw - 37)) < 2,
           string.format("(%.2f,%.2f,%.2f) yaw %.1f", W.wc.wp.x, W.wc.wp.y, W.wc.wp.z, camYaw))
-    -- (camera.worldMovePredict, default on) V moving: the world pose leads by her move of this frame (velocity * frame time),
-    -- because the script runs before the game moves V and the mesh is drawn after the move; off: the solver pose as is
-    do
-      local speed0 = W.speed
-      W.speed = 3
-      frames(W, 1 / 30, 30)
-      local r2, f = cam.G.last, CM.forward(W.yaw, 0)
-      local want = CM.add(r2.world, CM.v3(f.x * 3 / 30, f.y * 3 / 30, 0))
-      check("W: moving V: world camera written at the solver pose + velocity * frame time (10 cm at 3 m/s, 33 ms)",
-            CM.dist(W.wc.wp, want) < 1e-6, string.format("d=%.6f", CM.dist(W.wc.wp, want)))
-      setW(W, C, "camera.worldMovePredict", false)
-      frames(W, 1 / 30, 30)
-      check("W: camera.worldMovePredict off: the solver pose as is", CM.dist(W.wc.wp, cam.G.last.world) < 1e-9,
-            string.format("d=%.6f", CM.dist(W.wc.wp, cam.G.last.world)))
-      setW(W, C, "camera.worldMovePredict", true)
-      W.speed = speed0
-    end
     check("W: watchdog sees the world camera rendering (no re-activation)", cam.stats.reactivations == 0)
     check("W: camTrace wcam=1 while the world camera is written", string.find(lastTrace(W), "wcam=1", 1, true) ~= nil, lastTrace(W))
     check("W: Status() shows the world camera", string.find(cam.Status(), "wcam=ready use=world route=static entity=9001", 1, true) ~= nil,
