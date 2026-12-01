@@ -8,6 +8,9 @@
 //    obstacle data, their collision tests, their capsule movement) get evaluated closer to the edge. Nothing is ever forced:
 //    when neither check passes, the held jump is released as a normal jump (time out, at the edge, input released, turned
 //    away, stopped, obstacle lost). The probe only decides whether holding is worth it.
+//    A held press also reaches the game's climb check, whose probe sees a 1 m block farther out than the vault reach at walking
+//    speed: during a hold for a thin obstacle (a hurdle) that the game reports as vaultable, the climb waits until V has been
+//    inside the vault reach for one frame, so the vault gets its check first (a deep block or a failed vault still climbs).
 //  - Drop vault (menu option, default off): the game hands over its vault with the landing clamped to the feet height, so a
 //    drop behind the obstacle cannot be read from it. A downward ray behind the obstacle measures the real floor and sends it
 //    to the DLL (UTPPFeedTraversalBackFloor), which then selects the vault-and-fall clip when the option is on.
@@ -39,6 +42,15 @@ public func UTPPObstacleReachM(speed: Float) -> Float {
   return MinF(byRef, 1.0 + speed * UTPPObstacleMaxHoldS());
 }
 
+// The game's vault reach (VaultDecisions.ObstacleLengthCheck with the tweaks above): front edge distance along the input
+// direction below which the vault passes its length check.
+public func UTPPGameVaultReachM(speed: Float) -> Float {
+  return 0.6 + 1.4 * MinF(1.0, speed / 8.5) + 0.05;
+}
+
+// probe depth below which the obstacle is a hurdle rather than a mantle (UTPPObstacleKindName)
+public func UTPPObstacleThinDepthM() -> Float { return 0.59; }
+
 public class UTPPTraversalState extends ScriptableSystem {
   private let m_reach: Bool;
   private let m_dropVault: Bool;
@@ -52,6 +64,10 @@ public class UTPPTraversalState extends ScriptableSystem {
   private let m_climbAfterHold: Int32;
   private let m_vaultAfterHold: Int32;
   private let m_jumpAfterHold: Int32;
+  private let m_holdThin: Bool;        // the held obstacle is thin enough for a hurdle
+  private let m_inVaultReachAt: Float; // sim time of the first climb check inside the vault reach during this hold, < 0 none
+  private let m_climbWaits: Int32;
+  private let m_climbWaitsThisHold: Int32;
 
   public func SetReach(on: Bool) -> Void {
     this.m_reach = on;
@@ -67,12 +83,31 @@ public class UTPPTraversalState extends ScriptableSystem {
   public func LogOn() -> Bool { return this.m_log || UTPPGroundRecorderOn(); }
   public func Holding() -> Bool { return this.m_holding; }
   public func HoldElapsed(now: Float) -> Float { return now - this.m_holdStart; }
-  public func StartHold(now: Float) -> Void {
+  public func StartHold(now: Float, thin: Bool) -> Void {
     this.m_holding = true;
     this.m_released = false;
     this.m_holdStart = now;
+    this.m_holdThin = thin;
+    this.m_inVaultReachAt = -1.0;
+    this.m_climbWaitsThisHold = 0;
     this.m_holds += 1;
   }
+  public func HoldThin() -> Bool { return this.m_holdThin; }
+  // True = the climb check of this frame waits for the vault: outside the vault reach, or the first frame inside it.
+  public func ClimbWaitsForVault(now: Float, inReach: Bool) -> Bool {
+    if inReach {
+      if this.m_inVaultReachAt < 0.0 {
+        this.m_inVaultReachAt = now;
+      }
+      if now > this.m_inVaultReachAt {
+        return false;
+      }
+    }
+    this.m_climbWaits += 1;
+    this.m_climbWaitsThisHold += 1;
+    return true;
+  }
+  public func ClimbWaitsThisHold() -> Int32 { return this.m_climbWaitsThisHold; }
   public func Release(now: Float, why: String) -> Void {
     this.m_holding = false;
     this.m_released = true;
@@ -113,7 +148,8 @@ public class UTPPTraversalState extends ScriptableSystem {
   public func Status() -> String {
     return "obstacleReach=" + (this.m_reach ? "1" : "0") + " dropVault=" + (this.m_dropVault ? "1" : "0") + " log="
       + (this.LogOn() ? "1" : "0") + " holds=" + IntToString(this.m_holds) + " climbAfterHold=" + IntToString(this.m_climbAfterHold)
-      + " vaultAfterHold=" + IntToString(this.m_vaultAfterHold) + " jumpAfterHold=" + IntToString(this.m_jumpAfterHold);
+      + " vaultAfterHold=" + IntToString(this.m_vaultAfterHold) + " jumpAfterHold=" + IntToString(this.m_jumpAfterHold)
+      + " climbWaits=" + IntToString(this.m_climbWaits);
   }
 }
 
@@ -293,7 +329,7 @@ public func UTPPProbeObstacle(const scriptInterface: ref<StateGameScriptInterfac
 
 // What the reference rules make of the obstacle (log only).
 public func UTPPObstacleKindName(o: ref<UTPPObstacleHit>) -> String {
-  if o.depth >= 0.59 {
+  if o.depth >= UTPPObstacleThinDepthM() {
     return "mantle";
   }
   return o.floorDepth > 1.40 ? "dropVault" : "hurdle";
@@ -444,7 +480,7 @@ protected const func EnterCondition(const stateContext: ref<StateContext>, const
   if !found.found || found.dist <= UTPPObstacleReleaseDistM(v) {
     return jump;
   }
-  state.StartHold(now);
+  state.StartHold(now, found.depth < UTPPObstacleThinDepthM());
   stateContext.SetConditionBoolParameter(n"JumpPressed", true, true);
   if state.LogOn() {
     UTPPLogLine("[utpp_jump_probe] hold start v=" + FloatToStringPrec(v, 1) + " reach=" + FloatToStringPrec(UTPPObstacleReachM(v), 2)
@@ -477,7 +513,7 @@ public func UTPPJumpProbeReason(stateContext: ref<StateContext>, scriptInterface
   if extent >= 2.10 {
     return "vault data: deeper than 2.1 m";
   }
-  let vanillaReach: Float = 0.6 + 1.4 * MinF(1.0, speed / 8.5) + 0.05;
+  let vanillaReach: Float = UTPPGameVaultReachM(speed);
   if reachNow >= vanillaReach {
     return "vault data: pressed " + FloatToStringPrec(reachNow, 2) + " m out, reach " + FloatToStringPrec(vanillaReach, 2);
   }
@@ -543,6 +579,50 @@ public func UTPPObstacleGameTraversal(stateContext: ref<StateContext>, scriptInt
   if state.LogOn() {
     UTPPLogLine("[utpp_jump_probe] game " + (outcome == 1 ? "climb " : "vault ") + hold);
   }
+}
+
+// True = a running hold for a thin obstacle keeps the game's climb back this frame so its vault check comes first. Only while
+// the game reports a vault whose data passes the script-visible parts of its fit test (behind floor, extent); the sweep over the
+// top is not visible here: when it fails, the climb is allowed one frame after V enters the vault reach.
+public func UTPPObstacleClimbWaitsForVault(const scriptInterface: ref<StateGameScriptInterface>) -> Bool {
+  let state: ref<UTPPTraversalState> = UTPPTraversalStateOf(scriptInterface.owner.GetGame());
+  if !IsDefined(state) || !state.ReachOn() || !state.Holding() || !state.HoldThin() {
+    return false;
+  }
+  let info: ref<PlayerClimbInfo> = scriptInterface.GetSpatialQueriesSystem().GetPlayerObstacleSystem().GetCurrentClimbInfo(scriptInterface.owner);
+  if !IsDefined(info) || !info.vaultValid || !IsDefined(info.descResult) {
+    return false;
+  }
+  let feet: Vector4 = DefaultTransition.GetPlayerPosition(scriptInterface);
+  if info.descResult.topExtent >= 2.10 || info.descResult.behindPoint.Z - feet.Z > 0.40 {
+    return false;
+  }
+  // as VaultDecisions.ObstacleLengthCheck: the front edge offset along the input direction, the full velocity
+  let along: Float = AbsF(Vector4.Dot(info.inputDirection, info.descResult.topPoint - feet)) * Vector4.Length(info.inputDirection);
+  let speed: Float = Vector4.Length(DefaultTransition.GetLinearVelocity(scriptInterface));
+  let reach: Float = UTPPGameVaultReachM(speed);
+  let now: Float = UTPPObstacleNow(scriptInterface);
+  // the vault reach cannot come before the hold times out (slow walk, far press): the climb goes on as without the wait
+  if along >= reach && along - reach > speed * (UTPPObstacleMaxHoldS() - state.HoldElapsed(now)) {
+    return false;
+  }
+  if !state.ClimbWaitsForVault(now, along < reach) {
+    return false;
+  }
+  if state.LogOn() && state.ClimbWaitsThisHold() == 1 {
+    UTPPLogLine("[utpp_jump_probe] climb waits for the vault: edge " + FloatToStringPrec(along, 2) + " m, vault reach "
+      + FloatToStringPrec(reach, 2) + " m, v=" + FloatToStringPrec(speed, 1));
+  }
+  return true;
+}
+
+@wrapMethod(ClimbDecisions)
+protected const func EnterCondition(const stateContext: ref<StateContext>, const scriptInterface: ref<StateGameScriptInterface>) -> Bool {
+  let climb: Bool = wrappedMethod(stateContext, scriptInterface);
+  if !climb || NotEquals(this.GetClassName(), n"ClimbDecisions") || !IsDefined(scriptInterface) || !IsDefined(scriptInterface.owner) {
+    return climb;
+  }
+  return !UTPPObstacleClimbWaitsForVault(scriptInterface);
 }
 
 @wrapMethod(ClimbEvents)
