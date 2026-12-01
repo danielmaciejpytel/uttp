@@ -704,8 +704,9 @@ function M.StrikeTurnStep(api, dt)
   local okP, res = try(api.applyAim or api.apply, norm(cur + step))
   if okP and res == true then
     xs.strikeTurns = (xs.strikeTurns or 0) + 1
-    xs.adjSeq, xs.lastAdjStep = (xs.adjSeq or 0) + 1, step
+    xs.adjSeq, xs.lastAdjStep, xs.lastStep = (xs.adjSeq or 0) + 1, step, step
     xs.lastAimStep = step
+    try(api.bodyStep, step) -- the camera rewrites its local transform with this step (component camera turns with V)
     try(api.lookStep, step)
     if not E.strikeLogged then
       E.strikeLogged = true
@@ -1101,7 +1102,8 @@ function M.ExecStep(api, dt)
           else xs.rejected = xs.rejected + 1 end
           -- the game look write gets V's exact turn of the coming tick (utpp_camera OnBodyLookStep -> native ahead)
           if sent then
-            xs.lastAimStep = step
+            xs.lastAimStep, xs.lastStep = step, step -- (lastStep: the camera's exact turn prediction reads it)
+            try(api.bodyStep, step) -- the camera rewrites its local transform with this step (component camera turns with V)
             try(api.lookStep, step)
           end
           if math.abs(err) >= 45 and not E.aimAlignLogged then
@@ -1402,10 +1404,13 @@ if type(registerForEvent) == "function" then
         if c == nil or type(c.VehicleHeld) ~= "function" then return nil end
         return c.VehicleHeld() == true
       end,
+      -- the shown view keeps its own world yaw while V turns: utpp_camera decides (world camera, or the component camera with
+      -- exact / predicted body turn compensation); without that API the world camera with a free view
       viewIndependent = function()
         local c = cam()
-        return c ~= nil and type(c.ShownYaw) == "function" and finite(c.ShownYaw())
-          and c.G ~= nil and c.G.wroteWorld == true
+        if c == nil or type(c.ShownYaw) ~= "function" or not finite(c.ShownYaw()) then return false end
+        if type(c.ViewIndependent) == "function" then return c.ViewIndependent() == true end
+        return c.G ~= nil and c.G.wroteWorld == true
           and c.S ~= nil and c.S.look ~= nil and c.S.look.free == true
       end,
       alignHold = function(on)

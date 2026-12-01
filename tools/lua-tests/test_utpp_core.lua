@@ -1380,6 +1380,46 @@ do
     and tppCam.lp.y == -3 and gameCam.lp.y == -3)
   lootOff(); frames(40)
   camMode = "utpp"
+  -- utpp_camera renders third person: it sets utppCamera's whole local transform every frame, so the loot offset is not written
+  -- there (no second writer); an offset written before the camera took the view is dropped without a write; utpp_camera off,
+  -- not in third person or without the API: the offset is written as before
+  local camOwner = { on = true, tpp = true }
+  local camModule = { Enabled = function() return camOwner.on end, TppSignalState = function() return camOwner.tpp end }
+  GetMod = function(n) if n == "utpp_camera" then return camModule end return nil end
+  local writes = 0
+  local setLP = tppCam.SetLocalPosition
+  tppCam.SetLocalPosition = function(self, v) writes = writes + 1; return setLP(self, v) end
+  lootOn(); frames(30)
+  check("loot gate: utpp_camera owns the third-person view -> utppCamera is not written", writes == 0 and tppCam.lp.y == -3
+    and C.la.weight == 1, string.format("writes %d y=%.3f w=%.2f", writes, tppCam.lp.y, C.la.weight))
+  lootOff(); frames(40)
+  check("loot gate: loot gone while the camera owns the view -> still no write", writes == 0 and tppCam.lp.y == -3, writes)
+  camOwner.tpp = false
+  lootOn(); frames(30)
+  check("loot gate: camera not in third person -> the offset is written as before", writes > 0
+    and math.abs(tppCam.lp.y - (-3 + 0.9)) < 1e-6, string.format("y=%.3f", tppCam.lp.y))
+  camOwner.tpp = true
+  local w0 = writes
+  frames(5)
+  check("loot gate: the camera takes the view during an offset -> no further write (no stale base written)", writes == w0, writes - w0)
+  lootOff(); frames(40)
+  camOwner.tpp = false
+  frames(5)
+  check("loot gate: the dropped offset is not restored later (the camera rewrote the transform)", writes == w0
+    and C.la.weight == 0, writes - w0)
+  tppCam.lp = { x = 0, y = -3, z = 0.4 }
+  camOwner.on = false; camOwner.tpp = true
+  lootOn(); frames(30)
+  check("loot gate: utpp_camera switched off -> the offset is written as before", math.abs(tppCam.lp.y - (-3 + 0.9)) < 1e-6,
+    string.format("y=%.3f", tppCam.lp.y))
+  lootOff(); frames(40)
+  check("loot gate: utpp_camera switched off -> restored", math.abs(tppCam.lp.y + 3) < 1e-6)
+  camModule = { TppSignalState = 1 }
+  lootOn(); frames(30)
+  check("loot gate: utpp_camera without the API -> the offset is written as before", math.abs(tppCam.lp.y - (-3 + 0.9)) < 1e-6)
+  lootOff(); frames(40)
+  tppCam.SetLocalPosition = setLP
+  GetMod = function() return nil end
   -- 2026-10-30: no own key bindings (no CET input binding, no key relay, no session pause of head look / loot assist)
   check("wiring: no CET input binding registered", next(W.inputs) == nil)
   check("wiring: no key-binding runtime state", C.runtime == nil and C.actions == nil and C.FireAction == nil)

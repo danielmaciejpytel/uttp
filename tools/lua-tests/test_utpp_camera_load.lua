@@ -37,7 +37,8 @@ local function makeWorld(opts)
               wallY = nil, active = "fpp", events = {}, features = {}, hasComp = opts.hasComp ~= false, fppPitch = -5,
               player = true, observers = {}, inputs = {}, logged = {}, lines = {}, rays = 0,
               core = nil, cameraMod = nil, onRep = nil, tppCalls = {}, tppReds = true, sysCalls = {}, pushed = {},
-              system = nil, wallX = nil, weaponItem = nil, records = {}, statValues = {}, statCalls = 0 }
+              system = nil, wallX = nil, weaponItem = nil, records = {}, statValues = {}, statCalls = 0,
+              worldCamera = opts.worldCamera == true } -- stored camera.worldCamera=true (loadCore; the default is off)
   local function playerQ() return CM.qFromYawPitch(W.yaw, 0) end
   -- W.eyeDrop: the game's FPP animation set lowers the FPP camera (melee / block / vehicle exit), camera round 3
   local function eye() return CM.add(W.pos, CM.qrot(playerQ(), CM.v3(0, 0.05, 1.62 - (W.eyeDrop or 0)))) end
@@ -336,6 +337,8 @@ local function loadCore(W)
   -- against the earlier ones, so they are stored here (stored values win over defaults). The new defaults themselves are
   -- asserted in test_utpp_user_defaults.lua and by the "registered" checks of J) / M) via defs[key].default.
   for k, v in pairs(FIXTURE_STORED) do C.settings.stored[k] = v end
+  -- the world camera cases set camera.worldCamera on explicitly (default off since the component camera became the default)
+  if W.worldCamera then C.settings.stored["camera.worldCamera"] = "true" end
   W.core = C
   return C
 end
@@ -2069,7 +2072,9 @@ end
 -- and shutdown (player gone: no game call; alive: deactivate + despawn), no mocked handle reachable.
 do
   local function setupW(opts, before)
-    local W = makeWorld(opts or { wcam = true })
+    opts = opts or { wcam = true }
+    if opts.worldCamera == nil then opts.worldCamera = true end
+    local W = makeWorld(opts)
     W.psm.LocomotionDetailed = 1
     local C = loadCore(W)
     if before then before(W) end
@@ -2091,7 +2096,8 @@ do
   -- spawn, ready, entry, world poses, V turning, setting off / on, exit
   do
     local W, C, cam = setupW()
-    check("W: camera.worldCamera registered (default on)", C.settings.defs["camera.worldCamera"] ~= nil
+    check("W: camera.worldCamera registered (default off; set on for these cases)", C.settings.defs["camera.worldCamera"] ~= nil
+          and C.settings.defs["camera.worldCamera"].default == false
           and C.Get("camera.worldCamera") == true and cam.rt.worldCamera == true)
     W.yaw = 37
     frames(W, 1.4)
@@ -2315,7 +2321,7 @@ do
           count(W.lines, "world camera: retry 1/3 - new spawn 8 s after the failure (not rendering: active camera") == 1
           and W.ses.spawns == 2 and cam.wc.state == "ready" and cam.G.use == "world" and W.active == "wc"
           and count(W.lines, "camera switch utppCamera -> world camera (world camera ready in third person), Activate(0) ok") == 1
-          and count(W.lines, "the game look write is off meanwhile (world camera not shown)") == 1
+          and count(W.lines, "the game look write is off meanwhile (camera not written)") == 1
           and string.find(cam.WorldCameraStatus(), "wcam=ready use=world", 1, true) ~= nil
           and string.find(cam.WorldCameraStatus(), "failRetries=1 retryIn=-", 1, true) ~= nil,
           cam.WorldCameraStatus() .. " | " .. table.concat(W.lines, " | "))
@@ -2353,7 +2359,7 @@ end
 -- Game.UTPPLookWorldSet = utpp_bodyturn.reds (W.lwCalls); W.lwIgnore = the set has no effect (failure path).
 local function lookWorld(opts)
   opts = opts or {}
-  local W = makeWorld({ wcam = true })
+  local W = makeWorld({ wcam = true, worldCamera = opts.worldCamera ~= false })
   W.look = W.yaw
   W.set = "Default"
   W.lwCalls = {}
@@ -2528,7 +2534,7 @@ end
 -- the locked look turns with V), then the hooked FPP camera update sets the look to the stored target (heading locked).
 local function lwWorld(opts)
   opts = opts or {}
-  local W = lookWorld()
+  local W = lookWorld({ worldCamera = opts.worldCamera })
   W.gl = { sets = {}, stops = 0, live = true, status = 0 }
   if opts.native ~= false then
     W.env.Game.UTPPSetGameLook = function(yaw, pitch, ahead)
@@ -3099,6 +3105,249 @@ do
   frames(W, 1.0, 60, function() W.lwTick(0, 0) end)
   check("LW4: no update errors", cam.stats.errors == 0 and count(W.lines, "update error") == 0)
   os.remove(settingsFile)
+end
+
+-- ================================================================ LWC) component camera (default since camera.worldCamera off):
+-- the game look write and the body turn compensation on utppCamera (entity space, turns with V). utpp_bodyturn mock
+-- (exec.why / execStats.lastStep) with its two possible CET orders: AFTER the camera (OnBodyStep rewrites the local
+-- transform with the exact step, OnBodyLookStep resends the look with ahead = step) and BEFORE it (the requested step is
+-- used for the frame's write, the ahead rides on the camera's own write). The rendered yaw is read from the mocked camera
+-- system after the game tick turned V (utppCamera world = V's pose * local transform).
+local function lwcRendered(W)
+  return (CM.yawPitchFromForward(W.env.Game.GetCameraSystem():GetActiveCameraForward()))
+end
+local function lwcOnComp(W, cam)
+  return cam.G.use == "comp" and W.active == "utpp" and W.ses.spawns == 0 and W.wc.writes == 0 and cam.rt.worldCamera == false
+end
+local function lwcBodyturn(W, cam, why)
+  local bt = { exec = { why = why, nativeOn = true }, execStats = { lastStep = 0, adjSeq = 0 } }
+  local baseGetMod = W.env.GetMod
+  W.env.GetMod = function(n) if n == "utpp_bodyturn" then return bt end return baseGetMod(n) end
+  cam.G.btMod = nil
+  return bt
+end
+-- n frames at 60 fps with utpp_bodyturn turning V by stepOf(i) (varying: the order measurement needs it); before = true:
+-- utpp_bodyturn runs before the camera in the CET frame. exact = false: no OnBodyStep (negative control). ref() = the yaw
+-- the rendered camera must show (default: the shown yaw). Returns the largest |rendered - ref| yaw after the game tick
+-- (from frame 3) and the ahead values of the look writes.
+local function lwcTurn(W, cam, bt, n, before, stepOf, exact, ref)
+  local pend, maxErr, aheads = 0, 0, {}
+  local dt = 1 / 60
+  withEnv(W, function()
+    for i = 1, n do
+      W.clock = (W.clock or 0) + dt
+      W.lwTick(0, pend) -- the game tick: V turns by the step requested in the last CET frame
+      if i > 2 then
+        local want = ref and ref() or (cam.G.last and cam.G.last.yaw)
+        maxErr = math.max(maxErr, math.abs(CM.wrapDeg(lwcRendered(W) - want)))
+      end
+      local step = stepOf(i)
+      local nS = #W.gl.sets
+      if before then
+        bt.execStats.lastStep, bt.execStats.adjSeq = step, bt.execStats.adjSeq + 1
+        cam.OnBodyStep(step)
+        cam.OnBodyLookStep(step)
+      end
+      W.handlers.onUpdate(dt)
+      if not before then
+        bt.execStats.lastStep, bt.execStats.adjSeq = step, bt.execStats.adjSeq + 1
+        if exact ~= false then cam.OnBodyStep(step) end
+        cam.OnBodyLookStep(step)
+      end
+      local last = W.gl.sets[#W.gl.sets]
+      if #W.gl.sets > nS and last then aheads[#aheads + 1] = { want = step, got = last[4] } end
+      pend = step
+    end
+  end)
+  return maxErr, aheads
+end
+local function lwcStep(i) return 3 + (i % 5) end
+local function lwcAheadsOk(aheads)
+  local bad = 0
+  for _, a in ipairs(aheads) do if a.got ~= a.want then bad = bad + 1 end end
+  return #aheads > 10 and bad == 0, string.format("%d writes, %d with ahead ~= step", #aheads, bad)
+end
+-- free camera, utpp_bodyturn AFTER the camera (measured)
+do
+  local W, C, cam = lwSetup({ worldCamera = false })
+  local bt = lwcBodyturn(W, cam, "applied")
+  check("LWC: camera.worldCamera registered default off, camera.predictBodyTurn default on; third person on utppCamera "
+        .. "(no world camera spawned or written)", C.settings.defs["camera.worldCamera"].default == false
+        and C.settings.defs["camera.predictBodyTurn"].default == true and lwcOnComp(W, cam) and cam.T.state == "tpp",
+        string.format("use %s active %s spawns %d", tostring(cam.G.use), tostring(W.active), W.ses.spawns))
+  cam.FreeLook(true)
+  local n0 = #W.gl.sets
+  frames(W, 0.5, 60, function() W.lwTick(10, 0) end)
+  local last = W.gl.sets[#W.gl.sets] or {}
+  check("LWC: free camera on utppCamera: UTPPSetGameLook every frame with the shown camera yaw / pitch (heading locked), "
+        .. "ON logged once, own look (lwOwn)", #W.gl.sets - n0 >= 29 and last[3] == true
+        and math.abs(CM.wrapDeg(last[1] - cam.G.last.yaw)) < 1e-9 and math.abs(last[2] - cam.G.last.pitch) < 1e-9
+        and count(W.lines, "game look write ON (free)") == 1 and cam.G.lwOwn == true and lwcOnComp(W, cam),
+        string.format("%d sets lwOwn %s", #W.gl.sets - n0, tostring(cam.G.lwOwn)))
+  lwcTurn(W, cam, bt, 45, false, lwcStep) -- 40 turn frames measure the CET order
+  local errA, ahA = lwcTurn(W, cam, bt, 60, false, lwcStep)
+  check("LWC: utpp_bodyturn after the camera: order measured once ('after'), OnBodyStep rewrites the frame -> rendered "
+        .. "yaw = shown yaw after V's turn", cam.G.btBefore == false and count(W.lines, "predict: utpp_bodyturn runs after") == 1
+        and errA < 0.05 and (cam.G.exactSteps or 0) >= 15, string.format("err %.4f exact %s", errA, tostring(cam.G.exactSteps)))
+  -- (after the camera each frame's write goes out with ahead 0, then again with ahead = the step: the last send counts)
+  local okA, txtA = lwcAheadsOk(ahA)
+  check("LWC: after the camera: every frame's look goes out again with ahead = the step (OnBodyLookStep)", okA, txtA)
+  check("LWC: free camera, V turning: the game's look = the shown camera yaw", math.abs(CM.wrapDeg(W.look - shown(cam))) < 1e-6,
+        string.format("%.4f", CM.wrapDeg(W.look - shown(cam))))
+  check("LWC: ViewIndependent: utppCamera, free view, compensation on -> true", cam.ViewIndependent() == true)
+  withEnv(W, function() C.Set("camera.predictBodyTurn", false) end)
+  frames(W, 1 / 60, 60, function() W.lwTick(0, 0) end)
+  local errOff = lwcTurn(W, cam, bt, 30, false, lwcStep)
+  check("LWC: camera.predictBodyTurn off: ViewIndependent false, V's turn carries the rendered camera (> 2.5 deg)",
+        cam.ViewIndependent() == false and errOff > 2.5, string.format("%.3f", errOff))
+  withEnv(W, function() C.Set("camera.predictBodyTurn", true) end)
+  frames(W, 1 / 60, 60, function() W.lwTick(0, 0) end)
+  cam.vh.held = true
+  check("LWC: ViewIndependent false while held for a vehicle", cam.ViewIndependent() == false)
+  cam.vh.held = false
+  check("LWC: no update errors", cam.stats.errors == 0 and count(W.lines, "update error") == 0)
+  os.remove(settingsFile)
+end
+-- free camera, utpp_bodyturn BEFORE the camera (measured)
+do
+  local W, C, cam = lwSetup({ worldCamera = false })
+  local bt = lwcBodyturn(W, cam, "applied")
+  cam.FreeLook(true)
+  frames(W, 0.3, 60, function() W.lwTick(0, 0) end)
+  lwcTurn(W, cam, bt, 45, true, lwcStep) -- 40 turn frames measure the CET order
+  local errB = lwcTurn(W, cam, bt, 60, true, lwcStep)
+  check("LWC: utpp_bodyturn before the camera: order measured once ('BEFORE'), the requested step is used exactly -> "
+        .. "rendered yaw = shown yaw", cam.G.btBefore == true and count(W.lines, "predict: utpp_bodyturn runs BEFORE") == 1
+        and errB < 0.05, string.format("err %.4f", errB))
+  -- (from the measured order on the ahead is kept for the camera's own write)
+  local _, ahB2 = lwcTurn(W, cam, bt, 30, true, lwcStep)
+  local okB, txtB = lwcAheadsOk(ahB2)
+  check("LWC: before the camera: the step rides on the camera's own write of the frame (ahead = step, no extra call)", okB, txtB)
+  check("LWC: ViewIndependent true (world camera never written)", cam.ViewIndependent() == true and cam.G.wroteWorld == false)
+  check("LWC (before): no update errors", cam.stats.errors == 0 and count(W.lines, "update error") == 0)
+  os.remove(settingsFile)
+  local _ = C
+end
+-- aiming on utppCamera: parallax look, echo protection with camera.aim.ownYaw on / off (align hold), aim align turning V
+-- (order measured in aim mode, exact rewrite), release flush (the game's unlock does not turn V by the correction)
+local function lwcAimSetup(ownYaw)
+  local W = lwWorld({ unlockTurn = true, worldCamera = false })
+  local C = loadCore(W)
+  local persp = {
+    Desired = function() return { tpp = true, perspective = "TPP", style = "blend", reason = "user", mode = "active" } end,
+    Mode = function() return "active" end, ToggleUser = function() return true end, SetQuickFpp = function() return true end,
+    cfg = { aiming = "tpp" },
+  }
+  local bt = { exec = { why = "deadband", nativeOn = true }, execStats = { lastStep = 0, adjSeq = 0 } }
+  local baseGetMod = W.env.GetMod
+  W.env.GetMod = function(n)
+    if n == "utpp_perspective" then return persp end
+    if n == "utpp_bodyturn" then return bt end
+    return baseGetMod(n)
+  end
+  W.records["Items.Preset_Lexington_Default"] = "Wea_Handgun"
+  local pistol = {}
+  function pistol:GetItemID() return { tdb = "Items.Preset_Lexington_Default" } end
+  function pistol:GetEntityID() return { hash = "ent_pistol" } end
+  local cam = loadCamera(W)
+  withEnv(W, function() W.handlers.onInit() end)
+  withEnv(W, function() C.Set("camera.idleOrbit", false); C.Set("camera.aim.ownYaw", ownYaw) end)
+  frames(W, 3.0, 60, function() W.lwTick(0, 0) end)
+  W.weapon, W.weaponItem = true, pistol
+  W.psm.UpperBody = 6
+  return W, C, cam, bt
+end
+for _, ownYaw in ipairs({ true, false }) do
+  local tag = ownYaw and "LWC aim (ownYaw on)" or "LWC aim (ownYaw off, align hold)"
+  local W, C, cam, bt = lwcAimSetup(ownYaw)
+  if not ownYaw then cam.AlignHold(true) end
+  frames(W, 0.5, 60, function() W.lwTick(0, 0) end)
+  check(tag .. ": weapon aim on utppCamera, game look written (heading locked), own look (lwOwn)",
+        lwcOnComp(W, cam) and cam.aim.on and cam.G.lwState == "on" and W.fpp.headingLocked == true and cam.G.lwOwn == true,
+        string.format("use %s aim %s lw %s lock %s lwOwn %s", tostring(cam.G.use), tostring(cam.aim.on), tostring(cam.G.lwState),
+        tostring(W.fpp.headingLocked), tostring(cam.G.lwOwn)))
+  local r0 = cam.G.last
+  local f0 = CM.forward(r0.yaw, r0.pitch)
+  W.wallY = r0.world.y + 5 * f0.y
+  frames(W, 1.0, 60, function() W.lwTick(0, 0) end)
+  local r = cam.G.last
+  local fwd = CM.forward(r.yaw, r.pitch)
+  local ey, ep = CM.anglesEyeToPoint(W.eye(), CM.add(r.world, CM.scale(fwd, (W.wallY - r.world.y) / fwd.y)))
+  local s = W.gl.sets[#W.gl.sets] or {}
+  check(tag .. ": the game's look = eye -> P (parallax), not the camera yaw", s[1] ~= nil
+        and math.abs(CM.wrapDeg(s[1] - ey)) < 1e-6 and math.abs(s[2] - ep) < 1e-6 and math.abs(CM.wrapDeg(s[1] - r.yaw)) > 1,
+        string.format("written %.3f/%.3f expected %.3f/%.3f camera %.3f", s[1] or 0, s[2] or 0, ey, ep, r.yaw))
+  -- echo: the read-back (our own write) jumping does not move the camera
+  local pj, yj = cam.G.last.pitch, cam.G.last.yaw
+  local maxDP, maxDY = 0, 0
+  frames(W, 0.5, 60, function(i)
+    W.lwTick(0, 0)
+    W.fppPitch = W.fppPitch + ((i % 2 == 0) and 25 or -25)
+    W.look = CM.wrapDeg(W.look + ((i % 3 == 0) and 9 or -4))
+    if i > 1 then
+      maxDP = math.max(maxDP, math.abs(cam.G.last.pitch - pj))
+      maxDY = math.max(maxDY, math.abs(CM.wrapDeg(cam.G.last.yaw - yj)))
+    end
+  end)
+  frames(W, 0.2, 60, function() W.lwTick(0, 0) end)
+  check(tag .. ": the game's look jitter (echo) moves neither the camera yaw nor its pitch", maxDP < 1e-6 and maxDY < 1e-6,
+        string.format("maxDP %.6f maxDY %.6f", maxDP, maxDY))
+  -- the mouse still turns the aim (no freeze on the echo)
+  local y0 = cam.G.last.yaw
+  frames(W, 0.3, 60, function() W.lwTick(10, 0) end)
+  check(tag .. ": mouse X while aiming turns the camera (not frozen on the written look)",
+        math.abs(CM.wrapDeg(cam.G.last.yaw - y0)) > 3, string.format("%.3f -> %.3f", y0, cam.G.last.yaw))
+  frames(W, 0.2, 60, function() W.lwTick(0, 0) end)
+  -- aim align turns V onto the camera: the order measured in aim mode (after the camera), then the exact rewrite. The
+  -- reference is the camera yaw the frame's look was written from (G.lwSent.camYaw), read after the game tick
+  bt.exec.why = "aim align"
+  local ref = function() return cam.G.lwSent and cam.G.lwSent.camYaw end
+  local err0 = lwcTurn(W, cam, bt, 30, false, lwcStep, false, ref)
+  lwcTurn(W, cam, bt, 30, false, lwcStep, true, ref)
+  check(tag .. ": aim align: order measured in aim mode -> 'after', logged once",
+        cam.G.btBefore == false and count(W.lines, "predict: utpp_bodyturn runs after") == 1, tostring(cam.G.btBefore))
+  local errE = lwcTurn(W, cam, bt, 40, false, lwcStep, true, ref)
+  check(tag .. ": aim align: rendered yaw = the camera yaw the look was written from (OnBodyStep rewrite); before the "
+        .. "order is known (prediction only, no rewrite) it misses by the step change", errE < 0.05 and err0 > 2.5,
+        string.format("exact %.4f prediction only %.4f", errE, err0))
+  -- the frame the align ends (utpp_bodyturn after the camera): the camera still reads the last frame's 'aim align', but no
+  -- step is requested ('aim aligned', no OnBodyStep) -> V does not turn and the rendered camera must not turn either
+  local errEnd = 0
+  withEnv(W, function()
+    local dt, pend = 1 / 60, lwcStep(40) -- the step requested on the last lwcTurn frame
+    for i = 1, 4 do
+      W.clock = (W.clock or 0) + dt
+      W.lwTick(0, pend)
+      errEnd = math.max(errEnd, math.abs(CM.wrapDeg(lwcRendered(W) - ref())))
+      W.handlers.onUpdate(dt)
+      bt.exec.why = "aim aligned"
+      pend = 0
+      local _ = i
+    end
+  end)
+  check(tag .. ": aim align end (no step requested after the last turning frame): rendered yaw stays on the camera yaw",
+        errEnd < 0.05, string.format("%.4f", errEnd))
+  check(tag .. ": ViewIndependent false while aiming (only the free view counts, as on the world camera)",
+        cam.ViewIndependent() == false)
+  bt.exec.why = "deadband"
+  W.yaw = cam.G.last.yaw -- the align ends with V on the camera direction (the mock steps above did not aim at it)
+  frames(W, 0.3, 60, function() W.lwTick(0, 0) end)
+  if not ownYaw then cam.AlignHold(false) end
+  -- release: one flush frame with the plain camera yaw / pitch, then unlocked; the unlock does not turn V by the correction
+  local look0, yaw0, turns0, unl0, sets0 = W.look, W.yaw, W.unlockTurns, W.unlocks, #W.gl.sets
+  W.psm.UpperBody = 0
+  local held = 0
+  for _ = 1, 12 do
+    frames(W, 1 / 60, 60, function() W.lwTick(0, 0) end)
+    if W.fpp.headingLocked then held = held + 1 end
+  end
+  check(tag .. ": aim released: lock held 1 frame (release flush), unlock turns V by < 0.01 deg (correction > 1 deg)",
+        not cam.aim.on and held == 1 and #W.gl.sets - sets0 == 1 and W.unlocks - unl0 == 1 and W.unlockTurns - turns0 < 0.01
+        and math.abs(CM.wrapDeg(look0 - yaw0)) > 1, string.format("held %d sets %d unlocks %d turn %.4f correction %.3f", held,
+        #W.gl.sets - sets0, W.unlocks - unl0, W.unlockTurns - turns0, CM.wrapDeg(look0 - yaw0)))
+  check(tag .. ": no update errors", cam.stats.errors == 0 and count(W.lines, "update error") == 0)
+  os.remove(settingsFile)
+  local _ = C
 end
 
 -- ================================================================ R) 2026-10-21 heading lock re-assert

@@ -433,6 +433,60 @@ do
     and world.camMod.rt.freeHeld == false and mod.exec.mode == "disabled")
 end
 
+-- 7b) api.viewIndependent asks utpp_camera (ViewIndependent: world camera, or the component camera with body turn
+--     compensation); without that API the old check (world camera written + free view); a missing shown yaw is never independent
+do
+  local function viewApi(camMod)
+    local world = { body = 0, cam = 0, stick = 0, native = nil, pending = nil, camMod = camMod }
+    camMod.rt = camMod.rt or { freeHeld = false }
+    camMod.FreeLook = function(on) camMod.rt.freeHeld = on and true or false; return camMod.rt.freeHeld end
+    local fn
+    wired(world, { inspect = function(mod) fn = mod.api and mod.api.viewIndependent end })
+    return fn
+  end
+  local comp = { ShownYaw = function() return 10 end, G = { wroteWorld = false }, S = { look = { free = true } } }
+  comp.ViewIndependent = function() return comp.vi end
+  local vComp = viewApi(comp)
+  comp.vi = true
+  local onComp = vComp ~= nil and vComp() == true
+  comp.vi = false
+  local offComp = vComp ~= nil and vComp() == false
+  xcheck("viewIndependent: component camera -> the camera's ViewIndependent decides (true / false)", onComp and offComp)
+  comp.vi = true
+  comp.ShownYaw = function() return nil end
+  xcheck("viewIndependent: no shown yaw -> false even when ViewIndependent says true", vComp() == false)
+  local old = { ShownYaw = function() return 10 end, G = { wroteWorld = true }, S = { look = { free = true } } }
+  local vOld = viewApi(old)
+  local okOld = vOld() == true
+  old.G.wroteWorld = false
+  xcheck("viewIndependent: without ViewIndependent the old check stays (world camera written + free view)",
+    okOld and vOld() == false)
+  -- the guard with the delegated check: V moving with an independent component camera view -> no pause flapping;
+  -- the camera saying "not independent" keeps the guard pause (untrusted view)
+  comp.ShownYaw = function() return 10 end
+  for _, fps in ipairs({ 30, 60, 144 }) do
+    local dt = 1 / fps
+    comp.vi = true
+    local m = freshModule(); local w = newWorld({ utppCamera = true, dt = dt, cmd = function(_, cur) return norm(cur + 2) end })
+    w.api.speed = function() return 8.2 end
+    w.api.viewYaw = function() return w.body end
+    w.api.viewIndependent = vComp
+    m.SelectExecutor(w.api); m.exec.pausedUntil = math.huge; m.exec.viewSrc = true
+    for _ = 1, fps * 2 do stepWorld(m, w, dt) end
+    xcheck("viewIndependent (component camera): moving -> no guard pause at " .. fps, w.nativeOn == true
+      and #w.calls.native == 2 and #w.calls.apply == fps * 2 and m.exec.trips == 0, #w.calls.native)
+    comp.vi = false
+    local m2 = freshModule(); local w2 = newWorld({ utppCamera = true, dt = dt, cmd = function(_, cur) return norm(cur + 2) end })
+    w2.api.speed = function() return 8.2 end
+    w2.api.viewYaw = function() return w2.body end
+    w2.api.viewIndependent = vComp
+    m2.SelectExecutor(w2.api); m2.exec.pausedUntil = math.huge; m2.exec.viewSrc = true
+    for _ = 1, fps do stepWorld(m2, w2, dt) end
+    xcheck("viewIndependent (component camera): not independent -> the guard pause holds at " .. fps, w2.nativeOn == false
+      and #w2.calls.apply == 0, #w2.calls.native)
+  end
+end
+
 -- 8) 0.6.3 body turn with a weapon: setting bodyturn.weaponTurn -> Game.UTPPLocomotionSetBlockMask(0x5FBF on / 0x7FBF off)
 local function maskApi(w, hasPlayer)
   w.masks, w.hasPlayer = {}, hasPlayer ~= false
@@ -826,6 +880,44 @@ do -- 0.6.5b: the game look write gets V's exact turn of the coming tick (api.lo
   m3.SelectExecutor(w3.api)
   local okRun = pcall(function() for _ = 1, 30 do stepWorld(m3, w3, 1 / 60) end end)
   xcheck("0.6.5b no lookStep in the api: the executor runs as before", okRun and m3.execStats.applied > 5)
+end
+
+do -- component camera: aim align sends V's exact turn to the camera too (api.bodyStep == api.lookStep == the applied step)
+  local m = freshModule()
+  local w = newWorld({ utppCamera = true, locomotion = function() return false end })
+  w.api.locomotionReasons = function() return 4096 end
+  w.api.alignHold = function() return true end
+  local looks, bodies = {}, {}
+  w.api.applyAim = function(yaw) w.calls.apply[#w.calls.apply + 1] = yaw; w.pending = yaw; return true end
+  w.api.lookStep = function(s) looks[#looks + 1] = s; return true end
+  w.api.bodyStep = function(s) bodies[#bodies + 1] = s; return true end
+  m.SelectExecutor(w.api)
+  w.body, w.cam, w.free = 0, 100, true
+  local exact, n = true, 0
+  for _ = 1, 20 do
+    w.frame = w.frame + 1
+    local before, nL, nB = w.body, #looks, #bodies
+    m.ExecStep(w.api, 1 / 60)
+    if w.pending ~= nil then
+      n = n + 1
+      local applied = norm(w.pending - before)
+      if #looks ~= nL + 1 or #bodies ~= nB + 1 or math.abs(bodies[#bodies] - applied) > 1e-9
+        or bodies[#bodies] ~= looks[#looks] then exact = false end
+      w.body, w.pending = w.pending, nil
+    elseif #looks ~= nL or #bodies ~= nB then
+      exact = false
+    end
+  end
+  xcheck("component camera aim align: bodyStep == lookStep == the applied step on every sent request (lastStep too), none once aligned",
+    exact and n >= 5 and #bodies == n and #looks == n and m.exec.why == "aim aligned"
+    and m.execStats.lastStep == bodies[#bodies],
+    string.format("n %d bodies %d looks %d why %s", n, #bodies, #looks, tostring(m.exec.why)))
+  w.cam = norm(w.body + 90)
+  w.api.applyAim = function() return false end
+  local nB = #bodies
+  w.frame = w.frame + 1
+  local whyR = m.ExecStep(w.api, 1 / 60)
+  xcheck("component camera aim align: rejected request -> no bodyStep", whyR == "aim align rejected" and #bodies == nB, whyR)
 end
 
 do -- 2026-10-13 aim align hysteresis: starts beyond 12 deg, then aligns down to 2 deg; small camera moves do not turn V
@@ -2206,6 +2298,35 @@ do
   do
     local ok, d = turnCase(freshModule(true))
     xcheck("strike turn: 40 deg turn is eased, <= 540 deg/s, ends within the deadband, no overshoot, heading lock on then off, exact look steps", ok, d)
+  end
+  -- 2a) component camera: every sent strike request also sends bodyStep with the same step as lookStep (= the applied step)
+  do
+    local m = freshModule(true)
+    local w = strikeWorld(m, { strike = 40 })
+    local bodies = {}
+    w.api.bodyStep = function(s) bodies[#bodies + 1] = s; return true end
+    local exact, prev = true, w.body
+    for _ = 1, 18 do
+      local nA, nB = #w.calls.apply, #bodies
+      runStrike(m, w, 1)
+      if #w.calls.apply > nA then
+        if #bodies ~= nB + 1 or math.abs(bodies[#bodies] - norm(w.body - prev)) > 1e-9 then exact = false end
+      elseif #bodies ~= nB then
+        exact = false
+      end
+      prev = w.body
+    end
+    local same = #bodies == #w.looks and #bodies == #w.calls.apply and #bodies > 2
+    for i = 1, #bodies do if bodies[i] ~= w.looks[i] then same = false end end
+    xcheck("strike turn: bodyStep == lookStep == the applied step on every sent request (component camera)", exact and same
+      and math.abs((m.execStats.lastStep or 0) - bodies[#bodies]) < 1e-12,
+      string.format("bodies %d looks %d applies %d lastStep %s", #bodies, #w.looks, #w.calls.apply, tostring(m.execStats.lastStep)))
+    local m2 = freshModule(true)
+    local w2 = strikeWorld(m2, { strike = 40, reject = true })
+    local b2 = 0
+    w2.api.bodyStep = function() b2 = b2 + 1; return true end
+    runStrike(m2, w2, 10)
+    xcheck("strike turn: a rejected request sends no bodyStep", b2 == 0, b2)
   end
   -- 2b) the turn is done by the hit (frame 12 at 60 fps): ideal, one frame late, every second request dropped
   do

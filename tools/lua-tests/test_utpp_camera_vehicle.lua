@@ -402,7 +402,8 @@ end
 local function load(W)
   withEnv(W, function()
     W.cur = "cam"; W.mods.cam = dofile(UTPP_CAMERA_PATH)
-    if W.opts.noWcam then W.mods.cam.rt.worldCamera = false end -- 2026-10-12: component path (camera.worldCamera off)
+    -- camera.worldCamera set explicitly: on for the world camera cases (the default is off), off = component path (opts.noWcam)
+    W.mods.cam.rt.worldCamera = not W.opts.noWcam
     W.cur = "vc"; W.mods.vc = dofile(UTPP_VEHICLECAM_PATH)
     W.mods.vc.SetCamTrace(true) -- the release default is off; the camTrace assertions below need it
     W.cur = nil

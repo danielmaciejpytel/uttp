@@ -59,14 +59,14 @@ return {
     ["camera.pitchSource"] = "\"fpp\"",
     ["camera.pivotSource"] = "\"capsule\"",
     ["camera.poseNudge"] = "true",
-    ["camera.predictBodyTurn"] = "false",
+    ["camera.predictBodyTurn"] = "true",
     ["camera.sens"] = "1",
     ["camera.side"] = "1",
     ["camera.sideRelief"] = "true",
     ["camera.startTpp"] = "true",
     ["camera.trace"] = "false",
     ["camera.vaultRise"] = "0.59999999999999998",
-    ["camera.worldCamera"] = "true",
+    ["camera.worldCamera"] = "false",
     ["camera.worldCameraRetry"] = "true",
     ["camera.zoomUnarmed.boomFrame"] = "0.5",
     ["camera.zoomUnarmed.boomPitchScale"] = "0.25",
@@ -384,8 +384,8 @@ return {
     "apply camera.aimReturnBlend(0.34999999999999998,\"ok\")",
     "apply camera.aim.enabled(true,\"ok\")",
     "apply camera.decoupleLocomotion(true,\"ok\")",
-    "apply camera.predictBodyTurn(false,\"ok\")",
-    "apply camera.worldCamera(true,\"ok\")",
+    "apply camera.predictBodyTurn(true,\"ok\")",
+    "apply camera.worldCamera(false,\"ok\")",
     "apply camera.worldCameraRetry(true,\"ok\")",
     "apply camera.trace(false,\"ok\")",
     "apply camera.aim.distance(1.5,\"ok\")",
@@ -603,8 +603,8 @@ return {
     "apply camera.aimReturnBlend(0.34999999999999998,\"ok\")",
     "apply camera.aim.enabled(true,\"ok\")",
     "apply camera.decoupleLocomotion(true,\"ok\")",
-    "apply camera.predictBodyTurn(false,\"ok\")",
-    "apply camera.worldCamera(true,\"ok\")",
+    "apply camera.predictBodyTurn(true,\"ok\")",
+    "apply camera.worldCamera(false,\"ok\")",
     "apply camera.worldCameraRetry(true,\"ok\")",
     "apply camera.trace(false,\"ok\")",
     "apply camera.aim.distance(1.5,\"ok\")",
@@ -1207,7 +1207,7 @@ return {
       ["type"] = "bool"
     },
     ["camera.predictBodyTurn"] = {
-      ["default"] = "false",
+      ["default"] = "true",
       ["hasApply"] = true,
       ["hold"] = false,
       ["onOff"] = false,
@@ -1272,7 +1272,7 @@ return {
       ["type"] = "float"
     },
     ["camera.worldCamera"] = {
-      ["default"] = "true",
+      ["default"] = "false",
       ["hasApply"] = true,
       ["hold"] = false,
       ["onOff"] = false,
@@ -2549,14 +2549,14 @@ return {
     ["camera.pitchSource"] = "\"fpp\"",
     ["camera.pivotSource"] = "\"capsule\"",
     ["camera.poseNudge"] = "true",
-    ["camera.predictBodyTurn"] = "false",
+    ["camera.predictBodyTurn"] = "true",
     ["camera.sens"] = "1",
     ["camera.side"] = "1",
     ["camera.sideRelief"] = "true",
     ["camera.startTpp"] = "true",
     ["camera.trace"] = "false",
     ["camera.vaultRise"] = "0.59999999999999998",
-    ["camera.worldCamera"] = "true",
+    ["camera.worldCamera"] = "false",
     ["camera.worldCameraRetry"] = "true",
     ["camera.zoomUnarmed.boomFrame"] = "0.5",
     ["camera.zoomUnarmed.boomPitchScale"] = "0.25",
@@ -3264,8 +3264,8 @@ return {
     "apply camera.aimReturnBlend(0.34999999999999998,\"ok\")",
     "apply camera.aim.enabled(true,\"ok\")",
     "apply camera.decoupleLocomotion(true,\"ok\")",
-    "apply camera.predictBodyTurn(false,\"ok\")",
-    "apply camera.worldCamera(true,\"ok\")",
+    "apply camera.predictBodyTurn(true,\"ok\")",
+    "apply camera.worldCamera(false,\"ok\")",
     "apply camera.worldCameraRetry(true,\"ok\")",
     "apply camera.trace(false,\"ok\")",
     "apply camera.aim.distance(1.5,\"ok\")",
@@ -3340,7 +3340,7 @@ return {
     "apply vehicle.jumpOutSidePush(true,\"ok\")"
   },
   ["resetFile"] = "# UTPP settings (utpp_core 0.5.5): key=value, delete a line to restore its default\r\
-core.defaultsRevision=8\r\
+core.defaultsRevision=9\r\
 core.settingsReset=2\r\
 core.log=true\r\
 core.diagnosticLogs=off\r\
@@ -3471,8 +3471,8 @@ camera.aimReturn=true\r\
 camera.aimReturnBlend=0.35\r\
 camera.aim.enabled=true\r\
 camera.decoupleLocomotion=true\r\
-camera.predictBodyTurn=false\r\
-camera.worldCamera=true\r\
+camera.predictBodyTurn=true\r\
+camera.worldCamera=false\r\
 camera.worldCameraRetry=true\r\
 camera.trace=false\r\
 camera.aim.distance=1.5\r\
@@ -3860,14 +3860,14 @@ vehicle.jumpOutSidePush=true\r\
     ["camera.pitchSource"] = "\"fpp\"",
     ["camera.pivotSource"] = "\"capsule\"",
     ["camera.poseNudge"] = "true",
-    ["camera.predictBodyTurn"] = "false",
+    ["camera.predictBodyTurn"] = "true",
     ["camera.sens"] = "1.3",
     ["camera.side"] = "1",
     ["camera.sideRelief"] = "true",
     ["camera.startTpp"] = "true",
     ["camera.trace"] = "false",
     ["camera.vaultRise"] = "0.59999999999999998",
-    ["camera.worldCamera"] = "true",
+    ["camera.worldCamera"] = "false",
     ["camera.worldCameraRetry"] = "true",
     ["camera.zoomUnarmed.boomFrame"] = "0.5",
     ["camera.zoomUnarmed.boomPitchScale"] = "0.25",
@@ -4009,7 +4009,7 @@ vehicle.jumpOutSidePush=true\r\
     ["vehicle.safeTeleportExit"] = "true"
   },
   ["storedFile"] = "# UTPP settings (utpp_core 0.5.5): key=value, delete a line to restore its default\r\
-core.defaultsRevision=8\r\
+core.defaultsRevision=9\r\
 core.settingsReset=2\r\
 core.log=false\r\
 core.diagnosticLogs=off\r\
@@ -4140,8 +4140,8 @@ camera.aimReturn=true\r\
 camera.aimReturnBlend=0.35\r\
 camera.aim.enabled=true\r\
 camera.decoupleLocomotion=true\r\
-camera.predictBodyTurn=false\r\
-camera.worldCamera=true\r\
+camera.predictBodyTurn=true\r\
+camera.worldCamera=false\r\
 camera.worldCameraRetry=true\r\
 camera.trace=false\r\
 camera.aim.distance=1.5\r\

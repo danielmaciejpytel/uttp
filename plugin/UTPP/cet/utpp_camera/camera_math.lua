@@ -502,7 +502,7 @@ CM.DEFAULTS = {
   -- lookSyncConfirm samples (look moved by the mouse while V stood / stayed while V turned), lookSyncCarried carried
   -- samples in a row -> the set is sent again (<= lookSyncResends times per lock), then broken (own yaw, logged)
   lookSync = false, lookSyncSet = "VehicleCombat", lookSyncConfirm = 2, lookSyncCarried = 3, lookSyncResends = 2,
-  -- game look write (camera.lookWrite, CM.lookWriteWant): every frame while the world camera
+  -- game look write (camera.lookWrite, CM.lookWriteWant): every frame while the camera (world camera or utppCamera)
   -- is shown in third person with the heading lock (free / aiming), the game's look (aim, shots, crosshair, Locomotion
   -- heading, AimOffset) is set to the shown camera yaw / pitch (Game.UTPPSetGameLook)
   lookWrite = true,
@@ -715,10 +715,11 @@ function CM.lookSyncSample(ls, cfg, s)
 end
 
 -- game look write: true when the game's look is set to the shown camera this frame:
--- camera.lookWrite on, the world camera written this frame (s.world), the orbit pose (s.kind, not a vehicle hold / release
--- blend), third person (s.state "tpp") and the FPP heading lock set (s.locked: free camera or aiming / unarmed zoom).
+-- camera.lookWrite on, the camera pose written this frame (s.written: world camera or utppCamera - the native look write
+-- does not depend on the camera type), the orbit pose (s.kind, not a vehicle hold / release blend), third person
+-- (s.state "tpp") and the FPP heading lock set (s.locked: free camera or aiming / unarmed zoom).
 function CM.lookWriteWant(cfg, s)
-  return cfg.lookWrite ~= false and s.world == true and s.kind == "orbit" and s.state == "tpp" and not s.held
+  return cfg.lookWrite ~= false and s.written == true and s.kind == "orbit" and s.state == "tpp" and not s.held
     and s.locked == true
 end
 

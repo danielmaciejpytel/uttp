@@ -153,7 +153,7 @@ M.rt = { profileIndex = 2, profileCount = 3, zoom = 0, freeHeld = false, overrid
          fppWithWeapon = true, mouseScale = 0, startTpp = false, profileBlend = 0.5, poseNudge = true,
          aimReturn = true, aimReturnBlend = 0.35,
          trace = false, -- camera.trace (10 Hz camTrace lines in third person)
-         worldCamera = true, -- camera.worldCamera (separate camera entity in world space)
+         worldCamera = false, -- camera.worldCamera (separate camera entity in world space; off = utppCamera on V)
          worldCameraRetry = true, -- a failed world camera is spawned again (WC_FAIL_RETRY s, WC_FAIL_MAX times)
          -- "Vehicle" added - the vault over a parked car put the camera inside the body (hits=0 in camTrace);
          -- with the group the boom shortens (hits 2-3, 2.8 -> 1.8 m) and returns after the landing
@@ -1807,6 +1807,17 @@ function M.ShownYaw()
   if not G or not G.last or type(G.last.yaw) ~= "number" or not M.T or M.T.state ~= "tpp" then return nil end
   return G.last.yaw
 end
+-- true while the shown free view keeps its own world yaw while V turns (utpp_bodyturn's camera coupling guard):
+-- the free view on the world camera written this frame, or on utppCamera with the body turn compensation
+-- (camera.predictBodyTurn) on and an orbit pose written this frame, no vehicle hold, no ragdoll
+function M.ViewIndependent()
+  local G = M.G
+  if not G or not M.S.look.free then return false end
+  if G.wroteWorld == true then return true end
+  local w = G.lastWrite
+  return G.use == "comp" and M.cfg.predictBodyTurn ~= false and w ~= nil and w.clock == G.clock
+    and not (M.vh and M.vh.held) and G.ragPhase == nil and M.T ~= nil and M.T.state == "tpp"
+end
 -- game look sync: true while the camera shows the game's look (heading lock on, param set sent,
 -- confirmed, not broken) - utpp_bodyturn's aim align spin guard is not needed then
 function M.LookSynced()
@@ -1814,7 +1825,7 @@ function M.LookSynced()
   return G ~= nil and G.lookUsed == true
 end
 -- true while the game's look is written from the camera this frame (game look write ON);
--- false otherwise (off, failed, tripped, unavailable, world camera not shown). utpp_bodyturn's camera coupling guard
+-- false otherwise (off, failed, tripped, unavailable, camera not written). utpp_bodyturn's camera coupling guard
 -- skips the game-look input when it is false (the game's look then follows V's body).
 function M.LookWritten()
   local G = M.G
@@ -1852,17 +1863,18 @@ end
 -- CET frame (measured, log "predict: ... after"), so the step it requests for the coming tick was only predicted. It
 -- calls this right after its request: the local transform of this frame is rewritten with the exact step (the world
 -- camera pose stays the one solved this frame). Only when the order was measured as "after" and the camera wrote an
--- orbit pose in free mode this frame. Returns true when rewritten.
+-- orbit pose with its own yaw (free look / own aim yaw) this frame. Returns true when rewritten.
 function M.OnBodyStep(step)
   local G = M.G
   if not G or G.btBefore ~= false or M.cfg.predictBodyTurn == false then return false end
   if G.use == "world" then return false end -- the world camera does not turn with V (nothing to cancel)
   local w = G.lastWrite
   -- exact step: no prediction cap (at 30 fps V turns 17-19 deg per frame; the old 15 deg cap left those uncompensated)
-  if not w or w.clock ~= G.clock or type(step) ~= "number" or math.abs(step) > 180 then return false end
+  local comp = G.comp
+  if not w or not comp or w.clock ~= G.clock or type(step) ~= "number" or math.abs(step) > 180 then return false end
   local ok = pcall(function()
     local lp, lq = CM.toLocal(w.ppos, CM.qmul(CM.qFromYawPitch(step, 0), w.q), w.wpos, w.wq)
-    w.comp:SetLocalTransform(Vector4.new(lp.x, lp.y, lp.z, 1), Quaternion.new(lq.i, lq.j, lq.k, lq.r))
+    comp:SetLocalTransform(Vector4.new(lp.x, lp.y, lp.z, 1), Quaternion.new(lq.i, lq.j, lq.k, lq.r))
   end)
   if ok then
     G.exactSteps = (G.exactSteps or 0) + 1
@@ -1992,14 +2004,14 @@ function M.RegisterSettings(core)
     desc = "With UTPP Locomotion active (V turns toward the movement direction) the camera keeps its own world yaw and only "
       .. "the mouse / right stick turns it; off = the camera follows V's body yaw (shakes on quick direction changes).",
     apply = function(v) M.cfg.decoupleLocomotion = v end })
-  R({ key = "camera.predictBodyTurn", section = "camera", type = "bool", default = false, label = "Free camera: cancel V's turn lag",
-    desc = "While V turns toward the movement under the free camera, the turn of the coming game frame is predicted from "
-      .. "the last one and taken out of the camera (the camera is attached to V and would turn with her for a frame).",
+  R({ key = "camera.predictBodyTurn", section = "camera", type = "bool", default = true, label = "Free camera: cancel V's turn lag",
+    desc = "While the camera keeps its own direction (free camera, aiming) and V turns, V's turn of the coming game frame "
+      .. "is taken out of the camera (the camera is attached to V and would turn with her for a frame).",
     apply = function(v) M.cfg.predictBodyTurn = v end })
-  R({ key = "camera.worldCamera", section = "camera", type = "bool", default = true,
+  R({ key = "camera.worldCamera", section = "camera", type = "bool", default = false,
     label = "Camera as a separate world object",
-    desc = "The third-person camera is its own entity in the world (needs Codeware), so V's body turns never carry it "
-      .. "along. Off, or when it cannot be created: the camera component attached to V (with the turn prediction).",
+    desc = "On: the third-person camera is its own entity in the world (needs Codeware); it can lag V by a frame on uneven "
+      .. "frame times. Off (default): the camera attached to V, with V's turns taken out of it.",
     apply = function(v)
       v = v ~= false
       if v ~= (M.rt.worldCamera ~= false) then M.Log("world camera setting -> " .. tostring(v)) end
@@ -3122,10 +3134,11 @@ if type(registerForEvent) == "function" then
   -- turned V by the correction, and the camera pitch jumped onto the corrected pitch a frame later): when the lock would
   -- end while the last write carried a correction, the lock is held and the plain camera yaw / pitch written (aimLookAngles,
   -- not aiming) until the read-back matches it (|lwerr|, |lwperr| < 0.5 deg), at most cfg aimLookFlush frames; only while
-  -- the look write runs on the shown world camera in third person. prev = the target written last frame (G.lwSent).
+  -- the look write runs on the shown camera (world camera or utppCamera) in third person. prev = the target written last
+  -- frame (G.lwSent).
   local function lookWriteFlush(lock, prev, held)
     if lock or G.lockSet ~= true or held or prev == nil or G.lwState ~= "on" or M.cfg.lookWrite == false
-        or M.T.state ~= "tpp" or G.use ~= "world" then
+        or M.T.state ~= "tpp" or (G.use ~= "world" and G.use ~= "comp") then
       G.lwFlush = nil
       return lock
     end
@@ -3404,7 +3417,7 @@ if type(registerForEvent) == "function" then
       W.state, W.why, W.firstTry, W.retryAt, W.failRetryAt = "off", nil, nil, nil, nil
       M.Log(string.format("world camera: retry %d/%d - new spawn %.0f s after the failure (%s)%s", W.failRetries, M.WC_FAIL_MAX,
         G.clock - (W.failAt or G.clock), tostring(why),
-        (G.lwState ~= "on" and M.cfg.lookWrite ~= false) and " - the game look write is off meanwhile (world camera not shown)" or ""))
+        (G.lwState ~= "on" and M.cfg.lookWrite ~= false) and " - the game look write is off meanwhile (camera not written)" or ""))
     end
     if ctx.freeze then -- menu / photo mode: no spawn work, no failure on a missing entity
       if W.state == "ready" then return (wcComp()) end
@@ -3694,6 +3707,7 @@ if type(registerForEvent) == "function" then
   -- drop every cached game object (camera components, player). Plain data (G.aimWeapon, G.last, ...) stays.
   local function dropHandles()
     G.comp, G.fpp, G.player = nil, nil, nil
+    G.lastWrite = nil
   end
   M.DropHandles = dropHandles
 
@@ -4036,11 +4050,11 @@ if type(registerForEvent) == "function" then
       -- an adjustTransform turn of V landed / lands around this frame (the game's look is overridden)
       if not freeze then adjustPendingStep() end
       -- the game's look can be written this frame (camera.lookWrite on, the native live - not unavailable /
-      -- refused / tripped -, the world camera shown in third person, no vehicle hold): the camera then never reads the
+      -- refused / tripped -, the camera shown in third person, no vehicle hold): the camera then never reads the
       -- game's look back (own aim / zoom pitch and yaw, no look sync yaw); the write itself needs the heading lock (free
       -- look; aiming / zooming with the own aim yaw or the align hold - setHeadingLock below)
       local lwPossible = M.cfg.lookWrite ~= false and not G.lwUnavailable and not G.lwTripped and G.lwState ~= "fail"
-        and G.use == "world" and M.T.state == "tpp" and not vh.held
+        and (G.use == "world" or G.use == "comp") and M.T.state == "tpp" and not vh.held
       G.lwOwn = lwPossible and (M.cfg.aimOwnYaw ~= false or M.rt.alignHold == true)
       -- game look sync: evidence (look moved by the mouse while V stood / kept its world heading while
       -- V turned; skipped for 0.2 s after a send - the set applies in a later game tick) and the look used this frame
@@ -4503,20 +4517,24 @@ if type(registerForEvent) == "function" then
         nudgePose(player, speed, n.why)
         if #G.nudges == 0 then G.nudges = nil end
       end
-      -- free camera while utpp_bodyturn turns V (its last run applied a step): the turn of the coming
+      -- the camera keeps its own world yaw this frame: free look, or aiming / zooming with the own aim yaw or the
+      -- utpp_bodyturn align hold (the same condition sets the FPP heading lock below)
+      local ownView = M.S.look.free or ((A.on or ZU.on) and (M.cfg.aimOwnYaw ~= false or M.rt.alignHold == true))
+      -- own camera yaw while utpp_bodyturn turns V (its last run applied a step): the turn of the coming
       -- game tick is predicted from the body step just measured and taken out of the local transform (camera cfg
       -- predictBodyTurn; the component is in the entity space and this CET frame runs before the tick)
       G.pred = 0
-      -- (only for utppCamera - the world camera does not turn with V)
-      if res and M.cfg.predictBodyTurn ~= false and M.S.look.free and M.T.state == "tpp" and not vh.held
-          and G.use ~= "world" and G.ragPhase == nil then
+      -- (only for utppCamera - the world camera does not turn with V; the order stays unmeasured there)
+      if res and M.cfg.predictBodyTurn ~= false and M.T.state == "tpp" and not vh.held and G.use ~= "world"
+          and G.ragPhase == nil then
         if G.btMod == nil or (G.btMod == false and G.clock >= (G.btRetry or 0)) then
           local okB, bt = pcall(function() return GetMod("utpp_bodyturn") end)
           G.btMod = (okB and type(bt) == "table") and bt or false
           G.btRetry = G.clock + 5
         end
         local bt = G.btMod
-        if bt and type(bt.exec) == "table" and (bt.exec.why == "applied" or bt.exec.why == "shooterMode align") then
+        local btWhy = bt and type(bt.exec) == "table" and bt.exec.why or nil
+        if btWhy == "applied" or btWhy == "shooterMode align" or btWhy == "aim align" or btWhy == "strike turn" then
           -- (foliage / buildings shimmer on fast direction changes, not visible in the 60 fps
           -- recording; the game runs at ~350 fps): the step predicted from the last measured body step misses by up
           -- to ~0.8 deg per frame when the turn speed changes -> a one-frame camera wobble at a high frame rate. When
@@ -4524,9 +4542,10 @@ if type(registerForEvent) == "function" then
           -- used exactly; otherwise the prediction as before.
           -- The CET mod order is not guaranteed, so it is measured: with utpp_bodyturn BEFORE the camera the body step
           -- measured now equals the step seen on the previous camera frame; with it AFTER, the step seen now.
+          -- (measured whenever utpp_bodyturn turned V, in any camera mode: free, follow, aim)
           local xs = bt.execStats
           local s = type(xs) == "table" and type(xs.lastStep) == "number" and xs.lastStep or nil
-          if s ~= nil and math.abs(bodyDelta) > 0.3 then
+          if s ~= nil and math.abs(bodyDelta) > 0.3 and G.btBefore == nil then
             G.ordN = (G.ordN or 0) + 1
             G.ordPrev = (G.ordPrev or 0) + math.abs(bodyDelta - (G.sPrev or 0))
             G.ordNow = (G.ordNow or 0) + math.abs(bodyDelta - s)
@@ -4538,10 +4557,16 @@ if type(registerForEvent) == "function" then
             end
           end
           G.sPrev = s
-          if G.btBefore == true and s ~= nil and math.abs(s) <= (M.cfg.predictMaxStep or 15) then
-            G.pred, G.predExact = s, true
-          else
-            G.pred, G.predExact = CM.predictTurn(bodyDelta, dt, G.prevDt, M.cfg.predictMaxStep), false
+          if ownView then
+            if G.btBefore == true then
+              -- utpp_bodyturn already ran in this frame: its why / step are this frame's request (exact, no cap)
+              if s ~= nil and math.abs(s) <= 180 then G.pred, G.predExact = s, true end
+            elseif G.btBefore == nil then
+              G.pred, G.predExact = CM.predictTurn(bodyDelta, dt, G.prevDt, M.cfg.predictMaxStep), false
+            end
+            -- G.btBefore == false: utpp_bodyturn runs after the camera and M.OnBodyStep rewrites the pose with the exact
+            -- step it requests. No prediction here: on the frame the turn ends (aligned / rejected) no step is requested
+            -- and a predicted one would stay written for a frame while V does not turn.
           end
         end
       end
@@ -4556,8 +4581,7 @@ if type(registerForEvent) == "function" then
         -- ragdoll camera: the lock is frozen as it is for the episode (the free yaw of the episode must not set it, the game's
         -- parameter sets of a knockdown must not be answered); the lock edge of an ended episode comes afterwards as for any free look
         if G.ragPhase == nil then
-          setHeadingLock(fpp, lookWriteFlush((not vh.held) and (M.S.look.free or ((A.on or ZU.on) and (M.cfg.aimOwnYaw ~= false
-            or M.rt.alignHold == true))) and M.T.state ~= "leaving", lwPrev, vh.held), player)
+          setHeadingLock(fpp, lookWriteFlush((not vh.held) and ownView and M.T.state ~= "leaving", lwPrev, vh.held), player)
         end
         lookSyncReconcile() -- also a camera.lookSync change while the lock is set
         -- world camera: ready while utppCamera shows this third person -> it takes over at the shown pose
@@ -4593,8 +4617,15 @@ if type(registerForEvent) == "function" then
             poseWriteCamera = G.use
             M.stats.writes = M.stats.writes + 1
             -- kept for M.OnBodyStep (exact rewrite after utpp_bodyturn requested its step in this frame)
-            G.lastWrite = (not useW and kind == "orbit" and M.S.look.free) and { comp = comp, ppos = ppos, q = playerQ,
-              wpos = wpos, wq = res.q, clock = G.clock } or nil
+            -- (one table kept and refilled: no allocation per frame)
+            if not useW and kind == "orbit" and ownView then
+              local lw = G.lastWriteBuf or {}
+              G.lastWriteBuf = lw
+              lw.ppos, lw.q, lw.wpos, lw.wq, lw.clock = ppos, playerQ, wpos, res.q, G.clock -- (the camera: G.comp)
+              G.lastWrite = lw
+            else
+              G.lastWrite = nil
+            end
             vh.last = { x = wpos.x, y = wpos.y, z = wpos.z, yaw = wyaw, pitch = wpitch,
                         fov = (wfov ~= res.fov) and wfov or nil } -- an override FOV blends back on release
             G.wroteYaw = wyaw -- trace (camErr next frame)
@@ -4607,8 +4638,8 @@ if type(registerForEvent) == "function" then
             if useW then wcFail("write: " .. tostring(errW), wctx, true) end
           end
         end
-        -- game look write: the shown world camera's yaw / pitch while free / aiming (heading lock set)
-        if CM.lookWriteWant(M.cfg, { world = G.wroteWorld, kind = kind, state = M.T.state, held = vh.held or G.ragPhase ~= nil or G.ragBoom == true,
+        -- game look write: the shown camera's yaw / pitch while free / aiming (heading lock set)
+        if CM.lookWriteWant(M.cfg, { written = poseWriteSucceeded, kind = kind, state = M.T.state, held = vh.held or G.ragPhase ~= nil or G.ragBoom == true,
             locked = G.lockSet }) then
           -- aiming / zooming: from the eye to the crosshair point P (parallax), else the camera yaw / pitch
           G.lwTarget = aimLookAngles(res, view and view.pos or nil, rayFn, A.on or ZU.on, dt)
@@ -4656,7 +4687,7 @@ if type(registerForEvent) == "function" then
         local look = M.S.look
         lookWriteFrame(G.lwTarget, G.lwTarget and (M.aim.on and "aim" or (M.zoomU.on and "zoom" or (look.free and "free"
           or "locked"))) or (M.cfg.lookWrite == false and "camera.lookWrite off" or (M.T.state ~= "tpp" and ("state " .. tostring(M.T.state))
-          or (M.vh.held and "vehicle hold" or (G.lockSet and "world camera not shown" or "heading unlocked (follow)")))))
+          or (M.vh.held and "vehicle hold" or (G.lockSet and "camera not written" or "heading unlocked (follow)")))))
       else
         G.lwAheadPend = nil -- no body step survives a frozen frame
       end

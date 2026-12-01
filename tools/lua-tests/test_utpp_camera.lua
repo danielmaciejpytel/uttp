@@ -2640,15 +2640,18 @@ end
 -- 2026-10-12 (UTPP.dll 0.6.5) game look write: when the game's look is set to the shown camera (CM.lookWriteWant)
 do
   local cfg = CM.defaultConfig and CM.defaultConfig() or CM.newConfig and CM.newConfig() or nil
-  local base = { world = true, kind = "orbit", state = "tpp", held = false, locked = true }
+  local base = { written = true, kind = "orbit", state = "tpp", held = false, locked = true }
   local function with(k, v) local s = {} for a, b in pairs(base) do s[a] = b end s[k] = v return s end
   local on = {}
   check("lookWrite: default on (cfg.lookWrite)", CM.DEFAULTS == nil or CM.DEFAULTS.lookWrite == true,
     CM.DEFAULTS and tostring(CM.DEFAULTS.lookWrite))
-  check("lookWrite: world camera written, orbit, third person, heading locked -> write",
+  check("lookWrite: camera written (world camera or utppCamera), orbit, third person, heading locked -> write",
     CM.lookWriteWant(on, base) == true)
   check("lookWrite: camera.lookWrite off -> no write", CM.lookWriteWant({ lookWrite = false }, base) == false)
-  check("lookWrite: utppCamera component (world camera not written) -> no write", CM.lookWriteWant(on, with("world", false)) == false)
+  check("lookWrite: camera pose not written this frame -> no write", CM.lookWriteWant(on, with("written", false)) == false
+    and CM.lookWriteWant(on, with("written", nil)) == false)
+  check("lookWrite: the old world flag alone does not write (the camera type does not matter, only the written pose)",
+    CM.lookWriteWant(on, { world = true, kind = "orbit", state = "tpp", held = false, locked = true }) == false)
   check("lookWrite: heading not locked (follow mode) -> no write", CM.lookWriteWant(on, with("locked", false)) == false)
   check("lookWrite: vehicle hold / release blend -> no write", CM.lookWriteWant(on, with("held", true)) == false
     and CM.lookWriteWant(on, with("kind", "release")) == false and CM.lookWriteWant(on, with("kind", "override")) == false)

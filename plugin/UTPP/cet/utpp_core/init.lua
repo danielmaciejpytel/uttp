@@ -344,7 +344,7 @@ M.MIGRATED_KEYS = MIGRATED_KEYS
 -- default (it cannot be told from a value nobody chose); any other stored value is a choice and stays. Save writes the
 -- current revision, so the replacement happens once.
 M.DEFAULTS_REVISION_KEY = "core.defaultsRevision"
-M.DEFAULTS_REVISION = 8
+M.DEFAULTS_REVISION = 9
 M.DEFAULT_CHANGES = {
   { rev = 1, key = "melee.guard", from = false, to = true },
   { rev = 2, key = "body.shadowProxy", from = true, to = false },
@@ -361,6 +361,8 @@ M.DEFAULT_CHANGES = {
   { rev = 6, key = "mm.leanHeadScale", from = 0.9, to = 0.2 },
   { rev = 7, key = "mm.aimRotation", from = false, to = true },
   { rev = 8, key = "mm.groundFeet", from = false, to = true },
+  { rev = 9, key = "camera.worldCamera", from = true, to = false },
+  { rev = 9, key = "camera.predictBodyTurn", from = false, to = true },
 }
 S.fileRevision = nil
 
@@ -3416,6 +3418,20 @@ if type(registerForEvent) == "function" then
     return nil, "none"
   end
 
+  -- utpp_camera renders third person (its camera is active and in the TPP states): it writes utppCamera's transform every
+  -- frame, so a second writer there would fight it (the loot offset is not applied on that camera)
+  local function utppCameraOwnsView()
+    if type(GetMod) ~= "function" then return false end
+    local okM, cam = pcall(GetMod, "utpp_camera")
+    if not okM or type(cam) ~= "table" or type(cam.TppSignalState) ~= "function" then return false end
+    if type(cam.Enabled) == "function" then
+      local okE, en = pcall(cam.Enabled)
+      if not okE or en ~= true then return false end
+    end
+    local okT, tpp = pcall(cam.TppSignalState)
+    return okT and tpp == true
+  end
+
   local function applyLootCamera(player, offset)
     local ok, err = pcall(function()
       local comp, src = lootCameraComponent(player)
@@ -3425,6 +3441,12 @@ if type(registerForEvent) == "function" then
       end
       if comp == nil then camState = {}; return end
       if offset <= 1e-4 and not camState.written then return end
+      if src == "utpp_camera" and utppCameraOwnsView() then
+        -- an offset written before is dropped without a write: utpp_camera sets the whole local transform every frame, and a
+        -- write of the old base here (after the camera's write in the same frame) would show for one frame
+        if next(camState) ~= nil then camState = {} end
+        return
+      end
       local cur = vec(comp:GetLocalPosition())
       local q = comp:GetLocalOrientation()
       local fwd = LA.QuatForward({ i = q.i, j = q.j, k = q.k, r = q.r })
