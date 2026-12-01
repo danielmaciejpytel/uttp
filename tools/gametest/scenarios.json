@@ -221,7 +221,12 @@
       ]
     },
     "idle_then_start_sideways": {
-      "description": "idle 3 s, quick start right, stop, start left, stop, start backwards, stop",
+      "description": "idle 3 s, quick start right, stop, start left, stop, start backwards, stop; the start steps play turning starts, where the firm foot hold may correct a foot up to 30 cm",
+      "thresholds": {
+        "start_right.footlock_corr_max_cm": {"max": 30.0},
+        "start_left.footlock_corr_max_cm": {"max": 30.0},
+        "start_back.footlock_corr_max_cm": {"max": 30.0}
+      },
       "steps": [
         {"name": "idle", "duration": 3.0, "ls": [[0, 0, 0]], "rs": [[0, 0, 0]]},
         {"name": "start_right", "duration": 3.0, "interp": "linear", "ls": [[0, 0, 0], [0.15, 1, 0]]},
