@@ -542,11 +542,11 @@ CM.DEFAULTS = {
   -- dropping vaultDropSeen m the view of V's hips (vaultDropHips m over her origin) is blocked from the camera. 0 = off.
   vaultDropExtra = 1.0, vaultDropDepth = 1.0, vaultDropProbes = { 2.2, 3.2 }, vaultDropSeen = 0.4, vaultDropHips = 0.8,
   -- side relief (CM.sideReliefStep, on foot, not aiming): when a surface on the shoulder side would shorten the boom below
-  -- sideReliefArm m (or below sideReliefShare of its length), the shoulder offset moves toward the centre first (the factors
+  -- sideReliefShare of its length, the shoulder offset moves toward the centre first (the factors
   -- sideReliefSteps, first one with room) and the boom is shortened only for what is left. The room is also checked where the boom
   -- will be sideReliefAhead s later (V running past a corner). sideReliefIn / Out: smooth times (s); the offset goes back after
   -- the wider view has been free for sideReliefClear s.
-  sideRelief = true, sideReliefArm = 1.8, sideReliefShare = 0.75, sideReliefSteps = { 0.55, 0.25, 0.0 }, sideReliefAhead = 0.25,
+  sideRelief = true, sideReliefShare = 0.75, sideReliefSteps = { 0.55, 0.25, 0.0 }, sideReliefAhead = 0.25,
   sideReliefIn = 0.12, sideReliefOut = 0.35, sideReliefClear = 0.3, sideReliefGain = 0.4,
   -- vehicle (internal constants, not registered settings): own pitch (vehicle hold, traversal, ownPitchHold s
   -- after the game look write turned off) and its glide cap (deg/s); the vehicle release pitch target range (deg);
@@ -2574,7 +2574,8 @@ function CM.sideReliefStep(S, cfg, dt, on, ray, pivot, vel, oyaw, boomPitch, sid
     local outward = side >= 0 and 1 or -1
     local function score(k)
       local room, len = sideRoom(cfg, ray, pivot, oyaw, boomPitch, side * k, dist, height, outward)
-      local needK = math.min(cfg.sideReliefArm or 1.8, (cfg.sideReliefShare or 0.75) * len)
+      -- the trigger scales with the boom's own length, so a long boom engages relief before a shoulder-side wall cuts a large share of it
+      local needK = (cfg.sideReliefShare or 0.75) * len
       if ahead ~= nil and room >= needK then -- the look-ahead rays only for a boom that has room now (it can only lower it)
         room = math.min(room, (sideRoom(cfg, ray, ahead, oyaw, boomPitch, side * k, dist, height, outward)))
       end

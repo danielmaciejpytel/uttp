@@ -580,6 +580,34 @@ do
     openOff, openOn, pillarOff, pillarOn))
   check("side relief: in the open it adds less than 2 casts per frame", openOn - openOff < 2, openOn - openOff)
 
+  -- sprint (8.25 m/s, level look) past a 7 m long, 4.5 m high stack on V's shoulder side, V ~1.0 m from its face and drifting
+  -- slowly away from it: the full offset cuts the 2.95 m boom to ~2.2 m in one frame (above an absolute 1.8 m floor, so no
+  -- relief before); the offset moves toward the centre first, the boom keeps its length
+  local stack = rayBoxes({ { 1.0, 5.0, -3.5, 3.5, -1, 4.5 } })
+  local function sprintPast(t) return { x = -0.04 * (-8 + 8.25 * t), y = -8 + 8.25 * t, z = 0 } end
+  local function level(i) i.fppPitch = 0 end
+  local sOld = run(CM.config({ sideRelief = false }), 200, sprintPast, stack, level)
+  local sNew, sS = run(CM.config(), 200, sprintPast, stack, level)
+  local function lows(res)
+    local arm, k = 1e9, 1
+    for i = 1, #res do arm, k = math.min(arm, res[i].arm), math.min(k, res[i].sideRelief) end
+    return arm, k
+  end
+  local oldArm = lows(sOld)
+  local newArm, newK = lows(sNew)
+  local _, sOldStep = measure(sOld)
+  local _, sNewStep = measure(sNew)
+  print(string.format("side relief, sprint past a stack 1.0 m away: shortest boom %.2f -> %.2f m (offset factor %.2f), largest step %.2f -> %.2f m",
+    oldArm, newArm, newK, sOldStep, sNewStep))
+  check("side relief, sprint: without it the stack cuts the boom (< 2.3 m)", oldArm < 2.3, oldArm)
+  check("side relief, sprint: the offset moves toward the centre", newK < 0.9, newK)
+  check("side relief, sprint: the boom keeps >= 2.5 m", newArm >= 2.5, newArm)
+  check("side relief, sprint: no jump (<= 0.2 m per frame, not above the old one)", sNewStep <= 0.2 and sNewStep <= sOldStep, sNewStep)
+  local sClipped = false
+  for i = 1, #sNew do sClipped = sClipped or stack(sNew[i].pivot, sNew[i].world) ~= nil end
+  check("side relief, sprint: the camera never goes through the stack", not sClipped)
+  check("side relief, sprint: back to the full offset past the stack, no state left", sS.sr == nil and sNew[#sNew].sideRelief == 1)
+
   -- vault over a 1 m box into a 3.5 m drop: V's path of a recorded session (forward distance and capsule height over time)
   local KEY = { { 0.0, -1.2, 0 }, { 0.1, -0.55, 0 }, { 0.19, 0.04, 0 }, { 0.29, 0.69, 0 }, { 0.40, 1.22, -0.28 },
     { 0.50, 1.64, -0.66 }, { 0.60, 2.08, -1.21 }, { 0.70, 2.58, -1.92 }, { 0.79, 3.02, -2.67 }, { 0.89, 3.52, -3.5 },
