@@ -13,7 +13,7 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot '..\utpp_paths.ps1')
 $root = Get-UtppProjectRoot
 $game = (Get-UtppGameDir).TrimEnd('\')
-if (-not $Zip) { $Zip = Join-Path $root 'Build\work\release-0.1.0\UTPP-0.1.0.zip' }
+if (-not $Zip) { $Zip = Join-Path $root 'Archives\releases\0.1.0\UTPP-0.1.0.zip' }
 if (-not $ReleaseManifest) { $ReleaseManifest = Join-Path $root 'Research\inventory\utpp-release-0.1.0.json' }
 if (Get-Process Cyberpunk2077 -ErrorAction SilentlyContinue) { throw 'Cyberpunk 2077 is running - close the game first' }
 
