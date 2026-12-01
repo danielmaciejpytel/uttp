@@ -70,7 +70,7 @@ void ApplyGunBashWrist(uint8_t* bones, uint32_t aCount, uint64_t aMergedRig, con
     if (snap.rig != aMergedRig)
         return;
     const int64_t stale = g_hot.mmStaleTicks.load(std::memory_order_relaxed);
-    if (aNow < snap.publishTicks || (stale > 0 && (aNow - snap.publishTicks) > stale))
+    if (!mm::TicksNotStale(aNow, snap.publishTicks, stale))
         return;
     mm::reload_contacts_runtime::Prepared cfg;
     if (!mm::reload_contacts_runtime::g_config.Read(cfg) || cfg.skeleton.n <= 0)
@@ -240,7 +240,7 @@ uint32_t ApplyPoseSnapshot(void*, uint8_t* aDesc, uint8_t* bones, uint32_t aCoun
         return 0;
     }
     const int64_t stale = g_hot.mmStaleTicks.load(std::memory_order_relaxed);
-    if (aNow < snap.publishTicks || (stale > 0 && (aNow - snap.publishTicks) > stale))
+    if (!mm::TicksNotStale(aNow, snap.publishTicks, stale))
     {
         g_hot.mmStaleSkips.value.fetch_add(1, std::memory_order_relaxed);
         return 0;

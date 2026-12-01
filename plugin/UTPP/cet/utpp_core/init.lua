@@ -663,7 +663,7 @@ local LAYOUT = {
   { "advanced", "debug", { "camera.aim.occlusion" } },
   { "diagnostic", "debug", { "core.log", "perspective.log", "camera.trace", "mm.trace", "mm.feedDump", "mm.debug" } },
   { "developer", "debug", { "mm.database", "camera.pitchSource", "camera.pivotSource", "camera.decoupleLocomotion",
-                            "camera.predictBodyTurn", "camera.worldCamera", "camera.worldCameraRetry", "camera.lookSync",
+                            "camera.predictBodyTurn", "camera.worldCamera", "camera.worldMovePredict", "camera.worldCameraRetry", "camera.lookSync",
                             "camera.lookWrite", "camera.aim.ownYaw", "camera.poseNudge", "body.hideFpp", "body.showTpp",
                             "body.shadowProxy", "body.garments", "body.retry", "bodyturn.weaponTurn", "bodyturn.turnRate",
                             "bodyturn.aimStrafe", "bodyturn.aimChestAlign", "bodyturn.guardFix", "bodyturn.aimSmooth",

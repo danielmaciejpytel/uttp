@@ -173,23 +173,28 @@ int main(int argc, char** argv)
     g_hot.perspectiveWrite.Publish(true, 990);
     auto stale = snapshot; stale.publishTicks = 800;
     CHECK(EvaluateMapping(mapping, stale, 1000, CountApply, &callback) == Result::PoseRejected);
-    auto future = snapshot; future.publishTicks = 1001;
+    auto future = snapshot; future.publishTicks = 1101; // far ahead of the job clock: invalid
     CHECK(EvaluateMapping(mapping, future, 1000, CountApply, &callback) == Result::PoseRejected);
+    // Published by the game thread just after this job read its clock: fresh, applied (it used to drop the pose for one frame).
+    auto nearFuture = snapshot; nearFuture.publishTicks = 1001;
+    callback.expected = &nearFuture;
+    CHECK(EvaluateMapping(mapping, nearFuture, 1000, CountApply, &callback) == Result::Applied);
+    CHECK(callback.calls == 2);
 
     g_mmPose.Publish(snapshot);
     mm::integ::PoseSnapshot latched; CHECK(g_mmPose.Read(latched));
     auto other = snapshot; other.rig = 1; other.weight = 0; g_mmPose.Publish(other);
     callback.expected = &latched;
     CHECK(EvaluateMapping(mapping, latched, 1000, CountApply, &callback) == Result::Applied);
-    CHECK(callback.calls == 2 && callback.observedWeight == 1); // global now contains another pose
+    CHECK(callback.calls == 3 && callback.observedWeight == 1); // global now contains another pose
     callback.result = 0;
     CHECK(EvaluateMapping(mapping, latched, 1000, CountApply, &callback) == Result::CallbackNoWrite);
-    CHECK(callback.calls == 3);
+    CHECK(callback.calls == 4);
     Disarm();
     CHECK(EvaluateMapping(mapping, latched, 1000, CountApply, &callback) == Result::NotReady);
     g_hot.armed.store(false); CHECK(SelectOwner(Owner::FK));
     CHECK(EvaluateMapping(mapping, snapshot, 1000, CountApply, &callback) == Result::WrongOwner);
-    CHECK(callback.calls == 3);
+    CHECK(callback.calls == 4);
     std::puts("early pose runtime targeted checks PASS");
     return 0;
 }

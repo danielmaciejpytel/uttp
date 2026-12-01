@@ -951,6 +951,27 @@ void LogFkCountersIfDue()
         s_lastEarly = early;
         return;
     }
+    // Pose write drops (trace on, only when something changed): early-stage rejections and clock-order stamps accepted since the last
+    // sample. future = stamps a few microseconds ahead of the animation job's clock (published by another thread in between); each one
+    // used to drop the published pose for that job, so V showed the game's own pose for one frame.
+    {
+        static uint64_t s_lastFuture = 0;
+        const uint64_t future = mm::g_futureStamps.load(std::memory_order_relaxed);
+        if (g_hot.timing.load(std::memory_order_relaxed) &&
+            (future != s_lastFuture || early.poseRejected != s_lastEarly.poseRejected ||
+             early.perspectiveRejected != s_lastEarly.perspectiveRejected || early.callbackNoWrite != s_lastEarly.callbackNoWrite))
+            LogInfo("UTPP pose drops: future=%llu (+%llu) earlyPoseReject=%llu (+%llu) earlyPerspectiveReject=%llu (+%llu) "
+                    "earlyNoWrite=%llu (+%llu) earlyApplied=%llu (+%llu)",
+                    static_cast<unsigned long long>(future), static_cast<unsigned long long>(future - s_lastFuture),
+                    static_cast<unsigned long long>(early.poseRejected),
+                    static_cast<unsigned long long>(early.poseRejected - s_lastEarly.poseRejected),
+                    static_cast<unsigned long long>(early.perspectiveRejected),
+                    static_cast<unsigned long long>(early.perspectiveRejected - s_lastEarly.perspectiveRejected),
+                    static_cast<unsigned long long>(early.callbackNoWrite),
+                    static_cast<unsigned long long>(early.callbackNoWrite - s_lastEarly.callbackNoWrite),
+                    static_cast<unsigned long long>(early.applied), static_cast<unsigned long long>(early.applied - s_lastEarly.applied));
+        s_lastFuture = future;
+    }
     if (++s_tppLogs <= 3)
         LogInfo("UTPP FK counters (tpp): totalCalls=%llu (+%llu) matchedCalls=%llu (+%llu) appliedCalls=%llu "
             "mmAppliedCalls=%llu (+%llu) badIndexCalls=%llu fault=%d faultCode=0x%08X armed=%d matchMode=%d "

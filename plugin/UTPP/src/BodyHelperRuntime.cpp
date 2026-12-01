@@ -403,12 +403,12 @@ bool Evaluate(uint8_t* desc,uint8_t* bones,uint32_t count,uint64_t rig,
         receipt.status==mm::mappingcycle::ConsumeStatus::Denied,route,record)&&receipt.complete&&
         receipt.required==active->requiredCount&&receipt.covered==active->requiredCount&&
         receipt.equal==active->requiredCount&&receipt.startedTicks>0&&
-        receipt.lastTicks>=receipt.startedTicks&&now>=receipt.lastTicks&&now-receipt.lastTicks<=maxAge;
+        receipt.lastTicks>=receipt.startedTicks&&mm::TicksFresh(now,receipt.lastTicks,maxAge);
     if(const auto why=ha::Gate(gi);why!=ha::Reject::None)return reject(why);
     mm::integ::PoseSnapshot body;
     const bool bodyRead=g_mmPose.Read(body);
     if(!ha::SnapshotUsable(route,bodyRead,bodyRead&&body.rig==rig,bodyRead?body.weight:0.0f,
-        bodyRead&&body.publishTicks>0&&now>=body.publishTicks&&now-body.publishTicks<=maxAge))return reject(ha::Reject::Body);
+        bodyRead&&mm::TicksFresh(now,body.publishTicks,maxAge)))return reject(ha::Reject::Body);
     // The bundle of the live body: the man and the woman bundle fit the same rig, so the pose snapshot decides which plan may run.
     // A body without a loaded bundle (missing / unapproved / refused at arm) writes nothing; the other body is not affected.
     Slot* slot=nullptr;
@@ -476,15 +476,15 @@ bool Evaluate(uint8_t* desc,uint8_t* bones,uint32_t count,uint64_t rig,
                reinterpret_cast<uint64_t>(c.desc)!=g_hot.playerDesc.load(std::memory_order_relaxed)||
                c.rig!=g_hot.playerRig.load(std::memory_order_relaxed)||
                c.count!=g_hot.playerBones.load(std::memory_order_relaxed)||
-               !(g_hot.perspectiveWrite.Allows(clock.QuadPart,age)||(c.zero&&c.vehicleThirdPerson&&age>0))||c.receiptTicks<=0||
-               clock.QuadPart<c.receiptTicks||clock.QuadPart-c.receiptTicks>age)return false;
+               !(g_hot.perspectiveWrite.Allows(clock.QuadPart,age)||(c.zero&&c.vehicleThirdPerson&&age>0))||
+               !mm::TicksFresh(clock.QuadPart,c.receiptTicks,age))return false;
             if(!c.tag||(c.tag!=g_hot.trackA.load(std::memory_order_relaxed)&&c.tag!=g_hot.trackB.load(std::memory_order_relaxed))||
                *reinterpret_cast<uint8_t* const*>(c.desc+kDescBonesOff)!=c.bones||
                *reinterpret_cast<const uint32_t*>(c.desc+kDescCountOff)!=c.count||
                *reinterpret_cast<const uint64_t*>(c.desc+kDescTagOff)!=c.tag)return false;
             mm::integ::PoseSnapshot current;
             return g_mmPose.Read(current)&&mm::helperadmission::BodyMatches(c.slot->bundle->approved,c.slot->bundle->body,current.bodyType)&&current.rig==c.rig&&
-                (c.zero||current.weight>0)&&current.publishTicks>0&&clock.QuadPart>=current.publishTicks&&clock.QuadPart-current.publishTicks<=age;
+                (c.zero||current.weight>0)&&mm::TicksFresh(clock.QuadPart,current.publishTicks,age);
         };
         const auto committed=mm::bodyhelpercommit::Commit(slot->plan.helperPlan,
             {reinterpret_cast<float*>(bones),size_t(count)*mm::helperpatch::kRecordFloats},g_patch,permission,&context);

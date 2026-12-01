@@ -176,10 +176,10 @@ Result EvaluateMapping(const MappingView& mapping, const mm::integ::PoseSnapshot
         return Reject(g_identity, Result::IdentityRejected);
     if (!g_hot.mmActive.load(std::memory_order_acquire) || !apply || !(snap.weight > 0.0f) ||
         snap.rig != policy.mergedRig || snap.numBones > mm::integ::kMaxMMBones ||
-        snap.firstBone >= snap.numBones || now < snap.publishTicks)
+        snap.firstBone >= snap.numBones)
         return Reject(g_pose, Result::PoseRejected);
     const int64_t maxAge = g_hot.mmStaleTicks.load(std::memory_order_relaxed);
-    if (maxAge > 0 && now - snap.publishTicks > maxAge) return Reject(g_pose, Result::PoseRejected);
+    if (!mm::TicksNotStale(now, snap.publishTicks, maxAge)) return Reject(g_pose, Result::PoseRejected);
     if (!g_hot.perspectiveWrite.Allows(now, g_hot.perspectiveWriteMaxAge.load(std::memory_order_relaxed)))
         return Reject(g_perspective, Result::PerspectiveRejected);
     if (mapping.sourceNames.empty() || mapping.sourceNames.size() > kMaxRigBones ||

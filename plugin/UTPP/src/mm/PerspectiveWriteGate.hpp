@@ -1,6 +1,7 @@
 #pragma once
 #include <atomic>
 #include <cstdint>
+#include "TickAge.hpp"
 
 namespace utpp::mm
 {
@@ -19,7 +20,7 @@ public:
     bool Allows(int64_t now, int64_t maxAge) const
     {
         const int64_t stamp = m_stamp.load(std::memory_order_acquire);
-        return stamp > 0 && now >= stamp && maxAge > 0 && now - stamp <= maxAge;
+        return TicksFresh(now, stamp, maxAge);
     }
 private:
     std::atomic<int64_t> m_stamp{0};
