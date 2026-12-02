@@ -14,6 +14,8 @@
 //     with frames x bones x 7 pose values, unit quaternions, montages / frames / windows as the version 1 file; version 1
 //     files carry no poses; corrupted version 2 copies (missing / short P line, non-unit quaternion, POSEBONES count,
 //     duplicate pose bone, version 1 header) and a P line in a version 1 file are rejected.
+// 4) optional SIDE line (hood slide montages): SIDE L / R / ? after the M line sets the montage side and nothing else, a file
+//    without it reads side 0, bad tokens / a misplaced or repeated SIDE line are rejected.
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -305,6 +307,70 @@ static void CheckBaseRejectsPoses(const std::string& aBaseText)
     RejectAll(muts);
 }
 
+// Optional SIDE line (hood slide montages): "SIDE L|R|?" right after the M line sets TravMontage::side and changes nothing else;
+// a file without it parses as before (side 0 everywhere); any other token, a SIDE line after the SEC lines or a second SIDE line
+// is rejected.
+static void SideRowTests(const std::string& aBaseText)
+{
+    TraversalFile base;
+    std::string err;
+    Check(ParseTraversalText(aBaseText, base, err), "side: base parses: " + err);
+    bool noSide = !base.montages.empty();
+    for (const auto& m : base.montages)
+        noSide = noSide && m.side == 0;
+    Check(noSide, "side: a file without SIDE lines has side 0 on every montage");
+    const size_t m0 = aBaseText.find("\nM ");
+    const size_t e0 = m0 == std::string::npos ? m0 : aBaseText.find('\n', m0 + 1);
+    if (e0 == std::string::npos)
+    {
+        Check(false, "side: anchor M line");
+        return;
+    }
+    auto withLine = [&](const std::string& aLine) {
+        std::string s = aBaseText;
+        s.insert(e0 + 1, aLine + "\n");
+        return s;
+    };
+    for (const char* tok : {"L", "R", "?"})
+    {
+        TraversalFile f;
+        const bool ok = ParseTraversalText(withLine(std::string("SIDE ") + tok), f, err);
+        Check(ok, std::string("side: SIDE ") + tok + " parses: " + err);
+        if (!ok || f.montages.size() != base.montages.size())
+            continue;
+        Check(f.montages[0].side == tok[0], std::string("side: SIDE ") + tok + " -> montage side");
+        bool rest = true;
+        for (size_t k = 1; k < f.montages.size(); ++k)
+            rest = rest && f.montages[k].side == 0;
+        Check(rest, std::string("side: SIDE ") + tok + " only on its own montage");
+        const auto& a = f.montages[0];
+        const auto& b = base.montages[0];
+        bool same = a.name == b.name && a.frames == b.frames && a.sections.size() == b.sections.size() &&
+                    a.windows.size() == b.windows.size() && a.root.size() == b.root.size();
+        for (size_t k = 0; same && k < a.root.size(); ++k)
+            same = a.root[k].pos.x == b.root[k].pos.x && a.root[k].pos.y == b.root[k].pos.y && a.root[k].yaw == b.root[k].yaw;
+        Check(same, std::string("side: SIDE ") + tok + " changes nothing else of the montage");
+    }
+    std::vector<std::pair<const char*, std::string>> muts;
+    muts.emplace_back("SIDE X", withLine("SIDE X"));
+    muts.emplace_back("SIDE without a value", withLine("SIDE"));
+    muts.emplace_back("SIDE with two values", withLine("SIDE L R"));
+    muts.emplace_back("SIDE lower case", withLine("SIDE l"));
+    muts.emplace_back("two SIDE lines", withLine("SIDE L\nSIDE R"));
+    {
+        std::string s = aBaseText; // after the SEC lines (only right after M is allowed)
+        const size_t w = s.find("\nW ", e0);
+        if (w == std::string::npos)
+            Check(false, "side: anchor W line");
+        else
+        {
+            s.insert(w + 1, "SIDE L\n");
+            muts.emplace_back("SIDE after SEC", s);
+        }
+    }
+    RejectAll(muts);
+}
+
 int main(int argc, char** argv)
 {
     if (argc != 3 && argc != 5)
@@ -345,6 +411,7 @@ int main(int argc, char** argv)
     {
         CorruptionTests(text);
         CheckBaseRejectsPoses(text);
+        SideRowTests(text);
     }
     if (argc == 5) // trav: FORMAT_TRAVERSAL version 2
         for (int i = 0; i < 2; ++i)

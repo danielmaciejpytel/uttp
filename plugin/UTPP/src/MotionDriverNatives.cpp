@@ -193,7 +193,7 @@ void Native_SetMMTraversalFinishClip(RED4ext::IScriptable*, RED4ext::CStackFrame
         *aOut = true;
 }
 
-// CET utpp_motion traversal.trueDepthVault / traversal.dropVaultFinish (both default off)
+// CET utpp_motion traversal.trueDepthVault / traversal.dropVaultFinish (both default on)
 void Native_SetMMTraversalTrueDepthVault(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, bool* aOut, int64_t)
 {
     bool on = false;
@@ -272,7 +272,7 @@ void Native_FeedTraversalSlideSide(RED4ext::IScriptable*, RED4ext::CStackFrame* 
     g_pendingSlideSide = p;
 }
 
-// CET utpp_motion traversal.slideSide (0 Game = off, default; 1 Auto). Logged in the setting-call form.
+// CET utpp_motion traversal.slideSide (0 Game = off; 1 Auto, default). Logged in the setting-call form.
 void Native_SetMMTraversalSlideSide(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, bool* aOut, int64_t)
 {
     int32_t mode = 0;
@@ -289,6 +289,78 @@ void Native_MMTraversalSlideSide(RED4ext::IScriptable*, RED4ext::CStackFrame* aF
     aFrame->code++;
     if (aOut)
         *aOut = ::utpp::mm::slidemirror::rt::g_mode.load(std::memory_order_relaxed);
+}
+
+// UTPPFeedTraversalHood(vehicleForward: Vector4, hands: Int32, s0..s4: Vector4) -> Void (scripts/utpp_traversal.reds, right before
+// UTPPFeedTraversal or UTPPMMTraversalVaultPlayable of a vault over a vehicle while traversal.hoodSlide is on): the vehicle's forward axis
+// (zero = unknown), what V holds (motiontrav::kHands*) and the vehicle surface under the vault per station s (X = V's left lane, Y =
+// centre, Z = V's right; height above the front edge top, 99 = no vehicle surface). Pending for the next of those two calls only.
+struct PendingHood
+{
+    float forward[2] = {0.0f, 0.0f};
+    bool haveForward = false;
+    int32_t hands = 0;
+    float rise[15] = {};
+    bool set = false;
+};
+PendingHood g_pendingHood; // game thread only, like g_pendingSlideSide
+
+void Native_FeedTraversalHood(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, void*, int64_t)
+{
+    RED4ext::Vector4 fwd{};
+    RED4ext::Vector4 st[5]{};
+    PendingHood p;
+    RED4ext::GetParameter(aFrame, &fwd);
+    RED4ext::GetParameter(aFrame, &p.hands);
+    for (auto& s : st)
+        RED4ext::GetParameter(aFrame, &s);
+    aFrame->code++; // ParamEnd
+    const float fx = std::isfinite(fwd.X) ? fwd.X : 0.0f, fy = std::isfinite(fwd.Y) ? fwd.Y : 0.0f;
+    p.haveForward = fx * fx + fy * fy > 0.25f;
+    p.forward[0] = fx;
+    p.forward[1] = fy;
+    for (int k = 0; k < 5; ++k)
+    {
+        const float v[3] = {st[k].X, st[k].Y, st[k].Z};
+        for (int l = 0; l < 3; ++l)
+            p.rise[k * 3 + l] = std::isfinite(v[l]) ? v[l] : 99.0f;
+    }
+    p.set = true;
+    g_pendingHood = p;
+}
+
+// Moves the pending hood data into the event (one call only).
+void TakePendingHood(motiondriver::TraversalEvent& aEv)
+{
+    if (g_pendingHood.set)
+    {
+        aEv.haveHood = true;
+        aEv.haveHoodForward = g_pendingHood.haveForward;
+        aEv.hoodForward[0] = g_pendingHood.forward[0];
+        aEv.hoodForward[1] = g_pendingHood.forward[1];
+        aEv.hoodHands = g_pendingHood.hands;
+        for (int k = 0; k < 15; ++k)
+            aEv.hoodRise[k] = g_pendingHood.rise[k];
+    }
+    g_pendingHood = PendingHood{};
+}
+
+// CET utpp_motion traversal.hoodSlide (default on). Logged in the setting-call form.
+void Native_SetMMTraversalHoodSlide(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, bool* aOut, int64_t)
+{
+    bool on = false;
+    RED4ext::GetParameter(aFrame, &on);
+    aFrame->code++;
+    motiondriver::SetTraversalHoodSlide(on);
+    pluginlog::LogInfo("UTPPSetMMTraversalHoodSlide(%d) -> 1", on ? 1 : 0);
+    if (aOut)
+        *aOut = true;
+}
+void Native_MMTraversalHoodSlide(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, bool* aOut, int64_t)
+{
+    aFrame->code++;
+    if (aOut)
+        *aOut = motiondriver::TraversalHoodSlide();
 }
 
 // UTPP-MOTION SEAM trav: UTPPFeedTraversal (scripts/utpp_motion.reds ClimbEvents / VaultEvents OnEnter wraps). Parameter order =
@@ -376,6 +448,7 @@ void Native_FeedTraversal(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, b
         ev.blockedRight = g_pendingSlideSide.blockedRight;
     }
     g_pendingSlideSide = PendingSlideSide{}; // one event only
+    TakePendingHood(ev);
     bool ok = false;
     try // natives run inside the game's script VM: no exception may leave them
     {
@@ -448,6 +521,7 @@ void Native_MMTraversalVaultPlayable(RED4ext::IScriptable*, RED4ext::CStackFrame
             ev.floorDepth = ev.floorSample[k];
     }
     ev.dropVault = dropVault;
+    TakePendingHood(ev);
     int32_t verdict = -1;
     try // natives run inside the game's script VM: no exception may leave them
     {
@@ -890,7 +964,7 @@ void Native_SetMMFastTurnExit(RED4ext::IScriptable*, RED4ext::CStackFrame* aFram
     if (aOut)
         *aOut = ok;
 }
-// running pace after climbs (CET utpp_motion traversal.exitKeepPace; DLL default off). Logged in the setting-call form the offline
+// running pace after climbs (CET utpp_motion traversal.exitKeepPace; DLL default on). Logged in the setting-call form the offline
 // replay applies.
 void Native_SetMMTraversalExitKeepPace(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, bool* aOut, int64_t)
 {
@@ -1285,6 +1359,20 @@ void RegisterNatives()
     f18->AddParam("Bool", "dropVault");
     f18->SetReturnType("Int32");
     rtti->RegisterFunction(f18);
+    auto* f19 = RED4ext::CGlobalFunction::Create("UTPPFeedTraversalHood", "UTPPFeedTraversalHood", &Native_FeedTraversalHood);
+    f19->flags = flags;
+    f19->AddParam("Vector4", "vehicleForward");
+    f19->AddParam("Int32", "hands");
+    f19->AddParam("Vector4", "s0");
+    f19->AddParam("Vector4", "s1");
+    f19->AddParam("Vector4", "s2");
+    f19->AddParam("Vector4", "s3");
+    f19->AddParam("Vector4", "s4");
+    rtti->RegisterFunction(f19);
+    auto* f20 = RED4ext::CGlobalFunction::Create("UTPPSetMMTraversalHoodSlide", "UTPPSetMMTraversalHoodSlide", &Native_SetMMTraversalHoodSlide);
+    f20->flags = flags; f20->AddParam("Bool", "on"); f20->SetReturnType("Bool"); rtti->RegisterFunction(f20);
+    auto* f21 = RED4ext::CGlobalFunction::Create("UTPPMMTraversalHoodSlide", "UTPPMMTraversalHoodSlide", &Native_MMTraversalHoodSlide);
+    f21->flags = flags; f21->SetReturnType("Bool"); rtti->RegisterFunction(f21);
 
     // ragdoll R0 probe
     auto* r1 = RED4ext::CGlobalFunction::Create("UTPPRagdollGetUpProbe", "UTPPRagdollGetUpProbe", &Native_RagdollGetUpProbe);

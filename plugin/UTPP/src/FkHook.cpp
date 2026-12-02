@@ -521,12 +521,12 @@ void ApplyMotionMatching(uint8_t* aDesc, void* aRig, uint32_t aCount, int64_t aN
         mm::slidemirror::rt::FkPass(*reinterpret_cast<uint8_t**>(aDesc + kDescBonesOff), aCount, aRig, slideSnap, aNow,
                                     g_hot.perspectiveWrite.Allows(aNow, g_hot.perspectiveWriteMaxAge.load(std::memory_order_relaxed))))
         mm::corewrite::Mark(mm::corewrite::kVaultTorso);
-    // Rig length guard (mm/RigLengthGuard.hpp, setting body.rigLengthGuard, default off): the local translation length of the rigid bones
-    // (spine, neck, head, legs, feet, forearms, hands) stays within V's own length band, so a game clip that pulls the joints apart (a
-    // released vault / slide, a heavy landing) cannot stretch or squash V's body. Same stage and rules as the seated neck cut: the pose the
-    // FK pass receives, every write owner, third person only; lengths learned only from calls that carry the full motion matching pose of
-    // this rig (early mapping owner, published weight and body scales at 1: the snapshot is read only until the lengths are learned). FK
-    // thread only (about 18 square roots per call); one relaxed load while the setting is off.
+    // Rig length guard (mm/RigLengthGuard.hpp, setting body.rigLengthGuard, default on): the local translation length of the rigid bones
+    // (spine, neck, head, legs, feet, forearms, hands) is not lengthened beyond V's own length band, so a game clip that pulls the joints
+    // apart (a released vault / slide) cannot stretch V's body; shortening (authored squash) is left alone. Same stage and rules as
+    // the seated neck cut: the pose the FK pass receives, every write owner, third person only; lengths learned only from calls that
+    // carry the full motion matching pose of this rig (early mapping owner, published weight and body scales at 1: the snapshot is read
+    // only until the lengths are learned). FK thread only (about 18 square roots per call); one relaxed load while the setting is off.
     if (mm::riglength::rt::Active())
     {
         const bool rigLenAllows = g_hot.perspectiveWrite.Allows(aNow, g_hot.perspectiveWriteMaxAge.load(std::memory_order_relaxed));

@@ -85,30 +85,30 @@ std::vector<uint8_t> Pose(const float* aScale = nullptr)
 
 void TestBand()
 {
+    const float inner = 1.0f + rl::kInnerBand, hard = 1.0f + rl::kHardBand;
     bool identity = true;
-    for (float r = 0.94f; r <= 1.06f; r += 0.001f)
+    for (float r = 0.94f; r <= inner; r += 0.001f)
         identity = identity && rl::LimitRatio(r) == r;
-    Check(identity, "band: ratio within +-6 % unchanged");
-    float prev = rl::LimitRatio(1.06f), maxOut = 0.0f, minOut = 2.0f;
+    Check(identity, "band: ratio up to the inner band unchanged");
+    // authored lengths outside the game's releases (capture: melee Spine1-3 up to x1.094) stay inside the inner band
+    Check(rl::LimitRatio(1.094f) == 1.094f && rl::LimitRatio(1.087f) == 1.087f, "band: authored melee lengthening (+9.4 %) unchanged");
+    bool squash = true;
+    for (float r = 0.3f; r <= 1.0f; r += 0.0005f)
+        squash = squash && rl::LimitRatio(r) == r;
+    Check(squash, "band: every shortening unchanged (landing squash, fists guard, release dip)");
+    float prev = rl::LimitRatio(inner), maxOut = 0.0f;
     bool mono = true;
-    for (float r = 1.0601f; r <= 3.0f; r += 0.0005f)
+    for (float r = inner + 0.0001f; r <= 3.0f; r += 0.0005f)
     {
         const float v = rl::LimitRatio(r);
         mono = mono && v >= prev;
         prev = v;
         maxOut = v > maxOut ? v : maxOut;
     }
-    for (float r = 0.9399f; r >= 0.3f; r -= 0.0005f)
-    {
-        const float v = rl::LimitRatio(r);
-        minOut = v < minOut ? v : minOut;
-    }
     Check(mono, "band: monotone above the inner band");
-    Check(maxOut <= 1.10f && maxOut > 1.099f, "band: x3 stretch limited to the hard band +10 % (never beyond)", maxOut);
-    Check(minOut >= 0.90f && minOut < 0.901f, "band: squash limited to the hard band -10 % (never beyond)", minOut);
-    const float justOut = rl::LimitRatio(1.0601f);
-    Check(std::fabs(justOut - 1.0601f) < 1e-5f, "band: continuous with slope 1 at the inner edge", justOut);
-    Check(std::fabs((rl::LimitRatio(1.2f) - 1.0f) + (rl::LimitRatio(0.8f) - 1.0f)) < 1e-6f, "band: symmetric");
+    Check(maxOut <= hard && maxOut > hard - 0.001f, "band: x3 stretch limited to the hard band (never beyond)", maxOut);
+    const float justOut = rl::LimitRatio(inner + 0.0001f);
+    Check(std::fabs(justOut - (inner + 0.0001f)) < 1e-5f, "band: continuous with slope 1 at the inner edge", justOut);
     Check(std::isnan(rl::LimitRatio(std::nanf(""))) && rl::LimitRatio(-1.0f) == -1.0f, "band: non-finite / negative passed through");
 }
 
@@ -201,18 +201,19 @@ void TestApply()
     // in band: bit for bit
     {
         float s[rl::kBones];
-        for (int k = 0; k < rl::kBones; ++k) s[k] = 0.95f + 0.1f * float(k) / float(rl::kBones);
+        for (int k = 0; k < rl::kBones; ++k) s[k] = 0.95f + 0.16f * float(k) / float(rl::kBones);
         std::vector<uint8_t> b = Pose(s), copy = b;
         const rl::Result r = rl::Apply(b.data(), kCount, rig, L, 1.0f);
-        Check(r.written == 0 && r.outOfBand == 0 && b == copy, "apply: every bone within +-6 % -> records unchanged bit for bit");
+        Check(r.written == 0 && r.outOfBand == 0 && b == copy, "apply: every bone within -5 .. +11 % -> records unchanged bit for bit");
     }
-    // stretched x1.7 and squashed x0.72: lengths limited, direction, rotation, scale and the other bones untouched
+    // stretched x1.7 (limited) and squashed x0.72 (authored landing squash: untouched); direction, rotation, scale and the other bones
+    // untouched
     {
         float s[rl::kBones];
         for (int k = 0; k < rl::kBones; ++k) s[k] = (k % 2) ? 1.7f : 0.72f;
         std::vector<uint8_t> b = Pose(s), copy = b;
         const rl::Result r = rl::Apply(b.data(), kCount, rig, L, 1.0f);
-        Check(r.written == rl::kBones, "apply: every bone out of band written", r.written);
+        Check(r.written == rl::kBones / 2, "apply: only the stretched bones written", r.written);
         float worstHi = 0.0f, worstLo = 2.0f, worstDir = 0.0f;
         bool rotSame = true, othersSame = true;
         for (int k = 0; k < rl::kBones; ++k)
@@ -228,8 +229,8 @@ void TestApply()
         }
         for (uint32_t i : {0u, 1u, kCount - 2, kCount - 1})
             othersSame = othersSame && std::memcmp(Rec(copy, i), Rec(b, i), integ::kGameBoneStride) == 0;
-        Check(worstHi <= 1.10f + 1e-5f && worstHi > 1.09f, "apply: x1.7 limited to the hard band", worstHi);
-        Check(worstLo >= 0.90f - 1e-5f && worstLo < 0.91f, "apply: x0.72 limited to the hard band", worstLo);
+        Check(worstHi <= 1.0f + rl::kHardBand + 1e-5f && worstHi > 1.0f + rl::kHardBand - 0.01f, "apply: x1.7 limited to the hard band", worstHi);
+        Check(std::fabs(worstLo - 0.72f) < 1e-5f, "apply: x0.72 squash untouched", worstLo);
         Check(worstDir < 1e-5f, "apply: translation direction kept", worstDir);
         Check(rotSame, "apply: rotation, w and scale words untouched");
         Check(othersSame, "apply: Root, Hips, Neck and LeftArm untouched");
@@ -280,6 +281,8 @@ void TestRuntime()
     int dummyRig = 0, otherRig = 0;
     void* rig = &dummyRig;
     const std::vector<uint64_t> hashes = RigHashes();
+    Check(rt::Enabled(), "runtime: DLL default on");
+    rt::SetEnabled(false);
     rt::OnArmed(rig, hashes);
     // off: inactive, nothing written, nothing learned
     {
@@ -381,6 +384,26 @@ void TestRuntime()
           "runtime: Spine1 / Spine3 reference = the recorded motion matching length");
     Check(mmSame, "runtime: motion matching frames unchanged bit for bit");
     Check(rt::g_state.fade == 1.0f, "runtime: fade complete after learning", rt::g_state.fade);
+    // authored poses once learned: the fists guard (Spine3 x0.81, in-game episode with motion weight 1 for 13 s) and the melee clips
+    // (Spine1-3 x1.08) stay bit for bit, also on a game-owned call
+    {
+        float sg[rl::kBones], sm[rl::kBones];
+        for (int k = 0; k < rl::kBones; ++k)
+        {
+            sg[k] = k == 3 ? 0.81f : 1.0f;
+            sm[k] = (k >= 1 && k <= 3) ? 1.08f : 1.0f;
+        }
+        bool same = true;
+        for (int f = 0; f < 30; ++f)
+        {
+            std::vector<uint8_t> bg = Pose(sg), cg = bg, bm = Pose(sm), cm = bm;
+            now += kFrame;
+            same = same && !rt::FkPass(bg.data(), kCount, rig, now, kTps, true, true, true, 0) && bg == cg;
+            now += kFrame;
+            same = same && !rt::FkPass(bm.data(), kCount, rig, now, kTps, true, f % 2 == 0, false, 0) && bm == cm;
+        }
+        Check(same, "runtime: fists guard x0.81 and melee x1.08 left bit for bit");
+    }
     const uint32_t episodeSeqBefore = rt::g_episodeSeq; // the partly learned slide above ended one episode already
     // the released slide: Spine1-3 at x1.60 / x1.65 / x1.71 limited to the band, rotations unchanged
     {
@@ -394,7 +417,7 @@ void TestRuntime()
             worst = std::fmax(worst, Len(b, Slot(k)) / rt::g_state.learn.bone[k].ref);
             rot = rot && std::memcmp(Rec(b, Slot(k)) + 3, Rec(copy, Slot(k)) + 3, 9 * sizeof(float)) == 0;
         }
-        Check(worst <= 1.10f + 1e-5f, "runtime: slide Spine1-3 ratio <= 1.10 after the guard", worst);
+        Check(worst <= 1.0f + rl::kHardBand + 1e-5f, "runtime: slide Spine1-3 ratio <= the hard band after the guard", worst);
         Check(rot, "runtime: slide rotations unchanged");
         Check(rl::rt::WindowWanted(now, kTps, true), "runtime: skin helper window open after a write");
         Check(rl::rt::WindowWanted(now, kTps, false), "runtime: skin helper window open on the game's pose while on");

@@ -32,13 +32,23 @@ foreach(_utpp_trav_var UTPP_TRAV_TABLE_FILE UTPP_TRAV_WOMAN_FILE UTPP_TRAV_MAN_F
   endif()
   list(APPEND _utpp_motion_traversal_test_args "${_utpp_trav_path}")
 endforeach()
+# hood slide montages (tools/mmbake/hoodslidebake.py; woman rig only: no man montage passes the bake gates)
+if(NOT DEFINED UTPP_HOODSLIDE_WOMAN_FILE)
+  set(UTPP_HOODSLIDE_WOMAN_FILE "${_utpp_trav_dir}/utpp_hoodslide_woman.utpptrav"
+      CACHE FILEPATH "Baked hood slide montages, woman rig (hoodslidebake.py)")
+endif()
+if(NOT EXISTS "${UTPP_HOODSLIDE_WOMAN_FILE}")
+  message(WARNING "UTPP_HOODSLIDE_WOMAN_FILE = '${UTPP_HOODSLIDE_WOMAN_FILE}' does not exist: utpp_motion_traversal_test will FAIL")
+endif()
+list(APPEND _utpp_motion_traversal_test_args --hood "${UTPP_HOODSLIDE_WOMAN_FILE}")
 add_test(NAME utpp_motion_traversal_test COMMAND utpp_motion_traversal_test ${_utpp_motion_traversal_test_args})
 # Vehicle batch (TRAV-1 B / C): mutation builds of src/mm/MotionTraversal.hpp (UTPP_TRAVV2_MUTATION 1 = no vehicle rule, 2 = no
-# depth rule). They pass only when the output contains the assertion failure of the rule they remove, so a setup error or an
+# depth rule, 3 = the hood slide always takes the native clip, whatever side its legs go to). They pass only when the output contains the assertion failure of the rule they remove, so a setup error or an
 # unrelated failure cannot count as a killed mutant.
 set(_utpp_travmotion_mut_expect1 "FAIL: [a-z]+ \\(5\\) vault over a vehicle")
 set(_utpp_travmotion_mut_expect2 "FAIL: [a-z]+ \\(6\\) vault with obstacleEnd 1.60")
-foreach(_m 1 2)
+set(_utpp_travmotion_mut_expect3 "FAIL: woman hood \\[[^]]*\\] hood slide legs must go toward the car front")
+foreach(_m 1 2 3)
   add_executable(utpp_motion_traversal_mut${_m} tests/MotionTraversalTest.cpp src/mm/MotionTraversal.hpp src/mm/TraversalFile.hpp
                  src/mm/BaseTraversal.hpp src/mm/MiniJson.hpp)
   target_compile_options(utpp_motion_traversal_mut${_m} PRIVATE ${UTPP_WARNINGS} /EHsc)

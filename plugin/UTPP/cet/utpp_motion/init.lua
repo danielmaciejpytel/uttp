@@ -78,19 +78,19 @@
 --                  (native UTPPSetMMTraversalFinishClip).
 --   traversal.obstacleContact bool, default true ("Hands and body stay on obstacles") - the supporting hand of a vault or
 --                  climb rests on the obstacle's edge, legs and body are kept outside it (native UTPPSetMMTraversalObstacleContact).
---   traversal.trueDepthVault bool, default false ("Vault low blocks the game measures as wide"; DLL default off, sent with the
+--   traversal.trueDepthVault bool, default true ("Vault low blocks the game measures as wide"; DLL default on, sent with the
 --                  other M.OPTIONS) - a vault over a block that is shallow along V's facing but that the game reports as wide plays
 --                  the mod's hurdle animation instead of the game's slide (native UTPPSetMMTraversalTrueDepthVault).
---   traversal.dropVaultFinish bool, default false ("Finish the vault before a drop"; DLL default off, sent with the other
+--   traversal.dropVaultFinish bool, default true ("Finish the vault before a drop"; DLL default on, sent with the other
 --                  M.OPTIONS) - a vault into a drop plays on until V has cleared the obstacle and the fall follows from the same
 --                  pose, also when the game ends its vault early; needs traversal.finishClip (native
 --                  UTPPSetMMTraversalDropVaultFinish).
---   traversal.keepFacing bool, default false ("Keep facing direction during vaults"; DLL default off, sent with the other
+--   traversal.keepFacing bool, default true ("Keep facing direction during vaults"; DLL default on, sent with the other
 --                  M.OPTIONS) - while the game's own vault or climb runs in third person, the game's look is held along V instead
 --                  of the camera direction, so the game does not turn V toward the camera during the move; the movement target
 --                  stays the held stick direction through it (native UTPPSetMMTraversalKeepFacing; game look hook and
 --                  scripts/utpp.reds UTPPOwnMoveTarget).
---   traversal.exitKeepPace bool, default false ("Keep running pace after climbs"; DLL default off, sent with the other
+--   traversal.exitKeepPace bool, default true ("Keep running pace after climbs"; DLL default on, sent with the other
 --                  M.OPTIONS) - right after the game's climb or vault hands V back with the stick held, the capsule keeps the
 --                  game's own acceleration until V runs again (at most 0.4 s) instead of starting from standing
 --                  (native UTPPSetMMTraversalExitKeepPace).
@@ -98,7 +98,11 @@
 --                  M.OPTIONS) - a vault the game would play with its own slide animation (no mod animation fits it, not a
 --                  vehicle) is refused, so V climbs onto the obstacle instead of passing through it (native
 --                  UTPPSetMMTraversalNoClipVault; the check is scripts/utpp_traversal.reds UTPPNoClipVaultRefuses).
---   traversal.slideSide choice, default "game" ("Vault slide side") - "auto": the slide of a vault the game plays itself is shown
+--   traversal.hoodSlide bool, default true ("Hood slide by UTPP"; DLL default on, sent with the other M.OPTIONS) - a vault
+--                  over a car is decided by the mod: its own hood slide with the legs toward the car's front from either side,
+--                  a hurdle, or (when neither fits) the game's climb onto the car; the game's own slide over the car no longer
+--                  plays (native UTPPSetMMTraversalHoodSlide; the car data is scripts/utpp_traversal.reds UTPPTraversalSendHood).
+--   traversal.slideSide choice, default "auto" ("Vault slide side"; DLL default auto) - "auto": the slide of a vault the game plays itself is shown
 --                  mirrored when its legs would swing into a wall beside the obstacle or toward a car's rear (native
 --                  UTPPSetMMTraversalSlideSide, 0 game / 1 auto).
 --   traversal.obstacleReach bool, default true ("Vault and climb from farther away") - a jump press just short of a low obstacle
@@ -113,9 +117,10 @@
 --   mm.keepStanceOnDraw bool, default true ("Keep leg stance when drawing a gun"; DLL default off, sent with the other M.OPTIONS) -
 --                  while standing still with a handgun or a long gun (drawn, raised to the hip, aimed, lowered, holstered) the legs
 --                  and pelvis keep the unarmed stance (native UTPPSetMMKeepStanceOnDraw).
---   body.rigLengthGuard bool, default false ("Keep V's body proportions"; DLL default off, sent by its own apply, not with
+--   body.rigLengthGuard bool, default true ("Keep V's body proportions"; DLL default on, sent by its own apply, not with
 --                  M.OPTIONS: it acts on every pose owner) - the local bone lengths of the spine, neck, head, legs, feet, forearms and
---                  hands stay within V's own length band when a game animation pulls the joints apart (native UTPPSetRigLengthGuard).
+--                  hands are not lengthened beyond V's own length band when a game animation pulls the joints apart; shortening
+--                  (an authored squash) is left alone (native UTPPSetRigLengthGuard).
 --   mm.footYawLock bool, default true ("Planted feet keep their direction"; DLL default on, the value is sent with the other
 --                  M.OPTIONS) - a planted foot keeps the direction it points in while the body turns over it (turned about its toe)
 --                  instead of twisting on the ground with the animation; after a large turn it follows the animation through a spring
@@ -169,8 +174,8 @@ M.want = { enabled = false, pistol1h = false, pistolAuto = true, debug = false, 
   strideWarp = true, overlayInertialSwitch = true, firmFeet = true, footYawLock = true, turnFootPin = true,
   aimRootAccumulate = true, fastTurnExit = true, travJumpStartGround = true, travRejectedFallback = true,
   travFinishClip = true, travObstacleContact = true, travObstacleReach = true, travDropVault = true, steadyAirPicks = true,
-  keepStanceOnDraw = true, travTrueDepthVault = false, travDropVaultFinish = false, travKeepFacing = false,
-  travExitKeepPace = false, travSlideSide = "game", travNoClipVault = true }
+  keepStanceOnDraw = true, travTrueDepthVault = true, travDropVaultFinish = true, travKeepFacing = true,
+  travExitKeepPace = true, travSlideSide = "auto", travNoClipVault = true, travHoodSlide = true }
 -- aimGameUpper / slide / orientWarp / lean / leanHead / lean amounts / pelvis trim / barrel loop / walk speeds /
 -- stickSpeed start unknown (nil): the first apply sends the wanted value whatever the DLL holds
 M.rt = { sinceSync = 0, sinceStatus = 0, overlayOpen = false, status = "not read yet", applied = nil,
@@ -962,6 +967,7 @@ M.OPTIONS = {
   { want = "travSlideSide", field = "setTravSlideSide", native = "UTPPSetMMTraversalSlideSide",
     arg = function(v) return v == "auto" and 1 or 0 end },
   { want = "travNoClipVault", field = "setTravNoClipVault", native = "UTPPSetMMTraversalNoClipVault" },
+  { want = "travHoodSlide", field = "setTravHoodSlide", native = "UTPPSetMMTraversalHoodSlide" },
   -- script = held by the game scripts, not by the DLL: they act without the motion driver, so they are switched off with it
   { want = "travObstacleReach", field = "setTravObstacleReach", native = "UTPPSetObstacleReach", script = true },
   { want = "travDropVault", field = "setTravDropVault", native = "UTPPSetDropVault", script = true },
@@ -1060,13 +1066,13 @@ function M.RegisterSettings(core)
     desc = "Female V stands and moves with sloping, set-back shoulders, her arms closer to the body and her head a little lower. "
       .. "With a weapon her hands stay where the animation puts them. Off = the figure of the earlier versions. No effect on male V.",
     apply = function(v) M.SetFeminineFigure(v) end })
-  core.Register({ key = "body.rigLengthGuard", section = "animation", type = "bool", default = false,
+  core.Register({ key = "body.rigLengthGuard", section = "animation", type = "bool", default = true,
     label = "Keep V's body proportions",
-    desc = "When a game animation pulls V's joints apart (a slide or vault the game plays itself, a heavy landing), V's waist, neck, "
-      .. "legs and arms keep their own length instead of stretching or squashing. The lengths are taken from V's own animations "
-      .. "after loading. Off (default) = the game's animation is shown as it is.",
+    desc = "When a game animation pulls V's joints apart (for example a slide or vault the game plays itself), V's waist, neck, "
+      .. "legs and arms keep their own length instead of stretching (default). The lengths are taken from V's own animations "
+      .. "after loading. Off = the game's animation is shown as it is.",
     -- not an M.OPTIONS entry: the guard acts on every pose owner, so it is sent whether or not the motion driver is on
-    apply = function(v) pcall(function() return Game.UTPPSetRigLengthGuard(v == true) end) end })
+    apply = function(v) pcall(function() return Game.UTPPSetRigLengthGuard(v ~= false) end) end })
   core.Register({ key = "mm.pelvisYawTrim", section = "animation", type = "float", default = 2, min = -10, max = 10, step = 0.5,
     label = "Run pelvis yaw trim (deg)",
     desc = "Turns V's hips around the vertical axis while she walks, runs or sprints forward (+ = to the left, - = to the right); her "
@@ -1183,30 +1189,37 @@ function M.RegisterSettings(core)
     desc = "While V vaults or climbs, the supporting hand rests on the obstacle's edge and V's legs and body are kept out "
       .. "of the obstacle (default). Off = the vault or climb animation plays without these corrections.",
     apply = function(v) M.SetOption("travObstacleContact", v ~= false) end })
-  core.Register({ key = "traversal.keepFacing", section = "animation", type = "bool", default = false,
+  core.Register({ key = "traversal.keepFacing", section = "animation", type = "bool", default = true,
     label = "Keep facing direction during vaults",
     desc = "While V vaults or climbs, she keeps facing the way she was running instead of turning toward the camera, for "
-      .. "example when you run toward the camera over a low obstacle. Off (default) = the game may turn her toward the camera "
+      .. "example when you run toward the camera over a low obstacle (default). Off = the game may turn her toward the camera "
       .. "during the move.",
-    apply = function(v) M.SetOption("travKeepFacing", v == true) end })
-  core.Register({ key = "traversal.exitKeepPace", section = "animation", type = "bool", default = false,
+    apply = function(v) M.SetOption("travKeepFacing", v ~= false) end })
+  core.Register({ key = "traversal.exitKeepPace", section = "animation", type = "bool", default = true,
     label = "Keep running pace after climbs",
     desc = "When a climb or vault ends while you keep moving, V quickly speeds up to her running pace instead of starting "
-      .. "again from standing on top of the obstacle. Off (default) = she starts running as from a standstill.",
-    apply = function(v) M.SetOption("travExitKeepPace", v == true) end })
-  core.Register({ key = "traversal.slideSide", section = "animation", type = "choice", default = "game",
+      .. "again from standing on top of the obstacle (default). Off = she starts running as from a standstill.",
+    apply = function(v) M.SetOption("travExitKeepPace", v ~= false) end })
+  core.Register({ key = "traversal.slideSide", section = "animation", type = "choice", default = "auto",
     choices = { { "game", "Game" }, { "auto", "Auto" } },
     label = "Vault slide side",
-    desc = "Auto = when V slides over an obstacle with the game's own vault, the slide is mirrored if V's legs would swing into "
-      .. "a wall beside the obstacle, and over a car hood the legs swing toward the car's front from either side. Any item "
-      .. "in hand keeps the game's side. Game (default) = the game's slide as it is.",
-    apply = function(v) M.SetOption("travSlideSide", v == "auto" and "auto" or "game") end })
+    desc = "Auto (default) = when V slides over an obstacle with the game's own vault, the slide is mirrored if V's legs would "
+      .. "swing into a wall beside the obstacle, and over a car hood the legs swing toward the car's front from either side. Any "
+      .. "item in hand keeps the game's side. Game = the game's slide as it is.",
+    apply = function(v) M.SetOption("travSlideSide", v == "game" and "game" or "auto") end })
   core.Register({ key = "traversal.noClipVault", section = "animation", type = "bool", default = true,
     label = "Climb instead of passing through",
     desc = "When no smooth vault or slide over an obstacle fits (for example a block too deep to vault), V climbs onto it "
-      .. "instead of the game's own vault, which lets her pass through the obstacle. Cars keep the game's slide over the "
-      .. "hood. On by default.",
+      .. "instead of the game's own vault, which lets her pass through the obstacle. Cars: see Hood slide by UTPP (off = the "
+      .. "game's slide over the hood). On by default.",
     apply = function(v) M.SetOption("travNoClipVault", v ~= false) end })
+  core.Register({ key = "traversal.hoodSlide", section = "animation", type = "bool", default = true,
+    label = "Hood slide by UTPP",
+    desc = "When V vaults over a parked car, the mod decides what she does: its own slide over the hood with the legs toward "
+      .. "the car's front from either side (never toward the windshield), a hurdle when the car is low and narrow enough, or "
+      .. "otherwise a climb onto the car. Where the mod has no slide of its own (male V, or the mod is paused), the game's "
+      .. "slide stays. Off = the game's own slide over the car. On by default.",
+    apply = function(v) M.SetOption("travHoodSlide", v ~= false) end })
   core.Register({ key = "traversal.obstacleReach", section = "animation", type = "bool", default = true,
     label = "Vault and climb from farther away",
     desc = "If you press jump while running at a low obstacle that is still a little too far, the jump waits up to 0.4 s so "
@@ -1216,18 +1229,18 @@ function M.RegisterSettings(core)
     label = "Vault into a drop",
     desc = "When there is no floor behind a low obstacle, V vaults over it into a fall. On by default.",
     apply = function(v) M.SetOption("travDropVault", v ~= false) end })
-  core.Register({ key = "traversal.trueDepthVault", section = "animation", type = "bool", default = false,
+  core.Register({ key = "traversal.trueDepthVault", section = "animation", type = "bool", default = true,
     label = "Vault low blocks the game measures as wide",
     desc = "When V vaults a block that is short in the direction she runs but that the game reports as wide (for example "
-      .. "when running at it at an angle), the mod's hurdle animation plays, legs straight over the block. Off (default) = "
+      .. "when running at it at an angle), the mod's hurdle animation plays, legs straight over the block (default). Off = "
       .. "the game's own sideways slide plays there.",
-    apply = function(v) M.SetOption("travTrueDepthVault", v == true) end })
-  core.Register({ key = "traversal.dropVaultFinish", section = "animation", type = "bool", default = false,
+    apply = function(v) M.SetOption("travTrueDepthVault", v ~= false) end })
+  core.Register({ key = "traversal.dropVaultFinish", section = "animation", type = "bool", default = true,
     label = "Finish the vault before a drop",
     desc = "When V vaults over a low obstacle into a drop, the vault animation plays on until her legs have cleared the "
-      .. "obstacle and the fall follows from the same pose, also when the game ends its vault early. Needs Finish vault "
-      .. "and climb animations. Off (default) = the vault animation stops when the game's vault ends.",
-    apply = function(v) M.SetOption("travDropVaultFinish", v == true) end })
+      .. "obstacle and the fall follows from the same pose, also when the game ends its vault early (default). Needs Finish "
+      .. "vault and climb animations. Off = the vault animation stops when the game's vault ends.",
+    apply = function(v) M.SetOption("travDropVaultFinish", v ~= false) end })
   core.Register({ key = "mm.aimWorldSmooth", section = "motion", type = "bool", default = true,
     label = "motion: steady aim while turning",
     desc = "Aims the upper body at the camera target instead of along the body, so the spine stays on target while the body turns and short camera jerks do not jolt the body (nor the head with Head follows the camera). On (default, 12 Hz); off = the earlier aim.",

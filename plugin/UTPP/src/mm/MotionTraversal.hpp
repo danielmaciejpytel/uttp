@@ -22,7 +22,10 @@
 //    LT:2901), depth = topExtent, BackLedgeHeight = topPoint.Z - landing Z; Mantle / Vault results are Unsupported
 //    (they would not follow the game capsule over the obstacle). Vehicle batch: a vault over a vehicle (kind 1, reason
 //    "vehicle") and a Hurdle whose obstacleEnd lies more than hurdleMaxTrueDepthM past topPoint (reason "deep") are
-//    Unsupported too, so the game's vault animation plays (Config::vehicleVaultToGame / hurdleMaxTrueDepthM).
+//    Unsupported too, so the game's vault animation plays (Config::vehicleVaultToGame / hurdleMaxTrueDepthM). With
+//    Config::vehicleHoodSlide a vault over a vehicle is decided by the planner instead: hood slide montage (legs toward the
+//    vehicle front), the table's Hurdle, or Unsupported (the vault verdict then refuses it and the game climbs instead). A body
+//    whose traversal file has no hood slide montage keeps the game's vault over a vehicle unless the Hurdle fits (Plan::hoodToGame).
 //  - MovementMode Walking (1) on the ground, Falling (3) when airborne (catch montages).
 //  - Montage: the first montage of the decision (row order) present in the file with solvable windows and a
 //    FrontLedge window (motion picks by MotionMatch over the set; no pose history here).
@@ -91,8 +94,21 @@ struct GameObstacle
     // Measured by the script's own downward ray just behind a vaulted obstacle: topPoint.z minus the first floor below
     // (kNoFloorDepthM or more = nothing within the ray); < 0 = not measured. Read only with Config::dropVault.
     double floorDepthM = -1.0;
+    // Hood slide (Config::vehicleHoodSlide), sent by the script for a vault over a vehicle: the vehicle's forward axis (world, only xy
+    // is read) and the vehicle surface under the vault. hoodRise[s][l] = height of the vehicle's collision above topPoint.z at station s
+    // (kHoodStations points from the front edge across the obstacle depth along the facing, kHoodStationFrac) and lane l (0 = V's left
+    // at kHoodLaneM, 1 = centre, 2 = V's right; left / right of the facing -collisionNormal); >= kNoHoodM = no vehicle surface there.
+    bool haveVehicleForward = false;
+    V3 vehicleForward;
+    bool haveHoodProfile = false;
+    double hoodRise[5][3] = {};
 };
 inline constexpr double kNoFloorDepthM = 99.0;
+inline constexpr int kHoodStations = 5;
+inline constexpr int kHoodLanes = 3;
+inline constexpr double kHoodLaneM = 0.35;                                       // half the shoulder width
+inline constexpr double kHoodStationFrac[kHoodStations] = {0.1, 0.3, 0.5, 0.7, 0.9}; // of the depth along the facing
+inline constexpr double kNoHoodM = 99.0;
 
 struct CapsuleState
 {
@@ -105,7 +121,12 @@ struct CapsuleState
     bool haveTakeoff = false;      // takeoffZ = capsule height of the last grounded feed shortly before an airborne event
     double takeoffZ = 0;
     uint8_t leadFoot = 0;          // foot planted at the event (contacts of the shown pose): 0 unknown (both / none), 1 left, 2 right (Config::leadFootRow)
+    uint8_t hands = 0;             // what V holds (hood slide): kHandsEmpty / kHandsFists / kHandsRanged / kHandsMelee
 };
+inline constexpr uint8_t kHandsEmpty = 0;  // nothing in the hands
+inline constexpr uint8_t kHandsFists = 1;  // fists / arm cyberware: nothing to hold, the empty-hand clips fit
+inline constexpr uint8_t kHandsRanged = 2; // a ranged weapon: only the _equipped clips (support hand = the free hand) fit
+inline constexpr uint8_t kHandsMelee = 3;  // another melee weapon in the hand: no slide clip fits
 
 struct Config
 {
@@ -164,20 +185,21 @@ struct Config
     //    dropVaultGameS (never slower than the clip, at most dropVaultMaxRate; the root step gate applies at that rate).
     double dropVaultGameS = 0.38;
     double dropVaultMaxRate = 1.6;
-    //  - dropVaultFinish (menu option, default off; acts on dropVault plans): the hand-back of a drop vault moves on to the first
-    //    montage frame motion matching can continue the montage's sequence from (exitSearchFrames: the first searchable row of the
-    //    traversal-exit databases; the frames before it are excluded from the search, so a hand-back before it made the fresh search
-    //    jump the pose forward), and the montage keeps a release tail when the game ends its vault first; the expected fall does not
-    //    end that tail (TailInputs::dropFinish). The play rate stays the one that reaches the clearance end in dropVaultGameS.
+    //  - dropVaultFinish (menu option, on by default in the DLL; off in a default Config; acts on dropVault plans): the hand-back of a
+    //    drop vault moves on to the first montage frame motion matching can continue the montage's sequence from (exitSearchFrames: the
+    //    first searchable row of the traversal-exit databases; the frames before it are excluded from the search, so a hand-back before
+    //    it made the fresh search jump the pose forward), and the montage keeps a release tail when the game ends its vault first; the
+    //    expected fall does not end that tail (TailInputs::dropFinish). The play rate stays the one that reaches the clearance end in
+    //    dropVaultGameS.
     bool dropVaultFinish = false;
     // Per montage of the planned traversal file (index in TraversalFile::montages): the first montage frame with a searchable
     // traversal-exit row, -1 = unknown. Filled by the caller, not owned; nullptr = unknown for every montage.
     const std::vector<int>* exitSearchFrames = nullptr;
-    //  - trueDepthVault (menu option, default off): the game's topExtent can be much longer than the obstacle's depth along the
-    //    facing (obstacleEnd - topPoint projected on -collisionNormal), which sends a hurdle-sized block to the table's Mantle row
-    //    (depth >= 59 cm), Unsupported for a game vault, so the game's own vault plays. With the key on, a game vault without a drop
-    //    whose topExtent reaches trueDepthEdgeM but whose depth along the facing lies in (0, trueDepthEdgeM) gives the table that
-    //    depth (VaultTableDepthM), and the BackLedge / BackFloor targets use it as the back edge.
+    //  - trueDepthVault (menu option, on by default in the DLL; off in a default Config): the game's topExtent can be much longer than
+    //    the obstacle's depth along the facing (obstacleEnd - topPoint projected on -collisionNormal), which sends a hurdle-sized block
+    //    to the table's Mantle row (depth >= 59 cm), Unsupported for a game vault, so the game's own vault plays. With the key on, a game
+    //    vault without a drop whose topExtent reaches trueDepthEdgeM but whose depth along the facing lies in (0, trueDepthEdgeM) gives
+    //    the table that depth (VaultTableDepthM), and the BackLedge / BackFloor targets use it as the back edge.
     bool trueDepthVault = false;
     double trueDepthEdgeM = 0.59; // the table's Hurdle / Mantle depth edge
     double lowHurdleMinM = 0.10;
@@ -186,6 +208,30 @@ struct Config
     // slide-over-hood montage and a Hurdle stretched over a car body passes the legs through it; the game's vault animation
     // plays instead (v1 gate release). Mantle / climb onto a vehicle is unchanged.
     bool vehicleVaultToGame = true;
+    // Hood slide (menu option traversal.hoodSlide, on by default in the DLL; off in a default Config): a vault over a vehicle (kind 1)
+    // is decided here instead of being left to the game (vehicleVaultToGame is not read then). PlanTraversal tries in order:
+    //  1. a hood slide montage of the traversal file (montages with a SIDE line), with the legs toward the vehicle's FRONT from either
+    //     side (never toward the windshield / rear window): the side is V's left when V's left points along the vehicle forward axis
+    //     (|cos| >= kHoodAlongCos), else V's right; the montage whose SIDE equals that side (native or mirrored clip). Only on the
+    //     ground, inside the height range the montages were checked for (hoodMinHeightM .. hoodMaxHeightM), in the montage's speed
+    //     band, at least hoodMinDepthM deep, with empty hands / fists (a ranged weapon needs an _equipped montage, another melee
+    //     weapon has none), and when the hood profile under all three lanes (centre, the leg lane and the support hand's lane
+    //     toward the windshield) stays within hoodMaxRiseM of the front edge top. The table and its depth rule are skipped, the
+    //     gate applies;
+    //  2. the table's Hurdle (depth rule kept), when the whole profile (three lanes) stays within hoodMaxRiseM;
+    //  3. nothing: Unsupported, so the vault verdict refuses the game's vault and the game climbs onto the vehicle instead. When the
+    //     traversal file has no hood slide montage at all (a body without the hood file), the mod has nothing of its own for the
+    //     vehicle: the vault stays the game's (Plan::hoodToGame, verdict 2) as with the option off.
+    // Plan::hoodNote says why the slide was not taken.
+    bool vehicleHoodSlide = false;
+    double hoodMaxRiseM = 0.15;    // [P] profile step above the front edge top that blocks the path (windshield, roof, rear window)
+    double hoodMinHeightM = 0.55;  // top above the feet: the range the slide montages were checked for offline (bake, hood heights)
+    double hoodMaxHeightM = 1.20;
+    double hoodMinDepthM = 0.80;   // [P] shallower obstacles (a motorcycle, a car's nose) take the Hurdle: the clips plant the hand
+                                   // and slide the hips across a top at least 1 m deep (bake clearance box)
+    double hoodIdleMaxMs = 1.0;    // speed bands of the game's vault clips (idle / walk / sprint), as its animation graph picks them
+    double hoodWalkMaxMs = 6.5;
+    double hoodWalkMaxArmedMs = 4.5;
     // vehicle batch (TRAV-1 C): a Hurdle whose true depth (obstacleEnd - topPoint along the facing) exceeds this is Unsupported
     // ("deep") even when topExtent fits the Hurdle row (fallback when climbedEntity is not filled) [P]
     double hurdleMaxTrueDepthM = 0.90;
@@ -289,6 +335,13 @@ struct Plan
     double tableDepthM = 0;           // obstacle depth given to the table and used as the back edge (VaultTableDepthM)
     bool trueDepth = false;           // tableDepthM is the depth along the facing instead of topExtent (Config::trueDepthVault)
     int heightStartFrames = 0;        // jump start: frames the start moved on by the root height (Config::jumpStartByHeight)
+    // hood slide (Config::vehicleHoodSlide, vault over a vehicle only): "slide" = a hood slide montage was planned, otherwise why not
+    // (static string: "air", "noAxis", "along", "height", "shallow", "hands", "profile", "noMontage", "speed", "side", "gate");
+    // "" = not a hood decision
+    const char* hoodNote = "";
+    int hoodWant = 0;                 // legs side toward the vehicle front: +1 V's left, -1 V's right, 0 none (along / no axis)
+    bool hoodToGame = false;          // hood decision without a playable plan for a body with no hood slide montage: the vault
+                                      // stays the game's (verdict 2), as with the option off
 };
 
 struct Frame
@@ -1060,9 +1113,181 @@ inline constexpr double kRowSpeedStand = 50.0, kRowSpeedWalk = 175.0, kRowSpeedR
 } // namespace motion_detail
 
 inline Plan PlanTraversal(const DecisionTable& aTable, const TraversalFile& aFile, const GameObstacle& aO,
+                          const CapsuleState& aC, const GameTweaks& aT, const Config& aCfg);
+
+// Along the vehicle (|cos| below this between V's lateral axis and the vehicle forward axis) neither side is the front: no slide
+// (same rule as slidemirror::kVehicleAlongCos).
+inline constexpr double kHoodAlongCos = 0.25;
+
+// Legs side toward the vehicle's front for a vault along aFacing: +1 V's left, -1 V's right, 0 along the vehicle / no axis.
+inline int HoodSlideSide(const GameObstacle& aO, const V3& aFacing)
+{
+    if (!aO.haveVehicleForward)
+        return 0;
+    const double vl = std::hypot(aO.vehicleForward.x, aO.vehicleForward.y), fl = std::hypot(aFacing.x, aFacing.y);
+    if (!(vl > 1e-6) || !(fl > 1e-6))
+        return 0;
+    const double leftX = -aFacing.y / fl, leftY = aFacing.x / fl; // z up: V's left of the facing
+    const double c = (leftX * aO.vehicleForward.x + leftY * aO.vehicleForward.y) / vl;
+    if (!(std::fabs(c) >= kHoodAlongCos))
+        return 0;
+    return c > 0.0 ? 1 : -1;
+}
+
+// Centre-lane stations whose ray hit the vehicle (the profile only counts when the rays see the vehicle at all).
+inline int HoodCentreHits(const GameObstacle& aO)
+{
+    int n = 0;
+    for (int s = 0; aO.haveHoodProfile && s < kHoodStations; ++s)
+        n += std::isfinite(aO.hoodRise[s][1]) && aO.hoodRise[s][1] < kNoHoodM ? 1 : 0;
+    return n;
+}
+inline constexpr int kHoodMinCentreHits = 3; // fewer: the probe did not see the vehicle, the profile is treated as not measured
+
+// Hood profile lane (0 V's left, 1 centre, 2 V's right) free of any step above aMaxRiseM over the front edge top. Fails closed when
+// the profile is missing or the centre rays missed the vehicle (HoodCentreHits < kHoodMinCentreHits).
+inline bool HoodLaneClear(const GameObstacle& aO, int aLane, double aMaxRiseM)
+{
+    if (!aO.haveHoodProfile || aLane < 0 || aLane >= kHoodLanes || HoodCentreHits(aO) < kHoodMinCentreHits)
+        return false;
+    for (int s = 0; s < kHoodStations; ++s)
+    {
+        const double r = aO.hoodRise[s][aLane];
+        if (!std::isfinite(r))
+            return false;
+        if (r < kNoHoodM && r > aMaxRiseM)
+            return false;
+    }
+    return true;
+}
+
+// Speed band of a vault clip from its source sequence name: 0 "_idle", 1 "_walk", 2 "_sprint", -1 none.
+inline int HoodMontageBand(const TravMontage& aM)
+{
+    const std::string& s = aM.sequence;
+    return s.find("_idle") != std::string::npos    ? 0
+           : s.find("_walk") != std::string::npos  ? 1
+           : s.find("_sprint") != std::string::npos ? 2
+                                                    : -1;
+}
+inline bool HoodMontageEquipped(const TravMontage& aM) { return aM.sequence.find("_equipped") != std::string::npos; }
+inline bool HoodMontageMirrored(const TravMontage& aM) { return aM.sequence.rfind("mirror_", 0) == 0; }
+
+namespace motion_detail
+{
+// Config::vehicleHoodSlide: the decision for a vault over a vehicle (see Config). The returned plan is the slide, the table's Hurdle or
+// an Unsupported plan (reason "hoodClimb", "deep", ... from the Hurdle attempt); Plan::hoodNote / hoodWant always set.
+inline Plan PlanVehicleVault(const DecisionTable& aTable, const TraversalFile& aFile, const GameObstacle& aO, const CapsuleState& aC,
+                             const GameTweaks& aT, const Config& aCfg)
+{
+    Config base = aCfg;
+    base.vehicleHoodSlide = false;
+    base.vehicleVaultToGame = false; // the vehicle is decided here, the planner sees a plain vault
+    const V3 facing = Normalized(Horizontal(aO.collisionNormal * -1.0));
+    const int want = HoodSlideSide(aO, facing);
+    const double height = aO.topPoint.z - aC.pos.z;
+    const char* why = "";
+    if (aC.airborne)
+        why = "air";
+    else if (!aO.haveVehicleForward)
+        why = "noAxis";
+    else if (want == 0)
+        why = "along";
+    else if (!(height >= aCfg.hoodMinHeightM && height <= aCfg.hoodMaxHeightM))
+        why = "height";
+    else if (!(std::max(aO.topExtent, FacingDepthM(aO)) >= aCfg.hoodMinDepthM))
+        why = "shallow";
+    else if (aC.hands == kHandsMelee)
+        why = "hands";
+    else if (!(HoodLaneClear(aO, 0, aCfg.hoodMaxRiseM) && HoodLaneClear(aO, 1, aCfg.hoodMaxRiseM) &&
+               HoodLaneClear(aO, 2, aCfg.hoodMaxRiseM)))
+        why = "profile"; // the leg lane, the centre and the support hand's lane (the torso leans toward the windshield side)
+    if (!why[0])
+    {
+        const bool armed = aC.hands == kHandsRanged;
+        const int band = !(aC.speed >= aCfg.hoodIdleMaxMs) ? 0 : aC.speed < (armed ? aCfg.hoodWalkMaxArmedMs : aCfg.hoodWalkMaxMs) ? 1 : 2;
+        const char wantSide = want > 0 ? 'L' : 'R';
+        const TravMontage* pick = nullptr;
+        bool anyHood = false, anyHands = false, anyBand = false;
+        for (const TravMontage& m : aFile.montages)
+        {
+            if (m.side != 'L' && m.side != 'R') // '?' (legs cross from one side to the other) is never a slide
+                continue;
+            anyHood = true;
+            if (m.action != "Vault" || HoodMontageEquipped(m) != armed)
+                continue;
+            anyHands = true;
+            if (HoodMontageBand(m) != band)
+                continue;
+            anyBand = true;
+#if defined(UTPP_TRAVV2_MUTATION) && UTPP_TRAVV2_MUTATION == 3
+            // mutation 3 (test builds only): always the native clip, whatever side its legs go to
+            (void)wantSide;
+            if (!HoodMontageMirrored(m))
+#else
+            if (m.side == wantSide)
+#endif
+            {
+                pick = &m;
+                break;
+            }
+        }
+        if (!pick)
+            why = !anyHood ? "noMontage" : !anyHands ? "hands" : !anyBand ? "speed" : "side";
+        else
+        {
+            Config one = base;
+            one.forceMontage = pick->name;
+            one.leadFootRow = false;
+            Plan q = PlanRows(aTable, aFile, aO, aC, aT, one, {});
+            if (q.result == StartResult::Ok)
+            {
+                q.decision.actionName = "HoodSlide";
+                q.alternative = "hoodSlide";
+                q.hoodNote = "slide";
+                q.hoodWant = want;
+                return q;
+            }
+            why = "gate";
+        }
+    }
+    // a body without any hood slide montage: nothing of the mod's own over a vehicle but the Hurdle, otherwise the game's vault
+    bool hoodFile = false;
+    for (const TravMontage& m : aFile.montages)
+        hoodFile = hoodFile || m.side == 'L' || m.side == 'R';
+    const bool toGame = !hoodFile && aCfg.vehicleVaultToGame;
+    // the table's Hurdle (depth rule kept), only with the whole path clear of a step (no roof, no windshield across the line)
+    Plan h = PlanTraversal(aTable, aFile, aO, aC, aT, base);
+    h.hoodNote = why;
+    h.hoodWant = want;
+    if (h.result == StartResult::Ok &&
+        !(HoodLaneClear(aO, 0, aCfg.hoodMaxRiseM) && HoodLaneClear(aO, 1, aCfg.hoodMaxRiseM) && HoodLaneClear(aO, 2, aCfg.hoodMaxRiseM)))
+    {
+        Plan u;
+        u.result = StartResult::Unsupported;
+        u.reason = "hoodClimb";
+        u.decision = h.decision;
+        u.obstacleHeight = h.obstacleHeight;
+        u.landingZ = h.landingZ;
+        u.tableDepthM = h.tableDepthM;
+        u.hoodNote = why;
+        u.hoodWant = want;
+        u.hoodToGame = toGame;
+        return u;
+    }
+    if (h.result != StartResult::Ok && (!h.reason || !h.reason[0]))
+        h.reason = "hoodClimb";
+    h.hoodToGame = toGame && h.result != StartResult::Ok;
+    return h;
+}
+} // namespace motion_detail
+
+inline Plan PlanTraversal(const DecisionTable& aTable, const TraversalFile& aFile, const GameObstacle& aO,
                           const CapsuleState& aC, const GameTweaks& aT, const Config& aCfg)
 {
     using motion_detail::RowVariant;
+    if (aCfg.vehicleHoodSlide && aO.action == GameAction::Vault && aO.kind == 1 && aCfg.forceMontage.empty())
+        return motion_detail::PlanVehicleVault(aTable, aFile, aO, aC, aT, aCfg);
     // a climb onto a vehicle (kind 1) uses neither alternative route: its rejected plans stay with the game animation (a vault over one
     // is already decided by vehicleVaultToGame)
     const bool tableRoute = aCfg.forceMontage.empty() && !(aO.kind == 1 && aO.action == GameAction::Climb);
@@ -1132,9 +1357,13 @@ enum class VaultVerdict : int32_t
     Montage = 1,       // accepted plan: the motion montage plays
     Vehicle = 2        // a vault over a vehicle: the game's hood slide (Config::vehicleVaultToGame), left to the game
 };
+// A vault over a vehicle with Config::vehicleHoodSlide on is decided like any other vault (1 the hood slide / hurdle plays, 0 refused:
+// the game climbs onto the vehicle; 2 when the body has no hood slide montage and no Hurdle fits, Plan::hoodToGame); with it off it
+// stays the game's (2, Config::vehicleVaultToGame).
 inline VaultVerdict VaultVerdictOf(const GameObstacle& aO, const Config& aCfg, const Plan& aP)
 {
-    if (aO.action == GameAction::Vault && aO.kind == 1 && aCfg.vehicleVaultToGame)
+    if (aO.action == GameAction::Vault && aO.kind == 1 &&
+        ((!aCfg.vehicleHoodSlide && aCfg.vehicleVaultToGame) || (aCfg.vehicleHoodSlide && aP.hoodToGame)))
         return VaultVerdict::Vehicle;
     return aP.result == StartResult::Ok && aP.montage ? VaultVerdict::Montage : VaultVerdict::GameAnimation;
 }

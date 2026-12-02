@@ -121,6 +121,11 @@ local function mock()
       t.travNoClip[#t.travNoClip + 1] = on
       return true
     end,
+    setTravHoodSlide = function(on)
+      t.travHood = t.travHood or {}
+      t.travHood[#t.travHood + 1] = on
+      return true
+    end,
     setTravObstacleReach = function(on)
       t.travReach = t.travReach or {}
       t.travReach[#t.travReach + 1] = on
@@ -762,21 +767,21 @@ do
     #t.travContact == 2 and t.travContact[2] == false and v.Sync(t.api) == "same" and #t.travContact == 2 and #t.travFinish == 2)
 end
 
--- traversal.trueDepthVault / traversal.dropVaultFinish (M.OPTIONS, default off, DLL default off): sent when motion comes on, a
+-- traversal.trueDepthVault / traversal.dropVaultFinish (M.OPTIONS, default on, DLL default on): sent when motion comes on, a
 -- change is sent once and does not resend the other one
 do
   local v, t = fresh(), mock()
   v.SetEnabled(true)
-  check("true depth vault and drop vault finish start off and are sent when motion comes on",
-    v.want.travTrueDepthVault == false and v.want.travDropVaultFinish == false and v.Sync(t.api) == "enabled"
-    and #t.travTrueDepth == 1 and t.travTrueDepth[1] == false and #t.travDropFinish == 1 and t.travDropFinish[1] == false)
-  v.SetOption("travTrueDepthVault", true, t.api)
-  check("true depth vault switched on is sent once",
-    #t.travTrueDepth == 2 and t.travTrueDepth[2] == true and v.Sync(t.api) == "same" and #t.travTrueDepth == 2
+  check("true depth vault and drop vault finish start on and are sent when motion comes on",
+    v.want.travTrueDepthVault == true and v.want.travDropVaultFinish == true and v.Sync(t.api) == "enabled"
+    and #t.travTrueDepth == 1 and t.travTrueDepth[1] == true and #t.travDropFinish == 1 and t.travDropFinish[1] == true)
+  v.SetOption("travTrueDepthVault", false, t.api)
+  check("true depth vault switched off is sent once",
+    #t.travTrueDepth == 2 and t.travTrueDepth[2] == false and v.Sync(t.api) == "same" and #t.travTrueDepth == 2
     and #t.travDropFinish == 1)
-  v.SetOption("travDropVaultFinish", true, t.api)
-  check("drop vault finish switched on is sent once",
-    #t.travDropFinish == 2 and t.travDropFinish[2] == true and v.Sync(t.api) == "same" and #t.travDropFinish == 2
+  v.SetOption("travDropVaultFinish", false, t.api)
+  check("drop vault finish switched off is sent once",
+    #t.travDropFinish == 2 and t.travDropFinish[2] == false and v.Sync(t.api) == "same" and #t.travDropFinish == 2
     and #t.travTrueDepth == 2)
 end
 
@@ -791,6 +796,18 @@ do
   check("climb instead of passing through switched off is sent once",
     #t.travNoClip == 2 and t.travNoClip[2] == false and v.Sync(t.api) == "same" and #t.travNoClip == 2
     and #t.travTrueDepth == 1 and #t.travDropFinish == 1)
+end
+
+-- traversal.hoodSlide (M.OPTIONS, default on, DLL default on): sent when motion comes on, a change is sent once and does not
+-- resend climb instead of passing through
+do
+  local v, t = fresh(), mock()
+  v.SetEnabled(true)
+  check("hood slide by UTPP starts on and is sent when motion comes on",
+    v.want.travHoodSlide == true and v.Sync(t.api) == "enabled" and #t.travHood == 1 and t.travHood[1] == true)
+  v.SetOption("travHoodSlide", false, t.api)
+  check("hood slide by UTPP switched off is sent once",
+    #t.travHood == 2 and t.travHood[2] == false and v.Sync(t.api) == "same" and #t.travHood == 2 and #t.travNoClip == 1)
 end
 
 -- mm.keepStanceOnDraw (M.OPTIONS, default on, DLL default off): sent when motion comes on, a change is sent once

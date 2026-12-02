@@ -106,7 +106,7 @@ for _, k in ipairs({ "mm.pelvisYawTrim", "mm.walkToggleSpeed", "mm.minAnalogWalk
   "camera.followHoldOnFlip", "vehicle.approachWalk", "mm.headLead", "mm.neutralAim", "traversal.jumpStartGround",
   "traversal.rejectedFallback", "traversal.finishClip", "traversal.obstacleContact", "traversal.obstacleReach", "traversal.dropVault",
   "traversal.trueDepthVault", "traversal.dropVaultFinish", "traversal.keepFacing", "traversal.exitKeepPace",
-  "traversal.slideSide", "traversal.noClipVault", "mm.steadyAirPicks", "mm.keepStanceOnDraw", "body.rigLengthGuard" }) do
+  "traversal.slideSide", "traversal.noClipVault", "traversal.hoodSlide", "mm.steadyAirPicks", "mm.keepStanceOnDraw", "body.rigLengthGuard" }) do
   M.PACK_DEPENDENT[k] = true
 end
 -- applied: pack in force; requested: value of the setting; pending: a change waits for a safe moment; sent: what the game
@@ -607,11 +607,12 @@ local LAYOUT = {
   -- then "Finish vault and climb animations" (traversal.finishClip, utpp_motion, default on) and "Hands and body stay on
   -- obstacles" (traversal.obstacleContact, utpp_motion, default on), then "Vault low blocks the game measures as wide",
   -- "Finish the vault before a drop", "Keep facing direction during vaults", "Keep running pace after climbs" and "Vault
-  -- slide side" (traversal.trueDepthVault / dropVaultFinish / keepFacing / exitKeepPace, default off; traversal.slideSide,
-  -- default Game; all utpp_motion), then "Climb instead of passing through" (traversal.noClipVault, utpp_motion, default on)
+  -- slide side" (traversal.trueDepthVault / dropVaultFinish / keepFacing / exitKeepPace, default on; traversal.slideSide,
+  -- default Auto; all utpp_motion), then "Climb instead of passing through" (traversal.noClipVault, utpp_motion, default on)
+  -- and "Hood slide by UTPP" (traversal.hoodSlide, utpp_motion, default on)
   --   "Shoulder width (female V, cm)" (mm.shoulderWidth, utpp_motion) last: the menu has no body category and the
   -- other options that shape how V looks in the third-person view are here; after them "Keep V's body proportions"
-  -- (body.rigLengthGuard, utpp_motion: the bone lengths of the spine, neck, head, legs and arms stay V's own, default off)
+  -- (body.rigLengthGuard, utpp_motion: the bone lengths of the spine, neck, head, legs and arms are not stretched, default on)
   { "player", "frame", { "camera.sens", "camera.invertX", "camera.invertY", "camera.zoomUnarmed.enabled", "mm.pelvisYawTrim",
                          "mm.headLead", "mm.walkToggleSpeed", "mm.minAnalogWalkSpeed",
                          "mm.strideWarp", "mm.firmFeet", "mm.groundFeet", "mm.stairSteps", "mm.footYawLock", "mm.turnFootPin", "mm.aimRootAccumulate", "mm.leanScale", "mm.leanHeadScale",
@@ -649,7 +650,7 @@ local LAYOUT = {
                            "traversal.obstacleReach", "traversal.dropVault", "traversal.finishClip",
                            "traversal.obstacleContact", "traversal.trueDepthVault", "traversal.dropVaultFinish",
                            "traversal.keepFacing", "traversal.exitKeepPace", "traversal.slideSide",
-                           "traversal.noClipVault" } },
+                           "traversal.noClipVault", "traversal.hoodSlide" } },
   -- Vehicles (vehicle.safeTeleportExit: registered by utpp_vehiclecam)
   --   Release scope: the ragdoll after a car hit is not part of the release (no ragdoll archives are shipped), so
   -- ragdoll.enabled is developer level (not in Mod Settings) and defaults to off

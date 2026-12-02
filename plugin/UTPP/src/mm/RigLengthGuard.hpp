@@ -1,14 +1,19 @@
 #pragma once
-// Rig length guard (setting body.rigLengthGuard, "Keep V's body proportions"; DLL default off). Header-only, no RED4ext / Windows types;
+// Rig length guard (setting body.rigLengthGuard, "Keep V's body proportions"; DLL default on). Header-only, no RED4ext / Windows types;
 // unit-tested offline (tests/RigLengthGuardTest.cpp).
 //
 // Some of the game's own animations move joints away from their parents through translation tracks: a released vault / slide pulls
-// Spine1 / Spine2 / Spine3 out to x1.6 .. x2.4 of their length (up to +28 cm of torso), heavy landings squash them to x0.72, and the
-// start of a release shortens Neck1 / Head by 9 %. In the third-person view V's waist then stretches or shrinks. The guard keeps the local
-// translation DIRECTION of every bone on a fixed list and limits its LENGTH to V's own length within a band:
-//   - |ratio - 1| <= kInnerBand: untouched (bit for bit);
-//   - above it a soft knee (tanh) whose asymptote is kHardBand: ratio 1 +- (inner + (hard - inner) tanh((|r - 1| - inner) / (hard - inner))),
+// Spine1 / Spine2 / Spine3 out to x1.6 .. x2.4 of their length (up to +28 cm of torso). In the third-person view V's waist then
+// stretches. The guard keeps the local translation DIRECTION of every bone on a fixed list and limits only its LENGTHENING beyond V's own
+// length:
+//   - ratio <= 1 + kInnerBand: untouched (bit for bit). Every shortening is untouched as well: authored clips compress the spine on purpose
+//     (motion matching landings Spine1 .. Spine3 about -25 %, the fists guard Spine3 0.81 .. 0.93, the -9 % Neck1 / Head dip at a release
+//     start), so a squash is never a rig fault;
+//   - above it a soft knee (tanh) whose asymptote is kHardBand: ratio 1 + inner + (hard - inner) tanh((r - 1 - inner) / (hard - inner)),
 //     continuous with slope 1 at the inner edge, never beyond the hard band.
+// Band choice (the capture below): outside the game's vault / slide releases no listed bone is ever longer than x1.094 (melee clips
+// Spine1 .. Spine3 +3 .. +9 %, Neck1 / Head never above x1.0); the releases reach x1.6 .. x2.4. kInnerBand 12 % keeps a clear margin above
+// every authored length, so only real rig stretch is limited, on any pose owner.
 // Rotations, scales and every bone off the list are never touched.
 //
 // Bone list (measured on a 4-minute female V capture of local translation lengths, 11532 frames): bones whose length is one value in
@@ -38,8 +43,8 @@
 
 namespace utpp::mm::riglength
 {
-inline constexpr float kInnerBand = 0.06f;       // |ratio - 1| up to this: no change
-inline constexpr float kHardBand = 0.10f;        // asymptote of the soft knee: the corrected ratio never leaves 1 +- this
+inline constexpr float kInnerBand = 0.12f;       // ratio - 1 up to this (and any shortening): no change
+inline constexpr float kHardBand = 0.15f;        // asymptote of the soft knee: the corrected ratio never exceeds 1 + this
 inline constexpr float kFadeSeconds = 0.10f;     // the correction fades in / out over this (switch, first learned frame, a new episode)
 inline constexpr float kMaxStepSeconds = 0.10f;  // dt of one call is clamped to this
 inline constexpr float kGapSeconds = 0.25f;      // calls further apart than this start from fade 0 again
@@ -59,18 +64,17 @@ inline constexpr std::string_view kBoneNames[kBones] = {
 
 // ------------------------------------------------------------------------------------------------ band
 
-// Ratio after the band (see the header). Non-finite or non-positive input is returned unchanged (the caller skips the bone).
+// Ratio after the band (see the header): only lengthening beyond 1 + kInnerBand changes. Non-finite or non-positive input is returned
+// unchanged (the caller skips the bone).
 inline float LimitRatio(float aRatio)
 {
     if (!std::isfinite(aRatio) || !(aRatio > 0.0f))
         return aRatio;
     const float d = aRatio - 1.0f;
-    const float a = std::fabs(d);
-    if (a <= kInnerBand)
+    if (d <= kInnerBand)
         return aRatio;
     const float knee = kHardBand - kInnerBand;
-    const float limited = kInnerBand + knee * std::tanh((a - kInnerBand) / knee);
-    return d > 0.0f ? 1.0f + limited : 1.0f - limited;
+    return 1.0f + kInnerBand + knee * std::tanh((d - kInnerBand) / knee);
 }
 
 // ------------------------------------------------------------------------------------------------ rig
@@ -305,7 +309,7 @@ struct LearnedMsg
 };
 static_assert(sizeof(LearnedMsg) % 4 == 0);
 
-inline std::atomic<bool> g_enabled{false};      // setting body.rigLengthGuard (DLL default off)
+inline std::atomic<bool> g_enabled{true};       // setting body.rigLengthGuard (DLL default on)
 inline integ::SeqlockBuffer<RigMsg> g_rig;
 inline std::atomic<bool> g_rigOk{false};
 inline std::atomic<uint32_t> g_generation{0};   // bumped by every arm / disarm: the FK side starts learning again

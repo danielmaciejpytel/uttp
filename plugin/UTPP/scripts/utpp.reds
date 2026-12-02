@@ -326,7 +326,7 @@ public func UTPPOwnMoveTarget(cameraYawDeg: Float, playerYawDeg: Float, move: Ve
   return true;
 }
 
-// Keep facing direction during vaults (setting traversal.keepFacing, native UTPPSetMMTraversalKeepFacing; DLL default off).
+// Keep facing direction during vaults (setting traversal.keepFacing, native UTPPSetMMTraversalKeepFacing; DLL default on).
 // UTPPMMTraversalKeepFacing: the setting. UTPPGameLookTraversalStart: the PSM Climb / Vault state enter, before the vanilla
 // enter code; with the setting on and UTPP third person the native game look hook (input/GameLook.cpp) holds the game's look
 // along V for the traversal, so the game does not turn V onto the camera direction (true = holding).
@@ -352,7 +352,8 @@ public func UTPPTraversalKeepsFacing(scriptInterface: ref<StateGameScriptInterfa
 }
 
 public func UTPPGameLookTraversalEnter(scriptInterface: ref<StateGameScriptInterface>) -> Void {
-  if !UTPPMMTraversalKeepFacing() {
+  // The hold is closed only by the locomotion feed: without a feed (motion off, Game Animations pack) it never opens.
+  if !UTPPMMTraversalKeepFacing() || !UTPPMMWantsFeed() {
     return;
   }
   let player: ref<PlayerPuppet> = scriptInterface.executionOwner as PlayerPuppet;

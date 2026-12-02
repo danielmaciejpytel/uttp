@@ -769,6 +769,8 @@ void LogOptionalFiles(const std::wstring& dir)
         add(("lean_" + b).c_str(), has(data / (std::wstring(L"utpp_lean_") + body + L".bin")));
         add(("getup_" + b).c_str(), has(data / (std::wstring(L"utpp_getup_") + body + L".utpptrav")));
         add(("dodge_" + b).c_str(), has(data / (std::wstring(L"utpp_dodge_") + body + L".utpptrav")));
+        // hood slide montages: optional per body (absent = a vault over a car takes the hurdle or the climb)
+        add(("hoodslide_" + b).c_str(), has(data / (std::wstring(L"utpp_hoodslide_") + body + L".utpptrav")));
     }
     add("traversal_table", has(data / L"utpp_traversal_table.json"));
     add("melee_pose_female", has(data / L"utpp_melee_pose_female.bin"));
@@ -2510,7 +2512,7 @@ void Native_SetHelperZeroWeightWriters(RED4ext::IScriptable*, RED4ext::CStackFra
         *aOut = true;
 }
 
-// ---- rig length guard (mm/RigLengthGuard.hpp; CET setting body.rigLengthGuard, default off)
+// ---- rig length guard (mm/RigLengthGuard.hpp; CET setting body.rigLengthGuard, default on)
 void Native_SetRigLengthGuard(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, bool* aOut, int64_t)
 {
     bool on = false;
@@ -2716,7 +2718,7 @@ void Native_GameLookVehicleExit(RED4ext::IScriptable*, RED4ext::CStackFrame* aFr
     if (aOut)
         *aOut = ok;
 }
-// Traversal look hold (CET utpp_motion traversal.keepFacing; DLL default off). Logged in the setting-call form.
+// Traversal look hold (CET utpp_motion traversal.keepFacing; DLL default on). Logged in the setting-call form.
 void Native_SetMMTraversalKeepFacing(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, bool* aOut, int64_t)
 {
     bool on = false;

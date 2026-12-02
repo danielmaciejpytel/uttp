@@ -484,7 +484,8 @@ protected cb func OnMountingEvent(evt: ref<MountingEvent>) -> Bool {
 // ---- Vehicle hood slide (game vault over a parked car): vehicle-only tolerance + optional diagnostic line per attempt ----
 //
 // The slide over a car is the game's own vault (VaultDecisions / VaultEvents, locomotionTransitions.script; identical in the
-// 2.50 scripts); UTPP hands it to the game animation (MotionTraversal "vehicle").
+// 2.50 scripts); with traversal.hoodSlide off UTPP hands it to the game animation (MotionTraversal "vehicle"); with it on (default)
+// the mod plays its own hood slide / hurdle or refuses the vault so the game climbs (UTPPNoClipVaultRefuses, also for assisted vaults).
 // Observed: 12 traversal starts on vehicles, 11 Climb (action 8) and
 // 1 Vault (action 9). The vault decision is evaluated once per jump press (non-leap: EnableOnEnterCondition(false) after the
 // first evaluation) and rejects when the jump is pressed more than minDetectionRange (tweak 0.6 m) + speed term from the
@@ -805,6 +806,11 @@ protected const func EnterCondition(const stateContext: ref<StateContext>, const
     }
   }
   if assist {
+    // hood slide by UTPP (traversal.hoodSlide): an assisted vault gets the same verdict as a vanilla one (refused = the game climbs)
+    if UTPPNoClipVaultRefuses(scriptInterface, !this.IsTouchingGround(scriptInterface),
+                              this.GetStaticFloatParameterDefault("forwardStep", 0.50)) {
+      return false;
+    }
     this.EnableOnEnterCondition(false); // one evaluation per press, as vanilla after its own success
     return true;
   }

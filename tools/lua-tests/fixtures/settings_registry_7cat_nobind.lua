@@ -8,7 +8,7 @@ return {
     ["body.hideFpp"] = "true",
     ["body.impl"] = "true",
     ["body.retry"] = "true",
-    ["body.rigLengthGuard"] = "false",
+    ["body.rigLengthGuard"] = "true",
     ["body.shadowProxy"] = "false",
     ["body.showTpp"] = "true",
     ["bodyturn.aimChestAlign"] = "true",
@@ -195,17 +195,18 @@ return {
     ["ragdoll.impulseScale"] = "1",
     ["ragdoll.maxSeconds"] = "2.5",
     ["traversal.dropVault"] = "true",
-    ["traversal.dropVaultFinish"] = "false",
-    ["traversal.exitKeepPace"] = "false",
+    ["traversal.dropVaultFinish"] = "true",
+    ["traversal.exitKeepPace"] = "true",
     ["traversal.finishClip"] = "true",
+    ["traversal.hoodSlide"] = "true",
     ["traversal.jumpStartGround"] = "true",
-    ["traversal.keepFacing"] = "false",
+    ["traversal.keepFacing"] = "true",
     ["traversal.noClipVault"] = "true",
     ["traversal.obstacleContact"] = "true",
     ["traversal.obstacleReach"] = "true",
     ["traversal.rejectedFallback"] = "true",
-    ["traversal.slideSide"] = "\"game\"",
-    ["traversal.trueDepthVault"] = "false",
+    ["traversal.slideSide"] = "\"auto\"",
+    ["traversal.trueDepthVault"] = "true",
     ["vehicle.approachWalk"] = "true",
     ["vehicle.forceTppOnEnter"] = "true",
     ["vehicle.jumpOutSidePush"] = "true",
@@ -302,8 +303,8 @@ return {
     "apply mm.orientWarp(true,\"ok\")",
     "apply mm.shoulderWidth(0,\"ok\")",
     "apply mm.feminineFigure(true,\"ok\")",
-    "native UTPPSetRigLengthGuard(false)",
-    "apply body.rigLengthGuard(false,\"ok\")",
+    "native UTPPSetRigLengthGuard(true)",
+    "apply body.rigLengthGuard(true,\"ok\")",
     "native UTPPSetMotionPelvisYawTrim(2)",
     "apply mm.pelvisYawTrim(2,\"ok\")",
     "native UTPPSetMotionWalkSpeed(1.8999999999999999)",
@@ -333,12 +334,13 @@ return {
     "native UTPPSetMMTraversalRejectedFallback(true)",
     "native UTPPSetMMTraversalFinishClip(true)",
     "native UTPPSetMMTraversalObstacleContact(true)",
-    "native UTPPSetMMTraversalTrueDepthVault(false)",
-    "native UTPPSetMMTraversalDropVaultFinish(false)",
-    "native UTPPSetMMTraversalKeepFacing(false)",
-    "native UTPPSetMMTraversalExitKeepPace(false)",
-    "native UTPPSetMMTraversalSlideSide(0)",
+    "native UTPPSetMMTraversalTrueDepthVault(true)",
+    "native UTPPSetMMTraversalDropVaultFinish(true)",
+    "native UTPPSetMMTraversalKeepFacing(true)",
+    "native UTPPSetMMTraversalExitKeepPace(true)",
+    "native UTPPSetMMTraversalSlideSide(1)",
     "native UTPPSetMMTraversalNoClipVault(true)",
+    "native UTPPSetMMTraversalHoodSlide(true)",
     "native UTPPSetObstacleReach(true)",
     "native UTPPSetDropVault(true)",
     "native UTPPSetMMSteadyAirPicks(true)",
@@ -367,14 +369,15 @@ return {
     "apply traversal.rejectedFallback(true,\"ok\")",
     "apply traversal.finishClip(true,\"ok\")",
     "apply traversal.obstacleContact(true,\"ok\")",
-    "apply traversal.keepFacing(false,\"ok\")",
-    "apply traversal.exitKeepPace(false,\"ok\")",
-    "apply traversal.slideSide(\"game\",\"ok\")",
+    "apply traversal.keepFacing(true,\"ok\")",
+    "apply traversal.exitKeepPace(true,\"ok\")",
+    "apply traversal.slideSide(\"auto\",\"ok\")",
     "apply traversal.noClipVault(true,\"ok\")",
+    "apply traversal.hoodSlide(true,\"ok\")",
     "apply traversal.obstacleReach(true,\"ok\")",
     "apply traversal.dropVault(true,\"ok\")",
-    "apply traversal.trueDepthVault(false,\"ok\")",
-    "apply traversal.dropVaultFinish(false,\"ok\")",
+    "apply traversal.trueDepthVault(true,\"ok\")",
+    "apply traversal.dropVaultFinish(true,\"ok\")",
     "apply mm.aimWorldSmooth(true,\"ok\")",
     "apply mm.neutralAim(true,\"ok\")",
     "apply mm.pelvisPlacement(false,\"ok\")",
@@ -571,8 +574,8 @@ return {
     "apply mm.orientWarp(true,\"ok\")",
     "apply mm.shoulderWidth(0,\"ok\")",
     "apply mm.feminineFigure(true,\"ok\")",
-    "native UTPPSetRigLengthGuard(false)",
-    "apply body.rigLengthGuard(false,\"ok\")",
+    "native UTPPSetRigLengthGuard(true)",
+    "apply body.rigLengthGuard(true,\"ok\")",
     "apply mm.pelvisYawTrim(2,\"ok\")",
     "apply mm.walkToggleSpeed(1.8999999999999999,\"ok\")",
     "apply mm.minAnalogWalkSpeed(0.81999999999999995,\"ok\")",
@@ -594,14 +597,15 @@ return {
     "apply traversal.rejectedFallback(true,\"ok\")",
     "apply traversal.finishClip(true,\"ok\")",
     "apply traversal.obstacleContact(true,\"ok\")",
-    "apply traversal.keepFacing(false,\"ok\")",
-    "apply traversal.exitKeepPace(false,\"ok\")",
-    "apply traversal.slideSide(\"game\",\"ok\")",
+    "apply traversal.keepFacing(true,\"ok\")",
+    "apply traversal.exitKeepPace(true,\"ok\")",
+    "apply traversal.slideSide(\"auto\",\"ok\")",
     "apply traversal.noClipVault(true,\"ok\")",
+    "apply traversal.hoodSlide(true,\"ok\")",
     "apply traversal.obstacleReach(true,\"ok\")",
     "apply traversal.dropVault(true,\"ok\")",
-    "apply traversal.trueDepthVault(false,\"ok\")",
-    "apply traversal.dropVaultFinish(false,\"ok\")",
+    "apply traversal.trueDepthVault(true,\"ok\")",
+    "apply traversal.dropVaultFinish(true,\"ok\")",
     "apply mm.aimWorldSmooth(true,\"ok\")",
     "apply mm.neutralAim(true,\"ok\")",
     "apply mm.pelvisPlacement(false,\"ok\")",
@@ -776,7 +780,7 @@ return {
       ["type"] = "bool"
     },
     ["body.rigLengthGuard"] = {
-      ["default"] = "false",
+      ["default"] = "true",
       ["hasApply"] = true,
       ["hold"] = false,
       ["onOff"] = false,
@@ -2424,7 +2428,7 @@ return {
       ["type"] = "bool"
     },
     ["traversal.dropVaultFinish"] = {
-      ["default"] = "false",
+      ["default"] = "true",
       ["hasApply"] = true,
       ["hold"] = false,
       ["onOff"] = false,
@@ -2432,7 +2436,7 @@ return {
       ["type"] = "bool"
     },
     ["traversal.exitKeepPace"] = {
-      ["default"] = "false",
+      ["default"] = "true",
       ["hasApply"] = true,
       ["hold"] = false,
       ["onOff"] = false,
@@ -2440,6 +2444,14 @@ return {
       ["type"] = "bool"
     },
     ["traversal.finishClip"] = {
+      ["default"] = "true",
+      ["hasApply"] = true,
+      ["hold"] = false,
+      ["onOff"] = false,
+      ["section"] = "animation",
+      ["type"] = "bool"
+    },
+    ["traversal.hoodSlide"] = {
       ["default"] = "true",
       ["hasApply"] = true,
       ["hold"] = false,
@@ -2456,7 +2468,7 @@ return {
       ["type"] = "bool"
     },
     ["traversal.keepFacing"] = {
-      ["default"] = "false",
+      ["default"] = "true",
       ["hasApply"] = true,
       ["hold"] = false,
       ["onOff"] = false,
@@ -2497,7 +2509,7 @@ return {
     },
     ["traversal.slideSide"] = {
       ["choices"] = "game,auto",
-      ["default"] = "\"game\"",
+      ["default"] = "\"auto\"",
       ["hasApply"] = true,
       ["hold"] = false,
       ["onOff"] = false,
@@ -2505,7 +2517,7 @@ return {
       ["type"] = "choice"
     },
     ["traversal.trueDepthVault"] = {
-      ["default"] = "false",
+      ["default"] = "true",
       ["hasApply"] = true,
       ["hold"] = false,
       ["onOff"] = false,
@@ -2585,7 +2597,7 @@ return {
     ["body.hideFpp"] = "true",
     ["body.impl"] = "true",
     ["body.retry"] = "true",
-    ["body.rigLengthGuard"] = "false",
+    ["body.rigLengthGuard"] = "true",
     ["body.shadowProxy"] = "false",
     ["body.showTpp"] = "true",
     ["bodyturn.aimChestAlign"] = "true",
@@ -2772,17 +2784,18 @@ return {
     ["ragdoll.impulseScale"] = "1",
     ["ragdoll.maxSeconds"] = "2.5",
     ["traversal.dropVault"] = "true",
-    ["traversal.dropVaultFinish"] = "false",
-    ["traversal.exitKeepPace"] = "false",
+    ["traversal.dropVaultFinish"] = "true",
+    ["traversal.exitKeepPace"] = "true",
     ["traversal.finishClip"] = "true",
+    ["traversal.hoodSlide"] = "true",
     ["traversal.jumpStartGround"] = "true",
-    ["traversal.keepFacing"] = "false",
+    ["traversal.keepFacing"] = "true",
     ["traversal.noClipVault"] = "true",
     ["traversal.obstacleContact"] = "true",
     ["traversal.obstacleReach"] = "true",
     ["traversal.rejectedFallback"] = "true",
-    ["traversal.slideSide"] = "\"game\"",
-    ["traversal.trueDepthVault"] = "false",
+    ["traversal.slideSide"] = "\"auto\"",
+    ["traversal.trueDepthVault"] = "true",
     ["vehicle.approachWalk"] = "true",
     ["vehicle.forceTppOnEnter"] = "true",
     ["vehicle.jumpOutSidePush"] = "true",
@@ -2926,6 +2939,7 @@ return {
     "traversal.exitKeepPace",
     "traversal.slideSide",
     "traversal.noClipVault",
+    "traversal.hoodSlide",
     "traversal.obstacleReach",
     "traversal.dropVault",
     "traversal.trueDepthVault",
@@ -3140,6 +3154,7 @@ return {
     "traversal.exitKeepPace",
     "traversal.slideSide",
     "traversal.noClipVault",
+    "traversal.hoodSlide",
     "traversal.obstacleReach",
     "traversal.dropVault",
     "traversal.trueDepthVault",
@@ -3318,7 +3333,7 @@ return {
     "apply mm.orientWarp(true,\"ok\")",
     "apply mm.shoulderWidth(0,\"ok\")",
     "apply mm.feminineFigure(true,\"ok\")",
-    "apply body.rigLengthGuard(false,\"ok\")",
+    "apply body.rigLengthGuard(true,\"ok\")",
     "apply mm.pelvisYawTrim(2,\"ok\")",
     "apply mm.walkToggleSpeed(1.8999999999999999,\"ok\")",
     "apply mm.minAnalogWalkSpeed(0.81999999999999995,\"ok\")",
@@ -3340,14 +3355,15 @@ return {
     "apply traversal.rejectedFallback(true,\"ok\")",
     "apply traversal.finishClip(true,\"ok\")",
     "apply traversal.obstacleContact(true,\"ok\")",
-    "apply traversal.keepFacing(false,\"ok\")",
-    "apply traversal.exitKeepPace(false,\"ok\")",
-    "apply traversal.slideSide(\"game\",\"ok\")",
+    "apply traversal.keepFacing(true,\"ok\")",
+    "apply traversal.exitKeepPace(true,\"ok\")",
+    "apply traversal.slideSide(\"auto\",\"ok\")",
     "apply traversal.noClipVault(true,\"ok\")",
+    "apply traversal.hoodSlide(true,\"ok\")",
     "apply traversal.obstacleReach(true,\"ok\")",
     "apply traversal.dropVault(true,\"ok\")",
-    "apply traversal.trueDepthVault(false,\"ok\")",
-    "apply traversal.dropVaultFinish(false,\"ok\")",
+    "apply traversal.trueDepthVault(true,\"ok\")",
+    "apply traversal.dropVaultFinish(true,\"ok\")",
     "apply mm.aimWorldSmooth(true,\"ok\")",
     "apply mm.neutralAim(true,\"ok\")",
     "apply mm.pelvisPlacement(false,\"ok\")",
@@ -3532,7 +3548,7 @@ mm.slide=true\r\
 mm.orientWarp=true\r\
 mm.shoulderWidth=0\r\
 mm.feminineFigure=true\r\
-body.rigLengthGuard=false\r\
+body.rigLengthGuard=true\r\
 mm.pelvisYawTrim=2\r\
 mm.walkToggleSpeed=1.9\r\
 mm.minAnalogWalkSpeed=0.82\r\
@@ -3554,14 +3570,15 @@ traversal.jumpStartGround=true\r\
 traversal.rejectedFallback=true\r\
 traversal.finishClip=true\r\
 traversal.obstacleContact=true\r\
-traversal.keepFacing=false\r\
-traversal.exitKeepPace=false\r\
-traversal.slideSide=game\r\
+traversal.keepFacing=true\r\
+traversal.exitKeepPace=true\r\
+traversal.slideSide=auto\r\
 traversal.noClipVault=true\r\
+traversal.hoodSlide=true\r\
 traversal.obstacleReach=true\r\
 traversal.dropVault=true\r\
-traversal.trueDepthVault=false\r\
-traversal.dropVaultFinish=false\r\
+traversal.trueDepthVault=true\r\
+traversal.dropVaultFinish=true\r\
 mm.aimWorldSmooth=true\r\
 mm.neutralAim=true\r\
 mm.pelvisPlacement=false\r\
@@ -3724,6 +3741,7 @@ vehicle.jumpOutSidePush=true\r\
       "traversal.exitKeepPace",
       "traversal.slideSide",
       "traversal.noClipVault",
+      "traversal.hoodSlide",
       "traversal.obstacleReach",
       "traversal.dropVault",
       "traversal.trueDepthVault",
@@ -3938,7 +3956,7 @@ vehicle.jumpOutSidePush=true\r\
     ["body.hideFpp"] = "true",
     ["body.impl"] = "true",
     ["body.retry"] = "false",
-    ["body.rigLengthGuard"] = "false",
+    ["body.rigLengthGuard"] = "true",
     ["body.shadowProxy"] = "false",
     ["body.showTpp"] = "true",
     ["bodyturn.aimChestAlign"] = "true",
@@ -4125,17 +4143,18 @@ vehicle.jumpOutSidePush=true\r\
     ["ragdoll.impulseScale"] = "1",
     ["ragdoll.maxSeconds"] = "2.5",
     ["traversal.dropVault"] = "true",
-    ["traversal.dropVaultFinish"] = "false",
-    ["traversal.exitKeepPace"] = "false",
+    ["traversal.dropVaultFinish"] = "true",
+    ["traversal.exitKeepPace"] = "true",
     ["traversal.finishClip"] = "true",
+    ["traversal.hoodSlide"] = "true",
     ["traversal.jumpStartGround"] = "true",
-    ["traversal.keepFacing"] = "false",
+    ["traversal.keepFacing"] = "true",
     ["traversal.noClipVault"] = "true",
     ["traversal.obstacleContact"] = "true",
     ["traversal.obstacleReach"] = "true",
     ["traversal.rejectedFallback"] = "true",
-    ["traversal.slideSide"] = "\"game\"",
-    ["traversal.trueDepthVault"] = "false",
+    ["traversal.slideSide"] = "\"auto\"",
+    ["traversal.trueDepthVault"] = "true",
     ["vehicle.approachWalk"] = "true",
     ["vehicle.forceTppOnEnter"] = "true",
     ["vehicle.jumpOutSidePush"] = "true",
@@ -4222,7 +4241,7 @@ mm.slide=true\r\
 mm.orientWarp=true\r\
 mm.shoulderWidth=0\r\
 mm.feminineFigure=true\r\
-body.rigLengthGuard=false\r\
+body.rigLengthGuard=true\r\
 mm.pelvisYawTrim=2\r\
 mm.walkToggleSpeed=1.9\r\
 mm.minAnalogWalkSpeed=0.82\r\
@@ -4244,14 +4263,15 @@ traversal.jumpStartGround=true\r\
 traversal.rejectedFallback=true\r\
 traversal.finishClip=true\r\
 traversal.obstacleContact=true\r\
-traversal.keepFacing=false\r\
-traversal.exitKeepPace=false\r\
-traversal.slideSide=game\r\
+traversal.keepFacing=true\r\
+traversal.exitKeepPace=true\r\
+traversal.slideSide=auto\r\
 traversal.noClipVault=true\r\
+traversal.hoodSlide=true\r\
 traversal.obstacleReach=true\r\
 traversal.dropVault=true\r\
-traversal.trueDepthVault=false\r\
-traversal.dropVaultFinish=false\r\
+traversal.trueDepthVault=true\r\
+traversal.dropVaultFinish=true\r\
 mm.aimWorldSmooth=true\r\
 mm.neutralAim=true\r\
 mm.pelvisPlacement=false\r\
@@ -4428,6 +4448,7 @@ other.module=42\r\
     "/utpp/animation|switch|traversal.exitKeepPace",
     "/utpp/animation|selector|traversal.slideSide",
     "/utpp/animation|switch|traversal.noClipVault",
+    "/utpp/animation|switch|traversal.hoodSlide",
     "/utpp/animation|switch|traversal.obstacleReach",
     "/utpp/animation|switch|traversal.dropVault",
     "/utpp/animation|switch|traversal.trueDepthVault",

@@ -108,6 +108,10 @@ struct Bundle
     std::vector<BoneTransform> contactPose;
     uint32_t travFromPoses = 0;
     bool travFileOk = false, travTableOk = false, travPosesOk = false;
+    // hood slide montages (utpp_hoodslide_<body>.utpptrav) appended to travPlay (travPlayClip -1: played from their poses);
+    // hoodErr "missing" / "bad:<why>" when none were appended
+    uint32_t hoodMontages = 0;
+    std::string hoodErr = "missing";
     // native get-up (ragdoll/GetUpPlayer.hpp): utpp_getup_<body>.utpptrav (version 2 poses, 4 montages GetUp_B/F/L/R); getupOk false = missing or
     // invalid (getupErr "missing" / "bad:<why>"): the vanilla recovery stays. getup keeps the parsed file (pose arrays), guClips the validated data.
     traversal::TraversalFile getup;
@@ -835,6 +839,7 @@ struct LoadDone
     char sha[17] = {};
     char err[192] = {};
     char lean[112] = {}; // lean pack: "none" / "ok:<mapped>/<mismatch>" / "fail:<why>"
+    char hood[96] = {};  // hood slide montages: "<count>" / "missing" / "bad:<why>"
     int ovSwitchLegRoots = -1; // thigh bones of the overlay switch leg blend (pose evaluator), -1 = no evaluator
 };
 LoadDone g_loadDone;
@@ -1059,9 +1064,10 @@ bool g_travLeadFootOn = UTPP_TRAV_LEAD_FOOT_DEFAULT != 0;
 bool g_travJumpStartGroundOn = true;  // SetTraversalJumpStartGround (motiontrav::Config::jumpStartAsGround)
 bool g_travRejectedFallbackOn = true; // SetTraversalRejectedFallback (motiontrav::Config::rejectedFallback)
 bool g_travFinishClipOn = true;       // SetTraversalFinishClip: release tail, offset fade, jump start by height
-bool g_travTrueDepthOn = false;       // SetTraversalTrueDepthVault (motiontrav::Config::trueDepthVault)
-bool g_travDropFinishOn = false;      // SetTraversalDropVaultFinish (motiontrav::Config::dropVaultFinish)
+bool g_travTrueDepthOn = true;        // SetTraversalTrueDepthVault (motiontrav::Config::trueDepthVault)
+bool g_travDropFinishOn = true;       // SetTraversalDropVaultFinish (motiontrav::Config::dropVaultFinish)
 bool g_travNoClipVaultOn = true;      // SetTraversalNoClipVault: QueryTraversalVault answers (else -1)
+bool g_travHoodSlideOn = true;       // SetTraversalHoodSlide (motiontrav::Config::vehicleHoodSlide)
 TraversalProbe g_travProbe;
 uint64_t g_skipTrav = 0;
 int g_stepDetail = -1; // PSM detail of the last enabled Step (Skip: a yield on the event's detail ends the ownership)
@@ -1686,6 +1692,33 @@ std::unique_ptr<Bundle> LoadBundle(Body aBody, const Paths& aPaths)
         b->travPlay.rigHash = b->trav.rigHash;
         b->travPlay.rigBones = b->trav.rigBones;
         b->travPlay.poseBones = b->trav.poseBones;
+        // hood slide montages: optional, own file, appended after the table's montages (the table never names them; the planner finds
+        // them by their SIDE line). Only with the same rig and pose bone order as the traversal file, whose pose map plays them.
+        if (!aPaths.hoodslide.empty() && std::ifstream(aPaths.hoodslide, std::ios::binary).good())
+        {
+            traversal::TraversalFile hood;
+            std::string herr;
+            if (!traversal::LoadTraversalFile(aPaths.hoodslide, hood, herr))
+                b->hoodErr = "bad:" + herr;
+            else if (!b->travPosesOk || hood.rigName != b->trav.rigName || hood.poseBones != b->trav.poseBones)
+                b->hoodErr = "bad:rig or pose bones differ from the traversal file";
+            else
+            {
+                const size_t hoodPoseFloats = hood.poseBones.size() * 7;
+                for (traversal::TravMontage& m : hood.montages)
+                {
+                    if (m.side == 0 || b->travPlay.Find(m.name) || !m.HasPose() ||
+                        m.pose.size() != static_cast<size_t>(m.frames) * hoodPoseFloats)
+                        continue;
+                    b->travPlayClip.push_back(-1);
+                    b->travExitFrame.push_back(-1);
+                    b->travFromPoses += 1u;
+                    b->travPlay.montages.push_back(std::move(m));
+                    ++b->hoodMontages;
+                }
+                b->hoodErr = b->hoodMontages > 0 ? "" : "bad:no hood slide montage";
+            }
+        }
     }
     b->travOk = b->travFileOk && b->travTableOk && !b->travPlay.montages.empty();
     // native get-up clips: optional, own file (the traversal planner never sees these montages). Any problem leaves getupOk false and
@@ -1900,6 +1933,10 @@ void NoteLoadDoneLocked(Body aBody, const Bundle* b, const char* aOutcome, float
         std::snprintf(d.lean, sizeof(d.lean), "ok:%d/%d", b->leanMapped, b->leanMismatch);
     else
         std::snprintf(d.lean, sizeof(d.lean), "%s", b->leanErr.empty() ? "none" : ("fail:" + b->leanErr).c_str());
+    if (b->hoodMontages > 0)
+        std::snprintf(d.hood, sizeof(d.hood), "%u", b->hoodMontages);
+    else
+        std::snprintf(d.hood, sizeof(d.hood), "%s", b->hoodErr.c_str());
 }
 
 // Game thread (Step): the "load done" line of a finished load, once
@@ -1917,13 +1954,13 @@ void EmitLoadDoneLocked()
     const bool installed = std::strcmp(d.outcome, "installed") == 0;
     std::snprintf(g_loadBuf, sizeof(g_loadBuf),
                   "UTPP mm.motionDriver load done #%llu body=%s %s ms=%.0f dbBytes=%llu bones=%u clips=%u dbs=%u frames=%u rigId=0x%016llx(%s)"
-                  " db=%d chooser=%d matcher=%d ov=%d style=%d trav=%d:%u/%u sha=%s map=%d:%u/%u lean=%s err='%s'",
+                  " db=%d chooser=%d matcher=%d ov=%d style=%d trav=%d:%u/%u sha=%s map=%d:%u/%u lean=%s hood=%s err='%s'",
                   static_cast<unsigned long long>(d.load), BodyName(d.body), d.outcome, static_cast<double>(d.ms),
                   static_cast<unsigned long long>(d.dbBytes), d.bones, d.clips, d.dbs, d.frames,
                   static_cast<unsigned long long>(d.rigId),
                   d.rigId == adapter::ExpectedRigIdentity(d.body) ? "body" : "other", d.dbOk ? 1 : 0, d.chooserOk ? 1 : 0,
                   d.matcherOk ? 1 : 0, d.ovOk ? 1 : 0, d.styleOk ? 1 : 0, d.travOk ? 1 : 0, d.travMontages, d.travFromPoses, d.sha,
-                  installed && g_map.ok ? 1 : 0, installed ? g_map.mapped : 0u, installed ? g_map.numDbBones : 0u, d.lean, d.err);
+                  installed && g_map.ok ? 1 : 0, installed ? g_map.mapped : 0u, installed ? g_map.numDbBones : 0u, d.lean, d.hood, d.err);
     ++g_loadLines;
     g_log(g_loadBuf);
     if (installed && d.ovSwitchLegRoots >= 0 && d.ovSwitchLegRoots != 2)
@@ -2182,6 +2219,7 @@ Paths PathsForBody(Body aBody, const std::string& aDir)
         p.lean = dir + "data\\utpp_lean_" + BodyName(aBody) + ".bin";
         p.getup = dir + "data\\utpp_getup_" + BodyName(aBody) + ".utpptrav";
         p.dodge = dir + "data\\utpp_dodge_" + BodyName(aBody) + ".utpptrav";
+        p.hoodslide = dir + "data\\utpp_hoodslide_" + BodyName(aBody) + ".utpptrav";
     }
     return p;
 }
@@ -4103,6 +4141,19 @@ void TravPlanInfoLocked(const motiontrav::GameObstacle& aO, const motiontrav::Ca
                       static_cast<double>(aFloorSample[0]), static_cast<double>(aFloorSample[1]), aO.behindPoint.z - aC.pos.z,
                       aDrop ? 1 : 0);
     }
+    if (aP.hoodNote && aP.hoodNote[0]) // hood slide decision (traversal.hoodSlide): slide / why not, leg side, what V holds, profile
+    {
+        double maxRise = -1.0;
+        if (aO.haveHoodProfile)
+            for (int s = 0; s < motiontrav::kHoodStations; ++s)
+                for (int l = 0; l < motiontrav::kHoodLanes; ++l)
+                    if (aO.hoodRise[s][l] < motiontrav::kNoHoodM)
+                        maxRise = std::max(maxRise, aO.hoodRise[s][l]);
+        const size_t used = std::strlen(line);
+        std::snprintf(line + used, sizeof line - used, " hoodslide=%s want=%s hands=%d axis=%d rise=%.2f hits=%d", aP.hoodNote,
+                      aP.hoodWant > 0 ? "left" : (aP.hoodWant < 0 ? "right" : "-"), aC.hands, aO.haveVehicleForward ? 1 : 0,
+                      maxRise, motiontrav::HoodCentreHits(aO));
+    }
     if (g_travSideNote[0]) // vault slide side decision (traversal.slideSide Auto)
     {
         const size_t used = std::strlen(line);
@@ -4155,6 +4206,15 @@ void TravPlanInputsLocked(const Bundle& b, const TraversalEvent& e, uint8_t aLea
     o.rightHand = TravV(e.rightHand);
     o.kind = e.obstacleKind; // TRAV-1 B (vehicle batch)
     o.floorDepthM = e.floorDepth;
+    if (e.haveHood) // hood slide: vehicle axis and the vehicle surface under the vault (UTPPFeedTraversalHood)
+    {
+        o.haveVehicleForward = e.haveHoodForward;
+        o.vehicleForward = {e.hoodForward[0], e.hoodForward[1], 0.0};
+        o.haveHoodProfile = true;
+        for (int s = 0; s < motiontrav::kHoodStations; ++s)
+            for (int l = 0; l < motiontrav::kHoodLanes; ++l)
+                o.hoodRise[s][l] = e.hoodRise[s * motiontrav::kHoodLanes + l];
+    }
     motiontrav::CapsuleState& c = aOut.c;
     c.pos = TravV(e.playerPos);
     c.yaw = std::atan2(-static_cast<double>(e.ownerForward[0]), static_cast<double>(e.ownerForward[1])); // forward = (-sin, cos)
@@ -4165,7 +4225,16 @@ void TravPlanInputsLocked(const Bundle& b, const TraversalEvent& e, uint8_t aLea
     c.verticalSpeed = aVerticalSpeed;
     c.haveTakeoff = aHaveTakeoff;
     c.takeoffZ = aTakeoffZ;
+    {
+        // what V holds: the script's answer, and a drawn ranged overlay counts as a ranged weapon whatever the script sent
+        const auto pose = static_cast<ov::PoseOverlay>(g_pose);
+        const bool ranged = pose == ov::PoseOverlay::Rifle || pose == ov::PoseOverlay::Pistol1H || pose == ov::PoseOverlay::Pistol2H;
+        c.hands = ranged ? motiontrav::kHandsRanged
+                         : (e.haveHood && e.hoodHands >= 0 && e.hoodHands <= motiontrav::kHandsMelee ? static_cast<uint8_t>(e.hoodHands)
+                                                                                                    : motiontrav::kHandsEmpty);
+    }
     motiontrav::Config& cfg = aOut.cfg;
+    cfg.vehicleHoodSlide = g_travHoodSlideOn;
     cfg.clampStartWindow = g_travStartWindowOn;
     cfg.leadFootRow = g_travLeadFootOn;
     cfg.jumpStartAsGround = g_travJumpStartGroundOn;
@@ -7906,6 +7975,18 @@ void SetTraversalNoClipVault(bool aOn)
     g_travNoClipVaultOn = aOn;
 }
 
+void SetTraversalHoodSlide(bool aOn)
+{
+    std::lock_guard lock(g_m);
+    g_travHoodSlideOn = aOn;
+}
+
+bool TraversalHoodSlide()
+{
+    std::lock_guard lock(g_m);
+    return g_travHoodSlideOn;
+}
+
 // UTPP-MOTION SEAM trav
 bool FeedTraversal(const TraversalEvent& aEv)
 {
@@ -7983,8 +8064,12 @@ int32_t QueryTraversalVault(const TraversalEvent& aEv)
     try
     {
         std::lock_guard lock(g_m);
-        if (!g_travNoClipVaultOn || !g_enabled)
-            return -1; // option off / motion off: the game's vault as before
+        // option off / motion off: the game's vault as before. A vault over a vehicle is answered while the hood slide is on (slide,
+        // Hurdle or refused -> the game climbs) even with traversal.noClipVault off; it stays the game's (2) where the mod has nothing to
+        // play (no plan possible now, or a body without hood slide montages and no Hurdle).
+        const bool hoodVehicle = g_travHoodSlideOn && aEv.obstacleKind == kObstacleVehicle;
+        if (!g_enabled || (!g_travNoClipVaultOn && !hoodVehicle))
+            return -1;
         // The gate of a fed vault (FeedTraversal: BudgetKeepEndLocked ends a weapon-kept budget pause first, so any budget trip
         // counts; TravCanPlanLaterLocked / ResolveLocked): where the real event would not be planned, the game's own vault
         // animation plays, so a non-vehicle vault is refused here instead of planned.
@@ -7995,7 +8080,10 @@ int32_t QueryTraversalVault(const TraversalEvent& aEv)
             motiontrav::GameObstacle o;
             o.action = motiontrav::GameAction::Vault;
             o.kind = aEv.obstacleKind;
-            const motiontrav::VaultVerdict v = motiontrav::VaultVerdictOf(o, motiontrav::Config{}, motiontrav::Plan{});
+            motiontrav::Config c0;
+            // the mod has nothing to play now: a vault over a vehicle stays the game's (2), as with the hood slide off
+            c0.vehicleHoodSlide = false;
+            const motiontrav::VaultVerdict v = motiontrav::VaultVerdictOf(o, c0, motiontrav::Plan{});
             ++g_travProbe.vaultChecks;
             if (v == motiontrav::VaultVerdict::GameAnimation)
                 ++g_travProbe.vaultRefusals;
@@ -8028,7 +8116,7 @@ int32_t QueryTraversalVault(const TraversalEvent& aEv)
             const double fx = -o.collisionNormal.x, fy = -o.collisionNormal.y, fl = std::hypot(fx, fy);
             const double depth =
                 fl > 1e-9 ? ((o.obstacleEnd.x - o.topPoint.x) * fx + (o.obstacleEnd.y - o.topPoint.y) * fy) / fl : 0.0;
-            char line[400];
+            char line[480];
             std::snprintf(line, sizeof line,
                           "UTPP trav check: action=9 h=%.2f ext=%.2f depth=%.2f v=%.1f kind=%d decision=%s result=%s(%s) montage=%s "
                           "verdict=%d (%s)",
@@ -8039,6 +8127,13 @@ int32_t QueryTraversalVault(const TraversalEvent& aEv)
                           v == motiontrav::VaultVerdict::Montage    ? "montage"
                           : v == motiontrav::VaultVerdict::Vehicle ? "vehicle, game slide"
                                                                     : "game vault refused -> climb");
+            if (p.hoodNote && p.hoodNote[0])
+            {
+                const size_t used = std::strlen(line);
+                std::snprintf(line + used, sizeof line - used, " hoodslide=%s want=%s hands=%d axis=%d profile=%d hits=%d", p.hoodNote,
+                              p.hoodWant > 0 ? "left" : (p.hoodWant < 0 ? "right" : "-"), in.c.hands, o.haveVehicleForward ? 1 : 0,
+                              o.haveHoodProfile ? 1 : 0, motiontrav::HoodCentreHits(o));
+            }
             g_log(line);
         }
         return static_cast<int32_t>(v);

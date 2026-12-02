@@ -449,7 +449,7 @@ bool SetFirmFeet(bool aOn);
 // Quick straightening after turns (CET mm.fastTurnExit, default off; mm/TurnExit.hpp). TurnExitCount: exit windows opened.
 bool SetFastTurnExit(bool aOn);
 bool FastTurnExit();
-// Running pace after climbs (CET traversal.exitKeepPace, default off; mm/TraversalExitPace.hpp): for up to 0.4 s after the hand-back
+// Running pace after climbs (CET traversal.exitKeepPace, default on; mm/TraversalExitPace.hpp): for up to 0.4 s after the hand-back
 // from the game's climb / vault (PSM detail 8 / 9), with the stick held and the capsule below the locomotion speed, AccelTarget
 // returns 0 (the game's own acceleration) instead of the start profile. Status: travExitPace= travExitAccel=<queries>/<windows>.
 bool SetTraversalExitKeepPace(bool aOn);

@@ -89,6 +89,9 @@ struct Paths
     std::string lean;           // optional motion lean pack utpp_lean_<body>.bin (mm.lean); missing / invalid = lean unavailable
     std::string getup;          // optional native get-up clips utpp_getup_<body>.utpptrav; missing / invalid = get-up unavailable (vanilla path)
     std::string dodge;          // optional ground dodge clips utpp_dodge_<body>.utpptrav; missing / invalid = the playing clip is kept through a dodge
+    // optional hood slide montages utpp_hoodslide_<body>.utpptrav (version 2 poses, SIDE lines), appended to the playable traversal
+    // montages; missing / invalid = no hood slide for this body (a vault over a vehicle then takes the hurdle or the climb)
+    std::string hoodslide;
 };
 Paths PathsForBody(adapter::Body aBody, const std::string& aDir);
 
@@ -636,6 +639,14 @@ struct TraversalEvent
     float vehicleForward[2] = {0.0f, 0.0f};
     bool sideProbed = false;
     bool blockedLeft = false, blockedRight = false;
+    // Hood slide (UTPPFeedTraversalHood right before UTPPFeedTraversal / UTPPMMTraversalVaultPlayable, one call; sent for a vault over
+    // a vehicle while traversal.hoodSlide is on): the vehicle's forward axis (world xy), what V holds (motiontrav::kHands*) and the
+    // vehicle surface under the vault (motiontrav::GameObstacle::hoodRise, station-major: [station * 3 + lane]).
+    bool haveHood = false;
+    bool haveHoodForward = false;
+    float hoodForward[2] = {0.0f, 0.0f};
+    int32_t hoodHands = 0;
+    float hoodRise[15] = {};
 };
 inline constexpr int32_t kObstacleStatic = 0;      // no climbed entity (world geometry)
 inline constexpr int32_t kObstacleVehicle = 1;     // VehicleObject
@@ -658,7 +669,7 @@ void SetTraversalFinishClip(bool aOn);
 // Obstacle contact of traversal montages (mm/TraversalContact.hpp, default on): supporting hand on the obstacle top, body
 // kept out of the obstacle.
 void SetTraversalObstacleContact(bool aOn);
-// Traversal plan options for the next plans, both default off (CET traversal.trueDepthVault / traversal.dropVaultFinish):
+// Traversal plan options for the next plans, both default on (CET traversal.trueDepthVault / traversal.dropVaultFinish):
 // motiontrav::Config::trueDepthVault (a game vault whose topExtent reads wide while the obstacle is shallow along the facing uses
 // that depth, so it is a hurdle) and dropVaultFinish (a drop vault hands back where motion matching can continue its clip and keeps
 // a release tail through the fall; the tail needs SetTraversalFinishClip on).
@@ -666,6 +677,12 @@ void SetTraversalTrueDepthVault(bool aOn);
 void SetTraversalDropVaultFinish(bool aOn);
 // Climb instead of passing through (CET traversal.noClipVault, default on): QueryTraversalVault answers only while it is on.
 void SetTraversalNoClipVault(bool aOn);
+// Hood slide by UTPP (CET traversal.hoodSlide, default on): motiontrav::Config::vehicleHoodSlide for the next plans and vault queries.
+// On: a vault over a vehicle plays the mod's hood slide (legs toward the vehicle front) or hurdle, or the vault is refused (verdict 0,
+// the game climbs) - the game's own slide no longer plays; QueryTraversalVault answers vehicle vaults even with noClipVault off.
+// Off: the vehicle vault stays the game's (verdict 2), bit-identical to before.
+void SetTraversalHoodSlide(bool aOn);
+bool TraversalHoodSlide();
 // Verdict on a game vault before the game starts it (aEv = the event UTPPFeedTraversal would send for it, action 9): planned with
 // the same inputs, options and driver state as FeedTraversal would plan it, on local values only (no pending event, plan, ownership,
 // probe counter except vaultChecks / vaultRefusals, or episode change). motiontrav::VaultVerdict: 1 the motion montage plays, 2 a

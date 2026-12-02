@@ -1,10 +1,13 @@
 """Test-playground cases of the in-game harness: vaults, jump-ups and climbs over the playground boxes, a sprint past a pillar
 (camera side relief) and three fists cases on the open ground (night.py sets playground_traversal, playground_fists and
-playground = both). Pure data and pure functions; night.py plays them (Night.playground_case).
+playground = both). Pure data and pure functions; night.py plays them (Night.playground_case). The set playground_video replays
+the situations of a reference recording with each item in hand (empty, fists, pistol), a side camera for filming, and hood slides
+over a parked car; case_clips.py cuts a 1x clip of each case from the run's recording.
 
 Per case night.py: teleports V to the case start facing along the course, turns the camera along the course, teleports again
 (the camera pulses leave V where she started), rotates the left stick by the remaining camera error (movement is camera relative),
-requests the fists by script for a fists case, marks the start in the UTPP log ("[night] PGRUN case=<name>"), plays the pad
+puts the case's item in V's hands by script (fists, pistol; a playground_video case keeps it for the next case with the same
+item), marks the start in the UTPP log ("[night] PGRUN case=<name>"), plays the pad
 scenario of scenarios_playground.json and judges the case from the UTPP log lines after the mark (judge(): every proof regex
 found at least its count, no 'absent' regex found, plus the facing check of f01 and the one-jump-clip check of t05). The proof
 lines are diagnostic log lines: without --diag night.py sets them to 'until' around each block of cases only; an explicit
@@ -41,6 +44,7 @@ CAMERA_MAX_DEG = 10.0                     # remaining error above this after the
 START_TOL_M = 0.35                        # V within this of the start after the teleport (horizontal and vertical)
 TELEPORT_LIFT_M = 0.05
 SETTLE_S = 1.0                            # log flush after the pad input
+CAM_BOOM_M = 2.95                         # camera distance behind V (the fixed camera profile; camTrace dist=)
 PREP_S = 60.0                             # added to the scenario time limit: teleports, camera pulses, fists request
 
 # The options the cases rely on, as the menu registers them by default. night.py reads them (never sets them) before the first
@@ -169,19 +173,42 @@ def block_walk():
 
 
 # ---------------------------------------------------------------------------------------------- cases
+ITEMS = ('empty', 'fists', 'pistol')    # what V holds during a case (night.py pg_item_on); a rifle is not offered: the
+#                                         playground site has one ranged weapon only (playground_sites.json "weapon", a handgun)
+
+
 def case(key, kind, start, yaw, steps, note, proof, *, speed=None, faces=(), release=None, end_limit=None,
-         presses=0, rt_taps=0, absent=(), travel=(), cam_back=False, group=None, clear=None):
+         presses=0, rt_taps=0, absent=(), travel=(), cam_back=False, group=None, clear=None, item=None, cam_side=None,
+         film=None, hold_yaw=None, requires=None, car=None, label=None, fresh_item=False):
     """start = (world x, world y, standing surface height above the playground floor); yaw: 0 = +Y, counter-clockwise.
     faces = [(world y of a front face the case jumps at, depth of that box along y, planned press time)].
     proof = [(regex over the case's log lines, minimum count)]; absent = regexes that must not appear.
     travel = extra world points the case walks through (open-ground cases).
     cam_back = the camera looks back along the course (V runs toward the camera: stick back, keyboard S).
-    group = 'feedback': a case of the set playground_feedback only (not in playground_traversal / _fists / playground).
-    clear = run-up length (m along the course, any yaw) that must be free of boxes before the obstacle (check_layout)."""
+    cam_side = camera yaw minus course yaw (deg, counter-clockwise like every game yaw): the camera looks at V from the side
+    (e.g. -80: the camera looks 80 deg to the right of the course and stands on V's left); cam_back is cam_side 180.
+    group = 'feedback': a case of the set playground_feedback only; 'video': of the set playground_video only (neither is in
+    playground_traversal / _fists / playground).
+    clear = run-up length (m along the course, any yaw) that must be free of boxes before the obstacle (check_layout).
+    item = what V holds (ITEMS; default fists for a fists case, else empty). film = where the situation was seen in a
+    reference recording (optional, free text). hold_yaw = (n, world yaw, tol): from the n-th traversal start line to the
+    hand-back V's yaw stays within tol deg of that yaw. requires = {option key: value} read once per cycle; another value = the case is SKIP.
+    car = {'side': 'driver' | 'passenger'}: a hood slide over the parked playground car (spawned for the car cases).
+    label = the caption of the case's film clip (case_clips.py; a local captions file may replace it). fresh_item = the item
+    is requested again even when the previous case left it in V's hands (the case judges what happens right after it comes
+    out)."""
+    if cam_back and cam_side is not None:
+        raise ValueError(f'{key}: cam_back and cam_side together')
+    item = item or ('fists' if kind == 'fists' else 'empty')
+    if item not in ITEMS:
+        raise ValueError(f'{key}: item {item!r} not in {ITEMS}')
     return {'key': key, 'kind': kind, 'start': start, 'yaw': yaw, 'steps': steps, 'note': note, 'proof': list(proof),
             'speed': speed, 'faces': list(faces), 'release': release, 'end_limit': end_limit, 'presses': presses,
             'rt_taps': rt_taps, 'absent': list(absent), 'travel': list(travel),
-            'cam_back': bool(cam_back), 'group': group, 'clear': clear}
+            'cam_back': bool(cam_back), 'group': group, 'clear': clear, 'item': item,
+            'cam_side': None if cam_side is None else float(cam_side), 'film': film, 'hold_yaw': hold_yaw,
+            'requires': dict(requires or {}), 'car': car, 'label': label,
+            'fresh_item': bool(fresh_item)}
 
 
 PILLAR_STACK = 'LevelBlock_Traversable13.StaticMesh'   # the 4.5 m stack p01 sprints past (x <= 1581.8, y 2206.1 .. 2213.1)
@@ -274,6 +301,161 @@ CASES = [
          'fists: jog with the guard stance up and strike while running (the draw tap is a strike too, hence 2)',
          [(r'MMMASK on reasons=0x[13] ', 2)], rt_taps=2, travel=[(1537.96, 2190.0)], group='feedback'),
 ]
+
+
+# ---------------------------------------------------------------------------------------------- set playground_video
+# The situations of a reference recording, each with the item V held there and, for an obstacle, also with the two other items (traversal is tested with empty hands, fists and a weapon). The
+# camera looks at V from the side where the course allows it (the clip script crops on V); the hurdle-flip situations keep
+# the camera of the recording (V runs toward it), because the flip turns V onto the camera yaw.
+RELEASED = r'UTPP trav: released to game animation \(detail=9\)'     # the game's own slide (non-vehicle obstacle)
+CLIMB_INSTEAD = (r'UTPP trav check: action=9 .*game vault refused -> climb', 1)
+MANTLE = (r'UTPP trav: action=8 .*decision=Mantle .*result=Ok\(', 1)
+CAR_AT = (1600.0, 2176.0)          # the site's car lane (playground_sites.json car.at), car yaw CAR_YAW: it faces -X
+CAR_YAW = 90.0
+HOOD_LON = 1.5                     # m ahead of the car centre: where V crosses the hood (planned; the crossing is logged)
+CAR_SIDE_FACE_M = 1.0              # half width of the car (the side face V runs at)
+CAR_PROOF = (r'UTPP trav: action=9 .*kind=1 .*result=Ok\(', 1)      # the mod's hood slide (any montage)
+CAR_OK = r'UTPP trav: action=9 .*kind=1 .*result=Ok\('
+CAR_REFUSED = (r'UTPP trav check: action=9 .*kind=1 .*verdict=0', 1)  # no slide fits: the game's vault refused (it climbs)
+TRUE_DEPTH = {'traversal.trueDepthVault': True}
+KEEP_FACING = {'traversal.keepFacing': True}
+DROP_FINISH = {'traversal.dropVaultFinish': True}
+HOOD_SLIDE = {'traversal.hoodSlide': True}
+REQUIRED_KEYS = sorted({**TRUE_DEPTH, **KEEP_FACING, **DROP_FINISH, **HOOD_SLIDE})   # every key a case may require
+
+
+def press_at(kind: str, dist: float) -> float:
+    """Pad time (s, 2 decimals) at which the run-up of `kind` has covered `dist` m (inverse of run_up)."""
+    t = 0.0
+    while run_up(kind, t) < dist:
+        t += 0.01
+    return round(t, 2)
+
+
+def guard_run_strike():
+    """Fists raised by script before the mark (no RT: the guard comes up by itself), stand, jog, and the FIRST strike of the
+    episode while running with the guard up (in the reference recording the arms popped to the reference pose for one frame)."""
+    return [still('guard_up', 2.0),
+            {'name': 'run', 'duration': 4.2, 'interp': 'linear', 'ls': [[0, 0, 0], [0.4, 0, 1]], 'lt': [[0, 0]],
+             'rt': taps(3.0), 'metrics': False},
+            {'name': 'release', 'duration': 2.5, 'interp': 'linear', 'ls': [[0, 0, 1], [0.15, 0, 0]], 'rt': [[0, 0]],
+             'metrics': False}]
+
+
+REV_T = 2.1          # reverse_hurdle_back: the stick is pulled back here (V has jogged ~5.6 m, onto the 0.2 m step)
+
+
+def reverse_hurdle_back():
+    """Jog away from the camera over the 1.2 m box onto the step, pull the stick back (V turns round and runs at the
+    camera) and jump over the same box from the step 0.85 s later."""
+    return [still('settle', 1.5),
+            {'name': 'approach', 'duration': REV_T + 1.9, 'interp': 'linear',
+             'ls': [[0, 0, 0], [0.4, 0, 1], [REV_T, 0, 1], [REV_T + 0.15, 0, -1]],
+             'buttons': [{'t': 1.0, 'button': 'A', 'hold': 0.12}, {'t': REV_T + 0.85, 'button': 'A', 'hold': 0.12}],
+             'metrics': False},
+            {'name': 'release', 'duration': 3.0, 'interp': 'linear', 'ls': [[0, 0, -1], [0.15, 0, 0]], 'metrics': False}]
+
+
+def _car_case(item: str, side: str, speed: str) -> dict:
+    """A run across the hood of the parked car: from the driver side (-Y of a car facing -X) running +Y, or from the passenger
+    side running -Y; walk from 4 m, sprint from 6 m off the car axis, A pressed 1.0 m (walk) / 1.1 m (sprint) before its side.
+    The hood slide (traversal.hoodSlide) plays only at a sprint with empty hands or fists (female V: the only body with hood slide
+    montages): those cases need the mod's plan over the car and no game slide. At walking speed or with the pistol no slide
+    fits by design: the game's vault is refused (verdict 0, the game climbs) and no mod plan over the car may be Ok."""
+    fx, fy = gpg.forward_of_yaw(CAR_YAW)
+    hx, hy = CAR_AT[0] + fx * HOOD_LON, CAR_AT[1] + fy * HOOD_LON
+    off = 4.0 if speed == 'walk' else 6.0
+    sign = -1.0 if side == 'driver' else 1.0
+    start = (round(hx, 2), round(hy + sign * off, 2), 0.0)
+    yaw = 0.0 if side == 'driver' else 180.0
+    lead = 1.0 if speed == 'walk' else 1.1
+    t = press_at(speed, off - CAR_SIDE_FACE_M - lead)
+    steps = moving(WALK, [t], t + 1.8) if speed == 'walk' else moving(SPRINT, [t], t + 1.0, sprint=True)
+    slide = speed == 'sprint' and item in ('empty', 'fists')
+    proof, absent = ([CAR_PROOF], [RELEASED]) if slide else ([CAR_REFUSED], [CAR_OK])
+    what = 'hood slide by the mod' if slide else 'no slide fits: the game vault refused (climb)'
+    return case(f'c_{side}_{speed}_{item}', 'car', start, yaw, steps,
+                f'{speed} across the hood of the parked car from the {side} side, {item}: {what}', proof,
+                presses=1, absent=absent, group='video', item=item, cam_side=-80.0 if side == 'driver' else 80.0,
+                clear=off - CAR_SIDE_FACE_M, car={'side': side}, requires=HOOD_SLIDE,
+                label=f'Across the car hood from the {side} side, {speed}, {ITEM_EN[item]}')
+
+
+ITEM_EN = {'empty': 'empty hands', 'fists': 'fists', 'pistol': 'pistol'}
+
+
+def _video_obstacles(item: str) -> list:
+    """The obstacle situations of the recording with `item` in hand (keys v<nn>_<what>_<item>)."""
+    held = ITEM_EN[item]
+    return [
+        case(f'v01_mantle_climb_jog_{item}', 'trav', (1581.10, 2201.00, 0.0), 0.0, moving(JOG, [1.63, 3.03], 4.9, hold=0.2),
+             f'jog, mantle onto the 1 m platform, then the 1.9 m climb onto the stack, stick held ({item})',
+             [(r'UTPP trav: action=8 .*decision=', 2)], presses=2, group='video', clear=4.7, item=item, cam_side=-80.0,
+             absent=[RELEASED],
+             label=f'Jog: mantle onto the 1 m block, then the 1.9 m climb, {held}'),
+        case(f'v02_mantle_climb_sprint_{item}', 'trav', (1581.10, 2201.00, 0.0), 0.0,
+             moving(SPRINT, [1.16, 2.56], 4.2, hold=0.2, sprint=True),
+             f'sprint, mantle onto the 1 m platform, then the 1.9 m climb onto the stack, stick held ({item})',
+             [(r'UTPP trav: action=8 .*decision=', 2)], presses=2, group='video', clear=4.7, item=item, cam_side=-80.0,
+             absent=[RELEASED],
+             label=f'Sprint: mantle onto the 1 m block, then the 1.9 m climb, {held}'),
+        case(f'v03_stand_hurdle_back_{item}', 'trav', (1581.00, 2199.50, 0.2), 0.0, standing(),
+             f'on the 0.2 m step, stick back (V runs at the camera) and jump over the 1.2 m box; V must keep facing '
+             f'the course, not turn onto the camera yaw ({item})',
+             [(r'UTPP trav: action=9 .*decision=Hurdle', 1)], presses=1, cam_back=True, group='video', clear=0.2,
+             item=item, hold_yaw=(1, 0.0, 60.0), absent=[RELEASED], requires=KEEP_FACING,
+             label=f'Standing hurdle toward the camera, {held}'),
+        case(f'v04_reverse_hurdle_back_{item}', 'trav', (1580.95, 2203.30, 0.0), 180.0, reverse_hurdle_back(),
+             f'Jog away from the camera over the 1.2 m box onto the step, turn round and jump back over it '
+             f'running at the camera; V must keep facing the course ({item})',
+             [(r'UTPP trav: action=9 .*decision=Hurdle', 2)], presses=2, group='video', clear=2.0, item=item,
+             hold_yaw=(2, 0.0, 60.0), absent=[RELEASED], requires=KEEP_FACING,
+             label=f'Hurdle away and back toward the camera, {held}'),
+        case(f'v05_drop_vault_sprint_{item}', 'trav', (1572.80, 2198.60, 2.5), 0.0, moving(SPRINT, [1.25], 1.9, sprint=True),
+             f'sprint on the 2.5 m platform over its 1 m edge wall into the drop; the vault clip must play to the '
+             f'fall ({item})',
+             [(r'UTPP trav: action=9 .*decision=Vault .*drop=1', 1),
+              (r'UTPP trav: action=9 .*decision=Vault .*drop=1.* finish=1', 1)], presses=1, group='video', clear=4.85,
+             item=item, cam_side=-80.0, absent=[RELEASED], requires=DROP_FINISH,
+             label=f'Sprint vault off the platform into the drop, {held}'),
+        case(f'v06_wide_block_sprint_{item}', 'trav', (1574.92, 2209.19, 0.0), -107.0,
+             moving(SPRINT, [1.16], 1.65, sprint=True),
+             f'sprint at the 1 m box that is 2 m deep along the course: no game slide (it stretched the torso), V '
+             f'climbs onto the box ({item})',
+             [CLIMB_INSTEAD, MANTLE], presses=1, group='video', clear=4.6, item=item, cam_side=80.0,
+             absent=[VAULT_START, RELEASED],
+             label=f'Sprint at the deep block (climb, no slide), {held}'),
+        case(f'v07_corner_sprint_{item}', 'trav', (1583.75, 2212.12, 0.0), 158.0, moving(SPRINT, [1.25], 1.9, sprint=True),
+             f'sprint very obliquely at the side of the 1 m box beside the 3.5 m stack, reported wide: the mod\'s '
+             f'hurdle, not the game slide from the wrong side ({item})',
+             [(r'UTPP trav: action=9 .*decision=Hurdle .*result=Ok\(', 1)], presses=1, group='video', clear=4.0,
+             item=item, cam_side=-80.0, absent=[RELEASED], requires=TRUE_DEPTH,
+             label=f'Oblique sprint at the narrow block, {held}'),
+        case(f'v08_wide_block_jog_{item}', 'trav', (1575.65, 2208.94, 0.0), -100.0, moving(JOG, [1.48], 2.8),
+             f'jog at the 1 m box that is 2 m deep along the course: no game slide, V climbs onto the box ({item})',
+             [CLIMB_INSTEAD, MANTLE], presses=1, group='video', clear=3.0, item=item, cam_side=80.0,
+             absent=[VAULT_START, RELEASED],
+             label=f'Jog at the deep block (climb, no slide), {held}'),
+    ]
+
+
+def _video_cases() -> list:
+    """playground_video, in run order: per item (empty, fists, pistol) the obstacle situations, the item's car runs and, with
+    the fists, the guard strike; so the item changes twice and the car is spawned once and stays until the block ends."""
+    out = []
+    for item in ITEMS:
+        out += _video_obstacles(item)
+        if item == 'fists':
+            out.append(case('v09_guard_first_strike', 'fists', (1537.96, 2176.50, 0.0), 0.0, guard_run_strike(),
+                            'fists raised by script (no strike), jog, the first strike of the episode while running with '
+                            'the guard up',
+                            [(r'MMMASK on reasons=0x[13] ', 1)], rt_taps=1, travel=[(1537.96, 2191.5)], group='video',
+                            cam_side=-80.0, label='First fists strike while running in guard', fresh_item=True))
+        out += [_car_case(item, side, speed) for side in ('driver', 'passenger') for speed in ('walk', 'sprint')]
+    return out
+
+
+CASES += _video_cases()
 CASE_NAMES = [PREFIX + c['key'] for c in CASES]
 TRAVERSAL_NAMES = [PREFIX + c['key'] for c in CASES if c['kind'] != 'fists' and not c['group']]
 FISTS_NAMES = [PREFIX + c['key'] for c in CASES if c['kind'] == 'fists' and not c['group']]
@@ -281,9 +463,11 @@ FEEDBACK_NAMES = ([PREFIX + c['key'] for c in CASES if c['group'] == 'feedback' 
                   + [PREFIX + c['key'] for c in CASES if c['group'] == 'feedback' and c['kind'] == 'fists'])
 SET_TRAVERSAL, SET_FISTS, SET_ALL = 'playground_traversal', 'playground_fists', 'playground'
 SET_FEEDBACK = 'playground_feedback'
+VIDEO_NAMES = [PREFIX + c['key'] for c in CASES if c['group'] == 'video']     # in the order of _video_cases
+SET_VIDEO = 'playground_video'
 # the traversal cases run with empty hands, so the fists cases come last in 'playground' and in playground_feedback
 SET_MEMBERS = {SET_TRAVERSAL: TRAVERSAL_NAMES, SET_FISTS: FISTS_NAMES, SET_ALL: TRAVERSAL_NAMES + FISTS_NAMES,
-               SET_FEEDBACK: FEEDBACK_NAMES}
+               SET_FEEDBACK: FEEDBACK_NAMES, SET_VIDEO: VIDEO_NAMES}
 
 
 def is_case(name: str) -> bool:
@@ -303,19 +487,30 @@ def course_target(c: dict, dist: float = 60.0) -> tuple[float, float]:
     return c['start'][0] + fx * dist, c['start'][1] + fy * dist
 
 
+def camera_offset(c: dict) -> float:
+    """Camera yaw minus course yaw (deg, counter-clockwise): 0 = behind V along the course, 180 = cam_back, else cam_side."""
+    if c.get('cam_back'):
+        return 180.0
+    return float(c.get('cam_side') or 0.0)
+
+
 def camera_target(c: dict, dist: float = 60.0) -> tuple[float, float]:
-    """The world point the camera is turned to: the course target, or the point behind the start for a cam_back case."""
-    if not c.get('cam_back'):
+    """The world point the camera is turned to: `dist` m from the start along the course yaw + camera_offset (the course
+    target itself for a camera behind V, the point behind the start for a cam_back case)."""
+    if not camera_offset(c):
         return course_target(c, dist)
-    fx, fy = gpg.forward_of_yaw(c['yaw'])
-    return c['start'][0] - fx * dist, c['start'][1] - fy * dist
+    fx, fy = gpg.forward_of_yaw(c['yaw'] + camera_offset(c))
+    return c['start'][0] + fx * dist, c['start'][1] + fy * dist
 
 
 def camera_error(c: dict, off: float) -> float:
-    """Camera error (deg) from `off` = bearing of the course target seen from the camera (180 is right for a cam_back case)."""
-    if not c.get('cam_back'):
+    """Camera error (deg) from `off` = bearing of the course target seen from the camera (+ = right). A camera turned
+    camera_offset deg counter-clockwise from the course sees the course that many degrees to its right, so that bearing is
+    the aim (180 for a cam_back case)."""
+    k = camera_offset(c)
+    if not k:
         return off
-    return (off % 360.0) - 180.0
+    return gpg.wrap_deg(off - k)
 
 
 # ---------------------------------------------------------------------------------------------- scenarios file
@@ -495,9 +690,85 @@ def jump_clips_to_climb(lines: list) -> list:
     return jumps
 
 
-def judge(name: str, text: str) -> dict:
+TRAV_START = 'UTPP trav: action='
+HANDBACK_RE = re.compile(r'UTPP MMGATE gate=0x0 \(was 0x110\)')
+BODY_RE = re.compile(r'camTrace .*?body=([-\d.]+) ')
+SPEED_RE = re.compile(r'camTrace .*?speed=([\d.]+)')
+
+
+def timed_lines(text: str) -> list:
+    """[(seconds of the day, text after '[UTPP] ')] of a log slice."""
+    out = []
+    for raw in text.splitlines():
+        m = LINE_RE.match(raw.rstrip())
+        if m:
+            out.append((seconds(m.group(1)), m.group(2)))
+    return out
+
+
+def yaw_hold_verdict(text: str, n: int, yaw: float, tol: float) -> tuple[bool, str]:
+    """hold_yaw: V's yaw (GRT yaw=, camTrace body=) from the n-th traversal start line to the first hand-back after it (MMGATE
+    gate 0x110 -> 0x0; 1.5 s when none comes) stays within tol deg of `yaw`. No sample in that window = not shown (fails)."""
+    rows = timed_lines(text)
+    starts = [t for t, b in rows if TRAV_START in b]
+    if len(starts) < n:
+        return False, f'traversal start {n} not in the log ({len(starts)} found)'
+    t0 = starts[n - 1]
+    t1 = next((t for t, b in rows if t > t0 and HANDBACK_RE.search(b)), t0 + 1.5)
+    samples = []
+    for t, b in rows:
+        if t0 <= t <= t1:
+            g = GRT_RE.search(b)
+            m = g and g.group(4) or (BODY_RE.search(b) and BODY_RE.search(b).group(1))
+            if m:
+                samples.append(float(m))
+    if not samples:
+        return False, f'no yaw samples between the traversal start {n} and its hand-back'
+    worst = max(samples, key=lambda a: angle_diff(a, yaw))
+    return angle_diff(worst, yaw) <= tol, (f'yaw during traversal {n} ({len(samples)} samples, {t1 - t0:.2f} s): farthest '
+                                           f'{worst:.1f} deg, {angle_diff(worst, yaw):.0f} deg off the course {yaw:g} '
+                                           f'(limit {tol:g})')
+
+
+def guard_strike_verdict(text: str, pre: str = '') -> tuple[bool, str]:
+    """v09: the first strike of the slice (MMMASK on reasons bit 1) comes while the guard is up (the last MMGUARD line before
+    it, the item setup before the mark included, says 'on') and while V runs (camTrace speed > 2.5 m/s just before it)."""
+    rows = timed_lines(pre) + timed_lines(text)
+    first = next((t for t, b in timed_lines(text) if re.search(r'MMMASK on reasons=0x[13] ', b)), None)
+    if first is None:
+        return False, 'no strike in the slice'
+    guard = [b for t, b in rows if t <= first and 'MMGUARD ' in b]
+    up = bool(guard) and 'MMGUARD on ' in guard[-1]
+    speeds = [float(SPEED_RE.search(b).group(1)) for t, b in rows if t <= first and SPEED_RE.search(b)]
+    v = speeds[-1] if speeds else None
+    ok = up and v is not None and v > 2.5
+    return ok, (f'first strike with the guard {"up" if up else "not up (" + (guard[-1][:60] if guard else "no MMGUARD line") + ")"}'
+                f', speed {"-" if v is None else f"{v:.2f}"} m/s')
+
+
+def trav_points(text: str) -> list:
+    """[(capsule x, y, yaw) at each traversal start line] from the GRT line before it (None when none came before)."""
+    out, pos = [], None
+    for _, b in timed_lines(text):
+        g = GRT_RE.search(b)
+        if g:
+            pos = (round(float(g.group(1)), 2), round(float(g.group(2)), 2), round(float(g.group(4)), 1))
+        elif TRAV_START in b:
+            out.append(pos)
+    return out
+
+
+def car_frame(x: float, y: float) -> tuple[float, float]:
+    """(lon, lat) of a world point in the frame of the parked car (lon ahead of its centre, lat > 0 = driver side)."""
+    fx, fy = gpg.forward_of_yaw(CAR_YAW)
+    dx, dy = x - CAR_AT[0], y - CAR_AT[1]
+    return round(dx * fx + dy * fy, 2), round(-(dx * fy - dy * fx), 2)
+
+
+def judge(name: str, text: str, pre: str = '') -> dict:
     """Verdict of case `name` from its log slice: {'verdict': PASS | FAIL, 'checks': [{'check', 'found', 'need', 'ok'}],
-    'fails': [text of each failed check]}."""
+    'fails': [text of each failed check], 'trav_at': [(x, y, yaw) at each traversal start] (+ 'car_frame' for a car case)}.
+    pre = the log from the item request to the mark (v09 reads the guard state from it)."""
     c = CASES[CASE_NAMES.index(name)]
     tr = trace(text)
     checks = []
@@ -514,9 +785,18 @@ def judge(name: str, text: str) -> dict:
         jumps = jump_clips_to_climb(tr['lines'])
         checks.append({'check': f'one jump clip from the take-off to the climb: {jumps}', 'found': len(jumps), 'need': 1,
                        'ok': len(jumps) == 1})
+    if c.get('hold_yaw'):
+        ok, why = yaw_hold_verdict(text, *c['hold_yaw'])
+        checks.append({'check': 'facing held through the traversal: ' + why, 'found': int(ok), 'need': 1, 'ok': ok})
+    if c['key'] == 'v09_guard_first_strike':
+        ok, why = guard_strike_verdict(text, pre)
+        checks.append({'check': 'first strike while running in guard: ' + why, 'found': int(ok), 'need': 1, 'ok': ok})
     fails = [f'{"absent line found" if ck["check"].startswith("absent: ") else "missing"} {ck["found"]}/{ck["need"]}: '
              f'{ck["check"]}' for ck in checks if not ck['ok']]
-    return {'verdict': 'FAIL' if fails else 'PASS', 'checks': checks, 'fails': fails}
+    out = {'verdict': 'FAIL' if fails else 'PASS', 'checks': checks, 'fails': fails, 'trav_at': trav_points(text)}
+    if c.get('car'):
+        out['car_frame'] = [car_frame(p[0], p[1]) if p else None for p in out['trav_at']]
+    return out
 
 
 # logged when the mod applies its settings: the traversal finish-clip and obstacle-contact natives exist only in a DLL built with
@@ -635,6 +915,11 @@ def check_layout(site: dict, layout_file: str, out=print) -> list[str]:
                                 f'{t_out} s, stick held {c["steps"][1]["duration"]} s)')
         elif c.get('clear') is not None:
             line_free(key, x, y, h, yaw, c['clear'], [], errs)
+            if c['kind'] == 'car':
+                # the parked car is not in the layout: its side must lie where the course reaches it
+                lon, lat = car_frame(x, y)
+                if abs(lon - HOOD_LON) > 0.05 or abs(abs(lat) - CAR_SIDE_FACE_M - c['clear']) > 0.05:
+                    errs.append(f'{key}: start ({lon}, {lat}) in the car frame does not match the hood course')
         elif c['faces']:
             last = c['faces'][-1]
             end_press = y + cos * run_up(c['speed'], last[2])
@@ -656,6 +941,17 @@ def check_layout(site: dict, layout_file: str, out=print) -> list[str]:
         else:
             face, press_y = proven[c['key']]
             line_free(key, x, y, h, yaw, (press_y - y) / cos, [(face - 0.42, face + 0.42)], errs)
+        if camera_offset(c) not in (0.0, 180.0):
+            # a side camera: the boom (CAM_BOOM_M behind the camera's look) must not start inside a box, at the start and
+            # where the run-up ends (camera collision would pull it in front of V)
+            cx, cy = gpg.forward_of_yaw(yaw + camera_offset(c))
+            fx, fy = gpg.forward_of_yaw(yaw)
+            run = c.get('clear') or 0.0
+            for s in (0.0, run):
+                px, py = x + fx * s - cx * CAM_BOOM_M, y + fy * s - cy * CAM_BOOM_M
+                blocked = hits(px, py, h, 0.3)
+                if blocked:
+                    errs.append(f'{key}: side camera at ({px:.2f}, {py:.2f}) inside {blocked} ({s:g} m along the course)')
         out(f'  {key}: start ({x:.2f}, {y:.2f}, h {h}) yaw {yaw:.0f} - {c["kind"]}')
     r = 0.0
     while r < 15.0 and not hits(OPEN_CENTRE[0], OPEN_CENTRE[1], 0.0, r + 0.5):

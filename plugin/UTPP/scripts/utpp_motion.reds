@@ -144,11 +144,11 @@ public native func UTPPSetMMTraversalFinishClip(on: Bool) -> Bool
 // Obstacle contact of traversal animations (DLL default on; CET setting traversal.obstacleContact): the supporting hand is placed
 // on the obstacle's edge and V's body is kept out of the obstacle. Always true. Keep in sync with MotionDriverNatives.cpp.
 public native func UTPPSetMMTraversalObstacleContact(on: Bool) -> Bool
-// Vault low blocks the game measures as wide (DLL default off; CET setting traversal.trueDepthVault): a vault over a block that is
+// Vault low blocks the game measures as wide (DLL default on; CET setting traversal.trueDepthVault): a vault over a block that is
 // shallow along V's facing but reported wide by the game plays the mod's hurdle animation instead of the game's slide. Always true.
 // Keep in sync with MotionDriverNatives.cpp.
 public native func UTPPSetMMTraversalTrueDepthVault(on: Bool) -> Bool
-// Finish the vault before a drop (DLL default off; CET setting traversal.dropVaultFinish): a vault into a drop plays on until V
+// Finish the vault before a drop (DLL default on; CET setting traversal.dropVaultFinish): a vault into a drop plays on until V
 // has cleared the obstacle and the fall animation can follow from the same pose, also when the game ends its vault early. Always
 // true. Keep in sync with MotionDriverNatives.cpp.
 public native func UTPPSetMMTraversalDropVaultFinish(on: Bool) -> Bool
@@ -156,15 +156,21 @@ public native func UTPPSetMMTraversalDropVaultFinish(on: Bool) -> Bool
 // and a game vault that would play the game's own vault animation (no motion montage, not a vehicle) is refused, so the game's climb
 // onto the obstacle can start instead (utpp_traversal.reds). Always true. Keep in sync with MotionDriverNatives.cpp.
 public native func UTPPSetMMTraversalNoClipVault(on: Bool) -> Bool
-// Running pace after climbs (DLL default off; CET setting traversal.exitKeepPace): right after the game's climb or vault hands V
+// Hood slide by UTPP (DLL default on; CET setting traversal.hoodSlide): a vault over a vehicle is decided by the mod (its hood slide with
+// the legs toward the vehicle front, a hurdle, or refused so the game climbs onto the vehicle); the game's own slide over a vehicle no
+// longer plays. UTPPMMTraversalHoodSlide: the option as the DLL holds it (the script then sends the vehicle data with the vault). Always
+// true. Keep in sync with MotionDriverNatives.cpp.
+public native func UTPPSetMMTraversalHoodSlide(on: Bool) -> Bool
+public native func UTPPMMTraversalHoodSlide() -> Bool
+// Running pace after climbs (DLL default on; CET setting traversal.exitKeepPace): right after the game's climb or vault hands V
 // back with the stick held, the capsule keeps the game's own acceleration until V runs again (at most 0.4 s). Always true. Keep in
 // sync with MotionDriverNatives.cpp.
 public native func UTPPSetMMTraversalExitKeepPace(on: Bool) -> Bool
-// Keep facing direction during vaults (DLL default off; CET setting traversal.keepFacing): during the game's own vault or climb
+// Keep facing direction during vaults (DLL default on; CET setting traversal.keepFacing): during the game's own vault or climb
 // in third person the game look is held along V, so the game does not turn V onto the camera direction (input/GameLook.cpp).
 // Always true. Keep in sync with Main.cpp.
 public native func UTPPSetMMTraversalKeepFacing(on: Bool) -> Bool
-// Vault slide side (DLL default 0 = Game; CET setting traversal.slideSide): 1 = Auto, the slide of a vault the game plays is shown
+// Vault slide side (DLL default 1 = Auto; CET setting traversal.slideSide): 1 = Auto, the slide of a vault the game plays is shown
 // mirrored when its legs would swing into a wall or toward a vehicle's rear. Always true. Keep in sync with MotionDriverNatives.cpp.
 public native func UTPPSetMMTraversalSlideSide(mode: Int32) -> Bool
 // Steady picks in jumps, landings and traversal exits (DLL default off; CET setting mm.steadyAirPicks): no landing on a ledge-edge
@@ -1774,6 +1780,7 @@ public func UTPPMotionFeedTraversalFrom(action: Int32, scriptInterface: ref<Stat
     if UTPPMMTraversalSlideSide() == 1 {
       UTPPTraversalSendSlideSide(scriptInterface, climbInfo, d.climbedEntity as VehicleObject); // vault slide side (utpp_traversal.reds)
     }
+    UTPPTraversalSendHood(scriptInterface, climbInfo); // hood slide: vehicle axis and surface (utpp_traversal.reds; vehicles only)
   }
   UTPPFeedTraversal(action, d.topPoint, d.collisionNormal, d.topExtent, d.behindPoint, climbInfo.obstacleEnd,
     climbInfo.inputDirection, ikHands, UTPPMotionTraversalHand(d.leftHandData), UTPPMotionTraversalHand(d.rightHandData),

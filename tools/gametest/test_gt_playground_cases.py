@@ -1,5 +1,6 @@
 """Offline tests: test-playground cases (gt_playground_cases), the run order of --set full (gt_run_order), the per-scenario
 facing of the playground and the summon_teleport car of vehicle_mount_exit (night.py, fake console)."""
+import itertools
 import json
 import math
 import os
@@ -27,8 +28,8 @@ SAMPLE = os.path.join(HERE, 'testdata', 'playground_cases_sample.txt')
 
 class Cases(unittest.TestCase):
     def test_sets_and_names(self):
-        self.assertEqual(len(pgc.CASE_NAMES), 20)
-        self.assertEqual(len(set(pgc.CASE_NAMES)), 20)
+        self.assertEqual(len(pgc.CASE_NAMES), 57)
+        self.assertEqual(len(set(pgc.CASE_NAMES)), 57)
         self.assertTrue(all(n.startswith('pg_') for n in pgc.CASE_NAMES))
         self.assertEqual(gn.SETS['playground'], gn.SETS['playground_traversal'] + gn.SETS['playground_fists'])
         self.assertEqual(gn.SETS['playground_fists'], ['pg_f01_punch_at_camera', 'pg_f02_block_orbit', 'pg_f03_block_walk'])
@@ -41,7 +42,21 @@ class Cases(unittest.TestCase):
         self.assertTrue(all(n.startswith('pg_u') for n in fb))
         self.assertEqual(fb[-1], 'pg_u06_run_strike')
         self.assertFalse(set(fb) & set(gn.SETS['playground']))
-        self.assertEqual(sorted(fb + gn.SETS['playground']), sorted(pgc.CASE_NAMES))
+        # playground_video: 8 obstacle situations x 3 items, the guard strike, 4 car runs x 3 items; grouped by item (two
+        # item changes) and none of them in another playground set
+        vid = gn.SETS['playground_video']
+        self.assertEqual(len(vid), 37)
+        items = [pgc.CASES[pgc.CASE_NAMES.index(n)]['item'] for n in vid]
+        self.assertEqual(sum(1 for a, b in zip(items, items[1:]) if a != b), 2)
+        self.assertEqual(items[0], 'empty')
+        self.assertEqual(items[-1], 'pistol')
+        self.assertFalse(set(vid) & set(gn.SETS['playground'] + fb))
+        self.assertEqual(sorted(fb + vid + gn.SETS['playground']), sorted(pgc.CASE_NAMES))
+        for situation in ('v01', 'v02', 'v03', 'v04', 'v05', 'v06', 'v07', 'v08'):
+            self.assertEqual(sorted(pgc.CASES[pgc.CASE_NAMES.index(n)]['item'] for n in vid if n.startswith('pg_' + situation)),
+                             ['empty', 'fists', 'pistol'], situation)
+        self.assertEqual(sum(1 for n in vid if pgc.CASES[pgc.CASE_NAMES.index(n)]['car']), 12)
+        self.assertTrue(all(pgc.CASES[pgc.CASE_NAMES.index(n)]['label'] for n in vid))
         self.assertFalse(any(pgc.is_case(n) for n in gn.resolve_sets('all')))      # 'all' keeps its meaning
         self.assertTrue(pgc.is_case('pg_t07_drop_run'))
         self.assertFalse(pgc.is_case('loco'))
@@ -115,6 +130,53 @@ class Cases(unittest.TestCase):
         self.assertAlmostEqual(k[1], 1.0, places=3)
         self.assertAlmostEqual(k[2], 0.0, places=3)
 
+    def test_side_camera(self):
+        """A side camera is turned cam_side deg counter-clockwise from the course; the course target is then that many degrees
+        to its right, so the camera error is the bearing minus cam_side (cam_back: minus 180, as before)."""
+        c = pgc.case_of('pg_v01_mantle_climb_jog_empty', (1588.8, 2164.1, 377.1))     # course +Y, cam_side -80
+        self.assertEqual(pgc.camera_offset(c), -80.0)
+        tx, ty = pgc.camera_target(c, 10.0)
+        self.assertAlmostEqual(gpg.yaw_of_forward(tx - c['start'][0], ty - c['start'][1]), -80.0, places=6)
+        # camera looking along the target: the course (+Y) is seen 80 deg to the LEFT of it -> bearing -80, error 0
+        cf = gpg.forward_of_yaw(-80.0)
+        off = gn.bearing_deg(c['start'][:2], cf, pgc.course_target(c))
+        self.assertAlmostEqual(off, -80.0, places=4)
+        self.assertAlmostEqual(pgc.camera_error(c, off), 0.0, places=4)
+        self.assertAlmostEqual(pgc.camera_error(c, off + 7.0), 7.0, places=4)
+        # the stick is rotated by that bearing: "stick forward" pushes 80 deg to the left of the camera = along the course
+        sx, sy = gn.rotate_stick(0.0, 1.0, off)
+        self.assertAlmostEqual(math.degrees(math.atan2(sx, sy)), -80.0, places=1)
+        back = pgc.case_of('pg_v03_stand_hurdle_back_empty', (0.0, 0.0, 0.0))
+        self.assertEqual(pgc.camera_offset(back), 180.0)
+        for off in (179.0, -178.0, 175.5):
+            self.assertAlmostEqual(pgc.camera_error(back, off), (off % 360.0) - 180.0)
+        self.assertEqual(pgc.camera_error(pgc.case_of('pg_t07_drop_run', (0, 0, 0)), 4.0), 4.0)
+        with self.assertRaises(ValueError):
+            pgc.case('x', 'trav', (0, 0, 0), 0.0, [], 'n', [], cam_back=True, cam_side=80.0)
+        with self.assertRaises(ValueError):
+            pgc.case('x', 'trav', (0, 0, 0), 0.0, [], 'n', [], item='rifle')
+
+    def test_car_cases_cross_the_hood(self):
+        for n in pgc.VIDEO_NAMES:
+            c = pgc.CASES[pgc.CASE_NAMES.index(n)]
+            if not c['car']:
+                continue
+            with self.subTest(case=n):
+                lon, lat = pgc.car_frame(c['start'][0], c['start'][1])
+                self.assertAlmostEqual(lon, pgc.HOOD_LON, places=2)
+                self.assertEqual(lat > 0, c['car']['side'] == 'driver')
+                fx, fy = gpg.forward_of_yaw(c['yaw'])
+                lon2, lat2 = pgc.car_frame(c['start'][0] + fx * 20, c['start'][1] + fy * 20)   # the course crosses the axis
+                self.assertAlmostEqual(lon2, pgc.HOOD_LON, places=2)
+                self.assertLess(lat * lat2, 0)
+                self.assertEqual(c['requires'], pgc.HOOD_SLIDE)
+                slide = n.endswith(('sprint_empty', 'sprint_fists'))           # the only ones a hood slide montage fits
+                self.assertEqual((pgc.CAR_PROOF in c['proof'], pgc.RELEASED in c['absent']), (slide, slide))
+                self.assertEqual((pgc.CAR_REFUSED in c['proof'], pgc.CAR_OK in c['absent']), (not slide, not slide))
+        site = gpg.load_sites()['playground']['car']
+        self.assertEqual((tuple(site['at'][:2]), site['yaw']), (pgc.CAR_AT, pgc.CAR_YAW))
+        self.assertEqual(pgc.press_at('sprint', pgc.run_up('sprint', 1.3)), 1.3)
+
     def test_expected_differences(self):
         got = dict(pgc.EXPECTED, **{'camera.vaultRise': 0.6000001, 'camera.side': 0})
         got.pop('melee.guard')
@@ -164,6 +226,68 @@ class Proofs(unittest.TestCase):
         self.assertRegex(text, r'RUN FOUND\s+1\s+UTPPSetMMTraversalFinishClip')
         self.assertRegex(text, r'RUN MISSING\s+0\s+UTPPSetMMTraversalObstacleContact')
 
+    @staticmethod
+    def log(*rows) -> str:
+        return '\n'.join(f'[2026-12-02 11:55:{t:06.3f}] [info    ] [1] [UTPP] {body}' for t, body in rows)
+
+    @staticmethod
+    def grt(t, x, y, yaw):
+        return (t, f'UTPP GRT t=1 cap={x},{y},377.300 yaw={yaw} L: hit=1')
+
+    def test_hold_yaw(self):
+        """v03: the stand hurdle toward the camera; the film's flip (yaw -7 -> -142 -> 174 while the traversal owns V) fails,
+        a hurdle that keeps the course passes, no yaw sample in the window fails."""
+        trav = (9.381, 'UTPP trav: action=9 h=1.00 ext=0.50 depth=0.50 back=1.00 v=0.0 kind=0 decision=Hurdle result=Ok(-) '
+                       'montage=AM_M_Neutral_Traversal_Hurdle_1_0_stand_F_V2_Rfoot')
+        back = (9.838, 'UTPP MMGATE gate=0x0 (was 0x110) psm=0x0 detail=-1')
+        flip = self.log(self.grt(9.30, 1581.31, 2199.6, -7.29), trav, self.grt(9.452, 1581.35, 2199.9, -53.2),
+                        self.grt(9.553, 1581.38, 2200.2, -142.4), self.grt(9.655, 1581.42, 2200.6, 173.9), back,
+                        self.grt(10.06, 1581.53, 2202.0, -155.0))
+        j = pgc.judge('pg_v03_stand_hurdle_back_empty', flip)
+        self.assertEqual(j['verdict'], 'FAIL')
+        self.assertTrue(any('facing held' in f and '174 deg off' in f for f in j['fails']), j['fails'])
+        self.assertEqual(j['trav_at'], [(1581.31, 2199.6, -7.3)])
+        kept = self.log(self.grt(9.30, 1581.31, 2199.6, -7.29), trav, self.grt(9.452, 1581.35, 2199.9, -9.0),
+                        (9.5, 'UTPP CET [utpp_camera] camTrace t=1 body=-12.0 out=173.1 pitch=0 speed=3.5'),
+                        self.grt(9.655, 1581.42, 2200.6, 3.0), back, self.grt(10.06, 1581.53, 2202.0, -155.0))
+        j = pgc.judge('pg_v03_stand_hurdle_back_empty', kept)
+        self.assertEqual(j['verdict'], 'PASS', j['fails'])
+        ok, why = pgc.yaw_hold_verdict(self.log(trav, back), 1, 0.0, 60.0)
+        self.assertFalse(ok)
+        self.assertIn('no yaw samples', why)
+        self.assertFalse(pgc.yaw_hold_verdict(kept, 2, 0.0, 60.0)[0])          # v04 checks the second hurdle
+
+    def test_guard_strike(self):
+        guard = (5.0, 'UTPP MMGUARD on why=on state=2 upper=0 loco=1')
+        run = (7.9, 'UTPP CET [utpp_camera] camTrace t=1 body=0.0 out=0.0 pitch=0 speed=3.85')
+        strike = (8.0, 'UTPP MMMASK on reasons=0x1 (was 0x0) gate=0x400')
+        ok, why = pgc.guard_strike_verdict(self.log(run, strike), self.log(guard))      # the guard came up before the mark
+        self.assertTrue(ok, why)
+        self.assertEqual(pgc.judge('pg_v09_guard_first_strike', self.log(run, strike), self.log(guard))['verdict'], 'PASS')
+        ok, why = pgc.guard_strike_verdict(self.log(run, strike))                      # no guard line at all
+        self.assertFalse(ok)
+        self.assertIn('no MMGUARD line', why)
+        stand = (7.9, 'UTPP CET [utpp_camera] camTrace t=1 body=0.0 out=0.0 pitch=0 speed=0.00')
+        self.assertFalse(pgc.guard_strike_verdict(self.log(stand, strike), self.log(guard))[0])   # standing strike
+        self.assertFalse(pgc.guard_strike_verdict(self.log(run), self.log(guard))[0])             # no strike
+
+    def test_car_case_proof_and_frame(self):
+        name = 'pg_c_driver_sprint_empty'
+        hood = self.log(self.grt(1.0, 1598.5, 2174.8, 0.0),
+                        (1.1, 'UTPP trav: action=9 h=1.10 ext=2.00 depth=1.90 back=1.10 v=1.6 kind=1 decision=Vault '
+                              'result=Ok(-) montage=AM_HoodSlide start=3'))
+        j = pgc.judge(name, hood)
+        self.assertEqual(j['verdict'], 'PASS', j['fails'])
+        self.assertEqual(j['car_frame'], [(1.5, 1.2)])
+        released = hood + '\n' + self.log((1.2, 'UTPP trav: released to game animation (detail=9)'))
+        self.assertEqual(pgc.judge(name, released)['verdict'], 'FAIL')
+        # walking (or with the pistol) no slide fits: the refusal passes, a mod plan over the car fails
+        refused = self.log(self.grt(1.0, 1598.5, 2174.8, 0.0),
+                           (1.05, 'UTPP trav check: action=9 ext=2.00 v=1.6 kind=1 decision=- result=Unsupported(hoodClimb) '
+                                  'montage=- verdict=0 (game vault refused -> climb)'))
+        self.assertEqual(pgc.judge('pg_c_driver_walk_empty', refused)['verdict'], 'PASS')
+        self.assertEqual(pgc.judge('pg_c_driver_walk_empty', hood)['verdict'], 'FAIL')
+
     def test_absent_line_fails(self):
         text = self.parts['pg_t07_drop_run'] + '\n[2026-11-25 18:11:57.000] [info    ] [1] [UTPP] UTPP trav tail: start x'
         self.assertEqual(pgc.judge('pg_t07_drop_run', text)['verdict'], 'FAIL')
@@ -186,7 +310,8 @@ class RunOrder(unittest.TestCase):
         self.assertEqual(ro.validate_order(entries, gn.SETS, gn.MACROS, night.load_all_scenarios(pgc.BASE_SCENARIO_FILE)), [])
         full = gn.resolve_sets(ro.expand_spec(ro.FULL, entries))
         # every playground case runs in a full run, except the player-session reproductions of playground_feedback
-        self.assertEqual([n for n in pgc.CASE_NAMES if n not in full and n not in pgc.FEEDBACK_NAMES], [])
+        self.assertEqual([n for n in pgc.CASE_NAMES if n not in full and n not in pgc.FEEDBACK_NAMES
+                          and n not in pgc.VIDEO_NAMES], [])
 
     def test_bad_files(self):
         with self.assertRaisesRegex(ro.OrderError, 'cannot be read'):
@@ -424,7 +549,8 @@ class PlaygroundNight(unittest.TestCase):
         n.played = []
         n.play = lambda pad, guard, name, plan, sc=None: n.played.append(name)
         n.replies.update({'pg_fists': '[night] FISTS ok=true', 'pg_fists_off': '[night] FISTS_OFF ok=true',
-                          'pg_mark': '[night] PGMARK ok=true'})
+                          'pg_mark': '[night] PGMARK ok=true',
+                          'pg_requires_get': setget_reply({k: True for k in pgc.REQUIRED_KEYS}, pgc.REQUIRED_KEYS)})
         expected_replies(n, pgc.EXPECTED if values is None else values)
         n.pg_misses, n.pg_expected, n.pg_unusable = 0, None, None
         return n
@@ -444,6 +570,114 @@ class PlaygroundNight(unittest.TestCase):
         n.playground_case(Pad(), Guard(), {}, 'pg_f03_block_walk', {})
         self.assertEqual([lab for lab, _ in n.sent], ['pg_fists', 'pg_mark', 'pg_fists_off'])
         self.assertEqual([e['key'] for e in n.settings.open_entries()], ['equipment.fists'])
+
+    def test_older_fists_cases_draw_fresh_fists(self):
+        """The older fists cases (playground_fists / _feedback) were made for a fresh draw: even back to back each one requests
+        the fists before its mark and puts them away after it."""
+        n = self.case_night()
+        n.names = ['pg_f02_block_orbit', 'pg_f03_block_walk']
+        for name in n.names:
+            n.sent.clear()
+            n.playground_case(Pad(), Guard(), {}, name, {})
+            self.assertEqual([lab for lab, _ in n.sent if lab.startswith(('pg_fists', 'pg_mark'))],
+                             ['pg_fists', 'pg_mark', 'pg_fists_off'])
+            self.assertIsNone(getattr(n, 'pg_held', None))
+
+    def test_video_items_kept_between_cases_and_put_away(self):
+        """playground_video: the fists stay in V's hands from one fists case to the next and go away before the pistol case;
+        the pistol is given once per cycle, drawn with its give command (the ledger holsters it) and put away at the block end;
+        a video case waits for POS w=1 before the mark."""
+        n = self.case_night()
+        held = dict(vpos(0.0, 0.0), weapon=True)
+        n.answers = [held] * 20
+        n.names = ['pg_v08_wide_block_jog_fists', 'pg_c_driver_walk_fists', 'pg_v01_mantle_climb_jog_pistol', 'loco']
+        n.pg_car_ready = lambda pad, guard, name, rec: n.sent.append(('pg_car', '')) or True
+        n.ensure_ranged_weapon = lambda pad, guard: {'ok': True, 'in_slot': True, 'in_hand': True}
+        n.replies.update({'pg_pistol': '[night] RF_GIVE ok=true handgun rec=x had n=1->1',
+                          'pg_pistol_hand': '[night] RF_HAND ok=true hash=77 match=1 mag=6/6 total=100',
+                          'pg_pistol_off': '[night] RF_HOLSTER ok=true'})
+        rec = n.playground_case(Pad(), Guard(), {}, 'pg_v08_wide_block_jog_fists', {'name': 'x'})
+        self.assertEqual(rec['item_in_hand'], True)
+        self.assertEqual([lab for lab, _ in n.sent], ['pg_expected_get0', 'pg_expected_get1', 'pg_expected_get2', 'pg_fists',
+                                                     'pg_mark'])
+        n.sent.clear()
+        n.playground_case(Pad(), Guard(), {}, 'pg_c_driver_walk_fists', {})
+        self.assertEqual([lab for lab, _ in n.sent], ['pg_requires_get', 'pg_car', 'pg_mark', 'pg_fists_off'])  # kept, then away
+        n.sent.clear()
+        n.playground_case(Pad(), Guard(), {}, 'pg_v01_mantle_climb_jog_pistol', {})
+        self.assertEqual([lab for lab, _ in n.sent], ['pg_pistol', 'pg_pistol_hand', 'pg_mark', 'pg_pistol_off'])  # 'loco' next
+        self.assertIn("TweakDBID.new('Items.Preset_Kenshin_Default')", n.sent[0][1])
+        self.assertEqual(n.settings.open_entries(), [])
+        self.assertIsNone(n.pg_held)
+
+    def test_guard_strike_case_gets_fresh_fists(self):
+        """v09 judges the first strike after the fists come out: fists left from the case before are put away and requested
+        again, so the guard line falls between the request and the mark (the 'pre' slice)."""
+        n = self.case_night()
+        held = dict(vpos(0.0, 0.0), weapon=True)
+        n.answers = [held, vpos(0.0, 0.0)] + [held] * 20       # case 1: w=1; v09: hands empty (w=0) before the request, w=1
+        n.names = ['pg_v08_wide_block_jog_fists', 'pg_v09_guard_first_strike', 'pg_c_driver_walk_fists']
+        n.playground_case(Pad(), Guard(), {}, 'pg_v08_wide_block_jog_fists', {})
+        n.sent.clear()
+        n.playground_case(Pad(), Guard(), {}, 'pg_v09_guard_first_strike', {})
+        self.assertEqual([lab for lab, _ in n.sent], ['pg_fists_off', 'pg_fists', 'pg_mark'])
+        self.assertEqual(n.pg_held['item'], 'fists')                                 # kept for the car run with fists
+
+    def test_video_item_not_in_hand_is_a_setup_failure(self):
+        n = self.case_night()
+        n.answers = [vpos(0.0, 0.0)] * 20                                            # POS w=0 all the time
+        with mock.patch.object(night.time, 'monotonic', side_effect=itertools.count(0.0, 5.0)):
+            with self.assertRaises(night.ScenarioTimeout) as cm:
+                n.playground_case(Pad(), Guard(), {}, 'pg_v05_drop_vault_sprint_fists', {})
+        self.assertIn('not in the hands', str(cm.exception))
+        self.assertEqual(n.played, [])
+        self.assertEqual(n.sent[-1][0], 'pg_fists_off')                              # put away again
+
+    def test_required_option_skips_only_its_case(self):
+        n = self.case_night()
+        n.pg_empty_hands = lambda pad, guard, name: None
+        n.replies['pg_requires_get'] = '[night] SETGET ok=true traversal.trueDepthVault=boolean:false'
+        rec = n.playground_case(Pad(), Guard(), {}, 'pg_v07_corner_sprint_empty', {})
+        self.assertEqual(rec['verdict'], 'SKIP')
+        self.assertIn('traversal.trueDepthVault=False (expected True)', rec['skip_reason'])
+        n.sent.clear()
+        n.playground_case(Pad(), Guard(), {}, 'pg_v07_corner_sprint_fists', {})        # read once per cycle
+        self.assertEqual(n.sent, [])
+        self.assertIsNone(n.pg_unusable)
+        self.assertEqual(n.playground_case(Pad(), Guard(), {}, 'pg_v06_wide_block_sprint_empty', {})['verdict'], 'FAIL')
+        self.assertEqual(n.played, ['pg_v06_wide_block_sprint_empty'])
+
+    def test_parked_car_spawned_once_and_removed_at_the_block_end(self):
+        n = self.case_night()
+        n.replies['pg_car'] = '[night] SPAWN codeware ok=true 12'
+        n.args.spawn_wait = 0.0
+        n.answers = [vpos(108.0, 186.0, v=(110.2, 190.1, 50.0))]                       # the site lane of make_site
+        consoled = []
+        n.console = lambda pad, guard, cmds, **k: consoled.append(cmds)
+        rec = {}
+        n.pg_car_ready(Pad(), Guard(), 'pg_c_driver_walk_empty', rec)
+        n.pg_car_ready(Pad(), Guard(), 'pg_c_driver_sprint_empty', rec)
+        self.assertEqual([lab for lab, _ in n.sent], ['pg_car'])
+        self.assertEqual(n.sent[0][1], gn.spawn_codeware_at_cmd((110.0, 190.0, 50.0), 90.0))
+        self.assertEqual(rec['car']['dist_m'], 0.22)
+        n.pg_block_end(Pad(), Guard())
+        self.assertEqual(consoled, [[gn.DESPAWN_CMD]])
+        self.assertFalse(n.pg_car)
+        n = self.case_night()                                                           # the car is not on the lane
+        n.replies['pg_car'] = '[night] SPAWN codeware ok=true 12'
+        n.args.spawn_wait = 0.0
+        n.answers = [vpos(108.0, 186.0)]
+        self.assertFalse(n.pg_car_ready(Pad(), Guard(), 'pg_c_driver_walk_empty', {}))
+        self.assertTrue(n.pg_car)                                                       # removed at the block end all the same
+        self.assertIn('not on the lane', n.pg_car_unusable)
+        self.assertEqual(n.pg_misses, 0)                                                # not a miss: the other cases run on
+        n.sent.clear()
+        rec = n.playground_case(Pad(), Guard(), {}, 'pg_c_driver_sprint_empty', {})    # every car case: SKIP, nothing sent
+        self.assertEqual(rec['verdict'], 'SKIP')
+        self.assertTrue(rec['skip_reason'].startswith(night.PG_CAR_SKIP))
+        self.assertEqual([lab for lab, _ in n.sent], ['pg_expected_get0', 'pg_expected_get1', 'pg_expected_get2',
+                                                     'pg_requires_get'])
+        self.assertIsNone(n.pg_unusable)
 
     def test_lost_fists_echoes_count_as_misses_in_a_row(self):
         n = self.case_night()

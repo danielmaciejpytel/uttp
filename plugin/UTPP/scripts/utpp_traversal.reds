@@ -19,7 +19,7 @@
 //    Game.UTPPSetJumpProbeLog(true) or while the ground recorder (diagnostic logs) runs.
 //  - Climb instead of passing through (menu option traversal.noClipVault, default on; held by the DLL): on the frame the game's
 //    vault check passes, the DLL plans that vault exactly as the vault start would (UTPPMMTraversalVaultPlayable). When the mod
-//    would hand it to the game's own vault animation (no motion montage; vehicles excluded, they keep the game's hood slide), the
+//    would hand it to the game's own vault animation (no motion montage; a vehicle is answered only with traversal.hoodSlide on), the
 //    vault is refused: the game's slide moves the capsule through the obstacle with its collision off and the body passes through
 //    it. The press then goes on to the game's climb onto the obstacle (played by the mod's mantle), or, when the game allows no
 //    climb there, to a plain jump (from which the game can still climb) or nothing: V never passes through. The verdict is kept
@@ -37,9 +37,16 @@ public native func UTPPFeedTraversalBackFloor(nearM: Float, farM: Float, dropVau
 public native func UTPPFeedTraversalSlideSide(vehicleForward: Vector4, haveVehicle: Bool, probed: Bool, blockedLeft: Bool,
                                               blockedRight: Bool) -> Void
 public native func UTPPMMTraversalSlideSide() -> Int32
+// DLL: the vehicle under a vault for the NEXT UTPPFeedTraversal or UTPPMMTraversalVaultPlayable call (sent only for a vault over a
+// vehicle while traversal.hoodSlide is on, UTPPTraversalSendHood): the vehicle's forward axis, what V holds (0 nothing, 1 fists, 2 a
+// ranged weapon, 3 another melee weapon) and the vehicle surface per station s0..s4 across the vault (X = V's left lane, Y = centre,
+// Z = V's right lane; height above the front edge top, 99 = no vehicle surface there).
+public native func UTPPFeedTraversalHood(vehicleForward: Vector4, hands: Int32, s0: Vector4, s1: Vector4, s2: Vector4, s3: Vector4,
+                                         s4: Vector4) -> Void
 // DLL: verdict on the game vault of this frame, planned with the values UTPPFeedTraversal (+ obstacle kind and back floor) would send
 // for it: 1 the mod's montage plays, 2 a vehicle (the game's hood slide), 0 the game's own vault animation would play, -1 no verdict
-// (option traversal.noClipVault off, motion off or released, no traversal data): keep the game's vault.
+// (option traversal.noClipVault off, motion off or released, no traversal data): keep the game's vault. With traversal.hoodSlide on a
+// vehicle is answered like any other obstacle (1 the mod's hood slide / hurdle, 0 refused: the game climbs), also with noClipVault off.
 public native func UTPPMMTraversalVaultPlayable(topPoint: Vector4, collisionNormal: Vector4, topExtent: Float, behindPoint: Vector4,
   obstacleEnd: Vector4, inputDirection: Vector4, playerPos: Vector4, ownerForward: Vector4, speed: Float, airborne: Bool,
   forwardStep: Float, kind: Int32, floorNearM: Float, floorFarM: Float, dropVault: Bool) -> Int32
@@ -91,6 +98,7 @@ public class UTPPTraversalState extends ScriptableSystem {
   private let m_verdictTop: Vector4;
   private let m_verdictFeet: Vector4;
   private let m_verdictSpeed: Float;
+  private let m_verdictHands: Int32; // what V held (UTPPTraversalHandsKind): the hood slide verdict depends on it
   private let m_verdictAirborne: Bool;
   private let m_verdict: Int32;
   private let m_refusedAt: Float; // last refused game vault, <= 0 = none
@@ -137,9 +145,10 @@ public class UTPPTraversalState extends ScriptableSystem {
   }
   public func ClimbWaitsThisHold() -> Int32 { return this.m_climbWaitsThisHold; }
   // The kept verdict for this obstacle and this approach, -2 = none (another obstacle, too old, never asked, or V moved, changed
-  // speed or left / reached the ground since: the plan depends on the distance, the speed and the airborne row).
-  public func KeptVaultVerdict(now: Float, top: Vector4, feet: Vector4, speed: Float, airborne: Bool) -> Int32 {
-    if this.m_verdictAt <= 0.0 || now < this.m_verdictAt || now - this.m_verdictAt > UTPPVaultVerdictKeepS()
+  // speed, what she holds, or left / reached the ground since: the plan depends on the distance, the speed, the hands and the
+  // airborne row).
+  public func KeptVaultVerdict(now: Float, top: Vector4, feet: Vector4, speed: Float, airborne: Bool, hands: Int32) -> Int32 {
+    if this.m_verdictAt <= 0.0 || now < this.m_verdictAt || now - this.m_verdictAt > UTPPVaultVerdictKeepS() || hands != this.m_verdictHands
         || !UTPPSameVaultObstacle(this.m_verdictTop, top) || (airborne && !this.m_verdictAirborne)
         || (!airborne && this.m_verdictAirborne) || AbsF(speed - this.m_verdictSpeed) > UTPPVaultVerdictSpeedTolerance() {
       return -2;
@@ -154,7 +163,8 @@ public class UTPPTraversalState extends ScriptableSystem {
     return this.m_verdict;
   }
   // Only a real verdict is kept: -1 (no verdict, e.g. motion briefly released) is asked again on the next frame.
-  public func KeepVaultVerdict(now: Float, top: Vector4, feet: Vector4, speed: Float, airborne: Bool, verdict: Int32) -> Void {
+  public func KeepVaultVerdict(now: Float, top: Vector4, feet: Vector4, speed: Float, airborne: Bool, hands: Int32,
+                               verdict: Int32) -> Void {
     if verdict < 0 {
       this.m_verdictAt = 0.0;
       return;
@@ -164,11 +174,12 @@ public class UTPPTraversalState extends ScriptableSystem {
     this.m_verdictFeet = feet;
     this.m_verdictSpeed = speed;
     this.m_verdictAirborne = airborne;
+    this.m_verdictHands = hands;
     this.m_verdict = verdict;
   }
   // True = a new refusal (not the same obstacle as the last one within the keep time): the one to log.
   public func RefuseVault(now: Float, top: Vector4) -> Bool {
-    let same: Bool = this.RefusedRecently(now) && UTPPSameVaultObstacle(this.m_refusedTop, top);
+    let same: Bool = this.RefusedRecently(now, top);
     this.m_refusedAt = now;
     this.m_refusedTop = top;
     if !same {
@@ -176,8 +187,10 @@ public class UTPPTraversalState extends ScriptableSystem {
     }
     return !same;
   }
-  public func RefusedRecently(now: Float) -> Bool {
-    return this.m_refusedAt > 0.0 && now >= this.m_refusedAt && now - this.m_refusedAt <= UTPPVaultVerdictKeepS();
+  // True = the game vault of this obstacle (top point) was refused within the keep time.
+  public func RefusedRecently(now: Float, top: Vector4) -> Bool {
+    return this.m_refusedAt > 0.0 && now >= this.m_refusedAt && now - this.m_refusedAt <= UTPPVaultVerdictKeepS()
+      && UTPPSameVaultObstacle(this.m_refusedTop, top);
   }
   public func Release(now: Float, why: String) -> Void {
     this.m_holding = false;
@@ -360,13 +373,15 @@ public func UTPPNoClipVaultRefuses(const scriptInterface: ref<StateGameScriptInt
   let now: Float = UTPPObstacleNow(scriptInterface);
   let feetNow: Vector4 = DefaultTransition.GetPlayerPosition(scriptInterface);
   let speedNow: Float = UTPPMotionTraversalSpeed(scriptInterface);
-  let verdict: Int32 = state.KeptVaultVerdict(now, d.topPoint, feetNow, speedNow, airborne);
+  let handsNow: Int32 = UTPPTraversalHandsKind(scriptInterface.owner);
+  let verdict: Int32 = state.KeptVaultVerdict(now, d.topPoint, feetNow, speedNow, airborne, handsNow);
   if verdict == -2 {
+    UTPPTraversalSendHood(scriptInterface, info); // a vehicle with traversal.hoodSlide on: its axis and surface for this verdict
     let depths: Vector4 = UTPPTraversalBackFloorDepths(scriptInterface, info);
     verdict = UTPPMMTraversalVaultPlayable(d.topPoint, d.collisionNormal, d.topExtent, d.behindPoint, info.obstacleEnd,
       info.inputDirection, feetNow, scriptInterface.GetOwnerForward(), speedNow, airborne, forwardStep,
       UTPPMotionTraversalObstacleKind(d), depths.X, depths.Y, state.DropVaultOn());
-    state.KeepVaultVerdict(now, d.topPoint, feetNow, speedNow, airborne, verdict);
+    state.KeepVaultVerdict(now, d.topPoint, feetNow, speedNow, airborne, handsNow, verdict);
   }
   if verdict != 0 {
     return false;
@@ -379,6 +394,90 @@ public func UTPPNoClipVaultRefuses(const scriptInterface: ref<StateGameScriptInt
       + (state.Holding() ? " held" : ""));
   }
   return true;
+}
+
+// ---- hood slide (traversal.hoodSlide): the vehicle under a vault ----
+
+// height above the front edge top the downward rays start at (above a car roof) and how far below it they reach, m
+public func UTPPHoodProbeAboveM() -> Float { return 1.60; }
+public func UTPPHoodProbeBelowM() -> Float { return 0.60; }
+// lateral offset of the two side lanes (half the shoulder width, MotionTraversal kHoodLaneM), m
+public func UTPPHoodProbeLaneM() -> Float { return 0.35; }
+// obstacle depth along the facing the stations spread over, m
+public func UTPPHoodProbeMinDepthM() -> Float { return 0.50; }
+public func UTPPHoodProbeMaxDepthM() -> Float { return 2.50; }
+
+// What V holds for the hood slide (MotionTraversal kHands*): 0 nothing, 1 fists or gorilla arms, 2 a ranged weapon, 3 another melee
+// weapon.
+public func UTPPTraversalHandsKind(owner: ref<GameObject>) -> Int32 {
+  if !IsDefined(owner) {
+    return 0;
+  }
+  let ts: ref<TransactionSystem> = GameInstance.GetTransactionSystem(owner.GetGame());
+  if !IsDefined(ts) {
+    return 0;
+  }
+  let weapon: ref<WeaponObject> = ts.GetItemInSlot(owner, t"AttachmentSlots.WeaponRight") as WeaponObject;
+  if !IsDefined(weapon) {
+    return 0;
+  }
+  let kind: gamedataItemType = WeaponObject.GetWeaponType(weapon.GetItemID());
+  if Equals(kind, gamedataItemType.Wea_Fists) || Equals(kind, gamedataItemType.Cyb_StrongArms) {
+    return 1;
+  }
+  if weapon.IsRanged() {
+    return 2;
+  }
+  return 3;
+}
+
+// Vehicle surface height above topZ under one point (downward ray against the Vehicle group only), 99 = none.
+public func UTPPHoodSurfaceRise(sqs: ref<SpatialQueriesSystem>, x: Float, y: Float, topZ: Float) -> Float {
+  let filter: QueryFilter;
+  QueryFilter.AddGroup(filter, n"Vehicle");
+  let from: Vector4 = Vector4(x, y, topZ + UTPPHoodProbeAboveM(), 1.0);
+  let to: Vector4 = Vector4(x, y, topZ - UTPPHoodProbeBelowM(), 1.0);
+  let hit: TraceResult;
+  if sqs.SyncRaycastByQueryFilter(from, to, filter, hit) && TraceResult.IsValid(hit) {
+    return hit.position.Z - topZ;
+  }
+  return 99.0;
+}
+
+// One station of the profile: X = V's left lane, Y = centre, Z = V's right lane.
+public func UTPPHoodStation(sqs: ref<SpatialQueriesSystem>, top: Vector4, facing: Vector4, dist: Float) -> Vector4 {
+  let cx: Float = top.X + facing.X * dist;
+  let cy: Float = top.Y + facing.Y * dist;
+  let lx: Float = -facing.Y * UTPPHoodProbeLaneM();
+  let ly: Float = facing.X * UTPPHoodProbeLaneM();
+  return Vector4(UTPPHoodSurfaceRise(sqs, cx + lx, cy + ly, top.Z), UTPPHoodSurfaceRise(sqs, cx, cy, top.Z),
+    UTPPHoodSurfaceRise(sqs, cx - lx, cy - ly, top.Z), 0.0);
+}
+
+// Called right before UTPPMMTraversalVaultPlayable (UTPPNoClipVaultRefuses) and UTPPFeedTraversal of a vault (utpp_motion.reds). Sends
+// nothing unless the vault is over a vehicle and traversal.hoodSlide is on: 15 downward rays (5 stations across the obstacle depth along
+// the facing, 3 lanes), the vehicle's forward axis and what V holds.
+public func UTPPTraversalSendHood(const scriptInterface: ref<StateGameScriptInterface>, info: ref<PlayerClimbInfo>) -> Void {
+  if !IsDefined(scriptInterface) || !IsDefined(info) || !IsDefined(info.descResult) || !UTPPMMTraversalHoodSlide() {
+    return;
+  }
+  let veh: ref<VehicleObject> = info.descResult.climbedEntity as VehicleObject;
+  if !IsDefined(veh) {
+    return;
+  }
+  let top: Vector4 = info.descResult.topPoint;
+  let normal: Vector4 = info.descResult.collisionNormal;
+  let facing: Vector4 = UTPPObstacleFlat(Vector4(-normal.X, -normal.Y, 0.0, 0.0));
+  let depth: Float = 1.0;
+  if Vector4.Length(facing) > 0.5 {
+    depth = ClampF(Vector4.Dot(info.obstacleEnd - top, facing), UTPPHoodProbeMinDepthM(), UTPPHoodProbeMaxDepthM());
+  }
+  let sqs: ref<SpatialQueriesSystem> = scriptInterface.GetSpatialQueriesSystem();
+  // station fractions of the depth: MotionTraversal kHoodStationFrac
+  UTPPFeedTraversalHood(veh.GetWorldForward(), UTPPTraversalHandsKind(scriptInterface.owner),
+    UTPPHoodStation(sqs, top, facing, depth * 0.1), UTPPHoodStation(sqs, top, facing, depth * 0.3),
+    UTPPHoodStation(sqs, top, facing, depth * 0.5), UTPPHoodStation(sqs, top, facing, depth * 0.7),
+    UTPPHoodStation(sqs, top, facing, depth * 0.9));
 }
 
 // ---- vault slide side: the space beside the obstacle top where the legs swing out ----
@@ -757,12 +856,12 @@ public func UTPPObstacleClimbWaitsForVault(const scriptInterface: ref<StateGameS
   if !IsDefined(state) || !state.ReachOn() || !state.Holding() || !state.HoldThin() {
     return false;
   }
-  // a refused game vault (traversal.noClipVault) will not come: the climb goes on at once
-  if state.RefusedRecently(UTPPObstacleNow(scriptInterface)) {
-    return false;
-  }
   let info: ref<PlayerClimbInfo> = scriptInterface.GetSpatialQueriesSystem().GetPlayerObstacleSystem().GetCurrentClimbInfo(scriptInterface.owner);
   if !IsDefined(info) || !info.vaultValid || !IsDefined(info.descResult) {
+    return false;
+  }
+  // a refused game vault of this obstacle (traversal.noClipVault) will not come: the climb goes on at once
+  if state.RefusedRecently(UTPPObstacleNow(scriptInterface), info.descResult.topPoint) {
     return false;
   }
   let feet: Vector4 = DefaultTransition.GetPlayerPosition(scriptInterface);

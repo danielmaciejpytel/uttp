@@ -760,7 +760,7 @@ struct EdgeZero
     }
 };
 
-// ---- Traversal look hold (setting traversal.keepFacing, default off) ----
+// ---- Traversal look hold (setting traversal.keepFacing, default on) ----
 // While the game's own vault or climb runs in third person (PSM LocomotionDetailed Climb 8 / Vault 9; UTPP Locomotion is
 // suspended then), the look write would keep the game's look on the camera direction: YawInput = camera yaw - entity yaw,
 // ~180 deg while V runs toward the camera. The game's traversal code turns V onto its look (RotateEntityToCamera: new

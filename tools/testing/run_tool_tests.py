@@ -124,6 +124,7 @@ REGISTRY = {
     'footslide/test_world_slide.py': {},
     'gametest/test_gt_traversal.py': {},
     'gametest/test_gt_post.py': {'note': 'one case cuts an 8 s test video with the project ffmpeg and SKIPs without it'},
+    'gametest/test_case_clips.py': {'note': 'clip windows and the ffmpeg command line with a fake runner; ffmpeg is not run'},
     'gametest/test_gt_posemeter.py': {'note': 'runs the pose meter worker processes on the small slice in testdata (a few seconds)'},
     'gametest/test_gt_session.py': {},
     'gametest/test_gt_session_end.py': {},
@@ -146,6 +147,7 @@ REGISTRY = {
     'mmbake/test_motion_chooser_ref.py': {'markers': {'data'}},
     'mmbake/test_getupbake.py': {'markers': {'data'}},
     'mmbake/test_dodgebake.py': {'markers': {'data'}},
+    'mmbake/test_hoodslidebake.py': {'markers': {'data'}},
     'mmbake/test_leanbake.py': {
         'markers': {'data'}, 'requires': ['Research/logs/sourcepack-lean-data-2026-10.json'],
         'note': 'leanbake.LEAN_DATA; the file was not found in the project folders (2026-11-09)'},

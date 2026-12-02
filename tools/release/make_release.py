@@ -131,6 +131,9 @@ DATA = [
     # ground dodge clips, four per body (tools/mmbake/dodgebake.py); the driver fails closed without them
     (P_DATA + "utpp_dodge_woman.utpptrav", 376690, "415add6b929d5c7b33df424a05b30767ed29bda5eb1676bb280bc6327a3a8901"),
     (P_DATA + "utpp_dodge_man.utpptrav", 376069, "4816f3b2546e81cb6f349f894abf080518cba7ba00ccbb736805fd612f0d0703"),
+    # hood slide montages (tools/mmbake/hoodslidebake.py), woman only: no man montage passes the bake gates; the driver treats the
+    # file as optional per body
+    (P_DATA + "utpp_hoodslide_woman.utpptrav", 269319, "2c1d267a38d08fac2f5165575f95b902087c2ffdee018e555a66494aab603023"),
     (P_ARC + "utpp_camera.archive", 8192, "3f85260e895fe8aedf738aa3030c60372b82c973ef0802b04cd5ffbaba66dbe6"),
     (P_ARC + "utpp_female_tpp_nails_plane.archive", 131072, "7475da5a7101fe46876c2acf41301909ae45968c679db7b4a73b052e2c1ec4ff"),
     (P_ARC + "utpp_weapon_magazine_fix.archive", 1089536, "b52cc3233adc52843b28483107579d575959aee4f2ea5ede1c91f65633ea8663"),

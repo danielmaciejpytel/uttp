@@ -3,7 +3,7 @@
   python Source\\tools\\gametest\\night.py --dry-run [--set loco,sprint_dash,weapon_draw_aim_holster,vehicle_mount_exit]   (also: --set aim_probe and --set melee_fists_target, not in 'all')
   python Source\\tools\\gametest\\night.py --dry-run --set melee_weapons   (melee_knife, melee_katana, melee_blunt, melee_baton, melee_bat, melee_hammer, melee_mantis; see gt_melee_weapons.py; not in 'all')
   python Source\\tools\\gametest\\night.py --dry-run --set ranged_families   (one weapon per ranged family, draw .. holster; --ranged-families / --ranged-records; see gt_ranged_families.py; not in 'all')
-  python Source\\tools\\gametest\\night.py --dry-run --set playground_traversal   (test-playground cases: playground_traversal, playground_fists, playground; see gt_playground_cases.py; playground site only; their diagnostic logs: until around the cases unless --diag is given; not in 'all')
+  python Source\\tools\\gametest\\night.py --dry-run --set playground_traversal   (test-playground cases: playground_traversal, playground_fists, playground, playground_feedback, playground_video; see gt_playground_cases.py; playground site only; their diagnostic logs: until around the cases unless --diag is given; not in 'all')
   python Source\\tools\\gametest\\night.py --dry-run --set full [--order run_order.json]   (the configurable full order; --dry-run prints it resolved)
   python Source\\tools\\gametest\\night.py --go --cycles 3 --set all --db utpp_base
          [--install 0.5.8 "note" --cet-mods utpp_core,utpp_body] [--cet "Game.UTPPSetMMTurnCommit(true)"]
@@ -216,6 +216,7 @@ DRIVER_SIDE_M = 2.5
 PG_CASE_SKIP = 'playground case: needs the playground site (female save); this run is on the legacy site'
 PG_MISSES_MAX = 2                  # playground cases in a row whose start could not be set up: the rest is skipped
 PG_UNUSABLE_SKIP = 'playground cases unusable this cycle'   # + the reason: misses in a row, build lacks options, no diag
+PG_CAR_SKIP = 'no parked car'      # + the reason: the car cases of the cycle are SKIP, the other cases run on
 PG_CONFIG_SKIP = 'config_mismatch'  # an option the cases rely on (gt_playground_cases.EXPECTED) is at another value
 MOUNT_PULSE_MAX_S = 2.0
 MOUNT_PULSE_MPS = 1.0              # V's walk speed at stick 0.45 (scaled with the stick)
@@ -532,6 +533,10 @@ class Night:
         self.pg_misses = 0                     # playground cases in a row whose start could not be set up
         self.pg_expected = None                # the options the playground cases rely on, read before the first case of a cycle
         self.pg_diag = None                    # ledger entry of the diagnostic logs switched on around a block of playground cases
+        self.pg_held = None                    # playground cases: {'item', 'entry'} left in V's hands for the next case
+        self.pg_car = False                    # playground cases: the parked car of the car cases is spawned
+        self.pg_car_unusable = None            # playground cases: why the car cases of the cycle are SKIP (no usable car)
+        self.pg_required = {}                  # playground cases: option values read for the cases' 'requires'
 
     # -- bookkeeping --
     def log(self, msg: str) -> None:
@@ -3313,7 +3318,7 @@ class Night:
         pos = self.pg_teleport(pad, guard, name, c, wait=2.5)
         if not pos.get('cf') or abs(gn.bearing_deg(pos['p'][:2], pos['cf'], cam_target)) >= pgc.CAMERA_TOL_DEG:
             self.camera_align(pad, guard, plan, pos, cam_target, {'events': []}, tol=pgc.CAMERA_TOL_DEG, why='pg-align',
-                              fine=True, pulses=16 if c.get('cam_back') else 12)
+                              fine=True, pulses=16 if abs(pgc.camera_offset(c)) > 45.0 else 12)
         self.level_camera(pad, guard, plan)
         pos = self.pg_teleport(pad, guard, name, c)            # the alignment pulses leave V where and how she started
         off = gn.bearing_deg(pos['p'][:2], pos['cf'], target) if pos.get('cf') else 180.0
@@ -3348,37 +3353,213 @@ class Night:
                     f'{k}={d["read"]!r} (expected {d["expected"]!r})' for k, d in exp['differs'].items()))
                 self.log(f'[pg] {name}: skipped ({rec["skip_reason"]})')
                 return rec
-        if c['kind'] != 'fists':
+        req = self.pg_requires_check(pad, guard, name, c)
+        if req:
+            rec['config_mismatch'] = req
+            rec.update(verdict='SKIP', skip_reason=f'{PG_CONFIG_SKIP}: ' + ', '.join(
+                f'{k}={d["read"]!r} (expected {d["expected"]!r})' for k, d in req.items()))
+            self.log(f'[pg] {name}: skipped ({rec["skip_reason"]})')
+            return rec
+        if c.get('car') and not self.pg_car_ready(pad, guard, name, rec):
+            rec.update(verdict='SKIP', skip_reason=f'{PG_CAR_SKIP}: {self.pg_car_unusable}')
+            self.log(f'[pg] {name}: skipped ({rec["skip_reason"]})')
+            return rec
+        item = c['item']
+        # only playground_video cases keep an item between cases; the older cases (playground, _fists, _feedback) were made
+        # for a fresh draw: their item is requested before the case and put away after it
+        keep = c['group'] == 'video'
+        held = getattr(self, 'pg_held', None)
+        if held and (held['item'] != item or c.get('fresh_item') or not keep):   # another item, or this case wants it fresh
+            self.pg_item_off(pad, guard, name)
+            if item != 'empty':             # the next request only after the hands are empty (else it may be lost)
+                self.pg_empty_hands(pad, guard, name)
+        if item == 'empty':
             self.pg_empty_hands(pad, guard, name)
-        sc = self.pg_prepare(pad, guard, plan, name, c, rec)
-        entry = None
+        rec['case'].update(item=item, film=c.get('film'), camera_offset=pgc.camera_offset(c))
+        # a playground_video case takes its item before the start is set up (a draw may turn V or the camera; the teleport
+        # and the camera alignment come after it); the older cases keep their order (item right before the mark)
+        early = c['group'] == 'video'
+        want = item != 'empty' and (getattr(self, 'pg_held', None) or {}).get('item') != item
+        played, sc = False, None
+        off_item = file_size(self.utpp_log) if self.utpp_log else 0
         try:
-            if c['kind'] == 'fists':      # registered before the request: the cleanup also covers a lost echo
-                entry = self.settings.register('equipment.fists', 'away', 'raised', name, volatile=True,
-                                               restore=(gn.FISTS_OFF_CMD, 'FISTS_OFF'))
-                text = self.pg_send(pad, guard, gn.FISTS_CMD, 'FISTS', 'pg_fists')
-                if text is None or '[night] FISTS ok=true' not in text:
-                    self.pg_fail(f'playground: {name}: the fists request is not confirmed')
-                guard.wait(1.5)
-            self.pg_misses = 0              # the case could start (a lost fists echo above still counts as a miss)
+            if early and want:
+                self.pg_item_on(pad, guard, name, c, rec)
+            sc = self.pg_prepare(pad, guard, plan, name, c, rec)
+            if want and not early:
+                off_item = file_size(self.utpp_log) if self.utpp_log else 0
+                self.pg_item_on(pad, guard, name, c, rec)
+            self.pg_misses = 0              # the case could start (a lost item echo above still counts as a miss)
             off = file_size(self.utpp_log)
             self.pg_send(pad, guard, pgc.mark_cmd(name), pgc.MARK_TAG, 'pg_mark')
             pad.release()
             self.play(pad, guard, name, plan, sc)
             guard.wait(pgc.SETTLE_S)
-            j = pgc.judge(name, read_since(self.utpp_log, off) if self.utpp_log else '')
-        finally:
-            if entry is not None:
+            text = read_since(self.utpp_log, off) if self.utpp_log else ''
+            pre = read_since(self.utpp_log, off_item)[:max(0, off - off_item)] if self.utpp_log and off > off_item else ''
+            j = pgc.judge(name, text, pre)
+            played = True
+        finally:     # kept only for a next case with the same item, and only when this case ran (a failed setup: away)
+            if getattr(self, 'pg_held', None) and (not played or not keep or self.pg_next_item(name) != item):
                 pad.release()
-                text = self.pg_send(pad, guard, gn.FISTS_OFF_CMD, 'FISTS_OFF', 'pg_fists_off')
-                if text and '[night] FISTS_OFF ok=true' in text:
-                    self.settings.mark_restored(entry)
-                else:
-                    self.log(f'[pg] {name}: putting the fists away is not confirmed (the ledger does it before ExitGame)')
-        rec.update(verdict=j['verdict'], fails=j['fails'], checks=j['checks'])
+                self.pg_item_off(pad, guard, name)
+        rec.update(verdict=j['verdict'], fails=j['fails'], checks=j['checks'], trav_at=j['trav_at'])
+        if 'car_frame' in j:
+            rec['car_frame'] = j['car_frame']
         self.log(f'[pg] {name}: {j["verdict"]}' + (f' - {"; ".join(j["fails"])}' if j['fails'] else
-                                                   f' ({len(j["checks"])} checks found)'))
+                                                   f' ({len(j["checks"])} checks found)')
+                 + (f'; traversal at {j["trav_at"]}' if j['trav_at'] else '')
+                 + (f', car frame {j["car_frame"]}' if j.get('car_frame') else ''))
         return rec
+
+    def pg_next_item(self, name: str) -> str | None:
+        """The item of the scenario that runs after `name` (the same case again with --repeat), None when that is not a
+        playground case, `name` is the last one or the run's list is not known: the item is then put away."""
+        names = getattr(self, 'names', None) or []
+        if name not in names:
+            return None
+        if int(getattr(self.args, 'repeat', 1) or 1) > 1:
+            return pgc.CASES[pgc.CASE_NAMES.index(name)]['item']
+        i = names.index(name)
+        nxt = names[i + 1] if i + 1 < len(names) else None
+        return pgc.CASES[pgc.CASE_NAMES.index(nxt)]['item'] if nxt and pgc.is_case(nxt) else None
+
+    def pg_item_on(self, pad, guard, name: str, c: dict, rec: dict) -> None:
+        """Put the case's item in V's hands by script, a ledger entry first (its restore also covers a lost echo):
+        fists = RequestEquipFists (gn.FISTS_CMD); pistol = the site's ranged weapon (given and put in the first weapon slot
+        once per cycle by ensure_ranged_weapon), drawn with its give command (a copy already owned is only drawn). A case of
+        the set playground_video then waits for a POS line with the weapon in hand (w=1); none within 3 s = the case cannot
+        start (pg_fail)."""
+        item = c['item']
+        if item == 'fists':
+            entry = self.settings.register('equipment.fists', 'away', 'raised', name, volatile=True,
+                                           restore=(gn.FISTS_OFF_CMD, 'FISTS_OFF'))
+            self.pg_held = {'item': item, 'entry': entry}
+            text = self.pg_send(pad, guard, gn.FISTS_CMD, 'FISTS', 'pg_fists')
+            if text is None or '[night] FISTS ok=true' not in text:
+                self.pg_fail(f'playground: {name}: the fists request is not confirmed')
+        else:
+            info = self.ensure_ranged_weapon(pad, guard)
+            if not info or not (info.get('in_slot') or info.get('in_hand')):
+                self.pg_fail(f'playground: {name}: the site weapon could not be given ({info})')
+            w = self.site['cfg']['weapon']
+            entry = self.settings.register('equipment.weapon', 'holstered', 'drawn', name, volatile=True,
+                                           restore=(rf.holster_cmd(), 'RF_HOLSTER'))
+            self.pg_held = {'item': item, 'entry': entry}
+            text = self.pg_send(pad, guard, rf.give_cmd(rf.FAMILIES[w['family']], w['record']), 'RF_GIVE', 'pg_pistol')
+            if text is None or '[night] RF_GIVE ok=true' not in text:
+                self.pg_fail(f'playground: {name}: drawing the pistol is not confirmed')
+            hand = None
+            for _ in range(rf.DRAW_POLLS):  # POS w=1 cannot tell the pistol from fists still on their way out
+                guard.wait(0.6)
+                ok, res = gw.echo_of(self.pg_send(pad, guard, rf.hand_cmd(w['record']), 'RF_HAND', 'pg_pistol_hand'),
+                                     'RF_HAND')
+                hand = rf.parse_hand(res) if ok else None
+                if hand and hand['match']:
+                    break
+            if not (hand and hand['match']):
+                rec['item_in_hand'] = False
+                self.pg_fail(f'playground: {name}: the pistol is not in the right hand (RF_HAND '
+                             + (f'hash {hand["hash"]})' if hand else 'not read)'))
+        if c['group'] != 'video':
+            guard.wait(1.5)
+            return
+        end = time.monotonic() + 3.0
+        t0 = datetime.now()
+        while True:
+            guard.wait(0.5)
+            try:
+                pos = self.poll_pos(guard, pad, newer_than=t0)
+            except ScenarioTimeout:
+                pos = None
+            if pos and pos.get('weapon') is True:
+                rec['item_in_hand'] = True
+                guard.wait(1.0)                    # the draw / guard animation settles before the mark
+                return
+            if time.monotonic() >= end:
+                rec['item_in_hand'] = False
+                self.pg_fail(f'playground: {name}: {item} not in the hands (no POS line with w=1 within 3 s)')
+
+    def pg_item_off(self, pad, guard, name: str) -> None:
+        """Put away what pg_item_on gave (fists: UnequipWeapon; pistol: its holster command); a lost echo leaves the ledger
+        entry for the restore before ExitGame."""
+        held, self.pg_held = getattr(self, 'pg_held', None), None
+        if not held:
+            return
+        if held['item'] == 'fists':
+            text, tag = self.pg_send(pad, guard, gn.FISTS_OFF_CMD, 'FISTS_OFF', 'pg_fists_off'), 'FISTS_OFF'
+        else:
+            text, tag = self.pg_send(pad, guard, rf.holster_cmd(), 'RF_HOLSTER', 'pg_pistol_off'), 'RF_HOLSTER'
+        if text and f'[night] {tag} ok=true' in text:
+            self.settings.mark_restored(held['entry'])
+        else:
+            self.log(f'[pg] {name}: putting the {held["item"]} away is not confirmed (the ledger does it before ExitGame)')
+
+    def pg_requires_check(self, pad, guard, name: str, c: dict) -> dict:
+        """The options a case requires (gt_playground_cases case 'requires'), read once per cycle (cached in pg_required):
+        {key: {'expected', 'read'}} for each one at another value or not readable (read None); empty = the case can run.
+        Unlike EXPECTED, a key the build lacks skips only the cases that need it. --playground-options-warn: logged, the case
+        runs."""
+        want = c.get('requires') or {}
+        if not want:
+            return {}
+        cache = self.pg_required
+        need = [k for k in want if k not in cache]
+        if need:
+            got = gs.parse_get(self.pg_send(pad, guard, gs.get_cmd(need), 'SETGET', 'pg_requires_get'), need) or {}
+            for k in need:
+                cache[k] = got.get(k)
+        diff = pgc.expected_differences({k: cache[k] for k in want if cache.get(k) is not None}, want)
+        out = {k: {'expected': e, 'read': g} for k, (e, g) in diff.items()}
+        if out and self.pg_options_warn_only():
+            self.log(f'[pg] {name}: WARNING - required options {out} (--playground-options-warn: the case is played)')
+            return {}
+        return out
+
+    def pg_car_ready(self, pad, guard, name: str, rec: dict) -> bool:
+        """The car cases: a Codeware car parked on the site's car lane (gn.spawn_codeware_at_cmd), spawned once for the
+        block and confirmed by a POS line that reports it within SUMMON_LANE_TOL_M of the lane; removed by pg_block_end.
+        False = no usable car: pg_car_unusable holds why and every car case of the cycle is SKIP (no miss is counted, the
+        other cases run on)."""
+        if getattr(self, 'pg_car_unusable', None):
+            return False
+        if getattr(self, 'pg_car', False):
+            return True
+        car = self.site['cfg']['car']
+        lane, yaw = tuple(float(v) for v in car['at'][:3]), float(car['yaw'])
+        text = self.console_verified(pad, guard, gn.spawn_codeware_at_cmd(lane, yaw),
+                                     lambda t: '[night] SPAWN codeware ok=' in t, 'pg_car')
+        if not text or '[night] SPAWN codeware ok=true' not in text:
+            self.pg_car_unusable = f'the parked car is not confirmed ({(text or "no echo").strip()[-120:]})'
+            self.log(f'[pg] {name}: {self.pg_car_unusable}: the car cases of this cycle are skipped')
+            return False
+        self.pg_car = True                  # the block end removes it even when the check below fails
+        guard.wait(float(getattr(self.args, 'spawn_wait', 2.0) or 2.0))
+        try:
+            pos = self.poll_pos(guard, pad, newer_than=datetime.now())
+        except ScenarioTimeout:
+            pos = None
+        v = (pos or {}).get('v')
+        d = math.hypot(v[0] - lane[0], v[1] - lane[1]) if v else None
+        rec['car'] = {'lane': [round(x, 2) for x in lane], 'yaw': yaw, 'dist_m': None if d is None else round(d, 2)}
+        if d is None or d > SUMMON_LANE_TOL_M:
+            self.pg_car_unusable = ('the parked car is not on the lane ('
+                                    + ('no vehicle in the POS line' if d is None else f'{d:.1f} m from it') + ')')
+            self.log(f'[pg] {name}: {self.pg_car_unusable}: the car cases of this cycle are skipped')
+            return False
+        self.log(f'[pg] parked car on the lane ({d:.2f} m from {lane[0]:.1f}, {lane[1]:.1f}, yaw {yaw:g})')
+        return True
+
+    def pg_block_end(self, pad, guard) -> None:
+        """After a block of playground cases: the item still held is put away and the parked car removed."""
+        if getattr(self, 'pg_held', None):
+            if pad is not None:
+                pad.release()
+            self.pg_item_off(pad, guard, 'block end')
+        if getattr(self, 'pg_car', False):
+            self.pg_car = False
+            self.console(pad, guard, [gn.DESPAWN_CMD])
+            self.log('[pg] parked car removed')
 
     def summon_teleport(self, pad, guard, ep: dict) -> dict | None:
         """Playground car for vehicle_mount_exit (spawn mode summon_teleport): the player's own car is summoned by script
@@ -4707,6 +4888,8 @@ class Night:
         self.cycle['weapon_blocks'] = []
         self.ranged_ready = None         # a fresh launch: the playground weapon step runs again
         self.pg_misses, self.pg_expected, self.pg_unusable, self.pg_diag = 0, None, None, None   # playground cases: per cycle
+        self.pg_held, self.pg_car, self.pg_required = None, False, {}                       # a fresh launch: nothing held, no car
+        self.pg_car_unusable = None
         self.resolve_site()
         guard = self.guard()
         pad = None
@@ -4763,6 +4946,7 @@ class Night:
                         if pgc.is_case(name):           # the diagnostic logs only around a block of playground cases
                             self.pg_diag_on(pad, guard)
                         else:
+                            self.pg_block_end(pad, guard)
                             self.pg_diag_off(pad, guard)
                         t_scen = time.monotonic()
                         self.budget.begin(f'{name}#{r}')
@@ -4861,6 +5045,7 @@ class Night:
                             why = self.early.note(f'{name}#{r}', self.live_invalid_cause(live[0], live[1]))
                             if why:
                                 self.stop_early(why, name, r)
+            self.pg_block_end(pad, guard)       # the set ended with a playground case: item away, car removed
             self.pg_diag_off(pad, guard)        # the set ended with a playground case (any other way out: the ledger restore)
         except GuardError as e:
             self.done(st, 'failed', error=str(e))
@@ -5578,7 +5763,12 @@ def site_plan_lines(args, scenarios: dict, names: list) -> list[str]:
                 c = pgc.case_of(n, cfg['anchor'])
                 dur = scenarios[n].duration if n in scenarios else 0.0
                 out.append(f'         {n}: {c["kind"]}, start {c["xyz"][0]:.2f}, {c["xyz"][1]:.2f}, {c["xyz"][2]:.2f} yaw '
-                           f'{c["yaw"]:g}, {len(c["proof"]) + len(c["absent"])} proofs, input {dur:.1f} s (limit +{pgc.PREP_S:g} s)')
+                           f'{c["yaw"]:g}, {len(c["proof"]) + len(c["absent"])} proofs, input {dur:.1f} s (limit +{pgc.PREP_S:g} s)'
+                           + (f', item {c["item"]}' if c['item'] != 'empty' else '')
+                           + (f', camera {pgc.camera_offset(c):+g} deg off the course' if pgc.camera_offset(c) else '')
+                           + (f', film {c["film"]}' if c.get('film') else '')
+                           + (f', requires {c["requires"]}' if c.get('requires') else '')
+                           + (', parked car' if c.get('car') else ''))
         layout, where = gpg.load_layout(cfg, project_root())
         if layout is None:
             out.append(f'       layout: {where} -> the look-ahead walk is used')

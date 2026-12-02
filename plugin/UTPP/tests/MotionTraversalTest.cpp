@@ -17,7 +17,9 @@
 // (kMinAccepted); hand-back fires exactly once with justTraversed. Mutations (warp off, injected teleport, injected
 // warp jump, duration match off, 1 m/frame drift) must make the corresponding check fail. Vehicle batch (VehicleRules): a vault
 // over a vehicle -> Unsupported(vehicle), obstacleEnd > 0.90 m past topPoint -> Unsupported(deep); controls stay Ok. Build
-// mutations UTPP_TRAVV2_MUTATION=1 / 2 (tests/motion_traversal.cmake) must fail them.
+// mutations UTPP_TRAVV2_MUTATION=1 / 2 (tests/motion_traversal.cmake) must fail them. Hood slide (HoodSlideRules, --hood <woman file>):
+// legs toward the car front from either side, no slide along the car / with a step in the leg lane / with a weapon / off the ground,
+// option off identical to the old path; mutation 3 (always the native clip) must fail the side check.
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -1635,20 +1637,304 @@ static void ObstacleContactRules()
     }
 }
 
+// Hood slide (Config::vehicleHoodSlide, menu option traversal.hoodSlide): a vault over a parked car. Synthetic car: its forward axis
+// carYaw, V crossing it along facingYaw (capsule at the origin, front edge aDist ahead, top aHeight above the feet, 1.8 m across);
+// hood profile flat unless a case raises one lane. The expected leg side is computed here from the cross product of V's facing and the
+// car's forward axis (the car's front on V's left -> 'L'), not through the planner's helper. Checks:
+//  - across the car from either side at a sprint (empty hands / fists): a hood slide montage whose SIDE is the car-front side, with
+//    the native clip on one side and the mirrored one on the other (Female file); the mutation "always the native clip"
+//    (UTPP_TRAVV2_MUTATION=3) fails the side check;
+//  - along the car, a windshield step in the leg lane, a ranged / melee weapon, walking speed, airborne, a top outside 0.55-1.20 m:
+//    never a slide; the result is a Hurdle or not Ok (verdict 0 = refused, the game climbs); a step on the OTHER lane (the support
+//    hand's side, toward the windshield) refuses the slide too;
+//  - a shallow vehicle (motorcycle, 0.4 m) along its axis: the table's Hurdle with the profile clear, refused with a raised lane;
+//  - the option off: exactly the old path (Unsupported "vehicle", verdict 2) for every case;
+//  - with the option on the verdict equals VaultVerdictOf(plan) for every case; it is never 2 with hood slide montages, and without
+//    them (man rig) it is 2 exactly when no Hurdle fits (the game's vault, as with the option off).
+struct CarCase
+{
+    std::string tag;
+    GameObstacle o;
+    CapsuleState c;
+};
+
+static CarCase MakeCar(double aFacingYaw, double aCarYaw, double aSpeed, double aHeight, double aDist, double aDepth = 1.8)
+{
+    CarCase k;
+    const V3 f{-std::sin(aFacingYaw), std::cos(aFacingYaw), 0};
+    k.c.pos = {0, 0, 0};
+    k.c.yaw = aFacingYaw;
+    k.c.speed = aSpeed;
+    k.o.action = GameAction::Vault;
+    k.o.kind = 1;
+    k.o.topPoint = f * aDist;
+    k.o.topPoint.z = aHeight;
+    k.o.collisionNormal = f * -1.0;
+    k.o.topExtent = aDepth;
+    k.o.obstacleEnd = k.o.topPoint + f * aDepth;
+    k.o.behindPoint = k.o.topPoint + f * (aDepth + 0.3);
+    k.o.behindPoint.z = 0.0;
+    k.o.inputDirection = f;
+    k.o.hasHands = false; // the game's vault sends no hand data
+    k.o.haveVehicleForward = true;
+    k.o.vehicleForward = {-std::sin(aCarYaw), std::cos(aCarYaw), 0};
+    k.o.haveHoodProfile = true; // flat hood
+    char b[160];
+    std::snprintf(b, sizeof b, "car facing %+.0f car %+.0f deg v %.1f h %.2f d %.2f depth %.2f", aFacingYaw * 57.29578, aCarYaw * 57.29578,
+                  aSpeed, aHeight, aDist, aDepth);
+    k.tag = b;
+    return k;
+}
+
+// 'L' when the car's front lies on V's left of the facing, 'R' on the right, 0 when the car's axis is within 75.5 deg of the facing
+// line (|sin| < 0.25: along the car)
+static char ExpectedLegSide(const CarCase& aK)
+{
+    const double fx = -std::sin(aK.c.yaw), fy = std::cos(aK.c.yaw);
+    const double vx = aK.o.vehicleForward.x, vy = aK.o.vehicleForward.y;
+    const double crossZ = fx * vy - fy * vx; // > 0: the car's forward axis turns left from V's facing
+    if (std::fabs(crossZ) < 0.25)
+        return 0;
+    return crossZ > 0 ? 'L' : 'R';
+}
+
+static void HoodSlideRules(const DecisionTable& aT, const TraversalFile& aF, const char* aRig, bool aHasHood)
+{
+    const std::string r = std::string(aRig) + " hood";
+    Config on;
+    on.vehicleHoodSlide = true;
+    const Config off; // the library default: the option off, vehicleVaultToGame
+    auto plan = [&](const CarCase& aK, const Config& aCfg) { return PlanTraversal(aT, aF, aK.o, aK.c, GameTweaks{}, aCfg); };
+    auto desc = [](const Plan& aP) {
+        return std::string(ToString(aP.result)) + "(" + (aP.reason ? aP.reason : "") + ") " + (aP.montage ? aP.montage->name : "-") +
+               " hood=" + (aP.hoodNote ? aP.hoodNote : "") + " want=" + std::to_string(aP.hoodWant);
+    };
+    auto isSlide = [](const Plan& aP) { return aP.result == StartResult::Ok && aP.montage && aP.montage->side != 0; };
+    int hoodMontages = 0;
+    for (const auto& m : aF.montages)
+        hoodMontages += m.side != 0 ? 1 : 0;
+    std::printf("%s: %d hood slide montages in the file\n", r.c_str(), hoodMontages);
+    Check(aHasHood == (hoodMontages > 0), r + ": hood montages present exactly when the hood file is given");
+    std::vector<CarCase> all;
+    // option off: the old path bit for bit, verdict 2
+    auto offIdentity = [&](const CarCase& aK) {
+        const Plan p = plan(aK, off);
+        Config old;
+        old.vehicleVaultToGame = true;
+        old.vehicleHoodSlide = false;
+        const Plan q = plan(aK, old);
+        Check(p.result == StartResult::Unsupported && std::string(p.reason) == "vehicle" && !p.montage && q.result == p.result &&
+                  std::string(p.hoodNote).empty(),
+              r + " [" + aK.tag + "] option off: Unsupported(vehicle) as before, got " + desc(p));
+        Check(PlanVaultVerdict(aT, aF, aK.o, aK.c, GameTweaks{}, off) == VaultVerdict::Vehicle,
+              r + " [" + aK.tag + "] option off: verdict stays 2 (the game's slide)");
+    };
+    // (a) across the car from both sides at a sprint, car facing +Y; V crossing along +X (car front on V's left) or -X (on V's right)
+    const double kPi = 3.14159265358979323846;
+    int slides[2] = {0, 0}; // per expected side L / R
+    std::string sideMontage[2];
+    for (double facing : {-kPi / 2, kPi / 2, -kPi / 2 + 0.35, kPi / 2 - 0.35})
+        for (double h : {0.85, 0.95, 1.05})
+            for (double d : {0.8, 1.0, 1.2, 1.4})
+                for (uint8_t hands : {kHandsEmpty, kHandsFists})
+                {
+                    CarCase k = MakeCar(facing, 0.0, 7.0, h, d);
+                    k.c.hands = hands;
+                    k.tag += hands == kHandsFists ? " fists" : " empty";
+                    all.push_back(k);
+                    const char want = ExpectedLegSide(k);
+                    const Plan p = plan(k, on);
+                    if (g_diag)
+                        std::printf("%s [%s] -> %s\n", r.c_str(), k.tag.c_str(), desc(p).c_str());
+                    Check(want != 0, r + " [" + k.tag + "] case setup: across the car");
+                    if (isSlide(p))
+                    {
+                        Check(p.montage->side == want, r + " [" + k.tag + "] hood slide legs must go toward the car front (" +
+                                                           std::string(1, want) + "), got " + desc(p));
+                        const int si = want == 'L' ? 0 : 1;
+                        ++slides[si];
+                        sideMontage[si] = p.montage->name;
+                        Check(std::string(p.hoodNote) == "slide" && p.hoodWant == (want == 'L' ? 1 : -1),
+                              r + " [" + k.tag + "] slide note / want, got " + desc(p));
+                    }
+                    else
+                        Check(p.result != StartResult::Ok || (p.montage && p.montage->action == "Hurdle"),
+                              r + " [" + k.tag + "] across a car: slide, hurdle or refused only, got " + desc(p));
+                }
+    std::printf("%s across the car at a sprint: %d slides with the legs to V's left, %d to V's right (%s / %s)\n", r.c_str(), slides[0],
+                slides[1], sideMontage[0].c_str(), sideMontage[1].c_str());
+    if (aHasHood)
+    {
+        Check(slides[0] > 0 && slides[1] > 0, r + ": the hood slide must be accepted from both sides of the car (driver / passenger)");
+        Check(!sideMontage[0].empty() && sideMontage[0] != sideMontage[1],
+              r + ": the two sides must use different clips (native and mirrored)");
+    }
+    else
+        Check(slides[0] == 0 && slides[1] == 0, r + ": no hood file, no slide");
+    // a reference case accepted on both sides (for the variations below)
+    CarCase refL = MakeCar(kPi / 2, 0.0, 7.0, 0.95, 1.0), refR = MakeCar(-kPi / 2, 0.0, 7.0, 0.95, 1.0);
+    for (double d : {1.0, 1.2, 0.8, 1.4})
+    {
+        CarCase a = MakeCar(kPi / 2, 0.0, 7.0, 0.95, d), b = MakeCar(-kPi / 2, 0.0, 7.0, 0.95, d);
+        if (isSlide(plan(a, on)) && !isSlide(plan(refL, on)))
+            refL = a;
+        if (isSlide(plan(b, on)) && !isSlide(plan(refR, on)))
+            refR = b;
+    }
+    for (CarCase* ref : {&refL, &refR})
+    {
+        const char want = ExpectedLegSide(*ref);
+        const int legLane = want == 'L' ? 0 : 2, otherLane = 2 - legLane;
+        const bool refSlides = isSlide(plan(*ref, on));
+        if (aHasHood)
+            Check(refSlides, r + " [" + ref->tag + "] reference slide accepted");
+        // windshield / rear window step under the leg lane: no slide, and no hurdle (the path is not clear): refused
+        {
+            CarCase k = *ref;
+            for (int s = 2; s < kHoodStations; ++s)
+                k.o.hoodRise[s][legLane] = 0.40;
+            k.tag += " windshield in the leg lane";
+            all.push_back(k);
+            const Plan p = plan(k, on);
+            Check(!isSlide(p) && p.result != StartResult::Ok && std::string(p.hoodNote) == "profile",
+                  r + " [" + k.tag + "] must be refused (climb), got " + desc(p));
+        }
+        // the same step only on the other lane (the support hand's side: the planted hand and the leaning torso go toward the
+        // windshield there): refused too, the hand must not go into the windshield / A-pillar
+        {
+            CarCase k = *ref;
+            for (int s = 2; s < kHoodStations; ++s)
+                k.o.hoodRise[s][otherLane] = 0.40;
+            k.tag += " windshield on the support hand's side";
+            all.push_back(k);
+            const Plan p = plan(k, on);
+            Check(!isSlide(p) && p.result != StartResult::Ok && std::string(p.hoodNote) == "profile",
+                  r + " [" + k.tag + "] must be refused (climb), got " + desc(p));
+        }
+        // the rays missed the vehicle (every sample "no surface"): treated as not measured, never a slide
+        {
+            CarCase k = *ref;
+            for (int s = 0; s < kHoodStations; ++s)
+                for (int l = 0; l < kHoodLanes; ++l)
+                    k.o.hoodRise[s][l] = kNoHoodM;
+            k.tag += " rays missed";
+            all.push_back(k);
+            const Plan p = plan(k, on);
+            Check(!isSlide(p) && p.result != StartResult::Ok && std::string(p.hoodNote) == "profile",
+                  r + " [" + k.tag + "] must be refused, got " + desc(p));
+        }
+        // no profile measured: never a slide
+        {
+            CarCase k = *ref;
+            k.o.haveHoodProfile = false;
+            k.tag += " no profile";
+            all.push_back(k);
+            const Plan p = plan(k, on);
+            Check(!isSlide(p) && p.result != StartResult::Ok, r + " [" + k.tag + "] must be refused, got " + desc(p));
+        }
+        // ranged / melee weapon, walking, standing, airborne, too low / too high, no vehicle axis: no slide
+        struct Var
+        {
+            const char* tag;
+            const char* note;
+            void (*apply)(CarCase&);
+        };
+        const Var vars[] = {
+            {" pistol", "hands", [](CarCase& k) { k.c.hands = kHandsRanged; }},
+            {" katana", "hands", [](CarCase& k) { k.c.hands = kHandsMelee; }},
+            {" walk 3.0", "speed", [](CarCase& k) { k.c.speed = 3.0; }},
+            {" idle 0.5", "speed", [](CarCase& k) { k.c.speed = 0.5; }},
+            {" airborne", "air", [](CarCase& k) { k.c.airborne = true; }},
+            {" top 0.45", "height", [](CarCase& k) { k.o.topPoint.z = k.o.obstacleEnd.z = 0.45; }},
+            {" top 1.35", "height", [](CarCase& k) { k.o.topPoint.z = k.o.obstacleEnd.z = 1.35; }},
+            {" no axis", "noAxis", [](CarCase& k) { k.o.haveVehicleForward = false; }},
+        };
+        for (const Var& v : vars)
+        {
+            CarCase k = *ref;
+            v.apply(k);
+            k.tag += v.tag;
+            all.push_back(k);
+            const Plan p = plan(k, on);
+            const bool expectNote = aHasHood || std::string(v.note) == "air" || std::string(v.note) == "height" ||
+                                    std::string(v.note) == "noAxis" || std::string(v.tag) == " katana";
+            Check(!isSlide(p) && (!expectNote || std::string(p.hoodNote) == v.note) &&
+                      (p.result != StartResult::Ok || (p.montage && p.montage->action == "Hurdle")),
+                  r + " [" + k.tag + "] no slide (" + v.note + "), got " + desc(p));
+        }
+    }
+    // (b) along the car (V running along its axis over the hood: the windshield is ahead): never a slide
+    for (double carYaw : {0.0, kPi, 0.2})
+    {
+        CarCase k = MakeCar(0.0, carYaw, 7.0, 0.95, 1.0, 4.2);
+        k.tag += " along the car";
+        all.push_back(k);
+        const Plan p = plan(k, on);
+        Check(ExpectedLegSide(k) == 0 && !isSlide(p) && std::string(p.hoodNote) == "along" && p.result != StartResult::Ok,
+              r + " [" + k.tag + "] must be refused (no slide, too deep for a hurdle), got " + desc(p));
+    }
+    // (c) shallow vehicle (motorcycle seat, 0.40 m deep, 0.80 m high) crossed at a run: the table's Hurdle when the path is clear
+    {
+        CarCase k = MakeCar(0.0, kPi / 2, 5.0, 0.80, 1.0, 0.40);
+        k.tag += " motorcycle";
+        all.push_back(k);
+        Plan p = plan(k, on);
+        Plan ps; // the same vault over static geometry (the control)
+        {
+            CarCase s = k;
+            s.o.kind = 0;
+            ps = plan(s, off);
+        }
+        std::printf("%s [%s] -> %s (static geometry: %s)\n", r.c_str(), k.tag.c_str(), desc(p).c_str(), desc(ps).c_str());
+        Check(std::string(p.hoodNote) == "shallow" && !isSlide(p), r + " [" + k.tag + "] a shallow vehicle is no slide, got " + desc(p));
+        Check(p.result == ps.result && p.montage == ps.montage, r + " [" + k.tag + "] the hurdle decision equals the static obstacle's, got " +
+                                                                    desc(p) + " vs " + desc(ps));
+        CarCase raised = k;
+        raised.o.hoodRise[3][1] = 0.30;
+        raised.tag += " raised centre";
+        all.push_back(raised);
+        const Plan pr = plan(raised, on);
+        Check(pr.result != StartResult::Ok, r + " [" + raised.tag + "] a raised path refuses the hurdle, got " + desc(pr));
+    }
+    // option off identity + verdict parity with the option on, over every case above
+    int n = 0, verdicts[3] = {0, 0, 0};
+    for (const CarCase& k : all)
+    {
+        offIdentity(k);
+        Plan p;
+        const VaultVerdict v = PlanVaultVerdict(aT, aF, k.o, k.c, GameTweaks{}, on, &p);
+        ++n;
+        ++verdicts[static_cast<int>(v)];
+        if (aHasHood)
+            Check(v != VaultVerdict::Vehicle, r + " [" + k.tag + "] option on: the verdict is never 2 (the game's slide)");
+        else
+            Check((v == VaultVerdict::Vehicle) == (p.result != StartResult::Ok) && p.hoodToGame == (v == VaultVerdict::Vehicle),
+                  r + " [" + k.tag + "] option on, no hood slide montage: the game's vault (2) unless the Hurdle fits, got " +
+                      std::to_string(int(v)) + " " + desc(p));
+        Check(v == VaultVerdictOf(k.o, on, p) && (v == VaultVerdict::Montage) == (p.result == StartResult::Ok),
+              r + " [" + k.tag + "] verdict = plan (" + std::to_string(int(v)) + " vs " + desc(p) + ")");
+    }
+    std::printf("%s verdicts over %d car cases: %d refused (climb), %d montage, %d game slide\n", r.c_str(), n, verdicts[0], verdicts[1],
+                verdicts[2]);
+}
+
 int main(int argc, char** argv)
 {
     bool badArg = argc < 4;
+    const char* hoodPath = nullptr; // hood slide montages of the woman rig (utpp_hoodslide_woman.utpptrav); the man rig has none
     for (int i = 4; i < argc; ++i)
     {
         const std::string a = argv[i];
         if (a == "--diag")
             g_diag = true;
+        else if (a == "--hood" && i + 1 < argc)
+            hoodPath = argv[++i];
         else
             badArg = true;
     }
     if (badArg)
     {
-        std::printf("usage: utpp_motion_traversal_test <traversal_table.json> <woman.utpptrav> <man.utpptrav> [--diag]\n");
+        std::printf("usage: utpp_motion_traversal_test <traversal_table.json> <woman.utpptrav> <man.utpptrav> [--hood <woman hood file>] [--diag]\n");
         return 2;
     }
     std::string json, err;
@@ -1696,6 +1982,21 @@ int main(int argc, char** argv)
         TrueDepthVault(table, files[i], rigs[i]);
         DropVaultFinish(table, files[i], rigs[i]);
         VaultVerdicts(table, files[i], rigs[i]);
+        {
+            // hood slide: the driver appends the body's hood slide montages to its playable traversal montages; the same here
+            TraversalFile merged = files[i];
+            bool hood = false;
+            if (i == 0)
+            {
+                TraversalFile hf;
+                const bool ok = hoodPath && LoadTraversalFile(hoodPath, hf, err);
+                Check(ok, std::string("load hood slide file ") + (hoodPath ? hoodPath : "(--hood not given)") + ": " + err);
+                for (auto& m : hf.montages)
+                    merged.montages.push_back(std::move(m));
+                hood = ok && !hf.montages.empty();
+            }
+            HoodSlideRules(table, merged, rigs[i], hood);
+        }
         const char* cn[6] = {"High", "Mid", "Low", "vault", "wide vault", "low hurdle"};
         for (int k = 0; k < 2; ++k)
             for (const auto& [alt, n] : (k == 0 ? tc : tv).alternatives)

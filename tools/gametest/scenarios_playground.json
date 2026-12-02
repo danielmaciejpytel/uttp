@@ -2461,6 +2461,3168 @@
      "metrics": false
     }
    ]
+  },
+  "pg_v01_mantle_climb_jog_empty": {
+   "description": "test playground: jog, mantle onto the 1 m platform, then the 1.9 m climb onto the stack, stick held (empty)",
+   "steps": [
+    {
+     "name": "settle",
+     "duration": 1.5,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       0
+      ]
+     ],
+     "rs": [
+      [
+       0,
+       0,
+       0
+      ]
+     ],
+     "lt": [
+      [
+       0,
+       0
+      ]
+     ],
+     "rt": [
+      [
+       0,
+       0
+      ]
+     ],
+     "metrics": false
+    },
+    {
+     "name": "approach",
+     "duration": 4.9,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       0
+      ],
+      [
+       0.4,
+       0,
+       1
+      ]
+     ],
+     "buttons": [
+      {
+       "t": 1.63,
+       "button": "A",
+       "hold": 0.2
+      },
+      {
+       "t": 3.03,
+       "button": "A",
+       "hold": 0.2
+      }
+     ],
+     "metrics": false
+    },
+    {
+     "name": "release",
+     "duration": 3.0,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       1
+      ],
+      [
+       0.15,
+       0,
+       0
+      ]
+     ],
+     "metrics": false
+    }
+   ]
+  },
+  "pg_v02_mantle_climb_sprint_empty": {
+   "description": "test playground: sprint, mantle onto the 1 m platform, then the 1.9 m climb onto the stack, stick held (empty)",
+   "steps": [
+    {
+     "name": "settle",
+     "duration": 1.5,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       0
+      ]
+     ],
+     "rs": [
+      [
+       0,
+       0,
+       0
+      ]
+     ],
+     "lt": [
+      [
+       0,
+       0
+      ]
+     ],
+     "rt": [
+      [
+       0,
+       0
+      ]
+     ],
+     "metrics": false
+    },
+    {
+     "name": "approach",
+     "duration": 4.2,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       0
+      ],
+      [
+       0.15,
+       0,
+       1
+      ]
+     ],
+     "buttons": [
+      {
+       "t": 0.3,
+       "button": "LS",
+       "hold": 0.12
+      },
+      {
+       "t": 1.16,
+       "button": "A",
+       "hold": 0.2
+      },
+      {
+       "t": 2.56,
+       "button": "A",
+       "hold": 0.2
+      }
+     ],
+     "metrics": false
+    },
+    {
+     "name": "release",
+     "duration": 3.0,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       1
+      ],
+      [
+       0.15,
+       0,
+       0
+      ]
+     ],
+     "metrics": false
+    }
+   ]
+  },
+  "pg_v03_stand_hurdle_back_empty": {
+   "description": "test playground: on the 0.2 m step, stick back (V runs at the camera) and jump over the 1.2 m box; V must keep facing the course, not turn onto the camera yaw (empty)",
+   "steps": [
+    {
+     "name": "settle",
+     "duration": 2.0,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       0
+      ]
+     ],
+     "rs": [
+      [
+       0,
+       0,
+       0
+      ]
+     ],
+     "lt": [
+      [
+       0,
+       0
+      ]
+     ],
+     "rt": [
+      [
+       0,
+       0
+      ]
+     ],
+     "metrics": false
+    },
+    {
+     "name": "jump",
+     "duration": 1.2,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       0
+      ],
+      [
+       0.28,
+       0,
+       0
+      ],
+      [
+       0.3,
+       0,
+       1
+      ]
+     ],
+     "buttons": [
+      {
+       "t": 0.3,
+       "button": "A",
+       "hold": 0.35
+      }
+     ],
+     "metrics": false
+    },
+    {
+     "name": "release",
+     "duration": 3.5,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       1
+      ],
+      [
+       0.15,
+       0,
+       0
+      ]
+     ],
+     "metrics": false
+    }
+   ]
+  },
+  "pg_v04_reverse_hurdle_back_empty": {
+   "description": "test playground: Jog away from the camera over the 1.2 m box onto the step, turn round and jump back over it running at the camera; V must keep facing the course (empty)",
+   "steps": [
+    {
+     "name": "settle",
+     "duration": 1.5,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       0
+      ]
+     ],
+     "rs": [
+      [
+       0,
+       0,
+       0
+      ]
+     ],
+     "lt": [
+      [
+       0,
+       0
+      ]
+     ],
+     "rt": [
+      [
+       0,
+       0
+      ]
+     ],
+     "metrics": false
+    },
+    {
+     "name": "approach",
+     "duration": 4.0,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       0
+      ],
+      [
+       0.4,
+       0,
+       1
+      ],
+      [
+       2.1,
+       0,
+       1
+      ],
+      [
+       2.25,
+       0,
+       -1
+      ]
+     ],
+     "buttons": [
+      {
+       "t": 1.0,
+       "button": "A",
+       "hold": 0.12
+      },
+      {
+       "t": 2.95,
+       "button": "A",
+       "hold": 0.12
+      }
+     ],
+     "metrics": false
+    },
+    {
+     "name": "release",
+     "duration": 3.0,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       -1
+      ],
+      [
+       0.15,
+       0,
+       0
+      ]
+     ],
+     "metrics": false
+    }
+   ]
+  },
+  "pg_v05_drop_vault_sprint_empty": {
+   "description": "test playground: sprint on the 2.5 m platform over its 1 m edge wall into the drop; the vault clip must play to the fall (empty)",
+   "steps": [
+    {
+     "name": "settle",
+     "duration": 1.5,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       0
+      ]
+     ],
+     "rs": [
+      [
+       0,
+       0,
+       0
+      ]
+     ],
+     "lt": [
+      [
+       0,
+       0
+      ]
+     ],
+     "rt": [
+      [
+       0,
+       0
+      ]
+     ],
+     "metrics": false
+    },
+    {
+     "name": "approach",
+     "duration": 1.9,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       0
+      ],
+      [
+       0.15,
+       0,
+       1
+      ]
+     ],
+     "buttons": [
+      {
+       "t": 0.3,
+       "button": "LS",
+       "hold": 0.12
+      },
+      {
+       "t": 1.25,
+       "button": "A",
+       "hold": 0.12
+      }
+     ],
+     "metrics": false
+    },
+    {
+     "name": "release",
+     "duration": 3.0,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       1
+      ],
+      [
+       0.15,
+       0,
+       0
+      ]
+     ],
+     "metrics": false
+    }
+   ]
+  },
+  "pg_v06_wide_block_sprint_empty": {
+   "description": "test playground: sprint at the 1 m box that is 2 m deep along the course: no game slide (it stretched the torso), V climbs onto the box (empty)",
+   "steps": [
+    {
+     "name": "settle",
+     "duration": 1.5,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       0
+      ]
+     ],
+     "rs": [
+      [
+       0,
+       0,
+       0
+      ]
+     ],
+     "lt": [
+      [
+       0,
+       0
+      ]
+     ],
+     "rt": [
+      [
+       0,
+       0
+      ]
+     ],
+     "metrics": false
+    },
+    {
+     "name": "approach",
+     "duration": 1.65,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       0
+      ],
+      [
+       0.15,
+       0,
+       1
+      ]
+     ],
+     "buttons": [
+      {
+       "t": 0.3,
+       "button": "LS",
+       "hold": 0.12
+      },
+      {
+       "t": 1.16,
+       "button": "A",
+       "hold": 0.12
+      }
+     ],
+     "metrics": false
+    },
+    {
+     "name": "release",
+     "duration": 3.0,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       1
+      ],
+      [
+       0.15,
+       0,
+       0
+      ]
+     ],
+     "metrics": false
+    }
+   ]
+  },
+  "pg_v07_corner_sprint_empty": {
+   "description": "test playground: sprint very obliquely at the side of the 1 m box beside the 3.5 m stack, reported wide: the mod's hurdle, not the game slide from the wrong side (empty)",
+   "steps": [
+    {
+     "name": "settle",
+     "duration": 1.5,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       0
+      ]
+     ],
+     "rs": [
+      [
+       0,
+       0,
+       0
+      ]
+     ],
+     "lt": [
+      [
+       0,
+       0
+      ]
+     ],
+     "rt": [
+      [
+       0,
+       0
+      ]
+     ],
+     "metrics": false
+    },
+    {
+     "name": "approach",
+     "duration": 1.9,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       0
+      ],
+      [
+       0.15,
+       0,
+       1
+      ]
+     ],
+     "buttons": [
+      {
+       "t": 0.3,
+       "button": "LS",
+       "hold": 0.12
+      },
+      {
+       "t": 1.25,
+       "button": "A",
+       "hold": 0.12
+      }
+     ],
+     "metrics": false
+    },
+    {
+     "name": "release",
+     "duration": 3.0,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       1
+      ],
+      [
+       0.15,
+       0,
+       0
+      ]
+     ],
+     "metrics": false
+    }
+   ]
+  },
+  "pg_v08_wide_block_jog_empty": {
+   "description": "test playground: jog at the 1 m box that is 2 m deep along the course: no game slide, V climbs onto the box (empty)",
+   "steps": [
+    {
+     "name": "settle",
+     "duration": 1.5,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       0
+      ]
+     ],
+     "rs": [
+      [
+       0,
+       0,
+       0
+      ]
+     ],
+     "lt": [
+      [
+       0,
+       0
+      ]
+     ],
+     "rt": [
+      [
+       0,
+       0
+      ]
+     ],
+     "metrics": false
+    },
+    {
+     "name": "approach",
+     "duration": 2.8,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       0
+      ],
+      [
+       0.4,
+       0,
+       1
+      ]
+     ],
+     "buttons": [
+      {
+       "t": 1.48,
+       "button": "A",
+       "hold": 0.12
+      }
+     ],
+     "metrics": false
+    },
+    {
+     "name": "release",
+     "duration": 3.0,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       1
+      ],
+      [
+       0.15,
+       0,
+       0
+      ]
+     ],
+     "metrics": false
+    }
+   ]
+  },
+  "pg_c_driver_walk_empty": {
+   "description": "test playground: walk across the hood of the parked car from the driver side, empty: no slide fits: the game vault refused (climb)",
+   "steps": [
+    {
+     "name": "settle",
+     "duration": 1.5,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       0
+      ]
+     ],
+     "rs": [
+      [
+       0,
+       0,
+       0
+      ]
+     ],
+     "lt": [
+      [
+       0,
+       0
+      ]
+     ],
+     "rt": [
+      [
+       0,
+       0
+      ]
+     ],
+     "metrics": false
+    },
+    {
+     "name": "approach",
+     "duration": 3.4699999999999998,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       0
+      ],
+      [
+       0.3,
+       0,
+       0.5
+      ]
+     ],
+     "buttons": [
+      {
+       "t": 1.67,
+       "button": "A",
+       "hold": 0.12
+      }
+     ],
+     "metrics": false
+    },
+    {
+     "name": "release",
+     "duration": 3.0,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       0.5
+      ],
+      [
+       0.15,
+       0,
+       0
+      ]
+     ],
+     "metrics": false
+    }
+   ]
+  },
+  "pg_c_driver_sprint_empty": {
+   "description": "test playground: sprint across the hood of the parked car from the driver side, empty: hood slide by the mod",
+   "steps": [
+    {
+     "name": "settle",
+     "duration": 1.5,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       0
+      ]
+     ],
+     "rs": [
+      [
+       0,
+       0,
+       0
+      ]
+     ],
+     "lt": [
+      [
+       0,
+       0
+      ]
+     ],
+     "rt": [
+      [
+       0,
+       0
+      ]
+     ],
+     "metrics": false
+    },
+    {
+     "name": "approach",
+     "duration": 2.2800000000000002,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       0
+      ],
+      [
+       0.15,
+       0,
+       1
+      ]
+     ],
+     "buttons": [
+      {
+       "t": 0.3,
+       "button": "LS",
+       "hold": 0.12
+      },
+      {
+       "t": 1.28,
+       "button": "A",
+       "hold": 0.12
+      }
+     ],
+     "metrics": false
+    },
+    {
+     "name": "release",
+     "duration": 3.0,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       1
+      ],
+      [
+       0.15,
+       0,
+       0
+      ]
+     ],
+     "metrics": false
+    }
+   ]
+  },
+  "pg_c_passenger_walk_empty": {
+   "description": "test playground: walk across the hood of the parked car from the passenger side, empty: no slide fits: the game vault refused (climb)",
+   "steps": [
+    {
+     "name": "settle",
+     "duration": 1.5,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       0
+      ]
+     ],
+     "rs": [
+      [
+       0,
+       0,
+       0
+      ]
+     ],
+     "lt": [
+      [
+       0,
+       0
+      ]
+     ],
+     "rt": [
+      [
+       0,
+       0
+      ]
+     ],
+     "metrics": false
+    },
+    {
+     "name": "approach",
+     "duration": 3.4699999999999998,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       0
+      ],
+      [
+       0.3,
+       0,
+       0.5
+      ]
+     ],
+     "buttons": [
+      {
+       "t": 1.67,
+       "button": "A",
+       "hold": 0.12
+      }
+     ],
+     "metrics": false
+    },
+    {
+     "name": "release",
+     "duration": 3.0,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       0.5
+      ],
+      [
+       0.15,
+       0,
+       0
+      ]
+     ],
+     "metrics": false
+    }
+   ]
+  },
+  "pg_c_passenger_sprint_empty": {
+   "description": "test playground: sprint across the hood of the parked car from the passenger side, empty: hood slide by the mod",
+   "steps": [
+    {
+     "name": "settle",
+     "duration": 1.5,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       0
+      ]
+     ],
+     "rs": [
+      [
+       0,
+       0,
+       0
+      ]
+     ],
+     "lt": [
+      [
+       0,
+       0
+      ]
+     ],
+     "rt": [
+      [
+       0,
+       0
+      ]
+     ],
+     "metrics": false
+    },
+    {
+     "name": "approach",
+     "duration": 2.2800000000000002,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       0
+      ],
+      [
+       0.15,
+       0,
+       1
+      ]
+     ],
+     "buttons": [
+      {
+       "t": 0.3,
+       "button": "LS",
+       "hold": 0.12
+      },
+      {
+       "t": 1.28,
+       "button": "A",
+       "hold": 0.12
+      }
+     ],
+     "metrics": false
+    },
+    {
+     "name": "release",
+     "duration": 3.0,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       1
+      ],
+      [
+       0.15,
+       0,
+       0
+      ]
+     ],
+     "metrics": false
+    }
+   ]
+  },
+  "pg_v01_mantle_climb_jog_fists": {
+   "description": "test playground: jog, mantle onto the 1 m platform, then the 1.9 m climb onto the stack, stick held (fists)",
+   "steps": [
+    {
+     "name": "settle",
+     "duration": 1.5,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       0
+      ]
+     ],
+     "rs": [
+      [
+       0,
+       0,
+       0
+      ]
+     ],
+     "lt": [
+      [
+       0,
+       0
+      ]
+     ],
+     "rt": [
+      [
+       0,
+       0
+      ]
+     ],
+     "metrics": false
+    },
+    {
+     "name": "approach",
+     "duration": 4.9,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       0
+      ],
+      [
+       0.4,
+       0,
+       1
+      ]
+     ],
+     "buttons": [
+      {
+       "t": 1.63,
+       "button": "A",
+       "hold": 0.2
+      },
+      {
+       "t": 3.03,
+       "button": "A",
+       "hold": 0.2
+      }
+     ],
+     "metrics": false
+    },
+    {
+     "name": "release",
+     "duration": 3.0,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       1
+      ],
+      [
+       0.15,
+       0,
+       0
+      ]
+     ],
+     "metrics": false
+    }
+   ]
+  },
+  "pg_v02_mantle_climb_sprint_fists": {
+   "description": "test playground: sprint, mantle onto the 1 m platform, then the 1.9 m climb onto the stack, stick held (fists)",
+   "steps": [
+    {
+     "name": "settle",
+     "duration": 1.5,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       0
+      ]
+     ],
+     "rs": [
+      [
+       0,
+       0,
+       0
+      ]
+     ],
+     "lt": [
+      [
+       0,
+       0
+      ]
+     ],
+     "rt": [
+      [
+       0,
+       0
+      ]
+     ],
+     "metrics": false
+    },
+    {
+     "name": "approach",
+     "duration": 4.2,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       0
+      ],
+      [
+       0.15,
+       0,
+       1
+      ]
+     ],
+     "buttons": [
+      {
+       "t": 0.3,
+       "button": "LS",
+       "hold": 0.12
+      },
+      {
+       "t": 1.16,
+       "button": "A",
+       "hold": 0.2
+      },
+      {
+       "t": 2.56,
+       "button": "A",
+       "hold": 0.2
+      }
+     ],
+     "metrics": false
+    },
+    {
+     "name": "release",
+     "duration": 3.0,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       1
+      ],
+      [
+       0.15,
+       0,
+       0
+      ]
+     ],
+     "metrics": false
+    }
+   ]
+  },
+  "pg_v03_stand_hurdle_back_fists": {
+   "description": "test playground: on the 0.2 m step, stick back (V runs at the camera) and jump over the 1.2 m box; V must keep facing the course, not turn onto the camera yaw (fists)",
+   "steps": [
+    {
+     "name": "settle",
+     "duration": 2.0,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       0
+      ]
+     ],
+     "rs": [
+      [
+       0,
+       0,
+       0
+      ]
+     ],
+     "lt": [
+      [
+       0,
+       0
+      ]
+     ],
+     "rt": [
+      [
+       0,
+       0
+      ]
+     ],
+     "metrics": false
+    },
+    {
+     "name": "jump",
+     "duration": 1.2,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       0
+      ],
+      [
+       0.28,
+       0,
+       0
+      ],
+      [
+       0.3,
+       0,
+       1
+      ]
+     ],
+     "buttons": [
+      {
+       "t": 0.3,
+       "button": "A",
+       "hold": 0.35
+      }
+     ],
+     "metrics": false
+    },
+    {
+     "name": "release",
+     "duration": 3.5,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       1
+      ],
+      [
+       0.15,
+       0,
+       0
+      ]
+     ],
+     "metrics": false
+    }
+   ]
+  },
+  "pg_v04_reverse_hurdle_back_fists": {
+   "description": "test playground: Jog away from the camera over the 1.2 m box onto the step, turn round and jump back over it running at the camera; V must keep facing the course (fists)",
+   "steps": [
+    {
+     "name": "settle",
+     "duration": 1.5,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       0
+      ]
+     ],
+     "rs": [
+      [
+       0,
+       0,
+       0
+      ]
+     ],
+     "lt": [
+      [
+       0,
+       0
+      ]
+     ],
+     "rt": [
+      [
+       0,
+       0
+      ]
+     ],
+     "metrics": false
+    },
+    {
+     "name": "approach",
+     "duration": 4.0,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       0
+      ],
+      [
+       0.4,
+       0,
+       1
+      ],
+      [
+       2.1,
+       0,
+       1
+      ],
+      [
+       2.25,
+       0,
+       -1
+      ]
+     ],
+     "buttons": [
+      {
+       "t": 1.0,
+       "button": "A",
+       "hold": 0.12
+      },
+      {
+       "t": 2.95,
+       "button": "A",
+       "hold": 0.12
+      }
+     ],
+     "metrics": false
+    },
+    {
+     "name": "release",
+     "duration": 3.0,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       -1
+      ],
+      [
+       0.15,
+       0,
+       0
+      ]
+     ],
+     "metrics": false
+    }
+   ]
+  },
+  "pg_v05_drop_vault_sprint_fists": {
+   "description": "test playground: sprint on the 2.5 m platform over its 1 m edge wall into the drop; the vault clip must play to the fall (fists)",
+   "steps": [
+    {
+     "name": "settle",
+     "duration": 1.5,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       0
+      ]
+     ],
+     "rs": [
+      [
+       0,
+       0,
+       0
+      ]
+     ],
+     "lt": [
+      [
+       0,
+       0
+      ]
+     ],
+     "rt": [
+      [
+       0,
+       0
+      ]
+     ],
+     "metrics": false
+    },
+    {
+     "name": "approach",
+     "duration": 1.9,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       0
+      ],
+      [
+       0.15,
+       0,
+       1
+      ]
+     ],
+     "buttons": [
+      {
+       "t": 0.3,
+       "button": "LS",
+       "hold": 0.12
+      },
+      {
+       "t": 1.25,
+       "button": "A",
+       "hold": 0.12
+      }
+     ],
+     "metrics": false
+    },
+    {
+     "name": "release",
+     "duration": 3.0,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       1
+      ],
+      [
+       0.15,
+       0,
+       0
+      ]
+     ],
+     "metrics": false
+    }
+   ]
+  },
+  "pg_v06_wide_block_sprint_fists": {
+   "description": "test playground: sprint at the 1 m box that is 2 m deep along the course: no game slide (it stretched the torso), V climbs onto the box (fists)",
+   "steps": [
+    {
+     "name": "settle",
+     "duration": 1.5,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       0
+      ]
+     ],
+     "rs": [
+      [
+       0,
+       0,
+       0
+      ]
+     ],
+     "lt": [
+      [
+       0,
+       0
+      ]
+     ],
+     "rt": [
+      [
+       0,
+       0
+      ]
+     ],
+     "metrics": false
+    },
+    {
+     "name": "approach",
+     "duration": 1.65,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       0
+      ],
+      [
+       0.15,
+       0,
+       1
+      ]
+     ],
+     "buttons": [
+      {
+       "t": 0.3,
+       "button": "LS",
+       "hold": 0.12
+      },
+      {
+       "t": 1.16,
+       "button": "A",
+       "hold": 0.12
+      }
+     ],
+     "metrics": false
+    },
+    {
+     "name": "release",
+     "duration": 3.0,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       1
+      ],
+      [
+       0.15,
+       0,
+       0
+      ]
+     ],
+     "metrics": false
+    }
+   ]
+  },
+  "pg_v07_corner_sprint_fists": {
+   "description": "test playground: sprint very obliquely at the side of the 1 m box beside the 3.5 m stack, reported wide: the mod's hurdle, not the game slide from the wrong side (fists)",
+   "steps": [
+    {
+     "name": "settle",
+     "duration": 1.5,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       0
+      ]
+     ],
+     "rs": [
+      [
+       0,
+       0,
+       0
+      ]
+     ],
+     "lt": [
+      [
+       0,
+       0
+      ]
+     ],
+     "rt": [
+      [
+       0,
+       0
+      ]
+     ],
+     "metrics": false
+    },
+    {
+     "name": "approach",
+     "duration": 1.9,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       0
+      ],
+      [
+       0.15,
+       0,
+       1
+      ]
+     ],
+     "buttons": [
+      {
+       "t": 0.3,
+       "button": "LS",
+       "hold": 0.12
+      },
+      {
+       "t": 1.25,
+       "button": "A",
+       "hold": 0.12
+      }
+     ],
+     "metrics": false
+    },
+    {
+     "name": "release",
+     "duration": 3.0,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       1
+      ],
+      [
+       0.15,
+       0,
+       0
+      ]
+     ],
+     "metrics": false
+    }
+   ]
+  },
+  "pg_v08_wide_block_jog_fists": {
+   "description": "test playground: jog at the 1 m box that is 2 m deep along the course: no game slide, V climbs onto the box (fists)",
+   "steps": [
+    {
+     "name": "settle",
+     "duration": 1.5,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       0
+      ]
+     ],
+     "rs": [
+      [
+       0,
+       0,
+       0
+      ]
+     ],
+     "lt": [
+      [
+       0,
+       0
+      ]
+     ],
+     "rt": [
+      [
+       0,
+       0
+      ]
+     ],
+     "metrics": false
+    },
+    {
+     "name": "approach",
+     "duration": 2.8,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       0
+      ],
+      [
+       0.4,
+       0,
+       1
+      ]
+     ],
+     "buttons": [
+      {
+       "t": 1.48,
+       "button": "A",
+       "hold": 0.12
+      }
+     ],
+     "metrics": false
+    },
+    {
+     "name": "release",
+     "duration": 3.0,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       1
+      ],
+      [
+       0.15,
+       0,
+       0
+      ]
+     ],
+     "metrics": false
+    }
+   ]
+  },
+  "pg_v09_guard_first_strike": {
+   "description": "test playground: fists raised by script (no strike), jog, the first strike of the episode while running with the guard up",
+   "steps": [
+    {
+     "name": "guard_up",
+     "duration": 2.0,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       0
+      ]
+     ],
+     "rs": [
+      [
+       0,
+       0,
+       0
+      ]
+     ],
+     "lt": [
+      [
+       0,
+       0
+      ]
+     ],
+     "rt": [
+      [
+       0,
+       0
+      ]
+     ],
+     "metrics": false
+    },
+    {
+     "name": "run",
+     "duration": 4.2,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       0
+      ],
+      [
+       0.4,
+       0,
+       1
+      ]
+     ],
+     "lt": [
+      [
+       0,
+       0
+      ]
+     ],
+     "rt": {
+      "keys": [
+       [
+        0,
+        0
+       ],
+       [
+        3.0,
+        1
+       ],
+       [
+        3.15,
+        0
+       ]
+      ],
+      "interp": "step"
+     },
+     "metrics": false
+    },
+    {
+     "name": "release",
+     "duration": 2.5,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       1
+      ],
+      [
+       0.15,
+       0,
+       0
+      ]
+     ],
+     "rt": [
+      [
+       0,
+       0
+      ]
+     ],
+     "metrics": false
+    }
+   ]
+  },
+  "pg_c_driver_walk_fists": {
+   "description": "test playground: walk across the hood of the parked car from the driver side, fists: no slide fits: the game vault refused (climb)",
+   "steps": [
+    {
+     "name": "settle",
+     "duration": 1.5,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       0
+      ]
+     ],
+     "rs": [
+      [
+       0,
+       0,
+       0
+      ]
+     ],
+     "lt": [
+      [
+       0,
+       0
+      ]
+     ],
+     "rt": [
+      [
+       0,
+       0
+      ]
+     ],
+     "metrics": false
+    },
+    {
+     "name": "approach",
+     "duration": 3.4699999999999998,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       0
+      ],
+      [
+       0.3,
+       0,
+       0.5
+      ]
+     ],
+     "buttons": [
+      {
+       "t": 1.67,
+       "button": "A",
+       "hold": 0.12
+      }
+     ],
+     "metrics": false
+    },
+    {
+     "name": "release",
+     "duration": 3.0,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       0.5
+      ],
+      [
+       0.15,
+       0,
+       0
+      ]
+     ],
+     "metrics": false
+    }
+   ]
+  },
+  "pg_c_driver_sprint_fists": {
+   "description": "test playground: sprint across the hood of the parked car from the driver side, fists: hood slide by the mod",
+   "steps": [
+    {
+     "name": "settle",
+     "duration": 1.5,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       0
+      ]
+     ],
+     "rs": [
+      [
+       0,
+       0,
+       0
+      ]
+     ],
+     "lt": [
+      [
+       0,
+       0
+      ]
+     ],
+     "rt": [
+      [
+       0,
+       0
+      ]
+     ],
+     "metrics": false
+    },
+    {
+     "name": "approach",
+     "duration": 2.2800000000000002,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       0
+      ],
+      [
+       0.15,
+       0,
+       1
+      ]
+     ],
+     "buttons": [
+      {
+       "t": 0.3,
+       "button": "LS",
+       "hold": 0.12
+      },
+      {
+       "t": 1.28,
+       "button": "A",
+       "hold": 0.12
+      }
+     ],
+     "metrics": false
+    },
+    {
+     "name": "release",
+     "duration": 3.0,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       1
+      ],
+      [
+       0.15,
+       0,
+       0
+      ]
+     ],
+     "metrics": false
+    }
+   ]
+  },
+  "pg_c_passenger_walk_fists": {
+   "description": "test playground: walk across the hood of the parked car from the passenger side, fists: no slide fits: the game vault refused (climb)",
+   "steps": [
+    {
+     "name": "settle",
+     "duration": 1.5,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       0
+      ]
+     ],
+     "rs": [
+      [
+       0,
+       0,
+       0
+      ]
+     ],
+     "lt": [
+      [
+       0,
+       0
+      ]
+     ],
+     "rt": [
+      [
+       0,
+       0
+      ]
+     ],
+     "metrics": false
+    },
+    {
+     "name": "approach",
+     "duration": 3.4699999999999998,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       0
+      ],
+      [
+       0.3,
+       0,
+       0.5
+      ]
+     ],
+     "buttons": [
+      {
+       "t": 1.67,
+       "button": "A",
+       "hold": 0.12
+      }
+     ],
+     "metrics": false
+    },
+    {
+     "name": "release",
+     "duration": 3.0,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       0.5
+      ],
+      [
+       0.15,
+       0,
+       0
+      ]
+     ],
+     "metrics": false
+    }
+   ]
+  },
+  "pg_c_passenger_sprint_fists": {
+   "description": "test playground: sprint across the hood of the parked car from the passenger side, fists: hood slide by the mod",
+   "steps": [
+    {
+     "name": "settle",
+     "duration": 1.5,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       0
+      ]
+     ],
+     "rs": [
+      [
+       0,
+       0,
+       0
+      ]
+     ],
+     "lt": [
+      [
+       0,
+       0
+      ]
+     ],
+     "rt": [
+      [
+       0,
+       0
+      ]
+     ],
+     "metrics": false
+    },
+    {
+     "name": "approach",
+     "duration": 2.2800000000000002,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       0
+      ],
+      [
+       0.15,
+       0,
+       1
+      ]
+     ],
+     "buttons": [
+      {
+       "t": 0.3,
+       "button": "LS",
+       "hold": 0.12
+      },
+      {
+       "t": 1.28,
+       "button": "A",
+       "hold": 0.12
+      }
+     ],
+     "metrics": false
+    },
+    {
+     "name": "release",
+     "duration": 3.0,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       1
+      ],
+      [
+       0.15,
+       0,
+       0
+      ]
+     ],
+     "metrics": false
+    }
+   ]
+  },
+  "pg_v01_mantle_climb_jog_pistol": {
+   "description": "test playground: jog, mantle onto the 1 m platform, then the 1.9 m climb onto the stack, stick held (pistol)",
+   "steps": [
+    {
+     "name": "settle",
+     "duration": 1.5,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       0
+      ]
+     ],
+     "rs": [
+      [
+       0,
+       0,
+       0
+      ]
+     ],
+     "lt": [
+      [
+       0,
+       0
+      ]
+     ],
+     "rt": [
+      [
+       0,
+       0
+      ]
+     ],
+     "metrics": false
+    },
+    {
+     "name": "approach",
+     "duration": 4.9,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       0
+      ],
+      [
+       0.4,
+       0,
+       1
+      ]
+     ],
+     "buttons": [
+      {
+       "t": 1.63,
+       "button": "A",
+       "hold": 0.2
+      },
+      {
+       "t": 3.03,
+       "button": "A",
+       "hold": 0.2
+      }
+     ],
+     "metrics": false
+    },
+    {
+     "name": "release",
+     "duration": 3.0,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       1
+      ],
+      [
+       0.15,
+       0,
+       0
+      ]
+     ],
+     "metrics": false
+    }
+   ]
+  },
+  "pg_v02_mantle_climb_sprint_pistol": {
+   "description": "test playground: sprint, mantle onto the 1 m platform, then the 1.9 m climb onto the stack, stick held (pistol)",
+   "steps": [
+    {
+     "name": "settle",
+     "duration": 1.5,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       0
+      ]
+     ],
+     "rs": [
+      [
+       0,
+       0,
+       0
+      ]
+     ],
+     "lt": [
+      [
+       0,
+       0
+      ]
+     ],
+     "rt": [
+      [
+       0,
+       0
+      ]
+     ],
+     "metrics": false
+    },
+    {
+     "name": "approach",
+     "duration": 4.2,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       0
+      ],
+      [
+       0.15,
+       0,
+       1
+      ]
+     ],
+     "buttons": [
+      {
+       "t": 0.3,
+       "button": "LS",
+       "hold": 0.12
+      },
+      {
+       "t": 1.16,
+       "button": "A",
+       "hold": 0.2
+      },
+      {
+       "t": 2.56,
+       "button": "A",
+       "hold": 0.2
+      }
+     ],
+     "metrics": false
+    },
+    {
+     "name": "release",
+     "duration": 3.0,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       1
+      ],
+      [
+       0.15,
+       0,
+       0
+      ]
+     ],
+     "metrics": false
+    }
+   ]
+  },
+  "pg_v03_stand_hurdle_back_pistol": {
+   "description": "test playground: on the 0.2 m step, stick back (V runs at the camera) and jump over the 1.2 m box; V must keep facing the course, not turn onto the camera yaw (pistol)",
+   "steps": [
+    {
+     "name": "settle",
+     "duration": 2.0,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       0
+      ]
+     ],
+     "rs": [
+      [
+       0,
+       0,
+       0
+      ]
+     ],
+     "lt": [
+      [
+       0,
+       0
+      ]
+     ],
+     "rt": [
+      [
+       0,
+       0
+      ]
+     ],
+     "metrics": false
+    },
+    {
+     "name": "jump",
+     "duration": 1.2,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       0
+      ],
+      [
+       0.28,
+       0,
+       0
+      ],
+      [
+       0.3,
+       0,
+       1
+      ]
+     ],
+     "buttons": [
+      {
+       "t": 0.3,
+       "button": "A",
+       "hold": 0.35
+      }
+     ],
+     "metrics": false
+    },
+    {
+     "name": "release",
+     "duration": 3.5,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       1
+      ],
+      [
+       0.15,
+       0,
+       0
+      ]
+     ],
+     "metrics": false
+    }
+   ]
+  },
+  "pg_v04_reverse_hurdle_back_pistol": {
+   "description": "test playground: Jog away from the camera over the 1.2 m box onto the step, turn round and jump back over it running at the camera; V must keep facing the course (pistol)",
+   "steps": [
+    {
+     "name": "settle",
+     "duration": 1.5,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       0
+      ]
+     ],
+     "rs": [
+      [
+       0,
+       0,
+       0
+      ]
+     ],
+     "lt": [
+      [
+       0,
+       0
+      ]
+     ],
+     "rt": [
+      [
+       0,
+       0
+      ]
+     ],
+     "metrics": false
+    },
+    {
+     "name": "approach",
+     "duration": 4.0,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       0
+      ],
+      [
+       0.4,
+       0,
+       1
+      ],
+      [
+       2.1,
+       0,
+       1
+      ],
+      [
+       2.25,
+       0,
+       -1
+      ]
+     ],
+     "buttons": [
+      {
+       "t": 1.0,
+       "button": "A",
+       "hold": 0.12
+      },
+      {
+       "t": 2.95,
+       "button": "A",
+       "hold": 0.12
+      }
+     ],
+     "metrics": false
+    },
+    {
+     "name": "release",
+     "duration": 3.0,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       -1
+      ],
+      [
+       0.15,
+       0,
+       0
+      ]
+     ],
+     "metrics": false
+    }
+   ]
+  },
+  "pg_v05_drop_vault_sprint_pistol": {
+   "description": "test playground: sprint on the 2.5 m platform over its 1 m edge wall into the drop; the vault clip must play to the fall (pistol)",
+   "steps": [
+    {
+     "name": "settle",
+     "duration": 1.5,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       0
+      ]
+     ],
+     "rs": [
+      [
+       0,
+       0,
+       0
+      ]
+     ],
+     "lt": [
+      [
+       0,
+       0
+      ]
+     ],
+     "rt": [
+      [
+       0,
+       0
+      ]
+     ],
+     "metrics": false
+    },
+    {
+     "name": "approach",
+     "duration": 1.9,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       0
+      ],
+      [
+       0.15,
+       0,
+       1
+      ]
+     ],
+     "buttons": [
+      {
+       "t": 0.3,
+       "button": "LS",
+       "hold": 0.12
+      },
+      {
+       "t": 1.25,
+       "button": "A",
+       "hold": 0.12
+      }
+     ],
+     "metrics": false
+    },
+    {
+     "name": "release",
+     "duration": 3.0,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       1
+      ],
+      [
+       0.15,
+       0,
+       0
+      ]
+     ],
+     "metrics": false
+    }
+   ]
+  },
+  "pg_v06_wide_block_sprint_pistol": {
+   "description": "test playground: sprint at the 1 m box that is 2 m deep along the course: no game slide (it stretched the torso), V climbs onto the box (pistol)",
+   "steps": [
+    {
+     "name": "settle",
+     "duration": 1.5,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       0
+      ]
+     ],
+     "rs": [
+      [
+       0,
+       0,
+       0
+      ]
+     ],
+     "lt": [
+      [
+       0,
+       0
+      ]
+     ],
+     "rt": [
+      [
+       0,
+       0
+      ]
+     ],
+     "metrics": false
+    },
+    {
+     "name": "approach",
+     "duration": 1.65,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       0
+      ],
+      [
+       0.15,
+       0,
+       1
+      ]
+     ],
+     "buttons": [
+      {
+       "t": 0.3,
+       "button": "LS",
+       "hold": 0.12
+      },
+      {
+       "t": 1.16,
+       "button": "A",
+       "hold": 0.12
+      }
+     ],
+     "metrics": false
+    },
+    {
+     "name": "release",
+     "duration": 3.0,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       1
+      ],
+      [
+       0.15,
+       0,
+       0
+      ]
+     ],
+     "metrics": false
+    }
+   ]
+  },
+  "pg_v07_corner_sprint_pistol": {
+   "description": "test playground: sprint very obliquely at the side of the 1 m box beside the 3.5 m stack, reported wide: the mod's hurdle, not the game slide from the wrong side (pistol)",
+   "steps": [
+    {
+     "name": "settle",
+     "duration": 1.5,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       0
+      ]
+     ],
+     "rs": [
+      [
+       0,
+       0,
+       0
+      ]
+     ],
+     "lt": [
+      [
+       0,
+       0
+      ]
+     ],
+     "rt": [
+      [
+       0,
+       0
+      ]
+     ],
+     "metrics": false
+    },
+    {
+     "name": "approach",
+     "duration": 1.9,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       0
+      ],
+      [
+       0.15,
+       0,
+       1
+      ]
+     ],
+     "buttons": [
+      {
+       "t": 0.3,
+       "button": "LS",
+       "hold": 0.12
+      },
+      {
+       "t": 1.25,
+       "button": "A",
+       "hold": 0.12
+      }
+     ],
+     "metrics": false
+    },
+    {
+     "name": "release",
+     "duration": 3.0,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       1
+      ],
+      [
+       0.15,
+       0,
+       0
+      ]
+     ],
+     "metrics": false
+    }
+   ]
+  },
+  "pg_v08_wide_block_jog_pistol": {
+   "description": "test playground: jog at the 1 m box that is 2 m deep along the course: no game slide, V climbs onto the box (pistol)",
+   "steps": [
+    {
+     "name": "settle",
+     "duration": 1.5,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       0
+      ]
+     ],
+     "rs": [
+      [
+       0,
+       0,
+       0
+      ]
+     ],
+     "lt": [
+      [
+       0,
+       0
+      ]
+     ],
+     "rt": [
+      [
+       0,
+       0
+      ]
+     ],
+     "metrics": false
+    },
+    {
+     "name": "approach",
+     "duration": 2.8,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       0
+      ],
+      [
+       0.4,
+       0,
+       1
+      ]
+     ],
+     "buttons": [
+      {
+       "t": 1.48,
+       "button": "A",
+       "hold": 0.12
+      }
+     ],
+     "metrics": false
+    },
+    {
+     "name": "release",
+     "duration": 3.0,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       1
+      ],
+      [
+       0.15,
+       0,
+       0
+      ]
+     ],
+     "metrics": false
+    }
+   ]
+  },
+  "pg_c_driver_walk_pistol": {
+   "description": "test playground: walk across the hood of the parked car from the driver side, pistol: no slide fits: the game vault refused (climb)",
+   "steps": [
+    {
+     "name": "settle",
+     "duration": 1.5,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       0
+      ]
+     ],
+     "rs": [
+      [
+       0,
+       0,
+       0
+      ]
+     ],
+     "lt": [
+      [
+       0,
+       0
+      ]
+     ],
+     "rt": [
+      [
+       0,
+       0
+      ]
+     ],
+     "metrics": false
+    },
+    {
+     "name": "approach",
+     "duration": 3.4699999999999998,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       0
+      ],
+      [
+       0.3,
+       0,
+       0.5
+      ]
+     ],
+     "buttons": [
+      {
+       "t": 1.67,
+       "button": "A",
+       "hold": 0.12
+      }
+     ],
+     "metrics": false
+    },
+    {
+     "name": "release",
+     "duration": 3.0,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       0.5
+      ],
+      [
+       0.15,
+       0,
+       0
+      ]
+     ],
+     "metrics": false
+    }
+   ]
+  },
+  "pg_c_driver_sprint_pistol": {
+   "description": "test playground: sprint across the hood of the parked car from the driver side, pistol: no slide fits: the game vault refused (climb)",
+   "steps": [
+    {
+     "name": "settle",
+     "duration": 1.5,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       0
+      ]
+     ],
+     "rs": [
+      [
+       0,
+       0,
+       0
+      ]
+     ],
+     "lt": [
+      [
+       0,
+       0
+      ]
+     ],
+     "rt": [
+      [
+       0,
+       0
+      ]
+     ],
+     "metrics": false
+    },
+    {
+     "name": "approach",
+     "duration": 2.2800000000000002,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       0
+      ],
+      [
+       0.15,
+       0,
+       1
+      ]
+     ],
+     "buttons": [
+      {
+       "t": 0.3,
+       "button": "LS",
+       "hold": 0.12
+      },
+      {
+       "t": 1.28,
+       "button": "A",
+       "hold": 0.12
+      }
+     ],
+     "metrics": false
+    },
+    {
+     "name": "release",
+     "duration": 3.0,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       1
+      ],
+      [
+       0.15,
+       0,
+       0
+      ]
+     ],
+     "metrics": false
+    }
+   ]
+  },
+  "pg_c_passenger_walk_pistol": {
+   "description": "test playground: walk across the hood of the parked car from the passenger side, pistol: no slide fits: the game vault refused (climb)",
+   "steps": [
+    {
+     "name": "settle",
+     "duration": 1.5,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       0
+      ]
+     ],
+     "rs": [
+      [
+       0,
+       0,
+       0
+      ]
+     ],
+     "lt": [
+      [
+       0,
+       0
+      ]
+     ],
+     "rt": [
+      [
+       0,
+       0
+      ]
+     ],
+     "metrics": false
+    },
+    {
+     "name": "approach",
+     "duration": 3.4699999999999998,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       0
+      ],
+      [
+       0.3,
+       0,
+       0.5
+      ]
+     ],
+     "buttons": [
+      {
+       "t": 1.67,
+       "button": "A",
+       "hold": 0.12
+      }
+     ],
+     "metrics": false
+    },
+    {
+     "name": "release",
+     "duration": 3.0,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       0.5
+      ],
+      [
+       0.15,
+       0,
+       0
+      ]
+     ],
+     "metrics": false
+    }
+   ]
+  },
+  "pg_c_passenger_sprint_pistol": {
+   "description": "test playground: sprint across the hood of the parked car from the passenger side, pistol: no slide fits: the game vault refused (climb)",
+   "steps": [
+    {
+     "name": "settle",
+     "duration": 1.5,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       0
+      ]
+     ],
+     "rs": [
+      [
+       0,
+       0,
+       0
+      ]
+     ],
+     "lt": [
+      [
+       0,
+       0
+      ]
+     ],
+     "rt": [
+      [
+       0,
+       0
+      ]
+     ],
+     "metrics": false
+    },
+    {
+     "name": "approach",
+     "duration": 2.2800000000000002,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       0
+      ],
+      [
+       0.15,
+       0,
+       1
+      ]
+     ],
+     "buttons": [
+      {
+       "t": 0.3,
+       "button": "LS",
+       "hold": 0.12
+      },
+      {
+       "t": 1.28,
+       "button": "A",
+       "hold": 0.12
+      }
+     ],
+     "metrics": false
+    },
+    {
+     "name": "release",
+     "duration": 3.0,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       1
+      ],
+      [
+       0.15,
+       0,
+       0
+      ]
+     ],
+     "metrics": false
+    }
+   ]
   }
  }
 }

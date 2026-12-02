@@ -61,6 +61,9 @@ struct TravMontage
     // of the retarget clip frame = the .utppmm POSE convention); empty in a version 1 file
     std::vector<float> pose;
     bool HasPose() const { return !pose.empty(); }
+    // optional "SIDE L|R|?" line right after the M line (hood slide montages, tools/mmbake/hoodslidebake.py): the side the legs
+    // swing to relative to the montage's forward direction ('L' left, 'R' right, '?' undecided); 0 = no SIDE line (every other file)
+    char side = 0;
 };
 
 struct TraversalFile
@@ -231,6 +234,14 @@ inline bool ParseTraversalText(const std::string& aText, TraversalFile& aOut, st
             return fail("duplicate montage " + m.name);
         if (!next())
             return fail("SEC expected");
+        if (t[0] == "SIDE")
+        {
+            if (t.size() != 2 || (t[1] != "L" && t[1] != "R" && t[1] != "?"))
+                return fail("SIDE L|R|? expected (" + m.name + ")");
+            m.side = t[1][0];
+            if (!next())
+                return fail("SEC expected");
+        }
         while (t[0] == "SEC")
         {
             TravSection s;

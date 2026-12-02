@@ -1,5 +1,5 @@
 #pragma once
-// Running pace after a climb or vault (setting traversal.exitKeepPace, default off). Header-only, allocation-free, deterministic
+// Running pace after a climb or vault (setting traversal.exitKeepPace, default on). Header-only, allocation-free, deterministic
 // (feed dt only).
 //
 // The game ends its own climb or mantle (PSM LocomotionDetailed Climb 8 / Vault 9) with an almost still capsule even while the

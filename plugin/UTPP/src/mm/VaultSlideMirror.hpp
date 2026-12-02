@@ -1,5 +1,5 @@
 #pragma once
-// Vault slide side (option traversal.slideSide, default "Game" = off). Header-only, no RED4ext / Windows types; unit-tested offline
+// Vault slide side (option traversal.slideSide, default "Auto"). Header-only, no RED4ext / Windows types; unit-tested offline
 // (tests/VaultSlideMirrorTest.cpp, rest poses of both motion databases).
 //
 // PROBLEM: a vault the motion layer does not plan is released to the game's own vault animation. The game has one slide clip per
@@ -619,8 +619,8 @@ struct RigMsg
 };
 
 inline integ::SeqlockBuffer<RigMsg> g_rig;
-// option traversal.slideSide (Mode), set by the native
-inline std::atomic<int32_t> g_mode{0};
+// option traversal.slideSide (Mode), set by the native (default 1 = Auto)
+inline std::atomic<int32_t> g_mode{1};
 // Side decision of the current released vault (motion driver, at the plan of a vault it does not play; cleared with the episode):
 // kDecisionNone, or the wanted leg side (Decision::want) encoded below. g_decisionGen changes with every written decision.
 inline constexpr int32_t kDecisionNone = 0, kDecisionRight = 1, kDecisionKeep = 2, kDecisionLeft = 3;

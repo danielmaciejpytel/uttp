@@ -345,7 +345,7 @@ bool g_followFed = false;        // last feed used the follow mode (body spring 
 bool g_fastTurnExitOn = false;   // quick straightening after turns (CET mm.fastTurnExit, default off)
 turnexit::Detector g_turnExit;   // mm/TurnExit.hpp: end of a sustained turn of the input heading while running
 constexpr float kTurnExitMinSpeed = 2.0f; // m/s, planar capsule speed of a run
-bool g_travExitPaceOn = false;   // running pace after climbs (CET traversal.exitKeepPace, default off)
+bool g_travExitPaceOn = true;    // running pace after climbs (CET traversal.exitKeepPace, default on)
 travexit::Window g_travExit;     // mm/TraversalExitPace.hpp: window after the hand-back from the game's climb / vault
 uint64_t g_travExitAccel = 0;    // acceleration queries answered with the game's own acceleration by that window
 bool g_dwellOn = true;           // kill switch UTPPSetMMDwell: minimum segment dwell + relative cost threshold

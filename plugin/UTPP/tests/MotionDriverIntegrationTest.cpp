@@ -4554,7 +4554,8 @@ int main(int argc, char** argv)
                     g_travInfoLines.clear();
                     motiondriver::SetLogger(&TravInfoCapture);
                     const float run[3] = {0.0f, static_cast<float>(vSpeed), 0.0f};
-                    auto vaultOnce = [&](int32_t aKind, bool& aOwnsAtEvent, int& aMotionFeeds, motiondriver::TraversalProbe& aPr) {
+                    auto vaultOnce = [&](int32_t aKind, bool& aOwnsAtEvent, int& aMotionFeeds, motiondriver::TraversalProbe& aPr,
+                                         const motiondriver::TraversalEvent* aHood = nullptr) {
                         capPos[0] = capPos[1] = capPos[2] = 0.0f;
                         for (int i = 0; i < 60; ++i)
                             feedAt(-1, run);
@@ -4565,6 +4566,16 @@ int main(int argc, char** argv)
                         o.behindPoint = o.behindPoint + p0;
                         motiondriver::TraversalEvent ev = toEvent(o, p0, vSpeed);
                         ev.obstacleKind = aKind;
+                        if (aHood) // hood slide data of the script (UTPPFeedTraversalHood)
+                        {
+                            ev.haveHood = aHood->haveHood;
+                            ev.haveHoodForward = aHood->haveHoodForward;
+                            ev.hoodForward[0] = aHood->hoodForward[0];
+                            ev.hoodForward[1] = aHood->hoodForward[1];
+                            ev.hoodHands = aHood->hoodHands;
+                            for (int k = 0; k < 15; ++k)
+                                ev.hoodRise[k] = aHood->hoodRise[k];
+                        }
                         const bool fed = motiondriver::FeedTraversal(ev);
                         aOwnsAtEvent = motiondriver::OwnsTraversal();
                         aPr = motiondriver::ProbeTraversal();
@@ -4580,7 +4591,9 @@ int main(int argc, char** argv)
                     bool ownsVeh = true, ownsStat = false;
                     int motionVeh = -1, motionStat = -1;
                     motiondriver::TraversalProbe pv, ps;
+                    motiondriver::SetTraversalHoodSlide(false); // the vehicle rule as before the hood slide option (option off)
                     const bool fedVeh = vaultOnce(motiondriver::kObstacleVehicle, ownsVeh, motionVeh, pv);
+                    motiondriver::SetTraversalHoodSlide(true);
                     const size_t linesVeh = g_travInfoLines.size();
                     const std::string lineVeh = linesVeh ? g_travInfoLines.back() : std::string("-");
                     const bool fedStat = vaultOnce(motiondriver::kObstacleStatic, ownsStat, motionStat, ps);
@@ -4639,6 +4652,42 @@ int main(int argc, char** argv)
                               lineStat.find(" decision=Hurdle ") != std::string::npos && lineStat.find(" result=Ok(-) montage=") != std::string::npos,
                           "8v TRAV-1 D: one always-on 'UTPP trav:' info line per traversal event (action / kind / decision / result / montage)", d);
                     {
+                        // hood slide on (default): the same vault over a vehicle is decided by the planner. Without the script's hood data
+                        // (no vehicle axis, no profile) nothing may be played over the vehicle: refused (hoodClimb), not owned. With the
+                        // data (axis across the run, flat profile) the shallow vehicle takes the table's Hurdle: owned, motion plays.
+                        g_travInfoLines.clear();
+                        motiondriver::SetLogger(&TravInfoCapture);
+                        bool ownsNo = true, ownsHood = false;
+                        int motionNo = -1, motionHood = -1;
+                        motiondriver::TraversalProbe pn, ph;
+                        const bool fedNo = vaultOnce(motiondriver::kObstacleVehicle, ownsNo, motionNo, pn);
+                        const std::string lineNo = g_travInfoLines.empty() ? std::string("-") : g_travInfoLines.back();
+                        motiondriver::TraversalEvent hood;
+                        hood.haveHood = true;
+                        hood.haveHoodForward = true;
+                        hood.hoodForward[0] = 1.0f; // the vehicle's axis across V's run (+Y)
+                        hood.hoodForward[1] = 0.0f;
+                        hood.hoodHands = 0;
+                        const bool fedHood = vaultOnce(motiondriver::kObstacleVehicle, ownsHood, motionHood, ph, &hood);
+                        const std::string lineHood = g_travInfoLines.size() > 1 ? g_travInfoLines.back() : std::string("-");
+                        motiondriver::SetLogger(nullptr);
+                        char dh[900];
+                        std::snprintf(dh, sizeof dh, "no data: fed %d %s(%s) owns %d feeds %d '%s' | data: fed %d %s(%s) owns %d feeds %d '%s'",
+                                      fedNo ? 1 : 0, motiontrav::ToString(static_cast<motiontrav::StartResult>(pn.lastResult)), pn.reason,
+                                      ownsNo ? 1 : 0, motionNo, lineNo.c_str(), fedHood ? 1 : 0,
+                                      motiontrav::ToString(static_cast<motiontrav::StartResult>(ph.lastResult)), ph.reason, ownsHood ? 1 : 0,
+                                      motionHood, lineHood.c_str());
+                        Check(fedNo && pn.lastResult == static_cast<int32_t>(motiontrav::StartResult::Unsupported) &&
+                                  std::string(pn.reason) == "hoodClimb" && !ownsNo && motionNo == 0 &&
+                                  lineNo.find(" hoodslide=noAxis ") != std::string::npos,
+                              "8v hood slide on: a vault over a vehicle without the script's hood data is refused (hoodClimb), never played", dh);
+                        Check(fedHood && ph.lastResult == static_cast<int32_t>(motiontrav::StartResult::Ok) && ownsHood && motionHood > 0 &&
+                                  lineHood.find(" decision=Hurdle ") != std::string::npos &&
+                                  lineHood.find(" hoodslide=shallow want=") != std::string::npos && lineHood.find(" axis=1 ") != std::string::npos,
+                              "8v hood slide on: with the hood data the shallow vehicle takes the owned Hurdle (data reach the plan)", dh);
+                        g_travInfoLines.clear();
+                    }
+                    {
                         // drop vault wiring: the event's measured floor and option bit reach the plan; off = the Hurdle as before
                         auto dropOnce = [&](bool aOption, std::string& aLine) {
                             g_travInfoLines.clear();
@@ -4684,7 +4733,9 @@ int main(int argc, char** argv)
                         bool ownsOff = true;
                         int motionOff = -1;
                         motiondriver::TraversalProbe po;
+                        motiondriver::SetTraversalHoodSlide(false); // the vehicle left to the game (hood slide off)
                         const bool fedOff = vaultOnce(motiondriver::kObstacleVehicle, ownsOff, motionOff, po);
+                        motiondriver::SetTraversalHoodSlide(true);
                         const std::string s1 = motionhost::Status();
                         motionhost::SetClimbRelease(true);
                         auto cnt = [](const std::string& s, const char* k) { return std::strtoull(StatusField(s, k).c_str(), nullptr, 10); };

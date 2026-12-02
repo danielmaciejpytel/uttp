@@ -49,7 +49,7 @@
 // 2026-10-28 vehicle edge zeroing (OnFeed, GameLookCore.hpp EdgeZero): after the PSM vehicle bit clears in third person the
 // hook drives YawInput to 0 for 0.3 s (no heading lock or target needed; pitch untouched), so the on-foot controller has no
 // look offset to turn V onto (unmount swivel, feed yaw +10.9 -> -8.3 in 0.2 s). The component is resolved at the edge.
-// Traversal look hold (setting traversal.keepFacing, default off; GameLookCore.hpp TravLook): while the game's own vault or
+// Traversal look hold (setting traversal.keepFacing, default on; GameLookCore.hpp TravLook): while the game's own vault or
 // climb runs in third person the normal write pauses and the look is held along V (YawInput driven to 0, the
 // RotateEntityToCamera read zeroed), so the game does not turn V onto the camera direction; the write resumes as a first
 // write at the end. A per-frame trace of the traversal (mm.trace, throttled) shows the mechanism with the setting on or off.
@@ -187,10 +187,11 @@ std::atomic<float> g_edgeFirstYawIn{0}, g_edgeLastYawIn{0}, g_edgeLastEntYaw{0},
     g_edgeMaxDelta{0};
 std::atomic<uint64_t> g_edgeArms{0}, g_edgeWritesTotal{0};
 
-// Traversal look hold (GameLookCore.hpp TravLook; setting traversal.keepFacing, default off). Published by the game thread
+// Traversal look hold (GameLookCore.hpp TravLook; setting traversal.keepFacing, default on). Published by the game thread
 // (state enter / feed): the sequence, then the hold flag. Hook state only inside g_busy.
-std::atomic<bool> g_travKeep{false};  // the setting
+std::atomic<bool> g_travKeep{true};   // the setting (default on)
 std::atomic<bool> g_travHold{false};  // hold window open
+std::atomic<int64_t> g_travFeedNs{0}; // last locomotion feed or hold start; a hold without feeds ends (kTravStaleNs)
 std::atomic<bool> g_travTrace{false}; // diagnostic trace window (traversal in third person while mm.trace is on)
 std::atomic<uint32_t> g_travSeq{0};
 EdgeZero g_travZero;        // only inside g_busy
@@ -243,6 +244,20 @@ int64_t NowNs()
 {
     return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch())
         .count();
+}
+
+// Hook side: the hold flag, ended when no locomotion feed came for kTravStaleNs (the feed alone closes the window, so a
+// stopped feed - motion switched off during a climb - must not hold the look for the rest of the session).
+constexpr int64_t kTravStaleNs = 1000000000; // 1 s
+bool TravHoldLive()
+{
+    if (!g_travHold.load(std::memory_order_acquire))
+        return false;
+    if (NowNs() - g_travFeedNs.load(std::memory_order_relaxed) <= kTravStaleNs)
+        return true;
+    if (g_travHold.exchange(false, std::memory_order_acq_rel))
+        g_resetReq.store(true, std::memory_order_relaxed); // the normal write restarts as a first write
+    return false;
 }
 
 struct CompRead
@@ -364,7 +379,7 @@ void DetourApply(void* aComp, float aDt, float aYaw, float aPitch, float aExtYaw
     float wroteYaw = 0.0f, wrotePitch = 0.0f;
     void* comp = g_comp.load(std::memory_order_acquire);
     // traversal look hold (traversal.keepFacing): the normal write pauses, the block below holds the look along V
-    const bool travHold = g_travHold.load(std::memory_order_acquire);
+    const bool travHold = TravHoldLive();
     if (comp && aComp == comp)
     {
         g_callsComp.fetch_add(1, std::memory_order_relaxed);
@@ -717,7 +732,7 @@ __declspec(noinline) bool DetourLookVars(void* aComp, float* aOut)
     g_rotLastYaw.store(yaw, std::memory_order_relaxed);
     g_rotLastNs.store(now, std::memory_order_relaxed);
     bool zeroed = false;
-    const bool travHold = g_travHold.load(std::memory_order_acquire); // traversal look hold (traversal.keepFacing)
+    const bool travHold = TravHoldLive(); // traversal look hold (traversal.keepFacing)
     if (!RotateZeroGate(playerComp, exitAge, edgeAge, travHold))
         g_rotPassed.fetch_add(1, std::memory_order_relaxed);
     else if (!RotateYawZeroable(yaw))
@@ -1269,6 +1284,7 @@ void TravEventLocked(TravEvent aEv, bool aEarly, int64_t aNow)
         g_travRotZeroedAt = g_travRotZeroed.load(std::memory_order_relaxed);
         g_travSeq.fetch_add(1, std::memory_order_acq_rel);
         g_resetReq.store(true, std::memory_order_relaxed); // the paused normal write restarts as a first write
+        g_travFeedNs.store(aNow, std::memory_order_relaxed);
         g_travHold.store(true, std::memory_order_release);
         if (g_travLogs++ < 100)
             LogInfo("UTPP gamelook: traversal look hold ON (%s; entYaw=%.2f yawIn=%.2f lookYaw=%.2f headingLocked=%d "
@@ -1367,6 +1383,7 @@ void OnFeed(bool aVehicleBit, bool aTpp, bool aTraversal, bool aTrace, float aEn
 {
     std::lock_guard lock(g_coldMutex);
     const int64_t now = NowNs();
+    g_travFeedNs.store(now, std::memory_order_relaxed);
     {
         // traversal look hold: opened by a traversal feed (unless a state enter opened it already), closed after the tail
         const TravEvent tev = g_travLook.Feed(g_travKeep.load(std::memory_order_relaxed), aTraversal, aTpp,

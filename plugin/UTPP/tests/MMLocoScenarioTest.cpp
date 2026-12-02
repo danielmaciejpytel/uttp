@@ -10181,6 +10181,7 @@ void ApplySuiteBaseSettings(bool aPrint)
         g_replantMain = all ? 2 : 0;
         SetFootReplant(g_replantMain);
         SetKneeFix(all ? 7 : 0); // batch 2 knee fix: off outside SectionKnee (the older sections keep their numbers); batch 5: shipped 7
+        SetTraversalExitKeepPace(all); // running pace after climbs (shipped on): off outside SectionTravExit (it sets its own value)
         // B2 strafe S1: off outside SectionStrafe (the older sections keep their numbers); diagnostic UTPP_LOCO_STRAFE_ALL=1
         // keeps the shipped default (strafe on) in every section
         char es[4] = {};
@@ -10322,8 +10323,10 @@ struct TravExitRun
     std::vector<int> gate;    // gate the acceleration query of that feed saw (the one of the feed before it)
     float toRun = -1.0f;      // s from the hand-back until the capsule reaches 3.5 m/s (-1 = not within the run)
     float windowAccel = 0.0f; // acceleration queries answered by the window during the hand-back (status travExitAccel)
+    std::vector<int> clips;   // playing clip index per feed after the hand-back
 };
-TravExitRun RunTravExit(bool aOn, float aReleaseFrom, float aReleaseTo, int aDetail, bool aForceClose)
+// aV0: capsule speed at the hand-back (0 = stopped; the in-game logs show 0.9 .. 1.5 m/s at the end of the game's climb)
+TravExitRun RunTravExit(bool aOn, float aReleaseFrom, float aReleaseTo, int aDetail, bool aForceClose, float aV0 = 0.0f)
 {
     TravExitRun r;
     SetTraversalExitKeepPace(aOn);
@@ -10363,7 +10366,7 @@ TravExitRun RunTravExit(bool aOn, float aReleaseFrom, float aReleaseTo, int aDet
     };
     for (int i = 0; i < 90; ++i) // run 1.5 s
         frame(1, 0u, 1.0f, true);
-    v = 0.0f;
+    v = aV0;
     // the game's traversal: kPsmDetailed (0x40) with the detail field at bit 16 holding detail + 1 (PsmDetailOf subtracts 1)
     const uint32_t psm = 0x40u | (uint32_t(aDetail + 1) << 16);
     for (int i = 0; i < 60; ++i) // the capsule ends almost still
@@ -10382,6 +10385,7 @@ TravExitRun RunTravExit(bool aOn, float aReleaseFrom, float aReleaseTo, int aDet
         }
         r.at.push_back(a);
         r.speed.push_back(v);
+        r.clips.push_back(int(Field(Status(), "clip") + 0.5f));
         if (r.toRun < 0.0f && v >= 3.5f)
             r.toRun = t + dt;
     }
@@ -10441,6 +10445,53 @@ void CheckTravExit(int aDetail)
           std::to_string(relZeroAfter));
 }
 
+// The in-game climb of the playground chain (logged A/B pair, same obstacle, stick held): the game hands back at 1.15 m/s. Logged with
+// the option off the capsule needs 0.45 s to 3.2 m/s (1.15 -> 1.52 -> 2.41 -> 2.87 -> 3.23, start-profile acceleration); logged with
+// it on 0.15 s to 3.85 (1.10 -> 2.10 -> 3.85). The same hand-back here: on reaches 3.5 m/s within 0.2 s, at least 0.3 s sooner than
+// off; while the stick is held on picks no stop clip and no restart (start / walk-to-sprint clip), off restarts through one.
+void CheckTravExitLogged(const char* aDbPath)
+{
+    const std::string tag = "travexit logged climb hand-back 1.15 m/s";
+    static utpp::mm::Database names; // the same file the host loaded: clip index -> name
+    std::string err;
+    if (names.NumClips() == 0 && !names.LoadFromFile(aDbPath, kExpectedRigHash, err))
+    {
+        Check(tag + ": database names read", false, err);
+        return;
+    }
+    const TravExitRun off = RunTravExit(false, -1.0f, -1.0f, 8, false, 1.15f);
+    const TravExitRun on = RunTravExit(true, -1.0f, -1.0f, 8, false, 1.15f);
+    const auto stopsStarts = [](const TravExitRun& aR, int& aStops, int& aStarts, std::string& aList, int& aRunToWalk) {
+        aStops = aStarts = aRunToWalk = 0;
+        std::string last;
+        for (const int ci : aR.clips)
+        {
+            const std::string c = ci >= 0 && uint32_t(ci) < names.NumClips() ? std::string(names.ClipName(uint32_t(ci))) : std::string("-");
+            const bool stop = c.find("_Stop") != std::string::npos;
+            const bool start = c.find("_Start") != std::string::npos || c.find("Walk_to_Sprint") != std::string::npos;
+            aStops += stop ? 1 : 0;
+            aStarts += start ? 1 : 0;
+            aRunToWalk += c.find("Run_to_Walk") != std::string::npos ? 1 : 0;
+            if (c != last)
+                aList += " " + c;
+            last = c;
+        }
+    };
+    int offStops = 0, offStarts = 0, onStops = 0, onStarts = 0, offRunToWalk = 0, onRunToWalk = 0;
+    std::string offList, onList;
+    stopsStarts(off, offStops, offStarts, offList, offRunToWalk);
+    stopsStarts(on, onStops, onStarts, onList, onRunToWalk);
+    std::printf("[INFO] %s: to 3.5 m/s off %.2f s on %.2f s; off stop/start feeds %d/%d clips%s; on stop/start feeds %d/%d clips%s; run-to-walk "
+                "feeds off %d on %d\n",
+                tag.c_str(), double(off.toRun), double(on.toRun), offStops, offStarts, offList.c_str(), onStops, onStarts,
+                onList.c_str(), offRunToWalk, onRunToWalk);
+    Check(tag + " on: 3.5 m/s within 0.2 s of the hand-back, at least 0.3 s sooner than off",
+          on.toRun > 0.0f && on.toRun <= 0.2f && off.toRun > 0.0f && off.toRun - on.toRun >= 0.3f,
+          std::to_string(on.toRun) + " vs " + std::to_string(off.toRun));
+    Check(tag + " on: no stop clip and no restart clip while the stick is held; off restarts", onStops == 0 && onStarts == 0 &&
+          offStarts > 0, "on" + onList + " | off" + offList);
+}
+
 void SectionTravExit(int argc, char** argv, const std::vector<uint64_t>& aHashes, const std::vector<int16_t>& aParents, void* aRig)
 {
     BeginSection("SectionTravExit");
@@ -10456,6 +10507,7 @@ void SectionTravExit(int argc, char** argv, const std::vector<uint64_t>& aHashes
     g_game059 = true;
     CheckTravExit(8); // climb
     CheckTravExit(9); // vault
+    CheckTravExitLogged(argv[1]);
     g_game059 = game059;
 }
 } // namespace

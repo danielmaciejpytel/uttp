@@ -1545,12 +1545,17 @@ int main(int argc, char** argv)
         const int32_t vKept = motiondriver::QueryTraversalVault(hurdle);
         motiondriver::TraversalEvent hurdleVeh = hurdle;
         hurdleVeh.obstacleKind = motiondriver::kObstacleVehicle;
+        motiondriver::SetTraversalHoodSlide(false); // hood slide off: the vehicle stays the game's (2), as before the option
         const int32_t vKeptVeh = motiondriver::QueryTraversalVault(hurdleVeh);
+        motiondriver::SetTraversalHoodSlide(true); // on (default): the mod cannot plan now, so the vehicle stays the game's (2)
+        const int32_t vKeptVehHood = motiondriver::QueryTraversalVault(hurdleVeh);
         const std::string keep5 = field("budgetKeep=");
-        Check(tripped5 && keptBefore5 && vKept == 0 && vKeptVeh == 2 && keep5 == "1" &&
-                  LogCount("result=NotPlanned(budget)") == budgetChecks + 2,
-              "8k2 vault query in a kept pause: refused (0), vehicle 2, two NotPlanned(budget) lines, the pause stays kept",
-              "verdict " + std::to_string(vKept) + " vehicle " + std::to_string(vKeptVeh) + " budgetKeep=" + keep5);
+        Check(tripped5 && keptBefore5 && vKept == 0 && vKeptVeh == 2 && vKeptVehHood == 2 && keep5 == "1" &&
+                  LogCount("result=NotPlanned(budget)") == budgetChecks + 3,
+              "8k2 vault query in a kept pause: refused (0), vehicle 2 (hood slide off and on: nothing to play), three NotPlanned(budget) lines, the "
+              "pause stays kept",
+              "verdict " + std::to_string(vKept) + " vehicle " + std::to_string(vKeptVeh) + " vehicle hood " + std::to_string(vKeptVehHood) +
+                  " budgetKeep=" + keep5);
         // melee release inside a kept pause ends it too
         fresh();
         const bool tripped4 = runToTrip(drawn, 700);
@@ -1849,24 +1854,33 @@ int main(int argc, char** argv)
             const int32_t vDeep = motiondriver::QueryTraversalVault(deep);
             motiondriver::TraversalEvent veh = deep;
             veh.obstacleKind = motiondriver::kObstacleVehicle;
+            motiondriver::SetTraversalHoodSlide(false); // hood slide off: the vehicle vault is left to the game (2) as before the option
             const int32_t vVeh = motiondriver::QueryTraversalVault(veh);
+            motiondriver::SetTraversalHoodSlide(true); // on (default): no hood slide montage in this bundle, no hurdle: the game's (2)
+            const int32_t vVehHood = motiondriver::QueryTraversalVault(veh);
             const int32_t vClimb = motiondriver::QueryTraversalVault(ClimbEvent(0.6f, 1.0f));
             motiondriver::SetTraversalNoClipVault(false);
             const int32_t vOff = motiondriver::QueryTraversalVault(deep);
+            const int32_t vOffVeh = motiondriver::QueryTraversalVault(veh); // the hood slide still answers vehicles (here 2)
             motiondriver::SetTraversalNoClipVault(true);
             const motiondriver::TraversalProbe q1 = motiondriver::ProbeTraversal();
-            char d[200];
-            std::snprintf(d, sizeof d, "deep %d vehicle %d climb %d off %d; events %llu->%llu plans %llu->%llu checks +%llu refusals +%llu",
-                          vDeep, vVeh, vClimb, vOff, static_cast<unsigned long long>(q0.events), static_cast<unsigned long long>(q1.events),
-                          static_cast<unsigned long long>(q0.plans), static_cast<unsigned long long>(q1.plans),
-                          static_cast<unsigned long long>(q1.vaultChecks - q0.vaultChecks),
+            char d[240];
+            std::snprintf(d, sizeof d,
+                          "deep %d vehicle %d hood %d climb %d off %d off-vehicle %d; events %llu->%llu plans %llu->%llu checks +%llu "
+                          "refusals +%llu",
+                          vDeep, vVeh, vVehHood, vClimb, vOff, vOffVeh, static_cast<unsigned long long>(q0.events),
+                          static_cast<unsigned long long>(q1.events), static_cast<unsigned long long>(q0.plans),
+                          static_cast<unsigned long long>(q1.plans), static_cast<unsigned long long>(q1.vaultChecks - q0.vaultChecks),
                           static_cast<unsigned long long>(q1.vaultRefusals - q0.vaultRefusals));
-            Check(vDeep == 0 && vVeh == 2 && vClimb == -1 && vOff == -1,
-                  "8g vault query: deep block refused (0), vehicle left to the game (2), climb event / option off -> -1", d);
+            Check(vDeep == 0 && vVeh == 2 && vVehHood == 2 && vClimb == -1 && vOff == -1 && vOffVeh == 2,
+                  "8g vault query: deep block refused (0), vehicle left to the game (2) with the hood slide off, and with it on for a "
+                  "bundle without hood slide montages and no Hurdle (also with climb instead of passing through off), climb event / "
+                  "option off -> -1",
+                  d);
             Check(q1.events == q0.events && q1.plans == q0.plans && q1.accepted == q0.accepted && q1.yields == q0.yields &&
-                      motiondriver::OwnsTraversal() == own0 && q1.vaultChecks == q0.vaultChecks + 2 &&
+                      motiondriver::OwnsTraversal() == own0 && q1.vaultChecks == q0.vaultChecks + 4 &&
                       q1.vaultRefusals == q0.vaultRefusals + 1,
-                  "8g vault query: no traversal state change (events, plans, ownership), two checks and one refusal counted", d);
+                  "8g vault query: no traversal state change (events, plans, ownership), four checks and one refusal counted", d);
         }
         // (a) accept -> true at FeedTraversal, through the montage and the MM part of the episode; detail leaves 8 -> false
         motiondriver::TestForceTraversal(mantle, false);
