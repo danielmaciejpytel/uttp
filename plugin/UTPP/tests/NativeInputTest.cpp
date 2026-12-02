@@ -12,6 +12,7 @@
 
 #include "../src/input/NativeInputCore.hpp"
 #include "../src/input/ApproachCore.hpp"
+#include "../src/input/LocomotionCore.hpp"
 
 using namespace utpp::freemove::nativein;
 
@@ -32,11 +33,19 @@ static void Check(bool aOk, const std::string& aWhat)
 static const Pat* const kAll[] = {&kPatReader,  &kPatCaller, &kPatHandlerCall, &kPatLookup, &kPatMoveX, &kPatMoveY,
                                   &kPatStoreY,  &kPatGuardA, &kPatGuardB, &kPatBranch, &kPatAnimX,       &kPatAnimY,  &kPatAnimSet};
 
+static const Pat* const kMirror[] = {&kPatMirrorLeaf, &kPatMirrorCall, &kPatRecordLookup, &kPatClimbScanTest};
+
 // Image with every pattern placed at its RVA and its rel32 fields resolved to the expected targets.
 static std::vector<uint8_t> MakeImage()
 {
     std::vector<uint8_t> img(0xC00000, 0xCC);
-    for (const Pat* p : kAll)
+    std::vector<const Pat*> all(std::begin(kAll), std::end(kAll));
+    all.insert(all.end(), std::begin(kMirror), std::end(kMirror));
+    for (size_t i = 0; i < all.size(); ++i)
+        for (size_t j = i + 1; j < all.size(); ++j)
+            Check(all[i]->rva + all[i]->len <= all[j]->rva || all[j]->rva + all[j]->len <= all[i]->rva,
+                  "patterns do not overlap @rva " + std::to_string(all[i]->rva) + " / " + std::to_string(all[j]->rva));
+    for (const Pat* p : all)
     {
         std::memcpy(img.data() + p->rva, p->bytes, p->len);
         auto fix = [&](int aOff, uint64_t aTarget)
@@ -115,6 +124,137 @@ static void TestSynthetic()
     (void)animOnly;
 }
 
+static Verdict RunMirror(const std::vector<uint8_t>& aImg)
+{
+    auto read = [&](uint64_t aRva, uint8_t* aDst, size_t aLen)
+    {
+        if (aRva + aLen > aImg.size())
+            return false;
+        std::memcpy(aDst, aImg.data() + aRva, aLen);
+        return true;
+    };
+    return VerifyRecordMirror(read);
+}
+
+// Record mirror proof: clean image passes; every compared byte and every rel32 retarget of the four patterns fails closed
+// and leaves the reader verdict untouched.
+static void TestMirrorProof()
+{
+    const std::vector<uint8_t> img = MakeImage();
+    Check(RunMirror(img).ok, std::string("record mirror proven on the clean image: ") + RunMirror(img).why);
+    const std::vector<uint8_t> small(0x1000, 0);
+    Check(!RunMirror(small).ok, "record mirror: unreadable image fails closed");
+    int mutations = 0;
+    for (const Pat* p : kMirror)
+    {
+        for (size_t i = 0; i < p->len; ++i)
+        {
+            const bool inRel0 = p->rel0Off >= 0 && i >= static_cast<size_t>(p->rel0Off) && i < static_cast<size_t>(p->rel0Off) + 4;
+            if (inRel0 && i != static_cast<size_t>(p->rel0Off))
+                continue;
+            std::vector<uint8_t> m = img;
+            m[p->rva + i] ^= 0x01;
+            const Verdict mv = RunMirror(m);
+            const Verdict rv = Run(m);
+            ++mutations;
+            Check(!mv.ok, "record mirror mutation fails closed @rva " + std::to_string(p->rva) + "+" + std::to_string(i));
+            Check(rv.ok && rv.animOk, "record mirror mutation leaves the reader verdict @rva " + std::to_string(p->rva) + "+" +
+                                          std::to_string(i));
+        }
+    }
+    Check(mutations == 46 - 3 + 37 - 3 + 22 + 32, "record mirror mutation sweep ran (" + std::to_string(mutations) + ")");
+}
+
+static void TestRecordVector()
+{
+    float x = 0.0f, y = 0.0f;
+    const float dz = 0.15f;
+    Check(RecordVector(0.0f, -1.0f, dz, x, y) && x == 0.0f && y == 1.0f, "(0,-1) -> (0,1)");
+    Check(RecordVector(0.0f, 1.0f, dz, x, y) && x == 0.0f && y == 1.0f, "(0,1) -> (0,1)");
+    Check(RecordVector(0.7f, -0.7f, dz, x, y) && x == 0.0f && std::fabs(y - std::sqrt(0.98f)) < 1e-6f, "(0.7,-0.7) -> (0,~0.99)");
+    Check(RecordVector(1.0f, 0.0f, dz, x, y) && x == 0.0f && y == 1.0f, "(1,0) -> (0,1)");
+    Check(RecordVector(-0.5f, 0.0f, dz, x, y) && x == 0.0f && y == 0.5f, "(-0.5,0) -> (0,0.5): magnitude kept");
+    Check(RecordVector(3.0f, -4.0f, dz, x, y) && x == 0.0f && y == 1.0f, "|v| > 1 clamps to (0,1)");
+    Check(!RecordVector(0.05f, -0.1f, dz, x, y) && x == 0.05f && y == -0.1f, "below the deadzone passes through");
+    Check(!RecordVector(0.0f, 0.0f, dz, x, y) && x == 0.0f && y == 0.0f, "zero passes through");
+    Check(RecordVector(0.0f, -0.15f, dz, x, y) && x == 0.0f && y == 0.15f, "exactly the deadzone rewrites");
+    Check(!RecordVector(0.0f, std::nextafter(-0.15f, 0.0f), dz, x, y), "just below the deadzone passes through");
+    x = y = 9.0f;
+    Check(!RecordVector(NAN, 0.5f, dz, x, y) && x == 0.0f && y == 0.0f, "NaN -> (0,0) and false");
+    x = y = 9.0f;
+    Check(!RecordVector(0.5f, -INFINITY, dz, x, y) && x == 0.0f && y == 0.0f, "inf -> (0,0) and false");
+    Check(RecordVector(0.0f, -0.0f, 0.0f, x, y) && x == 0.0f && y == 0.0f, "deadzone 0: zero vector rewrites to (0,0)");
+}
+
+// The scan record and the scripts can never disagree: for finite unit-disc sticks and an active Core, RecordVector rewrites
+// exactly when FilterAxis does, and to the same values (MoveX -> 0, MoveY -> |stick|).
+static void TestRecordAgreesWithFilterAxis()
+{
+    namespace fm = utpp::freemove;
+    const float zones[] = {0.0f, 0.15f, 0.3f, 0.9f};
+    uint32_t seed = 12345u;
+    auto rnd = [&]()
+    {
+        seed = seed * 1664525u + 1013904223u;
+        return static_cast<float>(seed >> 8) / static_cast<float>(1u << 24) * 2.0f - 1.0f;
+    };
+    int compared = 0, rewrites = 0, passes = 0;
+    bool agree = true, inactivePasses = true;
+    for (float dz : zones)
+    {
+        fm::Core c;
+        fm::Params prm;
+        prm.deadzone = dz;
+        Check(c.SetParams(prm) && c.Deadzone() == dz, "Deadzone() reads the configured deadzone");
+        c.SetInstalled(true);
+        c.SetEnabled(true);
+        double now = 1.0;
+        for (int i = 0; i < 4000; ++i)
+        {
+            now += 1.0 / 60.0;
+            float sx = rnd(), sy = rnd();
+            if (i % 7 == 0)
+            {
+                // exact deadzone boundary along a diagonal and an axis
+                sx = 0.0f;
+                sy = -dz;
+            }
+            if (i % 11 == 0)
+            {
+                sx *= 0.2f;
+                sy *= 0.2f;
+            }
+            if (!(fm::StickMagnitude(sx, sy) <= 1.0f))
+                continue;
+            const bool active = (i % 5) != 0;
+            c.Heartbeat(now, active, 5.0f, 0);
+            if (!active)
+                c.SetHold(true);
+            // prime both axes, then read the pair the scripts would see
+            c.FilterAxis(fm::Axis::Y, sy, now);
+            c.FilterAxis(fm::Axis::X, sx, now);
+            const float fx = c.FilterAxis(fm::Axis::X, sx, now);
+            const float fy = c.FilterAxis(fm::Axis::Y, sy, now);
+            const bool coreActive = c.Active(now);
+            float rx = sx, ry = sy;
+            const bool rw = coreActive && RecordVector(sx, sy, c.Deadzone(), rx, ry);
+            if (!coreActive)
+                inactivePasses = inactivePasses && fx == sx && fy == sy && !rw;
+            if (rw)
+                ++rewrites;
+            else
+                ++passes;
+            agree = agree && fx == rx && fy == ry;
+            c.SetHold(false);
+            ++compared;
+        }
+    }
+    Check(compared > 10000 && rewrites > 1000 && passes > 1000,
+          "agreement sweep ran (" + std::to_string(compared) + ", rewrites " + std::to_string(rewrites) + ")");
+    Check(agree, "RecordVector agrees bit for bit with FilterAxis (X, Y) on an active / inactive Core");
+    Check(inactivePasses, "inactive Core: scripts see the raw stick and the record is not rewritten");
+}
+
 static void TestReal(const char* aPath)
 {
     std::ifstream f(aPath, std::ios::binary);
@@ -146,6 +286,8 @@ static void TestReal(const char* aPath)
     };
     const Verdict v = VerifyReader(kRvaHandlerActionValue, kHashMoveX, kHashMoveY, read);
     Check(v.ok && v.animOk, std::string("real 2.5 exe proven: ") + v.why);
+    const Verdict mv = VerifyRecordMirror(read);
+    Check(mv.ok, std::string("real 2.5 exe record mirror proven: ") + mv.why);
 }
 
 static void TestArming()
@@ -273,6 +415,9 @@ int main(int argc, char** argv)
     TestGuardAndLatch();
     TestClamp();
     TestApproachCommands();
+    TestMirrorProof();
+    TestRecordVector();
+    TestRecordAgreesWithFilterAxis();
     if (argc > 1)
         TestReal(argv[1]);
     std::printf("native input test: %d passed, %d failed%s\n", g_pass, g_fail, argc > 1 ? " (real exe checked)" : "");

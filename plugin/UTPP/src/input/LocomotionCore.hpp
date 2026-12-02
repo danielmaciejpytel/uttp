@@ -162,6 +162,8 @@ public:
     bool Enabled() const { return m_enabled.load(std::memory_order_acquire); }
     bool Killed() const { return m_killed.load(std::memory_order_acquire); }
     uint32_t BlockMask() const { return m_blockMask.load(std::memory_order_relaxed); }
+    // Side-effect-free read of the stick deadzone FilterAxis uses (for native consumers on other threads).
+    float Deadzone() const { return m_deadzone.load(std::memory_order_relaxed); }
 
     // Script heartbeat (every PSM locomotion update). aGameBits: Reason bits 0..14 seen this frame.
     void Heartbeat(double aNow, bool aOwnerSaysTpp, float aCameraDist2D, uint32_t aGameBits)

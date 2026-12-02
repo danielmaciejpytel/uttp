@@ -37,6 +37,12 @@
 // original first; unarmed it only counts and samples the hardware vector, armed (approach running and the move override
 // live) it overwrites the unit-clamped vector at this+0x90 / +0x94 and re-writes the two anim variables.
 //
+// Obstacle record mirror (climb / vault scan direction): a second function-level hook on the leaf the reader calls to mirror
+// its vector into the per-player obstacle record (2.5 exe RVA 0x648EF8, byte proof in NativeInputCore.hpp, attached only
+// after the reader hook). While Locomotion is active it hands the leaf (0, min(|v|, 1)) instead of the camera-relative
+// stick (the record is read in the entity frame and V faces her move direction); otherwise the original pointer passes
+// through unchanged. It never writes the reader's +0x90 / +0x94 or the anim variables.
+//
 // Hot path (detours): atomics, one opcode-handler call to peek a constant CName argument, no logging, no allocation,
 // no locks. The argument peek is SEH-guarded; a fault latches the kill switch for the session.
 
@@ -52,6 +58,7 @@
 #include <RED4ext/Scripting/Stack.hpp>
 
 #include <atomic>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -122,6 +129,19 @@ std::atomic<uint64_t> g_nativeFallbackBranch{0}; // armed frames where the reade
 std::atomic<uint64_t> g_nativeFaults{0};
 std::atomic<uint32_t> g_hwXBits{0}; // last hardware vector the reader produced (this+0x90 / +0x94 after the original)
 std::atomic<uint32_t> g_hwYBits{0};
+// Obstacle record mirror hook (leaf called by the reader; see the header comment).
+using Mirror_t = void* (*)(void*, void*, const float*);
+Mirror_t g_origMirror = nullptr;
+uint8_t* g_mirrorTarget = nullptr;
+std::atomic<bool> g_mirrorAttached{false};
+std::atomic<bool> g_mirrorFault{false};
+std::atomic<uint64_t> g_mirrorCalls{0};
+std::atomic<uint64_t> g_mirrorRewrites{0};
+std::atomic<uint64_t> g_mirrorFaults{0};
+std::atomic<uint32_t> g_mirInXBits{0}; // last vector the reader handed the leaf / the one passed on (rewrites only)
+std::atomic<uint32_t> g_mirInYBits{0};
+std::atomic<uint32_t> g_mirOutXBits{0};
+std::atomic<uint32_t> g_mirOutYBits{0};
 float g_lastCmdX = 0.0f; // last stick command of the approach step (game thread)
 float g_lastCmdY = 0.0f;
 
@@ -347,6 +367,48 @@ void DetourReader(void* aSelf)
         g_nativeAnimWrites.fetch_add(1, std::memory_order_relaxed);
     if (fallback)
         g_nativeFallbackBranch.fetch_add(1, std::memory_order_relaxed);
+}
+
+__declspec(noinline) bool SampleMirrorInput(const float* aV, float& aX, float& aY)
+{
+    __try
+    {
+        aX = aV[0];
+        aY = aV[1];
+        return true;
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER)
+    {
+        return false;
+    }
+}
+
+// Runs inside the original reader (its tail call to the mirror leaf). Pass-through (the game's own pointer) unless Locomotion
+// is active and the stick is above the deadzone; then the leaf stores (0, min(|v|, 1)) from a local copy. The original call is
+// never wrapped in SEH (a game fault stays a game fault); only the read of the caller's vector is guarded.
+void* DetourRecordMirror(void* aSys, void* aHandle, const float* aV)
+{
+    g_mirrorCalls.fetch_add(1, std::memory_order_relaxed);
+    if (!aV || g_mirrorFault.load(std::memory_order_relaxed) || !g_core.Active(Now()))
+        return g_origMirror(aSys, aHandle, aV);
+    float x = 0.0f, y = 0.0f;
+    if (!SampleMirrorInput(aV, x, y))
+    {
+        g_mirrorFaults.fetch_add(1, std::memory_order_relaxed);
+        g_mirrorFault.store(true, std::memory_order_relaxed);
+        return g_origMirror(aSys, aHandle, aV);
+    }
+    float out[2] = {0.0f, 0.0f};
+    const bool rewrite = nin::RecordVector(x, y, g_core.Deadzone(), out[0], out[1]);
+    if (!rewrite && std::isfinite(x) && std::isfinite(y))
+        return g_origMirror(aSys, aHandle, aV); // below the deadzone: the game's vector as it is
+    if (rewrite)
+        g_mirrorRewrites.fetch_add(1, std::memory_order_relaxed);
+    g_mirInXBits.store(FloatToBits(x), std::memory_order_relaxed);
+    g_mirInYBits.store(FloatToBits(y), std::memory_order_relaxed);
+    g_mirOutXBits.store(FloatToBits(out[0]), std::memory_order_relaxed);
+    g_mirOutYBits.store(FloatToBits(out[1]), std::memory_order_relaxed);
+    return g_origMirror(aSys, aHandle, out);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -737,6 +799,41 @@ freemove::InstallFacts EarlyFacts(bool aGameValidated)
     return facts;
 }
 
+// Function-level hook on the obstacle record mirror leaf (called only from the reader). Runs only after the reader hook is
+// attached; a failed proof or attach leaves the reader hook as it is (the climb / vault scan then keeps the game's vector).
+template<typename Read>
+void InstallRecordMirror(uint8_t* aBase, Read&& aRead)
+{
+    if (!g_readerAttached.load(std::memory_order_acquire))
+        return;
+    const nin::Verdict v = nin::VerifyRecordMirror(aRead);
+    if (!v.ok)
+    {
+        LogWarn("UTPP Locomotion obstacle record mirror: not hooked (%s); climb / vault scan keeps the game's vector", v.why);
+        return;
+    }
+    uint8_t* target = aBase + nin::kRvaRecordMirror;
+    if (!Executable(target))
+    {
+        LogWarn("UTPP Locomotion obstacle record mirror: not hooked (target not executable)");
+        return;
+    }
+    if (!g_sdk->hooking->Attach(g_handle, target, reinterpret_cast<void*>(&DetourRecordMirror),
+                                reinterpret_cast<void**>(&g_origMirror)) ||
+        !g_origMirror)
+    {
+        g_origMirror = nullptr;
+        LogWarn("UTPP Locomotion obstacle record mirror: not hooked (hooking->Attach failed @0x%llX)",
+                static_cast<unsigned long long>(nin::kRvaRecordMirror));
+        return;
+    }
+    g_mirrorTarget = target;
+    g_mirrorAttached.store(true, std::memory_order_release);
+    LogInfo("UTPP Locomotion obstacle record mirror: hooked @%p (rva 0x%llX, single call site, lookup and obstacle query "
+            "verified); rewrites to (0, |v|) only while Locomotion is active",
+            static_cast<void*>(target), static_cast<unsigned long long>(nin::kRvaRecordMirror));
+}
+
 // Function-level hook on the native locomotion input reader. Anchored on the proven GetActionValue handler (the anchor must sit
 // at the expected RVA), every site verified from the running image (input/NativeInputCore.hpp); any mismatch -> not attached
 // (the approach walk then refuses to start). The hook only counts / samples while unarmed.
@@ -794,6 +891,7 @@ void InstallReader()
             "counts and samples only until an approach arms it",
             static_cast<void*>(target), static_cast<unsigned long long>(nin::kRvaReader),
             animOk ? "proven" : "NOT proven (hardware vector overwrite only)");
+    InstallRecordMirror(base, read);
 }
 
 // First Running frame: script runtime initialised, natives carry their script signatures. Full proof + attach.
@@ -896,6 +994,17 @@ std::string Status()
                   g_nativeInst.Distinct(), static_cast<unsigned long long>(g_nativeInst.Latches()),
                   static_cast<unsigned long long>(g_nativeInst.Refused()),
                   static_cast<unsigned long long>(g_nativeReaderBail.load()));
+    const size_t used2 = std::strlen(buf);
+    if (used2 + 1 < sizeof(buf))
+        std::snprintf(buf + used2, sizeof(buf) - used2,
+                      " mirAttached=%d mirCalls=%llu mirRewrites=%llu mirFaults=%llu mirFault=%d mirInX=%.3f mirInY=%.3f "
+                      "mirOutX=%.3f mirOutY=%.3f",
+                      g_mirrorAttached.load() ? 1 : 0, static_cast<unsigned long long>(g_mirrorCalls.load()),
+                      static_cast<unsigned long long>(g_mirrorRewrites.load()),
+                      static_cast<unsigned long long>(g_mirrorFaults.load()), g_mirrorFault.load() ? 1 : 0,
+                      static_cast<double>(BitsToFloat(g_mirInXBits.load())), static_cast<double>(BitsToFloat(g_mirInYBits.load())),
+                      static_cast<double>(BitsToFloat(g_mirOutXBits.load())),
+                      static_cast<double>(BitsToFloat(g_mirOutYBits.load())));
     return buf;
 }
 
@@ -1405,6 +1514,15 @@ void Shutdown()
     g_core.Kill();
     g_core.SetInstalled(false);
     g_nativeArm.Disarm();
+    // The mirror leaf is called from inside the reader: detach it first.
+    if (g_mirrorAttached.exchange(false) && g_sdk && g_sdk->hooking && g_mirrorTarget)
+    {
+        const bool detached = g_sdk->hooking->Detach(g_handle, g_mirrorTarget);
+        LogInfo("UTPP Locomotion obstacle record mirror: detach %s", detached ? "ok" : "FAILED");
+        if (!detached)
+            PinThisModule("record mirror hook still installed");
+    }
+    g_mirrorTarget = nullptr;
     if (g_readerAttached.exchange(false) && g_sdk && g_sdk->hooking && g_readerTarget)
     {
         const bool detached = g_sdk->hooking->Detach(g_handle, g_readerTarget);
