@@ -597,7 +597,7 @@ local LAYOUT = {
   -- "Head lean" (mm.leanScale / mm.leanHeadScale, utpp_motion: how much the body and the head lean into turns), then "Quick
   -- straighten after turns" (mm.fastTurnExit, utpp_motion: V runs straight as soon as a turn ends, default on), then
   -- "Steadier jump and landing animations" (mm.steadyAirPicks, utpp_motion, default on), then "Keep leg stance when drawing a gun"
-  -- (mm.keepStanceOnDraw, utpp_motion: the feet stay put when a handgun or a rifle is drawn standing still, default on)
+  -- (mm.keepStanceOnDraw, utpp_motion: the feet stay put when a handgun or a rifle is drawn, raised, aimed or lowered standing still, default on)
   --   Advanced camera options: "Camera rise over obstacles (m)" (camera.vaultRise, utpp_camera, default 0.6; 0 = off), after
   -- "Camera collision" the option "Camera moves toward the centre near walls" (camera.sideRelief, default on). The
   -- advanced interaction options end with "Climbing straight after a jump" and "Try other climb animations"

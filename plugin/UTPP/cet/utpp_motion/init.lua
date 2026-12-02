@@ -88,8 +88,8 @@
 --                  M.OPTIONS) - steadier animation picks in jumps, landings and after a vault or climb (native
 --                  UTPPSetMMSteadyAirPicks).
 --   mm.keepStanceOnDraw bool, default true ("Keep leg stance when drawing a gun"; DLL default off, sent with the other M.OPTIONS) -
---                  drawing a handgun or a long gun while standing still keeps the legs and pelvis of the unarmed stance (raising the
---                  gun to the hip or aiming keeps the weapon stance) (native UTPPSetMMKeepStanceOnDraw).
+--                  while standing still with a handgun or a long gun (drawn, raised to the hip, aimed, lowered, holstered) the legs
+--                  and pelvis keep the unarmed stance (native UTPPSetMMKeepStanceOnDraw).
 --   mm.footYawLock bool, default true ("Planted feet keep their direction"; DLL default on, the value is sent with the other
 --                  M.OPTIONS) - a planted foot keeps the direction it points in while the body turns over it (turned about its toe)
 --                  instead of twisting on the ground with the animation; after a large turn it follows the animation through a spring
@@ -1118,9 +1118,8 @@ function M.RegisterSettings(core)
     apply = function(v) M.SetOption("steadyAirPicks", v ~= false) end })
   core.Register({ key = "mm.keepStanceOnDraw", section = "animation", type = "bool", default = true,
     label = "Keep leg stance when drawing a gun",
-    desc = "When V draws a handgun, rifle, shotgun, SMG or other gun while standing still, the legs and feet stay where they were "
-      .. "(default). Raising the gun to shoot from the hip or to aim still uses the weapon's stance. Off = V steps into the "
-      .. "weapon's own leg stance.",
+    desc = "While V stands still, the legs and feet stay where they were when V draws, raises, aims, lowers or holsters a "
+      .. "handgun, rifle, shotgun, SMG or other gun (default). Off = V steps into the weapon's own leg stance.",
     apply = function(v) M.SetOption("keepStanceOnDraw", v ~= false) end })
   core.Register({ key = "traversal.jumpStartGround", section = "animation", type = "bool", default = true,
     label = "Climbing straight after a jump",

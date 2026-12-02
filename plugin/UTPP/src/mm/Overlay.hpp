@@ -1311,22 +1311,28 @@ inline void PreserveIdlePistolLowerBody(const OverlayMachine& aMachine, bool aEl
         aMachine.poses.WeightOf(PoseKey(PoseOverlay::Pistol1H, AimState::Relaxed, false, false)));
 }
 
-// Keep leg stance on draw (setting mm.keepStanceOnDraw, default off in the DLL): the relaxed Pistol2H / Rifle standing idle keeps the
-// unarmed locomotion lower body (legs and pelvis), so the feet do not move when a handgun or a long gun is drawn while V stands still.
-// Both keys carry layering_legs = layering_pelvis = 1 in both overlay files. The legs / pelvis regions treat them as keyless (L with no
-// curve weight, like Default) - in OPLower (PoseEvaluator::BuildLayerInputs) and in the lower-body pose of each stance side
-// (BuildTorsoSides, LayerInputs::TorsoSide::OPLower) - instead of scaling the summed curves, which left a w (1 - w) share of the weapon
-// stance in every fade of the key (move / stop, Ready, crossfade draw) and mixed the two stance sides during a crouch fade. Not
-// style-scoped (both bodies). Ready, Aim, crouch, movement and Pistol1H keep their authored lower body; the spine / head / arms keep the
-// key. aOn false = no key is excluded (bit-identical).
+// Keep leg stance on draw (setting mm.keepStanceOnDraw, default off in the DLL): the standing idle keys of Pistol2H and Rifle in every
+// aim state (Relaxed, Ready, Aiming) keep the unarmed locomotion lower body (legs and pelvis), so the feet do not move when a handgun or
+// a long gun is drawn, raised (hip fire, Ready), aimed, lowered or holstered while V stands still. These keys carry layering_legs =
+// layering_pelvis = 1 in both overlay files. The legs / pelvis regions treat them as keyless (L with no curve weight, like Default) - in
+// OPLower (PoseEvaluator::BuildLayerInputs) and in the lower-body pose of each stance side (BuildTorsoSides,
+// LayerInputs::TorsoSide::OPLower) - instead of scaling the summed curves, which left a w (1 - w) share of the weapon stance in every
+// fade of the key (move / stop, crossfade draw) and mixed the two stance sides during a crouch fade. Not style-scoped (both bodies).
+// Crouch, movement and Pistol1H keep their authored lower body; the spine / head / arms keep the key. aOn false = no key is excluded
+// (bit-identical).
 inline bool KeepStanceLowerKey(bool aOn, int aKey)
 {
 #if defined(UTPP_KEEPSTANCE_MUTATION) && UTPP_KEEPSTANCE_MUTATION == 1
     (void)aOn; (void)aKey; // mutation 1: the weapon stance replaces the legs as before
     return false;
 #else
-    return aOn && (aKey == PoseKey(PoseOverlay::Pistol2H, AimState::Relaxed, false, false) ||
-                   aKey == PoseKey(PoseOverlay::Rifle, AimState::Relaxed, false, false));
+    if (!aOn)
+        return false;
+    for (PoseOverlay o : {PoseOverlay::Pistol2H, PoseOverlay::Rifle})
+        for (AimState a : {AimState::Relaxed, AimState::Ready, AimState::Aiming})
+            if (aKey == PoseKey(o, a, false, false))
+                return true;
+    return false;
 #endif
 }
 

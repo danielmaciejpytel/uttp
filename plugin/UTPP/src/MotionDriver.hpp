@@ -337,8 +337,9 @@ bool StrideWarp();
 // hands relative to the chest over 0.2 s, legs, pelvis and root over 0.4 s (kOverlaySwitchLegFactor). Applied to the installed bundle at once and to every bundle loaded later. Always true.
 bool SetOverlayInertialSwitch(bool aOn);
 // Keep leg stance on draw (CET mm.keepStanceOnDraw; MotionPose OverlayFrameInputs::keepStanceOnDraw, ov::KeepStanceLowerKey;
-// DLL default off): the relaxed Pistol2H / Rifle standing idle keeps the unarmed locomotion legs and pelvis, so drawing a handgun or a
-// long gun while standing still does not move the feet. Ready / Aim / crouch / movement keep the weapon pose curves. Always true.
+// DLL default off): the Pistol2H / Rifle standing idle (Relaxed, Ready, Aim) keeps the unarmed locomotion legs and pelvis, so drawing,
+// raising, aiming, lowering or holstering a handgun or a long gun while standing still does not move the feet. Crouch / movement keep
+// the weapon pose curves. Always true.
 bool SetKeepStanceOnDraw(bool aOn);
 // Run pelvis yaw trim (CET mm.pelvisYawTrim; mm/OrientWarp.hpp PelvisTrim): aDeg (+ = left, -10..10, default 0) turns the pelvis of
 // the v2 pose while V walks / runs / sprints forward on the ground (chest, head and feet keep their direction; the motion forward

@@ -78,8 +78,8 @@ struct OverlayFrameInputs
     // same ov::PreserveIdlePistolLowerBody / IdlePistolRightArmStyleWeight rules as the female V, style Masculine). Independent of bodyWoman,
     // which also drives the feminine shoulder narrowing and must stay female-only.
     bool maleIdlePistolStance = false;
-    // Keep leg stance on draw (setting mm.keepStanceOnDraw; ov::KeepStanceLowerKey): the relaxed Pistol2H / Rifle standing idle
-    // keeps the locomotion lower body for either body. false = the authored weapon stance (bit-identical to before the setting).
+    // Keep leg stance on draw (setting mm.keepStanceOnDraw; ov::KeepStanceLowerKey): the Pistol2H / Rifle standing idle (Relaxed,
+    // Ready, Aim) keeps the locomotion lower body for either body. false = the authored weapon stance (bit-identical to before the setting).
     bool keepStanceOnDraw = false;
     float overlayWeight = 1.0f;           // 0 = output is the inertialized base pose exactly
     const gik::Grip* leftGrip = nullptr;  // WeaponRight-space left grip (cache or table); nullptr = no left IK
