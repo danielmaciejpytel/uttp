@@ -231,6 +231,12 @@ class Proofs(unittest.TestCase):
         return '\n'.join(f'[2026-12-02 11:55:{t:06.3f}] [info    ] [1] [UTPP] {body}' for t, body in rows)
 
     @staticmethod
+    def pos(t, wi='none'):
+        """A NightAuto POS line: wi = what V holds ('none' = empty hands)."""
+        return (t, f'UTPP CET [night] POS p=1581.31,2199.60,377.10 cf=0.000,1.000 v=1600.00,2176.00,377.47,0.000,1.000 src=tag '
+                   f'w={0 if wi == "none" else 1} m=0 freeMove=1/0x0 psmW=0 ub=0 wi={wi} n=1')
+
+    @staticmethod
     def grt(t, x, y, yaw):
         return (t, f'UTPP GRT t=1 cap={x},{y},377.300 yaw={yaw} L: hit=1')
 
@@ -240,14 +246,14 @@ class Proofs(unittest.TestCase):
         trav = (9.381, 'UTPP trav: action=9 h=1.00 ext=0.50 depth=0.50 back=1.00 v=0.0 kind=0 decision=Hurdle result=Ok(-) '
                        'montage=AM_M_Neutral_Traversal_Hurdle_1_0_stand_F_V2_Rfoot')
         back = (9.838, 'UTPP MMGATE gate=0x0 (was 0x110) psm=0x0 detail=-1')
-        flip = self.log(self.grt(9.30, 1581.31, 2199.6, -7.29), trav, self.grt(9.452, 1581.35, 2199.9, -53.2),
+        flip = self.log(self.pos(9.0), self.grt(9.30, 1581.31, 2199.6, -7.29), trav, self.grt(9.452, 1581.35, 2199.9, -53.2),
                         self.grt(9.553, 1581.38, 2200.2, -142.4), self.grt(9.655, 1581.42, 2200.6, 173.9), back,
                         self.grt(10.06, 1581.53, 2202.0, -155.0))
         j = pgc.judge('pg_v03_stand_hurdle_back_empty', flip)
         self.assertEqual(j['verdict'], 'FAIL')
         self.assertTrue(any('facing held' in f and '174 deg off' in f for f in j['fails']), j['fails'])
         self.assertEqual(j['trav_at'], [(1581.31, 2199.6, -7.3)])
-        kept = self.log(self.grt(9.30, 1581.31, 2199.6, -7.29), trav, self.grt(9.452, 1581.35, 2199.9, -9.0),
+        kept = self.log(self.pos(9.0), self.grt(9.30, 1581.31, 2199.6, -7.29), trav, self.grt(9.452, 1581.35, 2199.9, -9.0),
                         (9.5, 'UTPP CET [utpp_camera] camTrace t=1 body=-12.0 out=173.1 pitch=0 speed=3.5'),
                         self.grt(9.655, 1581.42, 2200.6, 3.0), back, self.grt(10.06, 1581.53, 2202.0, -155.0))
         j = pgc.judge('pg_v03_stand_hurdle_back_empty', kept)
@@ -271,22 +277,113 @@ class Proofs(unittest.TestCase):
         self.assertFalse(pgc.guard_strike_verdict(self.log(stand, strike), self.log(guard))[0])   # standing strike
         self.assertFalse(pgc.guard_strike_verdict(self.log(run), self.log(guard))[0])             # no strike
 
+    @staticmethod
+    def car_check(t, v, hands, slide):
+        """The mod's vehicle check line as an in-game run logged it."""
+        mid = ('decision=HoodSlide result=Ok(-) montage=HoodSlide_vault_100cm_sprint verdict=1 (montage) hoodslide=slide'
+               if slide else 'decision=Mantle result=Unsupported(hoodClimb) montage=- verdict=0 (game vault refused -> climb) '
+                             'hoodslide=speed')
+        return (t, f'UTPP trav check: action=9 h=1.03 ext=1.55 depth=1.54 v={v} kind=1 {mid} want=left hands={hands} axis=1 '
+                   'profile=1 hits=5')
+
     def test_car_case_proof_and_frame(self):
         name = 'pg_c_driver_sprint_empty'
-        hood = self.log(self.grt(1.0, 1598.5, 2174.8, 0.0),
-                        (1.1, 'UTPP trav: action=9 h=1.10 ext=2.00 depth=1.90 back=1.10 v=1.6 kind=1 decision=Vault '
-                              'result=Ok(-) montage=AM_HoodSlide start=3'))
+        sprint = (0.5, 'UTPP MOTION t=1 db=24:PSD_Dense_Stand_Sprint_Starts clip=483:M_Neutral_Sprint_Start_F_Lfoot ct=0.1')
+        start = (1.1, 'UTPP trav: action=9 h=1.03 ext=1.55 depth=1.54 back=1.03 v=7.3 kind=1 decision=HoodSlide result=Ok(-) '
+                      'montage=HoodSlide_vault_100cm_sprint start=4')
+        hood = self.log(self.pos(0.2), sprint, self.grt(1.0, 1598.5, 2174.8, 0.0), self.car_check(1.1, 7.3, 0, True), start)
         j = pgc.judge(name, hood)
         self.assertEqual(j['verdict'], 'PASS', j['fails'])
         self.assertEqual(j['car_frame'], [(1.5, 1.2)])
         released = hood + '\n' + self.log((1.2, 'UTPP trav: released to game animation (detail=9)'))
         self.assertEqual(pgc.judge(name, released)['verdict'], 'FAIL')
+        # a Hurdle of the table over the car is not the hood slide
+        hurdle = hood.replace('decision=HoodSlide', 'decision=Hurdle')
+        self.assertEqual(pgc.judge(name, hurdle)['verdict'], 'FAIL')
         # walking (or with the pistol) no slide fits: the refusal passes, a mod plan over the car fails
-        refused = self.log(self.grt(1.0, 1598.5, 2174.8, 0.0),
-                           (1.05, 'UTPP trav check: action=9 ext=2.00 v=1.6 kind=1 decision=- result=Unsupported(hoodClimb) '
-                                  'montage=- verdict=0 (game vault refused -> climb)'))
+        refused = self.log(self.pos(0.2), self.grt(1.0, 1598.5, 2174.8, 0.0), self.car_check(1.05, 1.6, 0, False))
         self.assertEqual(pgc.judge('pg_c_driver_walk_empty', refused)['verdict'], 'PASS')
-        self.assertEqual(pgc.judge('pg_c_driver_walk_empty', hood)['verdict'], 'FAIL')
+        walk_slide = self.log(self.pos(0.2), self.grt(1.0, 1598.5, 2174.8, 0.0), self.car_check(1.05, 1.6, 0, True), start)
+        self.assertEqual(pgc.judge('pg_c_driver_walk_empty', walk_slide)['verdict'], 'FAIL')
+
+    def test_car_case_setup_hands_and_sprint(self):
+        """The pistol car cases of an in-game run logged hands=0 (the game had put the pistol away before the run-up): a setup
+        error (INVALID), not a failure of the mod; the hands code of the item passes the setup. A fists sprint case that never
+        sprinted (no sprint clip, a plain jump short of the car) is INVALID as well."""
+        pistol = self.log(self.pos(0.2), self.car_check(1.0, 7.3, 0, True),
+                          (1.0, 'UTPP trav: action=9 h=1.03 v=7.3 kind=1 decision=HoodSlide result=Ok(-) montage=x'))
+        j = pgc.judge('pg_c_driver_sprint_pistol', pistol)
+        self.assertEqual(j['verdict'], 'INVALID')
+        self.assertIn('setup wrong (0/2): pistol in hands (vehicle check line hands=0, want 2; last POS line before the '
+                      'first traversal line: empty)', j['fails'][0])
+        # the game shows the pistol in V's hands but the mod read empty hands: the mod's failure, not the setup's
+        misread = self.log(self.pos(0.2, 'Items.Preset_Kenshin_Default'), self.car_check(1.0, 7.3, 0, True),
+                           (1.0, 'UTPP trav: action=9 h=1.03 v=7.3 kind=1 decision=HoodSlide result=Ok(-) montage=x'))
+        j = pgc.judge('pg_c_driver_sprint_pistol', misread)
+        self.assertEqual(j['verdict'], 'FAIL')
+        self.assertIn('the mod read the pistol in the hands (vehicle check line hands=0, want 2', j['fails'][0])
+        ok = self.log(self.pos(0.2, 'Items.Preset_Kenshin_Default'), self.car_check(1.0, 7.3, 2, False))
+        self.assertEqual(pgc.judge('pg_c_driver_sprint_pistol', ok)['verdict'], 'PASS')
+        fists = self.log(self.pos(0.2, 'Items.w_melee_004__fists_a'), self.car_check(1.0, 1.6, 1, False))
+        self.assertEqual(pgc.judge('pg_c_driver_walk_fists', fists)['verdict'], 'PASS')
+        jog = self.log(self.pos(0.2, 'Items.w_melee_004__fists_a'),
+                       (0.9, 'UTPP MOTION t=1 db=15:PSD_Dense_Stand_Run_Loops clip=513:M_Neutral_Transition_Walk_to_Run_Rfoot'),
+                       (1.0, 'UTPP MMAIR phase=TakeOff was=Ground action=takeoff'))
+        j = pgc.judge('pg_c_driver_sprint_fists', jog)
+        self.assertEqual(j['verdict'], 'INVALID')
+        self.assertTrue(any('V sprinted at the car (no sprint clip, no check line)' in f for f in j['fails']), j['fails'])
+
+    def test_obstacle_case_setup_item_from_pos(self):
+        """An obstacle case reads the item from the last POS line before its first traversal line (the weapon is hidden while
+        V climbs: w=0 ub=4 later in the slice does not count)."""
+        trav = (2.0, 'UTPP trav: action=8 h=1.42 ext=2.60 depth=2.60 back=1.42 v=3.8 kind=0 decision=Mantle result=Ok(-) '
+                     'montage=AM_M_Neutral_Traversal_Mantle_1_0_run_F_Lfoot start=10')
+        climb = (2.5, 'UTPP CET [night] POS p=1,2,3 cf=0,1 v=- src=tag w=0 m=0 freeMove=0/0x20000 psmW=0 ub=4 wi=none n=2')
+        drawn = self.log(self.pos(1.5, 'Items.Preset_Kenshin_Default'), trav, climb, (3.0, 'UTPP trav: action=8 h=1.99 ext=3.40 depth=3.40 back=1.99 v=4.9 kind=0 decision=Mantle result=Ok(-) montage=x start=24'))
+        self.assertEqual(pgc.held_before_traversal(drawn)[0], 'pistol')
+        self.assertEqual(pgc.judge('pg_v01_mantle_climb_jog_pistol', drawn)['verdict'], 'PASS')
+        lost = self.log(self.pos(1.5), trav, (3.0, 'UTPP trav: action=8 h=1.99 ext=3.40 depth=3.40 back=1.99 v=4.9 kind=0 decision=Mantle result=Ok(-) montage=x start=24'))
+        j = pgc.judge('pg_v01_mantle_climb_jog_pistol', lost)
+        self.assertEqual(j['verdict'], 'INVALID')
+        self.assertIn('pistol in hands (last POS line before the first traversal line: empty)', j['fails'][0])
+        self.assertEqual(pgc.held_of_pos(self.pos(0, 'Items.w_melee_004__fists_a')[1]), 'fists')
+        self.assertIsNone(pgc.held_of_pos('UTPP trav: action=9'))
+
+    def test_second_climb_from_standing_fails(self):
+        """The mantle-climb chain must not stop on top of the first block: a second climb started at v=0.0 is a FAIL."""
+        first = (2.0, 'UTPP trav: action=8 h=1.42 ext=2.60 depth=2.60 back=1.42 v=7.3 kind=0 decision=Mantle result=Ok(-) '
+                      'montage=x start=10')
+        moving = (3.0, 'UTPP trav: action=8 h=1.99 ext=3.40 depth=3.40 back=1.99 v=6.1 kind=0 decision=Mantle result=Ok(-) '
+                       'montage=x start=24')
+        stopped = (3.0, moving[1].replace('v=6.1', 'v=0.0'))
+        self.assertEqual(pgc.judge('pg_v02_mantle_climb_sprint_empty', self.log(self.pos(1.5), first, moving))['verdict'], 'PASS')
+        self.assertEqual(pgc.judge('pg_v02_mantle_climb_sprint_empty', self.log(self.pos(1.5), first, stopped))['verdict'], 'FAIL')
+
+    def test_wrong_item_does_not_hide_a_pass_through(self):
+        """A wrong item makes a case INVALID only when the failures follow from it: a game vault start line (an absent line)
+        is a FAIL whatever V held, and so is no traversal at all with only the item wrong."""
+        vault = (2.0, 'UTPP trav: action=9 h=1.00 ext=2.09 depth=2.00 back=1.00 v=7.1 kind=0 decision=Vault result=Ok(-) '
+                      'montage=x start=4')
+        j = pgc.judge('pg_v06_wide_block_sprint_pistol', self.log(self.pos(1.5), vault))
+        self.assertEqual(j['verdict'], 'FAIL', j['fails'])
+        self.assertTrue(any(f.startswith('setup wrong') for f in j['fails']), j['fails'])
+        self.assertTrue(any(f.startswith('absent line found') for f in j['fails']), j['fails'])
+        j = pgc.judge('pg_v06_wide_block_sprint_pistol', self.log(self.pos(1.5)))
+        self.assertEqual(j['verdict'], 'FAIL', j['fails'])                       # nothing happened at the box
+
+    def test_item_read_from_before_the_mark(self):
+        """No POS line in the slice before the first traversal line: the item is read from the last POS line before the mark;
+        no POS line anywhere and no failure of the mod = INVALID (the item is not proven); with a failure = FAIL."""
+        trav = (2.0, 'UTPP trav: action=8 h=1.42 ext=2.60 depth=2.60 back=1.42 v=3.8 kind=0 decision=Mantle result=Ok(-) '
+                     'montage=AM_M_Neutral_Traversal_Mantle_1_0_run_F_Lfoot start=10')
+        text = self.log(trav, (3.0, 'UTPP trav: action=8 h=1.99 ext=3.40 depth=3.40 back=1.99 v=4.9 kind=0 decision=Mantle result=Ok(-) montage=x start=24'))
+        pre = self.log(self.pos(0.5, 'Items.Preset_Kenshin_Default'))
+        self.assertEqual(pgc.held_before_traversal(text, pre), ('pistol', 'last POS line before the mark'))
+        self.assertEqual(pgc.judge('pg_v01_mantle_climb_jog_pistol', text, pre)['verdict'], 'PASS')
+        j = pgc.judge('pg_v01_mantle_climb_jog_pistol', text)
+        self.assertEqual(j['verdict'], 'INVALID', j['fails'])
+        self.assertIn('pistol in hands (no POS line)', j['fails'][0])
+        self.assertEqual(pgc.judge('pg_v01_mantle_climb_jog_pistol', '')['verdict'], 'FAIL')
 
     def test_absent_line_fails(self):
         text = self.parts['pg_t07_drop_run'] + '\n[2026-11-25 18:11:57.000] [info    ] [1] [UTPP] UTPP trav tail: start x'
@@ -546,6 +643,8 @@ class PlaygroundNight(unittest.TestCase):
         open(n.utpp_log, 'w').close()
         n.scenarios = load_scenarios(pgc.SCENARIO_FILE)
         n.pg_prepare = lambda pad, guard, plan, name, c, rec: n.scenarios[name]
+        n.pg_item_still_held = lambda pad, guard, name, item: True           # the pre-mark hands check (own tests)
+        n.pg_realign = lambda pad, guard, plan, name, c, rec: n.scenarios[name]  # after a second draw (own tests)
         n.played = []
         n.play = lambda pad, guard, name, plan, sc=None: n.played.append(name)
         n.replies.update({'pg_fists': '[night] FISTS ok=true', 'pg_fists_off': '[night] FISTS_OFF ok=true',
@@ -633,6 +732,111 @@ class PlaygroundNight(unittest.TestCase):
         self.assertEqual(n.played, [])
         self.assertEqual(n.sent[-1][0], 'pg_fists_off')                              # put away again
 
+    def test_item_lost_after_the_setup_is_drawn_again(self):
+        """The game may put a kept item away on its own (at the teleport of the next case). The hands are checked right before
+        the mark; a lost item is drawn once more at the start (no second teleport), only the camera is aligned again; lost
+        twice = this case cannot start, without a miss of the playground."""
+        n = self.case_night()
+        held = dict(vpos(0.0, 0.0), weapon=True)
+        n.answers = [held] * 20
+        n.pg_empty_hands = lambda pad, guard, name: None
+        n.names = ['pg_v06_wide_block_sprint_fists', 'pg_v07_corner_sprint_fists']
+        checks = iter([False, True])
+        n.pg_item_still_held = lambda pad, guard, name, item: next(checks)
+        prepared, realigned = [], []
+        n.pg_prepare = lambda pad, guard, plan, name, c, rec: prepared.append(name) or n.scenarios[name]
+        n.pg_realign = lambda pad, guard, plan, name, c, rec: realigned.append(name) or n.scenarios[name]
+        rec = n.playground_case(Pad(), Guard(), {}, 'pg_v06_wide_block_sprint_fists', {})
+        self.assertTrue(rec['item_redrawn'])
+        self.assertEqual((prepared, realigned), (['pg_v06_wide_block_sprint_fists'], ['pg_v06_wide_block_sprint_fists']))
+        self.assertEqual([lab for lab, _ in n.sent][-4:], ['pg_fists', 'pg_fists_off', 'pg_fists', 'pg_mark'])
+        n.sent.clear()
+        n.pg_item_still_held = lambda pad, guard, name, item: False
+        with self.assertRaises(night.ScenarioTimeout) as cm:
+            n.playground_case(Pad(), Guard(), {}, 'pg_v07_corner_sprint_fists', {})
+        self.assertIn('setup - the fists does not stay in the hands', str(cm.exception))
+        self.assertNotIn('pg_mark', [lab for lab, _ in n.sent])
+        self.assertEqual((n.pg_misses, n.pg_unusable), (0, None))
+
+    def test_item_lost_at_every_teleport_keeps_the_cycle(self):
+        """The game drops the item at every teleport of pg_prepare: the second draw comes after the teleport, so every case
+        still starts, and lost items in a row do not make the playground unusable."""
+        n = self.case_night()
+        n.answers = [dict(vpos(0.0, 0.0), weapon=True)] * 40
+        n.pg_empty_hands = lambda pad, guard, name: None
+        names = ['pg_v06_wide_block_sprint_fists', 'pg_v07_corner_sprint_fists', 'pg_v08_wide_block_jog_fists']
+        n.names = names
+        hands = {'held': False}
+        real_on = n.pg_item_on
+
+        def item_on(pad, guard, name, c, rec):
+            real_on(pad, guard, name, c, rec)
+            hands['held'] = True
+
+        def prepare(pad, guard, plan, name, c, rec):
+            hands['held'] = False                         # the teleport drops it
+            return n.scenarios[name]
+        n.pg_item_on, n.pg_prepare = item_on, prepare
+        n.pg_item_still_held = lambda pad, guard, name, item: hands['held']
+        for name in names:
+            rec = n.playground_case(Pad(), Guard(), {}, name, {})
+            self.assertTrue(rec.get('item_redrawn'), name)
+        self.assertEqual(n.played, names)
+        self.assertIsNone(n.pg_unusable)
+        # dropped at the start too (also after the second draw): each case fails alone, the cycle goes on
+        n.played.clear()
+        n.pg_item_still_held = lambda pad, guard, name, item: False
+        for name in names[:2]:
+            with self.assertRaises(night.ScenarioTimeout):
+                n.playground_case(Pad(), Guard(), {}, name, {})
+        self.assertEqual((n.pg_misses, n.pg_unusable), (0, None))
+        n.pg_item_still_held = lambda pad, guard, name, item: hands['held']
+        n.playground_case(Pad(), Guard(), {}, names[2], {})
+        self.assertEqual(n.played, [names[2]])
+
+    def test_realign_after_the_second_draw_does_not_teleport(self):
+        n = self.case_night()
+        del n.pg_realign
+        name = 'pg_v06_wide_block_sprint_fists'
+        c = pgc.case_of(name, n.site['cfg']['anchor'])
+        x, y, z = c['xyz']
+        n.answers = [{'p': (x, y, z), 'cf': None, 'v': None, 'vr': None, 'src': None, 'weapon': True, 'mounted': False}] * 4
+        aligned = []
+        n.camera_align = lambda *a, **k: aligned.append(k.get('why'))
+        n.level_camera = lambda *a, **k: None
+        n.pg_teleport = lambda *a, **k: self.fail('no teleport after the second draw')
+        rec = {}
+        with self.assertRaises(night.ScenarioTimeout):            # cf unknown: the camera error cannot be read
+            n.pg_realign(Pad(), Guard(), {}, name, c, rec)
+        self.assertEqual(aligned, ['pg-realign'])
+        n.answers = [{'p': (x + 1.0, y, z), 'cf': None, 'v': None, 'vr': None, 'src': None, 'weapon': True,
+                      'mounted': False}] * 4
+        with self.assertRaises(night.ScenarioTimeout) as cm:
+            n.pg_realign(Pad(), Guard(), {}, name, c, rec)
+        self.assertIn('not at the start', str(cm.exception))
+
+    def test_hands_before_the_mark_read_from_the_pos_line(self):
+        n = self.case_night()
+        del n.pg_item_still_held
+        n.answers = [vpos(0.0, 0.0)] * 4
+        with open(n.utpp_log, 'w', encoding='utf-8') as f:
+            f.write('[2026-12-02 21:42:46.924] [info    ] [1] [UTPP] UTPP CET [night] POS p=1574.92,2209.19,377.10 cf=0.988,0.157 '
+                    'v=1600.00,2176.00,377.47,0.000,1.000 src=tag w=0 m=0 freeMove=1/0x0 psmW=0 ub=0 wi=none n=1140\n')
+        self.assertFalse(n.pg_item_still_held(Pad(), Guard(), 'pg_v06_wide_block_sprint_pistol', 'pistol'))
+        self.assertTrue(any('hands before the mark: empty (want pistol)' in ln for ln in n.lines))
+        with open(n.utpp_log, 'a', encoding='utf-8') as f:
+            f.write('[2026-12-02 21:42:47.400] [info    ] [1] [UTPP] UTPP CET [night] POS p=1574.92,2209.19,377.10 cf=0.988,0.157 '
+                    'v=- src=tag w=1 m=0 freeMove=1/0x0 psmW=6 ub=0 wi=Items.Preset_Kenshin_Default n=1141\n')
+        self.assertTrue(n.pg_item_still_held(Pad(), Guard(), 'pg_v06_wide_block_sprint_pistol', 'pistol'))
+
+    def test_car_cases_skip_on_male_v(self):
+        n = self.case_night()
+        for body in ('male', 'man'):
+            n.body = body
+            rec = n.playground_case(Pad(), Guard(), {}, 'pg_c_driver_sprint_empty', {})
+            self.assertEqual((rec['verdict'], rec['skip_reason']), ('SKIP', night.PG_CAR_BODY_SKIP))
+        self.assertEqual(n.played, [])
+
     def test_required_option_skips_only_its_case(self):
         n = self.case_night()
         n.pg_empty_hands = lambda pad, guard, name: None
@@ -644,6 +848,7 @@ class PlaygroundNight(unittest.TestCase):
         n.playground_case(Pad(), Guard(), {}, 'pg_v07_corner_sprint_fists', {})        # read once per cycle
         self.assertEqual(n.sent, [])
         self.assertIsNone(n.pg_unusable)
+        # played (empty log: no traversal, no POS line - a failure, not an unscored setup)
         self.assertEqual(n.playground_case(Pad(), Guard(), {}, 'pg_v06_wide_block_sprint_empty', {})['verdict'], 'FAIL')
         self.assertEqual(n.played, ['pg_v06_wide_block_sprint_empty'])
 

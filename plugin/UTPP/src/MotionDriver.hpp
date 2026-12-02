@@ -334,6 +334,10 @@ bool SetStrideWarp(bool aOn);
 // landing on a ledge-edge graze, no one-row clip-start candidate in the jump / traversal-exit databases, no other take-off clip in a
 // falling flight, one landing set per landing, and JustTraversed for the montage blend-out span after a traversal. Always true.
 bool SetSteadyAirPicks(bool aOn);
+// Settle after the game's climb / vault (part of the setting traversal.exitKeepPace; default on): the 0.4 m settle of the capsule onto
+// the top right after the hand-back stays a ground feed for the chooser (adapter::kTravExitSettleM), so no land pick and the traversal
+// exit tail continues. Off = the drop rules as before. Always true.
+bool SetTraversalExitSettle(bool aOn);
 bool StrideWarp();
 // Inertialized overlay switch (CET mm.overlayInertialSwitch; MotionPose SetOverlayInertialSwitch; default on): a weapon class or
 // style change swaps the overlay pose at once and the composed pose is inertialized instead of the 0.2 / 0.3 s crossfades: arms and

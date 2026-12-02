@@ -82,10 +82,36 @@ def collect(run_dir: str, pad: float) -> tuple[str, list[dict]]:
         items.append({'name': f'{name}_r{run}', 'verdict': v.get('verdict', '?'), 'scenario': key,
                       'why': '; '.join(str(x) for x in v.get('fails') or [])[:160],
                       'a': _t(c['start']), 'b': _t(c.get('end') or c['start']), 'whole': True})
+    offset = float(ck.get('clock_offset_s') or 0.0)
     for it in items:
-        it['start'] = max(0.0, (it['a'] - v0).total_seconds() - pad)
-        it['end'] = min(dur - 0.05, (it['b'] - v0).total_seconds() + pad)
+        it['start'] = max(0.0, (it['a'] - v0).total_seconds() - offset - pad)
+        it['end'] = min(dur - 0.05, (it['b'] - v0).total_seconds() - offset + pad)
+    narrow_playground_cases(run_dir, items, v0, offset, dur)
     return video, [it for it in items if it['end'] > it['start']]
+
+
+def narrow_playground_cases(run_dir: str, items: list[dict], v0: datetime, offset: float, dur: float) -> None:
+    """A failing playground case (whole scenario: its teleports, camera alignment and settle come first) gets the window of its
+    case clip instead (case_clips.clip_window: from 2.5 s before its first traversal / strike to 3.5 s after the last hand-back,
+    inside its PGRUN mark span), so the clip shows the moment that failed. Cases without a mark in the run log keep theirs."""
+    if HERE not in sys.path:
+        sys.path.insert(0, HERE)
+    import case_clips
+    import gt_playground_cases as pgc
+    if not any(it.get('whole') and pgc.is_case(it['scenario'].split('#')[0]) for it in items):
+        return
+    spans = {}
+    for s in case_clips.case_spans(case_clips.run_log_text(run_dir)):
+        spans.setdefault(s['name'], []).append(s)
+    for it in items:
+        name, _, run = it['scenario'].partition('#')
+        if not it.get('whole') or not spans.get(name):
+            continue
+        # the span of this run: its mark lies inside the scenario's own start .. end
+        cand = [s for s in spans[name] if it['a'] <= s['mark'] <= it['b']] or spans[name]
+        a, b = case_clips.clip_window(cand[0], v0, offset, dur=dur - 0.05 if dur else 0.0)
+        if b > a:
+            it['start'], it['end'], it['window'] = a, b, cand[0]['key_why']
 
 
 def _drawtext(text: str) -> str:

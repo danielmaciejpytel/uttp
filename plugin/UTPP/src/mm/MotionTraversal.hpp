@@ -199,7 +199,10 @@ struct Config
     //    the obstacle's depth along the facing (obstacleEnd - topPoint projected on -collisionNormal), which sends a hurdle-sized block
     //    to the table's Mantle row (depth >= 59 cm), Unsupported for a game vault, so the game's own vault plays. With the key on, a game
     //    vault without a drop whose topExtent reaches trueDepthEdgeM but whose depth along the facing lies in (0, trueDepthEdgeM) gives
-    //    the table that depth (VaultTableDepthM), and the BackLedge / BackFloor targets use it as the back edge.
+    //    the table that depth (VaultTableDepthM), and the BackLedge / BackFloor targets use it as the back edge. Such a vault (Hurdle or wide Vault) whose
+    //    course crosses more than hurdleMaxTrueDepthM of the top (|obstacleEnd - topPoint|; a wide Vault: its part across the
+    //    facing; an oblique start) is Unsupported
+    //    ("oblique").
     bool trueDepthVault = false;
     double trueDepthEdgeM = 0.59; // the table's Hurdle / Mantle depth edge
     double lowHurdleMinM = 0.10;
@@ -718,6 +721,26 @@ inline Plan PlanOnce(const DecisionTable& aTable, const TraversalFile& aFile, co
             {
                 p.result = StartResult::Unsupported;
                 p.reason = "deep";
+                return p;
+            }
+        }
+#endif
+        // trueDepthVault at an oblique start: the game's obstacleEnd lies on the course, so the depth along the facing is only
+        // topExtent * cos(course off the facing) and the root runs from the true-depth back edge sideways to the game's landing,
+        // over the top the course crosses (a box approached nearly along its side: 1.27-1.86 m). That top is not measured for a
+        // non-vehicle obstacle, so a course that crosses more than hurdleMaxTrueDepthM of it is refused like a deep obstacle.
+        // The wide path (Config::wideVault: deep tops by design, no depth rule) refuses a course whose part across the facing
+        // exceeds hurdleMaxTrueDepthM (the same corner at a depth past the 0.59 edge). Mutation UTPP_TRAVV2_MUTATION=4 (test
+        // builds only): no oblique rule.
+#if !defined(UTPP_TRAVV2_MUTATION) || UTPP_TRAVV2_MUTATION != 4
+        if (aO.action == GameAction::Vault && (p.trueDepth || wide))
+        {
+            const V3 span = Horizontal(aO.obstacleEnd - aO.topPoint);
+            const double across = std::fabs(span.x * facing.y - span.y * facing.x);
+            if ((p.trueDepth ? std::hypot(span.x, span.y) : across) > aCfg.hurdleMaxTrueDepthM)
+            {
+                p.result = StartResult::Unsupported;
+                p.reason = "oblique";
                 return p;
             }
         }

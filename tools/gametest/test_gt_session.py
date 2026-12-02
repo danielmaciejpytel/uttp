@@ -4,6 +4,7 @@ Only temporary folders: no real save, settings file or state file is touched; th
   python Source\\tools\\gametest\\test_gt_session.py -v
 """
 from __future__ import annotations
+import os as _os; _os.environ['UTPP_GT_UNITTEST'] = '1'  # never write the real game settings
 
 import json
 import os

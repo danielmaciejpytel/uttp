@@ -1882,6 +1882,35 @@ int main(int argc, char** argv)
                       q1.vaultRefusals == q0.vaultRefusals + 1,
                   "8g vault query: no traversal state change (events, plans, ownership), four checks and one refusal counted", d);
         }
+        // (0b) vault query at an oblique start (true depth on, the DLL default): a 1 m box met at its side 68-70 deg off the facing at
+        // a sprint. The game's obstacleEnd lies on the course, so the depth along the facing (0.68 / 0.44) is topExtent * cos(off):
+        // the logged corner (ext 1.81, depth 0.68: the table's Mantle) and the steeper logged corner (ext 1.27, depth 0.44: under the
+        // 0.59 edge, refused by the oblique rule) are both refused (0) -> the game climbs onto the box
+        {
+            auto oblique = [](float aExt, float aOffDeg) {
+                const float off = aOffDeg * 3.14159265f / 180.0f;
+                const float cx = -std::sin(off), cy = std::cos(off);
+                motiondriver::TraversalEvent e = ClimbEvent(0.5f, 1.0f);
+                e.action = 9;
+                e.topPoint[0] = cx * 0.5f / cy;
+                e.topExtent = aExt;
+                e.obstacleEnd[0] = e.topPoint[0] + cx * aExt;
+                e.obstacleEnd[1] = e.topPoint[1] + cy * aExt;
+                e.behindPoint[0] = e.obstacleEnd[0] + cx * 0.3f;
+                e.behindPoint[1] = e.obstacleEnd[1] + cy * 0.3f;
+                e.behindPoint[2] = 0.0f;
+                e.inputDirection[0] = cx;
+                e.inputDirection[1] = cy;
+                e.ownerForward[0] = cx;
+                e.ownerForward[1] = cy;
+                e.speed = 7.1f;
+                return e;
+            };
+            const int32_t vJ = motiondriver::QueryTraversalVault(oblique(1.81f, 68.0f));
+            const int32_t vSteep = motiondriver::QueryTraversalVault(oblique(1.27f, 69.7f));
+            Check(vJ == 0 && vSteep == 0, "8g vault query: an oblique corner (true depth 0.68 / 0.44 of a 1.81 / 1.27 m course) is refused (0)",
+                  "corner " + std::to_string(vJ) + " steep " + std::to_string(vSteep));
+        }
         // (a) accept -> true at FeedTraversal, through the montage and the MM part of the episode; detail leaves 8 -> false
         motiondriver::TestForceTraversal(mantle, false);
         const bool before = motiondriver::OwnsTraversal();

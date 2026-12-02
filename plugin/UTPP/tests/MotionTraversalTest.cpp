@@ -19,7 +19,8 @@
 // over a vehicle -> Unsupported(vehicle), obstacleEnd > 0.90 m past topPoint -> Unsupported(deep); controls stay Ok. Build
 // mutations UTPP_TRAVV2_MUTATION=1 / 2 (tests/motion_traversal.cmake) must fail them. Hood slide (HoodSlideRules, --hood <woman file>):
 // legs toward the car front from either side, no slide along the car / with a step in the leg lane / with a weapon / off the ground,
-// option off identical to the old path; mutation 3 (always the native clip) must fail the side check.
+// option off identical to the old path; mutation 3 (always the native clip) must fail the side check. Oblique true depth
+// (ObliqueTrueDepth): mutation 4 (no oblique rule) must fail the Unsupported(oblique) check.
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -1214,6 +1215,133 @@ static void TrueDepthVault(const DecisionTable& aT, const TraversalFile& aF, con
     Check(SamePlan(plan(bad, Config{}), plan(bad, on)), r + " true depth: a non-positive depth along the facing keeps topExtent");
 }
 
+// A vault started very obliquely at the side of a box (logged: course 68-70 deg off the facing, sprint): the game's obstacleEnd lies
+// on the course (topExtent along the course), so the depth along the facing is only topExtent * cos(off), and the landing
+// (obstacleEnd + inputDirection * forwardStep) lies topExtent * sin(off) to the side of the facing line.
+static Case MakeObliqueVault(double aH, double aExtent, double aOffDeg, double aSpeed, double aDist)
+{
+    const double off = aOffDeg * 3.14159265358979323846 / 180.0;
+    Case k;
+    k.o.action = GameAction::Vault;
+    k.c.pos = {0, 0, 0};
+    k.c.yaw = off; // facing = +Y (yaw 0); course = forward(off)
+    k.c.speed = aSpeed;
+    const V3 course{-std::sin(off), std::cos(off), 0};
+    k.o.topPoint = V3{course.x * aDist / course.y, aDist, aH}; // the hit point on the course, aDist from the face along the facing
+    k.o.collisionNormal = {0, -1, 0};
+    k.o.topExtent = aExtent;
+    k.o.obstacleEnd = k.o.topPoint + course * aExtent;
+    k.o.behindPoint = V3{k.o.obstacleEnd.x + course.x * 0.3, k.o.obstacleEnd.y + course.y * 0.3, 0.0};
+    k.o.inputDirection = course;
+    k.o.hasHands = false;
+    char b[160];
+    std::snprintf(b, sizeof b, "oblique vault h %.2f ext %.2f off %.1f v %.1f", aH, aExtent, aOffDeg, aSpeed);
+    k.tag = b;
+    return k;
+}
+
+// Config::trueDepthVault at an oblique start (the logged corner of a 1 m box beside a tall stack, Female sprint at 7.0-7.1 m/s, true
+// depth 0.57-0.70 = topExtent 1.58-1.86 * cos 68 deg; and the shallow block at 42-44 deg that the key was made for), planned with the
+// options the DLL sets by default. Nothing of the box's top along the course is measured for a non-vehicle obstacle (the hood lanes
+// are traced for vehicles only), so the course part past the true-depth back edge cannot be checked for clearance: an oblique corner
+// must never be Ok (the vault verdict refuses it and the game climbs), the shallow block keeps its Hurdle.
+static void ObliqueTrueDepth(const DecisionTable& aT, const TraversalFile& aF, const char* aRig)
+{
+    const std::string r(aRig);
+    Config dll; // the DLL's defaults (MotionDriver TravPlanInputsLocked)
+    dll.trueDepthVault = true;
+    dll.dropVaultFinish = true;
+    dll.leadFootRow = true;
+    dll.clampStartWindow = true;
+    dll.vehicleHoodSlide = true;
+    auto depthOf = [](const Case& aC) { return FacingDepthM(aC.o); };
+    // the logged corner event: ext 1.81, depth along the facing 0.68 (face 90, course 158)
+    {
+        const Case k = MakeObliqueVault(1.00, 1.81, 68.0, 7.1, 0.5);
+        Check(std::fabs(depthOf(k) - 0.68) < 0.005, r + " oblique: the logged corner geometry must give depth 0.68 along the facing");
+        for (uint8_t foot = 0; foot <= 2; ++foot)
+        {
+            Case kf = k;
+            kf.c.leadFoot = foot;
+            Plan p;
+            const VaultVerdict v = PlanVaultVerdict(aT, aF, kf.o, kf.c, GameTweaks{}, dll, &p);
+            std::printf("%s oblique [%s foot %d]: %s depth %.2f true %d verdict %d\n", aRig, k.tag.c_str(), foot, Describe(p).c_str(),
+                        p.tableDepthM, p.trueDepth ? 1 : 0, static_cast<int>(v));
+            Check(p.result == StartResult::Unsupported && p.decision.actionName == "Mantle" && !p.trueDepth &&
+                      v == VaultVerdict::GameAnimation,
+                  r + " oblique [" + k.tag + "]: a true depth of 0.68 (past the 0.59 edge) must stay the table's Mantle, refused, got " +
+                      Describe(p));
+        }
+    }
+    // the same corner reported with the true depth just under the edge, at every speed row and lead foot, and the steeper logged
+    // corner (ext 1.27, depth 0.44): never Ok
+    struct Corner
+    {
+        double ext, off, dist;
+    };
+    static const Corner kCorner[] = {{1.58, 68.7, 0.5}, {1.58, 68.6, 0.3}, {1.27, 69.7, 0.5}, {1.86, 68.0, 0.5}, {1.58, 68.7, 0.8}};
+    static const double kSpeed[] = {7.1, 5.0, 3.8, 2.5, 1.6, 0.0};
+    int corners = 0;
+    for (const Corner& cr : kCorner)
+        for (double v : kSpeed)
+            for (uint8_t foot = 0; foot <= 2; ++foot)
+            {
+                Case k = MakeObliqueVault(1.00, cr.ext, cr.off, v, cr.dist);
+                k.c.leadFoot = foot;
+                Plan p;
+                const VaultVerdict vd = PlanVaultVerdict(aT, aF, k.o, k.c, GameTweaks{}, dll, &p);
+                ++corners;
+                if (foot == 0)
+                    std::printf("%s oblique [%s d %.2f]: %s depth %.2f true %d planar %.3f warp %.3f verdict %d\n", aRig,
+                                k.tag.c_str(), cr.dist, Describe(p).c_str(), p.tableDepthM, p.trueDepth ? 1 : 0, p.gatePlanarStep,
+                                p.gateWarpAdded, static_cast<int>(vd));
+                Check(p.result != StartResult::Ok && vd == VaultVerdict::GameAnimation,
+                      r + " oblique [" + k.tag + " foot " + std::to_string(foot) + "]: a corner crossed " +
+                          std::to_string(cr.ext) + " m along the course must not be played, got " + Describe(p));
+                // under the 0.59 edge the true depth applies: refused by the oblique rule before any gate or fallback
+                if (FacingDepthM(k.o) < dll.trueDepthEdgeM)
+                    Check(p.result == StartResult::Unsupported && std::string(p.reason) == "oblique" && p.trueDepth,
+                          r + " oblique [" + k.tag + "]: a true-depth corner must be Unsupported(oblique), got " + Describe(p));
+            }
+    std::printf("%s oblique: %d corner plans refused\n", aRig, corners);
+    // the same corners with Config::wideVault on (off in the DLL): the wide path must not plan them either
+    {
+        Config wideCfg = dll;
+        wideCfg.wideVault = true;
+        for (const Corner& cr : kCorner)
+            for (double v : kSpeed)
+            {
+                const Case k = MakeObliqueVault(1.00, cr.ext, cr.off, v, cr.dist);
+                Plan p;
+                const VaultVerdict vd = PlanVaultVerdict(aT, aF, k.o, k.c, GameTweaks{}, wideCfg, &p);
+                Check(p.result != StartResult::Ok && vd == VaultVerdict::GameAnimation,
+                      r + " oblique wide [" + k.tag + "]: a corner crossed " + std::to_string(cr.ext) +
+                          " m along the course must not be played with wideVault on, got " + Describe(p));
+            }
+    }
+    // the shallow block the key was made for (logged: ext 0.66 / 0.70, depth 0.50, 42-44 deg, run 3.8-3.9): Hurdle kept
+    static const Corner kBlock[] = {{0.66, 41.7, 0.5}, {0.70, 43.8, 0.5}};
+    for (const Corner& cr : kBlock)
+    {
+        const Case k = MakeObliqueVault(1.20, cr.ext, cr.off, 3.9, cr.dist);
+        Plan p;
+        const VaultVerdict vd = PlanVaultVerdict(aT, aF, k.o, k.c, GameTweaks{}, dll, &p);
+        std::printf("%s oblique block [%s]: %s depth %.2f true %d verdict %d\n", aRig, k.tag.c_str(), Describe(p).c_str(), p.tableDepthM,
+                    p.trueDepth ? 1 : 0, static_cast<int>(vd));
+        Check(p.trueDepth && p.decision.actionName == "Hurdle" && p.result == StartResult::Ok && vd == VaultVerdict::Montage,
+              r + " oblique block [" + k.tag + "]: the shallow block must keep its Hurdle, got " + Describe(p));
+    }
+    // the deep box (logged wide box: ext 2.09, depth 2.00 along a straight course): refused
+    {
+        const Case k = MakeObliqueVault(1.00, 2.09, 17.0, 7.1, 0.5);
+        Plan p;
+        const VaultVerdict vd = PlanVaultVerdict(aT, aF, k.o, k.c, GameTweaks{}, dll, &p);
+        Check(std::fabs(depthOf(k) - 2.00) < 0.005, r + " oblique: the v06 geometry must give depth 2.00 along the facing");
+        Check(p.result == StartResult::Unsupported && !p.trueDepth && vd == VaultVerdict::GameAnimation,
+              r + " oblique [" + k.tag + "]: the 2 m deep box must stay refused, got " + Describe(p));
+    }
+}
+
 // Vault verdict (option traversal.noClipVault, PlanVaultVerdict): 0 where the start of the game vault would hand it to the game's own
 // vault animation, 1 where the motion montage plays, 2 for a vault over a vehicle; always the verdict of the plan PlanTraversal returns
 // for the same inputs. Prints how many grid vaults would be refused (verdict 0) and the time of one plan.
@@ -1980,6 +2108,7 @@ int main(int argc, char** argv)
         ReleaseRules(table, files[i], rigs[i]);
         DropVault(table, files[i], rigs[i]);
         TrueDepthVault(table, files[i], rigs[i]);
+        ObliqueTrueDepth(table, files[i], rigs[i]);
         DropVaultFinish(table, files[i], rigs[i]);
         VaultVerdicts(table, files[i], rigs[i]);
         {

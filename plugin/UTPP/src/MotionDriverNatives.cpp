@@ -971,7 +971,9 @@ void Native_SetMMTraversalExitKeepPace(RED4ext::IScriptable*, RED4ext::CStackFra
     bool on = false;
     RED4ext::GetParameter(aFrame, &on);
     aFrame->code++;
-    const bool ok = motionhost::SetTraversalExitKeepPace(on);
+    const bool hostOk = motionhost::SetTraversalExitKeepPace(on);
+    const bool driverOk = motiondriver::SetTraversalExitSettle(on); // the settle onto the top after the climb (chooser mapping)
+    const bool ok = hostOk && driverOk;
     pluginlog::LogInfo("UTPPSetMMTraversalExitKeepPace(%d) -> %d", on ? 1 : 0, ok ? 1 : 0);
     if (aOut)
         *aOut = ok;

@@ -128,5 +128,62 @@ class CaseClips(unittest.TestCase):
             os.path.join('Media', 'mp4', '2026-12-02_playground_video_20261202-191143')))
 
 
+class ClipWindow(unittest.TestCase):
+    """The window of a case clip in an in-game run whose recording started at 21:33:23.279: the car hood slide of
+    pg_c_driver_sprint_pistol (mark 21:44:02.534, vehicle check / slide start 21:44:05.515, hand-back 21:44:06.400, next mark
+    21:44:12.565) is at video second 642.236 and must lie inside the clip, 2.5 s after its start."""
+    V0 = cc._t('2026-12-02 21:33:23.279')
+    SPAN = {'name': 'pg_c_driver_sprint_pistol', 'mark': cc._t('2026-12-02 21:44:02.534'),
+            'key': cc._t('2026-12-02 21:44:05.515'), 'key_why': 'traversal', 'last': cc._t('2026-12-02 21:44:06.400'),
+            'end': cc._t('2026-12-02 21:44:12.565')}
+
+    def test_event_inside_the_window(self):
+        a, b = cc.clip_window(self.SPAN, self.V0, 0.0, 2.5, 3.5, 682.43)
+        event = (self.SPAN['key'] - self.V0).total_seconds()
+        self.assertAlmostEqual(event, 642.236, places=3)
+        self.assertAlmostEqual(a, 639.736, places=3)
+        self.assertAlmostEqual(b, 646.621, places=3)
+        self.assertTrue(a <= event <= b)
+        self.assertGreaterEqual(a, (self.SPAN['mark'] - self.V0).total_seconds())     # never before the mark
+        # a clock offset moves the whole window (log time - offset = video time)
+        a2, b2 = cc.clip_window(self.SPAN, self.V0, 0.25, 2.5, 3.5, 682.43)
+        self.assertAlmostEqual((a - a2, b - b2), (0.25, 0.25))
+
+    def test_failure_clip_of_a_playground_case_uses_the_case_window(self):
+        """A failing playground case used to be cut whole (its teleports, camera alignment and settle first: 17 s with the slide
+        at 10 s); it gets the case window now."""
+        import failure_clips as fc
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        run = os.path.join(d, '20261202-213150')
+        os.makedirs(os.path.join(run, 'logs'))
+        video = os.path.join(run, 'rec.mp4')
+        open(video, 'wb').close()
+        with open(os.path.join(run, 'summary.json'), 'w', encoding='utf-8') as f:
+            json.dump({'recording': {'path': video},
+                       'clock': {'video_start': '2026-12-02 21:33:23.279000', 'duration_s': 682.43, 'clock_offset_s': 0.0},
+                       'scenario_verdicts': {'pg_c_driver_sprint_pistol#1': {'verdict': 'FAIL', 'fails': ['missing 0/1: x']},
+                                             'loco_walk#1': {'verdict': 'FAIL', 'fails': ['y']}}}, f)
+        with open(os.path.join(run, 'cycle.json'), 'w', encoding='utf-8') as f:
+            json.dump({'scenarios': [{'name': 'pg_c_driver_sprint_pistol', 'run': 1, 'start': '2026-12-02 21:43:57.373701',
+                                      'end': '2026-12-02 21:44:10.508651'},
+                                     {'name': 'loco_walk', 'run': 1, 'start': '2026-12-02 21:44:20.000000',
+                                      'end': '2026-12-02 21:44:30.000000'}]}, f)
+        with open(os.path.join(run, 'logs', 'utpp-2026-12-02-21-32-01.log'), 'w', encoding='utf-8') as f:
+            f.write(line('21:44:00.514', '[night] PGTP ok=true case=pg_c_driver_sprint_pistol')
+                    + line('21:44:02.534', '[night] PGRUN case=pg_c_driver_sprint_pistol')
+                    + line('21:44:05.515', 'UTPP trav check: action=9 h=1.03 v=7.3 kind=1 decision=HoodSlide verdict=1')
+                    + line('21:44:05.515', 'UTPP trav: action=9 h=1.03 v=7.3 kind=1 decision=HoodSlide result=Ok(-)')
+                    + line('21:44:06.400', 'UTPP MMGATE gate=0x0 (was 0x110) psm=0x0 detail=-1')
+                    + line('21:44:12.565', '[night] PGRUN case=pg_c_passenger_walk_pistol'))
+        _, items = fc.collect(run, 2.0)
+        case = next(it for it in items if it['name'] == 'pg_c_driver_sprint_pistol_r1')
+        self.assertAlmostEqual(case['start'], 639.736, places=2)
+        self.assertAlmostEqual(case['end'], 646.621, places=2)
+        self.assertEqual(case['window'], 'traversal')
+        other = next(it for it in items if it['name'] == 'loco_walk_r1')                 # not a playground case: whole + pad
+        self.assertAlmostEqual(other['start'], (cc._t('2026-12-02 21:44:20') - self.V0).total_seconds() - 2.0, places=2)
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -5,6 +5,7 @@ and the game process are fakes.
   python Source\\tools\\gametest\\test_gt_session_end.py -v
 """
 from __future__ import annotations
+import os as _os; _os.environ['UTPP_GT_UNITTEST'] = '1'  # never write the real game settings
 
 import contextlib
 import io

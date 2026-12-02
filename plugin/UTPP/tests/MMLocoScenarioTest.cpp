@@ -10492,6 +10492,91 @@ void CheckTravExitLogged(const char* aDbPath)
           offStarts > 0, "on" + onList + " | off" + offList);
 }
 
+// The logged sprint mantle of the playground chain (2026-12-02 21:34:02, stick held, sprint 7.3 m/s into the 1 m platform): the game hands
+// back at 1.48 m/s and reports Stand (loco 1) for the 0.21 s the capsule settles onto the top, Sprint (loco 3) again from the landing on.
+// Before the entry gait was kept, the window closed at 0.9 x the run speed during the settle and the landing got the sprint start
+// profile (logged mul 0.163 -> 0.283). On: the game's acceleration on every open-gate feed of the window, including the landing feeds,
+// and 6.6 m/s sooner than off; the run-entry runs of CheckTravExit stay as they were (EntryLoco = Stand).
+void CheckTravExitSprintLogged()
+{
+    const std::string tag = "travexit logged sprint mantle hand-back 1.48 m/s";
+    const auto runOnce = [](bool aOn, std::vector<float>& aAt, std::vector<int>& aGate, std::vector<int>& aLoco, float& aTo66) {
+        SetTraversalExitKeepPace(aOn);
+        SetEnabled(true);
+        const float dt = 1.0f / 60.0f;
+        FeedInput in;
+        in.tppActive = true;
+        in.dt = dt;
+        in.locoState = 1;
+        for (int i = 0; i < 90; ++i)
+        {
+            g_clock += dt;
+            Feed(in);
+        }
+        float v = 0.0f;
+        const auto frame = [&](int aLocoState, uint32_t aPsm, float aWant, bool aCapsule) {
+            const float a = AccelTarget(24.0f, 1.0f);
+            if (aCapsule)
+            {
+                const float acc = a > 0.0f ? std::fmin(a, 24.0f) : 24.0f;
+                v = v < aWant ? std::fmin(aWant, v + acc * dt) : std::fmax(aWant, v - 20.0f * dt);
+            }
+            in.locoState = aLocoState;
+            in.psmBlock = aPsm;
+            in.move[0] = 0.0f;
+            in.move[1] = 1.0f;
+            in.haveTarget = true;
+            in.targetYawDeg = 0.0f;
+            in.velWorld[0] = 0.0f;
+            in.velWorld[1] = v;
+            g_clock += dt;
+            Feed(in);
+            return a;
+        };
+        for (int i = 0; i < 90; ++i) // sprint 1.5 s (the logged sprint ran 7.06 - 7.35 m/s)
+            frame(3, 0u, 7.35f, true);
+        const uint32_t climb = 0x40u | (uint32_t(8 + 1) << 16);
+        for (int i = 0; i < 44; ++i) // the game's mantle, 0.73 s
+            frame(0, climb, 0.0f, false);
+        v = 1.48f;
+        aTo66 = -1.0f;
+        for (int i = 0; i < 60; ++i) // hand-back: 13 feeds (0.21 s) of Stand while the capsule settles, then Sprint
+        {
+            const int loco = i < 13 ? 1 : 3;
+            aGate.push_back(int(HexField(Status(), "gate")));
+            aAt.push_back(frame(loco, 0u, loco == 3 ? 7.35f : 3.85f, true));
+            aLoco.push_back(loco);
+            if (aTo66 < 0.0f && v >= 6.6f)
+                aTo66 = float(i + 1) * dt;
+        }
+        SetTraversalExitKeepPace(false);
+    };
+    std::vector<float> offAt, onAt;
+    std::vector<int> offGate, onGate, offLoco, onLoco;
+    float offTo = -1.0f, onTo = -1.0f;
+    runOnce(false, offAt, offGate, offLoco, offTo);
+    runOnce(true, onAt, onGate, onLoco, onTo);
+    int landOpen = 0, landZero = 0, late = 0;
+    for (size_t k = 0; k < onAt.size(); ++k)
+    {
+        const float t = float(k) * (1.0f / 60.0f);
+        if (onLoco[k] == 3 && onGate[k] == 0 && t <= 0.39f)
+        {
+            ++landOpen;
+            landZero += onAt[k] == 0.0f ? 1 : 0;
+        }
+        if (onGate[k] == 0 && onAt[k] == 0.0f && t > 0.41f)
+            ++late;
+    }
+    std::printf("[INFO] %s: to 6.6 m/s off %.2f s on %.2f s; landing feeds in the window %d, game acceleration on %d, after 0.4 s %d\n",
+                tag.c_str(), double(offTo), double(onTo), landOpen, landZero, late);
+    Check(tag + " on: the game's acceleration on the Sprint feeds after the settle while the window is open", landOpen > 0 && landZero == landOpen,
+          std::to_string(landZero) + "/" + std::to_string(landOpen));
+    Check(tag + " on: the window still ends after 0.4 s", late == 0, std::to_string(late));
+    Check(tag + " on: 6.6 m/s sooner than off", onTo > 0.0f && (offTo < 0.0f || onTo < offTo),
+          std::to_string(onTo) + " vs " + std::to_string(offTo));
+}
+
 void SectionTravExit(int argc, char** argv, const std::vector<uint64_t>& aHashes, const std::vector<int16_t>& aParents, void* aRig)
 {
     BeginSection("SectionTravExit");
@@ -10508,6 +10593,7 @@ void SectionTravExit(int argc, char** argv, const std::vector<uint64_t>& aHashes
     CheckTravExit(8); // climb
     CheckTravExit(9); // vault
     CheckTravExitLogged(argv[1]);
+    CheckTravExitSprintLogged();
     g_game059 = game059;
 }
 } // namespace

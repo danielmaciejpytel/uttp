@@ -5,6 +5,7 @@ No input is sent, no game process is touched; every folder is a temp dir.
   python Source\\tools\\gametest\\test_night_speed.py -v
 """
 from __future__ import annotations
+import os as _os; _os.environ['UTPP_GT_UNITTEST'] = '1'  # never write the real game settings
 
 import json
 import os
@@ -45,7 +46,7 @@ class ArgsTests(unittest.TestCase):
         a = night.build_parser().parse_args([])
         self.assertEqual((a.quit_timeout, a.recorder_grace), (60.0, 8.0))
         self.assertEqual((a.post_workers, a.clips_per_cause, a.fast, a.early_stop), (0, 6, False, 2))
-        self.assertEqual((a.body, a.graphics, a.min_idle, a.cmd_channel_explicit), ('keep', 'keep', None, False))
+        self.assertEqual((a.body, a.graphics, a.min_idle, a.cmd_channel_explicit), ('keep', 'test', None, False))
 
     def test_background_without_a_channel_uses_auto_and_needs_no_idle_time(self):
         a = self.parse('--background')
@@ -614,7 +615,7 @@ class GraphicsHookTests(Base):
         with open(n.graphics_settings, encoding='utf-8') as f:
             self.assertFalse(json.load(f)['data'][0]['options'][0]['value'])
         # keep: nothing
-        k = self.make()
+        k = self.make('--graphics', 'keep')
         k.apply_graphics()
         self.assertNotIn('graphics', k.cycle)
 

@@ -64,7 +64,9 @@ EXPECTED = {
 JOG = [[0, 0, 0], [0.4, 0, 1]]
 SPRINT = [[0, 0, 0], [0.15, 0, 1]]        # + L3 at 0.3
 WALK = [[0, 0, 0], [0.3, 0, 0.5]]         # stick 0.5 = walk
-L3 = {'t': 0.3, 'button': 'LS', 'hold': 0.12}
+# L3 is held 0.6 s: the game's sprint entry reads the button as held (its value > 0) and needs V already moving
+# (>= 0.5 m/s) with the stick past 0.9; a 0.12 s tap while V still accelerates from a stand was lost (no sprint at all)
+L3 = {'t': 0.3, 'button': 'LS', 'hold': 0.6}
 # measured run-ups: TRAIL[kind] = (pad lag s, [(s after the first motion, m)], steady m/s after the last point)
 TRAIL = {
     'jog': (0.2, [(0, 0), (0.2, 0.13), (0.4, 0.41), (0.6, 0.84), (0.8, 1.42), (1.0, 2.17), (1.2, 2.91), (1.4, 3.68),
@@ -314,7 +316,7 @@ CAR_AT = (1600.0, 2176.0)          # the site's car lane (playground_sites.json 
 CAR_YAW = 90.0
 HOOD_LON = 1.5                     # m ahead of the car centre: where V crosses the hood (planned; the crossing is logged)
 CAR_SIDE_FACE_M = 1.0              # half width of the car (the side face V runs at)
-CAR_PROOF = (r'UTPP trav: action=9 .*kind=1 .*result=Ok\(', 1)      # the mod's hood slide (any montage)
+CAR_PROOF = (r'UTPP trav: action=9 .*kind=1 .*decision=HoodSlide .*result=Ok\(', 1)   # the mod's hood slide (any montage)
 CAR_OK = r'UTPP trav: action=9 .*kind=1 .*result=Ok\('
 CAR_REFUSED = (r'UTPP trav check: action=9 .*kind=1 .*verdict=0', 1)  # no slide fits: the game's vault refused (it climbs)
 TRUE_DEPTH = {'traversal.trueDepthVault': True}
@@ -356,6 +358,11 @@ def reverse_hurdle_back():
             {'name': 'release', 'duration': 3.0, 'interp': 'linear', 'ls': [[0, 0, -1], [0.15, 0, 0]], 'metrics': False}]
 
 
+# the second climb (onto the 1.9 m stack) starts while V still runs: the game's capsule speed at the climb start is at least
+# 3 m/s (a stop on top of the first block shows as v=0.0 and the standing climb clip)
+CLIMB_ON_THE_MOVE = r'UTPP trav: action=8 h=1\.9\d .*v=(?:[3-9]|\d\d)\.\d'
+
+
 def _car_case(item: str, side: str, speed: str) -> dict:
     """A run across the hood of the parked car: from the driver side (-Y of a car facing -X) running +Y, or from the passenger
     side running -Y; walk from 4 m, sprint from 6 m off the car axis, A pressed 1.0 m (walk) / 1.1 m (sprint) before its side.
@@ -390,13 +397,13 @@ def _video_obstacles(item: str) -> list:
     return [
         case(f'v01_mantle_climb_jog_{item}', 'trav', (1581.10, 2201.00, 0.0), 0.0, moving(JOG, [1.63, 3.03], 4.9, hold=0.2),
              f'jog, mantle onto the 1 m platform, then the 1.9 m climb onto the stack, stick held ({item})',
-             [(r'UTPP trav: action=8 .*decision=', 2)], presses=2, group='video', clear=4.7, item=item, cam_side=-80.0,
+             [(r'UTPP trav: action=8 .*decision=', 2), (CLIMB_ON_THE_MOVE, 1)], presses=2, group='video', clear=4.7, item=item, cam_side=-80.0,
              absent=[RELEASED],
              label=f'Jog: mantle onto the 1 m block, then the 1.9 m climb, {held}'),
         case(f'v02_mantle_climb_sprint_{item}', 'trav', (1581.10, 2201.00, 0.0), 0.0,
-             moving(SPRINT, [1.16, 2.56], 4.2, hold=0.2, sprint=True),
+             moving(SPRINT, [1.16, 2.42], 4.2, hold=0.2, sprint=True),
              f'sprint, mantle onto the 1 m platform, then the 1.9 m climb onto the stack, stick held ({item})',
-             [(r'UTPP trav: action=8 .*decision=', 2)], presses=2, group='video', clear=4.7, item=item, cam_side=-80.0,
+             [(r'UTPP trav: action=8 .*decision=', 2), (CLIMB_ON_THE_MOVE, 1)], presses=2, group='video', clear=4.7, item=item, cam_side=-80.0,
              absent=[RELEASED],
              label=f'Sprint: mantle onto the 1 m block, then the 1.9 m climb, {held}'),
         case(f'v03_stand_hurdle_back_{item}', 'trav', (1581.00, 2199.50, 0.2), 0.0, standing(),
@@ -426,11 +433,11 @@ def _video_obstacles(item: str) -> list:
              absent=[VAULT_START, RELEASED],
              label=f'Sprint at the deep block (climb, no slide), {held}'),
         case(f'v07_corner_sprint_{item}', 'trav', (1583.75, 2212.12, 0.0), 158.0, moving(SPRINT, [1.25], 1.9, sprint=True),
-             f'sprint very obliquely at the side of the 1 m box beside the 3.5 m stack, reported wide: the mod\'s '
-             f'hurdle, not the game slide from the wrong side ({item})',
-             [(r'UTPP trav: action=9 .*decision=Hurdle .*result=Ok\(', 1)], presses=1, group='video', clear=4.0,
-             item=item, cam_side=-80.0, absent=[RELEASED], requires=TRUE_DEPTH,
-             label=f'Oblique sprint at the narrow block, {held}'),
+             f'sprint very obliquely at the side of the 1 m box beside the 3.5 m stack, reported wide: the oblique '
+             f'vault is refused (no game slide from the wrong side), V climbs onto the box ({item})',
+             [CLIMB_INSTEAD, MANTLE], presses=1, group='video', clear=4.0,
+             item=item, cam_side=-80.0, absent=[VAULT_START, RELEASED], requires=TRUE_DEPTH,
+             label=f'Oblique sprint at the narrow block (refused, V climbs onto the box), {held}'),
         case(f'v08_wide_block_jog_{item}', 'trav', (1575.65, 2208.94, 0.0), -100.0, moving(JOG, [1.48], 2.8),
              f'jog at the 1 m box that is 2 m deep along the course: no game slide, V climbs onto the box ({item})',
              [CLIMB_INSTEAD, MANTLE], presses=1, group='video', clear=3.0, item=item, cam_side=80.0,
@@ -765,8 +772,112 @@ def car_frame(x: float, y: float) -> tuple[float, float]:
     return round(dx * fx + dy * fy, 2), round(-(dx * fy - dy * fx), 2)
 
 
+# ---------------------------------------------------------------------------------------------- setup proofs
+# A case of the set playground_video proves its own setup from the log: what V held (the item of the case) and, for a car case,
+# the speed band it was meant for. A wrong setup is the verdict INVALID (not a failure of the mod): the mod saw another
+# situation than the case describes.
+HANDS_CODE = {'empty': 0, 'fists': 1, 'pistol': 2}   # hands= of the mod's vehicle check line: empty / fists / ranged weapon
+POS_HELD_RE = re.compile(r'\[night\] POS p=.*? w=(\d) .*? wi=(\S+)')
+CAR_CHECK_RE = re.compile(r'UTPP trav check: action=9 .*? v=([\d.]+)\b.*? kind=1 .*? hands=(\d)')
+SPRINT_MIN_MS = 6.5      # lowest speed of the hood slide sprint band (the mod's hood walk band ends there)
+SPRINT_CLIP_RE = re.compile(r'^UTPP MOTION .*? clip=\d+:\S*Sprint')
+# absent checks whose line is a failure of the mod whatever V held (judge keeps FAIL over a wrong setup): a vault start where V
+# must climb, the hand-back to the game's slide
+PASS_THROUGH = ('absent: ' + VAULT_START, 'absent: ' + RELEASED)
+
+
+def held_of_pos(line: str) -> str | None:
+    """What a POS line reports in V's hands: 'empty', 'fists' or 'pistol' (any other item drawn); None = no POS line."""
+    m = POS_HELD_RE.search(line)
+    if not m:
+        return None
+    w, wi = m.group(1), m.group(2)
+    if w == '0' or wi == 'none':
+        return 'empty'
+    return 'fists' if 'fists' in wi.lower() else 'pistol'
+
+
+def held_before_traversal(text: str, pre: str = '') -> tuple[str | None, str]:
+    """(what V held, where it was read) from the last POS line before the first traversal line of the case (start or check
+    line). The POS lines during a traversal are not used: the game hides a drawn weapon while V climbs (w=0 ub=4). Without a
+    traversal line the first POS line of the slice is used. With no such POS line in the slice the last POS line of `pre` (the
+    log from the item request to the mark) is used; None = no POS line in either."""
+    first, last = None, None
+    for _, b in timed_lines(text):
+        if '[night] POS p=' in b:
+            h = held_of_pos(b)
+            first = h if first is None else first
+            last = h
+        elif TRAV_START in b or 'UTPP trav check: action=' in b:
+            if last is not None:
+                return last, 'last POS line before the first traversal line'
+            break
+    else:
+        if first is not None:
+            return first, 'first POS line of the case (no traversal line)'
+    before = [held_of_pos(b) for _, b in timed_lines(pre) if '[night] POS p=' in b]
+    if before:
+        return before[-1], 'last POS line before the mark'
+    return None, 'no POS line'
+
+
+def setup_checks(c: dict, text: str, pre: str = '') -> list[dict]:
+    """The setup proofs of a playground_video case (obstacle and car cases; the guard strike has its own verdict):
+    - the item: the last POS line before the first traversal line (the game's view). A car case also reads hands= of the
+      mod's vehicle check line (HANDS_CODE): with the item confirmed by the POS line, another hands= is the mod's misreading
+      (a proof of the mod, FAIL; no 'setup' key); with another item in the POS line it is a setup error;
+    - a car case: the speed band of the run-up (sprint: a sprint clip before the vault or v >= SPRINT_MIN_MS on the check
+      line; walk: v below it). A V that never sprinted vaults nowhere or jumps short of the car.
+    Each check {'check', 'found', 'need', 'ok', 'setup': True}; an item check also has 'item': True and 'unknown' (no POS line
+    in the slice nor in `pre`, held_before_traversal)."""
+    if c.get('group') != 'video' or c['kind'] not in ('trav', 'car'):
+        return []
+    out = []
+    item = c['item']
+    held, where = held_before_traversal(text, pre)
+    seen = f'{where}: {held}' if held else where
+    unknown = held is None           # no POS line in the slice or before the mark: the item is not proven either way
+    if c.get('car'):
+        m = next((CAR_CHECK_RE.search(b) for _, b in timed_lines(text) if CAR_CHECK_RE.search(b)), None)
+        if m and held == item:
+            # the game reports the item in V's hands: a hands= of another item is the mod's reading (a FAIL of the mod)
+            got = int(m.group(2))
+            out.append({'check': f'the mod read the {item} in the hands (vehicle check line hands={got}, want '
+                                 f'{HANDS_CODE[item]}; {seen})',
+                        'found': got, 'need': HANDS_CODE[item], 'ok': got == HANDS_CODE[item]})
+        elif m:
+            got = int(m.group(2))
+            out.append({'check': f'setup: {item} in hands (vehicle check line hands={got}, want {HANDS_CODE[item]}; '
+                                 f'{seen})',
+                        'found': got, 'need': HANDS_CODE[item], 'ok': False, 'setup': True, 'item': True,
+                        'unknown': unknown})
+        else:
+            out.append({'check': f'setup: {item} in hands ({seen}; no vehicle check line)',
+                        'found': int(held == item), 'need': 1, 'ok': held == item, 'setup': True, 'item': True,
+                        'unknown': unknown})
+        sprint = 'sprint' in c['key']
+        v = float(m.group(1)) if m else None
+        if sprint:
+            clip = False
+            for _, b in timed_lines(text):
+                if TRAV_START in b or 'UTPP trav check: action=' in b or 'MMAIR phase=TakeOff' in b:
+                    break
+                clip = clip or bool(SPRINT_CLIP_RE.match(b))
+            ok = clip or (v is not None and v >= SPRINT_MIN_MS)
+            why = 'a sprint clip before the vault' if clip else (f'v={v:.1f} m/s' if v is not None else 'no sprint clip, no check line')
+            out.append({'check': f'setup: V sprinted at the car ({why})', 'found': int(ok), 'need': 1, 'ok': ok, 'setup': True})
+        elif v is not None:
+            ok = v < SPRINT_MIN_MS
+            out.append({'check': f'setup: V walked at the car (v={v:.1f} m/s)', 'found': int(ok), 'need': 1, 'ok': ok,
+                        'setup': True})
+    else:
+        out.append({'check': f'setup: {item} in hands ({seen})', 'found': int(held == item),
+                    'need': 1, 'ok': held == item, 'setup': True, 'item': True, 'unknown': unknown})
+    return out
+
+
 def judge(name: str, text: str, pre: str = '') -> dict:
-    """Verdict of case `name` from its log slice: {'verdict': PASS | FAIL, 'checks': [{'check', 'found', 'need', 'ok'}],
+    """Verdict of case `name` from its log slice: {'verdict': PASS | FAIL | INVALID (setup wrong), 'checks': [{'check', 'found', 'need', 'ok'}],
     'fails': [text of each failed check], 'trav_at': [(x, y, yaw) at each traversal start] (+ 'car_frame' for a car case)}.
     pre = the log from the item request to the mark (v09 reads the guard state from it)."""
     c = CASES[CASE_NAMES.index(name)]
@@ -791,9 +902,26 @@ def judge(name: str, text: str, pre: str = '') -> dict:
     if c['key'] == 'v09_guard_first_strike':
         ok, why = guard_strike_verdict(text, pre)
         checks.append({'check': 'first strike while running in guard: ' + why, 'found': int(ok), 'need': 1, 'ok': ok})
+    setup = setup_checks(c, text, pre)
+    bad = [ck for ck in setup if ck.get('setup') and not ck['ok']]
+    bad_setup = [f'setup wrong ({ck["found"]}/{ck["need"]}): {ck["check"][len("setup: "):]}' for ck in bad]
+    checks = [ck for ck in setup if not ck.get('setup')] + checks      # the mod's own reading of the hands is a proof
+    setup = [ck for ck in setup if ck.get('setup')]
     fails = [f'{"absent line found" if ck["check"].startswith("absent: ") else "missing"} {ck["found"]}/{ck["need"]}: '
              f'{ck["check"]}' for ck in checks if not ck['ok']]
-    out = {'verdict': 'FAIL' if fails else 'PASS', 'checks': checks, 'fails': fails, 'trav_at': trav_points(text)}
+    verdict = 'FAIL' if fails else 'PASS'
+    if bad:
+        # a wrong setup makes the case INVALID (the mod's proofs judged another situation), unless a failure of the mod does
+        # not depend on it: a pass-through line found (PASS_THROUGH: a vault start or a hand-back to the game's slide where V
+        # must climb, whatever V held; the car cases' absent hood slide does depend on the item); no
+        # traversal at all when only the item was wrong (the run-up was right); a failure while the item is only unknown
+        absent_found = any(not ck['ok'] and ck['check'] in PASS_THROUGH for ck in checks)
+        no_trav = not any(TRAV_START in b or 'UTPP trav check: action=' in b for _, b in timed_lines(text))
+        item_only = all(ck.get('item') for ck in bad)
+        unknown_only = all(ck.get('unknown') for ck in bad)
+        if not (absent_found or (fails and ((no_trav and item_only) or unknown_only))):
+            verdict = 'INVALID'
+    out = {'verdict': verdict, 'checks': setup + checks, 'fails': bad_setup + fails, 'trav_at': trav_points(text)}
     if c.get('car'):
         out['car_frame'] = [car_frame(p[0], p[1]) if p else None for p in out['trav_at']]
     return out

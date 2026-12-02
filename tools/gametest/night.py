@@ -217,6 +217,8 @@ PG_CASE_SKIP = 'playground case: needs the playground site (female save); this r
 PG_MISSES_MAX = 2                  # playground cases in a row whose start could not be set up: the rest is skipped
 PG_UNUSABLE_SKIP = 'playground cases unusable this cycle'   # + the reason: misses in a row, build lacks options, no diag
 PG_CAR_SKIP = 'no parked car'      # + the reason: the car cases of the cycle are SKIP, the other cases run on
+# the car cases expect the female hood slide montages: without them (male V) the game's own vault stays (verdict 2), another case
+PG_CAR_BODY_SKIP = 'car case: the hood slide montages exist for female V only'
 PG_CONFIG_SKIP = 'config_mismatch'  # an option the cases rely on (gt_playground_cases.EXPECTED) is at another value
 MOUNT_PULSE_MAX_S = 2.0
 MOUNT_PULSE_MPS = 1.0              # V's walk speed at stick 0.45 (scaled with the stick)
@@ -3182,7 +3184,10 @@ class Night:
 
     def pg_fail(self, why: str):
         """A case that cannot start costs that case only (ScenarioTimeout is caught per scenario); PG_MISSES_MAX in a row =
-        the playground itself is not usable: the remaining cases of the cycle are SKIP (pg_unusable), the other scenarios run."""
+        the playground itself is not usable: the remaining cases of the cycle are SKIP (pg_unusable), the other scenarios run.
+        During the second draw of a lost item (pg_item_retry) the case fails without a miss: the item, not the site, failed."""
+        if getattr(self, 'pg_item_retry', False):
+            raise ScenarioTimeout(why)
         self.pg_misses += 1
         if self.pg_misses >= PG_MISSES_MAX:
             self.pg_unusable = f'{PG_MISSES_MAX} cases in a row could not start (last: {why})'
@@ -3329,6 +3334,40 @@ class Night:
         self.log(f'[pg] {name}: at {tuple(round(v, 2) for v in pos["p"])}, camera off course {off:+.1f} deg (stick rotated)')
         return pgc.rotate_scenario(self.scenarios[name], off)
 
+    def pg_realign(self, pad, guard, plan: dict, name: str, c: dict, rec: dict):
+        """After a second draw at the start (playground_case): no teleport (the teleport is where the game drops a held item).
+        V must still be at the case start; the camera is aligned along the course again and the scenario's stick rotated by
+        the remaining camera error, as in pg_prepare."""
+        pad.release()
+        x, y, z = c['xyz']
+        target, cam_target = pgc.course_target(c), pgc.camera_target(c)
+
+        def at_start():
+            try:
+                p = self.poll_pos(guard, pad, timeout=3.0, newer_than=datetime.now())
+            except ScenarioTimeout:
+                p = None
+            if not (p and p.get('p') and math.dist(p['p'][:2], (x, y)) < pgc.START_TOL_M and
+                    abs(p['p'][2] - z) < pgc.START_TOL_M):
+                self.pg_fail(f'playground: {name}: V is not at the start ({x:.2f}, {y:.2f}, {z:.2f}) after the second draw: '
+                             f'{p and p.get("p")}')
+            return p
+
+        pos = at_start()
+        if not pos.get('cf') or abs(gn.bearing_deg(pos['p'][:2], pos['cf'], cam_target)) >= pgc.CAMERA_TOL_DEG:
+            self.camera_align(pad, guard, plan, pos, cam_target, {'events': []}, tol=pgc.CAMERA_TOL_DEG, why='pg-realign',
+                              fine=True, pulses=16 if abs(pgc.camera_offset(c)) > 45.0 else 12)
+            self.level_camera(pad, guard, plan)
+            pos = at_start()
+        off = gn.bearing_deg(pos['p'][:2], pos['cf'], target) if pos.get('cf') else 180.0
+        if abs(pgc.camera_error(c, off)) > pgc.CAMERA_MAX_DEG:
+            self.pg_fail(f'playground: {name}: camera {off:.0f} deg off the course after the second draw')
+        rec['start_pos'] = [round(v, 2) for v in pos['p']]
+        rec['camera_off_deg'] = round(off, 1)
+        self.log(f'[pg] {name}: still at {tuple(round(v, 2) for v in pos["p"])} after the second draw, camera off course '
+                 f'{off:+.1f} deg (stick rotated)')
+        return pgc.rotate_scenario(self.scenarios[name], off)
+
     def playground_case(self, pad, guard, plan: dict, name: str, rec: dict) -> dict:
         """One test-playground case (see gt_playground_cases): set up the start (pg_prepare), fists by script for a fists case
         (put away again by script right after the case, a ledger entry covers a lost echo), the PGRUN mark, the pad input,
@@ -3360,6 +3399,10 @@ class Night:
                 f'{k}={d["read"]!r} (expected {d["expected"]!r})' for k, d in req.items()))
             self.log(f'[pg] {name}: skipped ({rec["skip_reason"]})')
             return rec
+        if c.get('car') and self.body in ('male', 'man'):     # --body male, or 'man' read from the log
+            rec.update(verdict='SKIP', skip_reason=PG_CAR_BODY_SKIP)
+            self.log(f'[pg] {name}: skipped ({PG_CAR_BODY_SKIP})')
+            return rec
         if c.get('car') and not self.pg_car_ready(pad, guard, name, rec):
             rec.update(verdict='SKIP', skip_reason=f'{PG_CAR_SKIP}: {self.pg_car_unusable}')
             self.log(f'[pg] {name}: skipped ({rec["skip_reason"]})')
@@ -3386,6 +3429,25 @@ class Night:
             if early and want:
                 self.pg_item_on(pad, guard, name, c, rec)
             sc = self.pg_prepare(pad, guard, plan, name, c, rec)
+            if early and item != 'empty' and not self.pg_item_still_held(pad, guard, name, item):
+                # the game put the item away on its own (an idle timer, or the teleport of pg_prepare): drawn once more where
+                # pg_prepare left V (no new teleport, which would lose it again), then only the camera is aligned again (a draw
+                # may turn the camera); still not in the hands = this case cannot start. A lost item is not a miss of the
+                # playground (pg_misses): the next cases still run.
+                self.log(f'[pg] {name}: the {item} is no longer in the hands after the setup: drawn again at the start')
+                rec['item_redrawn'] = True
+                self.pg_item_retry = True
+                try:
+                    self.pg_item_off(pad, guard, name)
+                    self.pg_empty_hands(pad, guard, name)
+                    self.pg_item_on(pad, guard, name, c, rec)
+                    if not self.pg_item_still_held(pad, guard, name, item):
+                        rec['item_in_hand'] = False
+                        self.pg_fail(f'playground: {name}: setup - the {item} does not stay in the hands at the start '
+                                     '(drawn twice)')
+                finally:
+                    self.pg_item_retry = False
+                sc = self.pg_realign(pad, guard, plan, name, c, rec)
             if want and not early:
                 off_item = file_size(self.utpp_log) if self.utpp_log else 0
                 self.pg_item_on(pad, guard, name, c, rec)
@@ -3479,6 +3541,21 @@ class Night:
             if time.monotonic() >= end:
                 rec['item_in_hand'] = False
                 self.pg_fail(f'playground: {name}: {item} not in the hands (no POS line with w=1 within 3 s)')
+
+    def pg_item_still_held(self, pad, guard, name: str, item: str) -> bool:
+        """Right before the mark: a POS line newer than now reports `item` in V's hands (wi= of the line, pgc.held_of_pos; w=1
+        alone cannot tell the fists from the pistol). No POS line = not proven (False)."""
+        t0 = datetime.now()
+        guard.wait(0.6)
+        try:
+            pos = self.poll_pos(guard, pad, newer_than=t0)
+        except ScenarioTimeout:
+            pos = None
+        lines = [ln for ln in self.log_tail(60000).splitlines() if '[night] POS p=' in ln] if pos is not None else []
+        held = pgc.held_of_pos(lines[-1]) if lines else None
+        if held != item:
+            self.log(f'[pg] {name}: hands before the mark: {held or "not read"} (want {item})')
+        return held == item
 
     def pg_item_off(self, pad, guard, name: str) -> None:
         """Put away what pg_item_on gave (fists: UnequipWeapon; pistol: its holster command); a lost echo leaves the ledger
@@ -5615,7 +5692,7 @@ class Night:
         """--graphics low: the lowest quality profile, with the game closed, before the launch. Put back by finish_graphics at
         the end of the session."""
         mode = getattr(self.args, 'graphics', 'keep')
-        if mode != 'low':
+        if mode not in ('low', 'test'):
             return
         res = gt_session.apply_graphics(mode, self.graphics_settings, self.graphics_state_dir)
         self.log(f'[graphics] {res["status"]}')
@@ -5872,9 +5949,10 @@ def dry_run(args) -> int:
                            'body_summary_<time>.txt)' if bodies else 'keep (the game starts with its own newest save)'))
     for ln in site_plan_lines(args, scenarios, names):
         print(ln)
-    print('     graphics: ' + (('low before the launch (graphics_profile.py --apply), kept after the session (--graphics-keep)'
-                                   if args.graphics_keep else 'low before the launch (graphics_profile.py --apply), put back '
-                                   'when the session ends (game closed)') if args.graphics == 'low' else 'keep'))
+    print('     graphics: ' + ((f'{args.graphics} profile before the launch (graphics_profile.py), kept after the session '
+                                    '(--graphics-keep)' if args.graphics_keep else f'{args.graphics} profile before the launch '
+                                    '(graphics_profile.py), the player values put back when the session ends (game closed)')
+                                   if args.graphics in ('low', 'test') else 'keep'))
     print('     frozen game: ' + (f'watched while the scenarios run (no game-thread log line for {args.freeze_seconds:g} s; '
                                    f'dump {args.freeze_dump}, evidence in <run>\\dumps; the game process this run started is ended)'
                                    if args.freeze_seconds > 0 else 'not watched (--freeze-seconds 0)'))
@@ -6066,7 +6144,7 @@ def dry_run(args) -> int:
         item('no foreign select_save state in place', not (ss.state_present() and not left), ss.state_file)
         item('game not running (a body is selected with the game closed; a running game is never closed for it)',
              not ss.game_running())
-    if args.graphics == 'low':
+    if args.graphics in ('low', 'test'):
         print('[--] graphics: ' + gt_session.graphics_status())
     if args.background:
         ff8, why8 = gt_capture.find_ffmpeg(args.capture_ffmpeg)
@@ -6401,11 +6479,12 @@ def build_parser() -> argparse.ArgumentParser:
                         'path; both = one launch per body and one summary with both side by side; keep = the game\'s own choice '
                         '(default). A game that is already running is never closed for this (the run refuses). Saves: '
                         + ', '.join(f'{b} = {n}' for b, n in gt_session.BODY_SAVES.items()))
-    p.add_argument('--graphics', default='keep', choices=['keep', 'low'],
-                   help='low = the lowest quality profile (graphics_profile.py) before the launch, game closed; the player\'s '
-                        'values are put back when the session ends (see --graphics-keep); keep = settings as they are (default)')
+    p.add_argument('--graphics', default='test', choices=['test', 'keep', 'low'],
+                   help='test = the saved test profile (graphics_profile.py --save-test, Data/gametest/graphics_test_profile.json) '
+                        'before the launch, game closed (default); low = the lowest quality profile; for both the player values '
+                        'are put back when the session ends (see --graphics-keep); keep = settings as they are')
     p.add_argument('--graphics-keep', action='store_true',
-                   help='with --graphics low: do not put the player\'s graphics values back at the end of the session '
+                   help='with --graphics low/test: do not put the player\'s graphics values back at the end of the session '
                         '(for chains of sessions; graphics_profile.py --restore does it by hand)')
     p.add_argument('--freeze-seconds', type=float, default=gt_freeze.DEFAULT_SECONDS,
                    help='a game process that is alive but wrote no game-thread line of the mod log for this long while the '

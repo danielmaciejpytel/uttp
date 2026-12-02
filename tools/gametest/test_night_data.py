@@ -4,6 +4,7 @@ and the machine load. No input is sent, no process of the game is touched; the g
   python Source\\tools\\gametest\\test_night_data.py -v
 """
 from __future__ import annotations
+import os as _os; _os.environ['UTPP_GT_UNITTEST'] = '1'  # never write the real game settings
 
 import json
 import os

@@ -719,6 +719,14 @@ inline constexpr bool kStepDownReachDefault = UTPP_STEP_DOWN_REACH_DEFAULT != 0;
 inline constexpr float kStepDownReachM = 0.32f;
 inline constexpr float kStepDownReachMaxS = 0.25f;
 inline constexpr float kStepDownReachPsmFallS = 0.04f;
+// Settle after the game's climb / vault (MapConfig::travExitSettleM, 0 = off): the game ends its Climb 8 / Vault 9 detail with the
+// capsule 0.40-0.41 m above the top it climbed onto (logged: 378.51 -> 378.10 and 381.00 -> 380.60, both not grounded from the hand-back
+// feed, PSM Fall 14 on the last two or three airborne feeds, down in 0.17-0.25 s). That settle is deeper than any step-down reach, so it
+// turned InAir: a jump-database land pick right after the hand-back (a crouch dip on top of the block) and the traversal exit tail ended.
+// Within kTravExitSettleS of the hand-back, a descending contact loss whose known floor is at most travExitSettleM below the hand-back
+// height stays ground (also on its PSM Fall feeds). A floor not probed yet keeps the plain rules; a ledge drop after the window does too.
+inline constexpr float kTravExitSettleM = 0.45f;
+inline constexpr float kTravExitSettleS = 0.35f;
 // --- end step-down reach ---
 inline constexpr float kStanceFilterSeconds = 0.15f;    // MapConfig::stanceFilterS the runtime uses (task bound: changes < ~0.15 s filtered)
 // P1 fix batch 2 (2026-10-21 12:15 recording, tests/P1StanceLatencyTest.cpp): the clean Stand <-> Crouch edge bypasses the filter
@@ -1079,6 +1087,9 @@ struct MapConfig
     // stepDownReach: deeper step-down reach (kStepDownReachM / kStepDownReachMaxS / kStepDownReachPsmFallS, probe misses dead-reckoned);
     // acts only with groundDropStepM > 0. false = the reach above, bit for bit.
     bool stepDownReach = kStepDownReachDefault;
+    // travExitSettleM: the settle of the capsule onto the top after the game's climb / vault stays ground (kTravExitSettleM / kTravExitSettleS).
+    // 0 = off (the drop rules above, bit for bit).
+    float travExitSettleM = 0.0f;
     // contactHoldS (fix/jumpout-cam, log 2026-11-03 17:34:36 jump-out B): inside the vehicle exit window / jump-out flight a ground-contact feed (onGround, no air
     // PSM detail) while the capsule still falls faster than kContactFallMs is no landing (it grazed the exiting car at 0.23 m, vz -11 m/s, for 2 feeds): the
     // chooser stays InAir for at most this many seconds of such feeds, so the heavy land database is not picked 0.1 s early. The real landing zeroes the vertical
@@ -1578,6 +1589,8 @@ struct MapState
     bool groundDropPsmFall = false; // the current contact loss carried the PSM Fall detail (kGroundDropPsmFallS)
     float groundDropFloorM = -1.0f; // MapConfig::stepDownReach: floor depth below the drop start from the last probe hit (-1 = not known)
     int32_t groundDropLastGround = 0; // the last ground PSM detail (PsmGround): the locomotion detail of a graced PSM Fall feed
+    float travExitAge = -1.0f;   // MapConfig::travExitSettleM: seconds since the last Climb / Vault feed while not grounded again (-1 = no settle)
+    float travExitFloorM = -1.0f; // its floor depth below the hand-back height from the last probe hit (-1 = not known)
     int stanceOut = -1;
     int stanceRawLast = -1; // last raw stance of a feed that was not a Dodge
     bool stanceProvisional = false; // stanceOut came from a pass-through feed (slide / first feed after it), not yet held for the filter time
@@ -1762,6 +1775,22 @@ inline motion::ChooserState MapToChooserCore(const MotionFeed& f, const MapConfi
     // The vehicle exit / jump-out flight keep their own rules below. A contact loss with the PSM Fall detail (no other air detail) is a candidate
     // too, with the shorter kGroundDropPsmFallS from the first PSM Fall feed on and no step-down reach (mutation 41: PSM Fall is InAir at once).
     bool psmFallGraced = false;
+    // MapConfig::travExitSettleM: the settle window opens on the Climb / Vault feeds and ends on the first grounded feed after them
+    if (c.travExitSettleM > 0.0f)
+    {
+        if (PsmTraversal(f.psmDetailed))
+        {
+            m.travExitAge = 0.0f;
+            m.travExitFloorM = -1.0f;
+        }
+        else if (m.travExitAge >= 0.0f)
+        {
+            if (f.air.valid && f.air.onGround)
+                m.travExitAge = -1.0f;
+            else
+                m.travExitAge += dt;
+        }
+    }
     {
         // only a descending capsule: a dodge that leaves the ground rises on its PSM Fall feeds and is InAir at once as before
         // (mutation 42: a rising PSM Fall is graced too)
@@ -1792,6 +1821,10 @@ inline motion::ChooserState MapToChooserCore(const MotionFeed& f, const MapConfi
                 psmReachS = kStepDownReachPsmFallS;
             }
             // --- end step-down reach parameters ---
+            // traversal exit settle: the floor below the hand-back height (drop so far + the last probe, dead-reckoned on probe misses)
+            const bool travSettle = c.travExitSettleM > 0.0f && m.travExitAge >= 0.0f && m.travExitAge <= kTravExitSettleS;
+            if (travSettle && f.air.distanceToGround >= 0.0f)
+                m.travExitFloorM = m.groundDropM + f.air.distanceToGround;
             // step-down reach: the floor is known and close enough that the capsule runs down a step (mutation 40: no reach)
             if (UTPP_AND_NOT(JUMPPICK, 40) fall && !m.groundDropFell && !m.groundDropPsmFall && floorDist >= 0.0f &&
                 m.groundDropM + floorDist <= stepM && m.groundDropAge < stepMaxS)
@@ -1800,6 +1833,8 @@ inline motion::ChooserState MapToChooserCore(const MotionFeed& f, const MapConfi
             // (PSM Fall at the end of a step-down, see kGroundDropPsmFallS; mutation 43: a PSM Fall run never keeps the reach)
             if (UTPP_AND_NOT(JUMPPICK, 43) fall && !m.groundDropFell && m.groundDropPsmFall && c.groundDropStepM > 0.0f && velIn[2] < 0.0f &&
                 floorDist >= 0.0f && m.groundDropM + floorDist <= stepM && m.groundDropAge < stepMaxS && floorDist <= -velIn[2] * psmReachS)
+                fall = false;
+            if (fall && !m.groundDropFell && travSettle && m.travExitFloorM >= 0.0f && m.travExitFloorM <= c.travExitSettleM)
                 fall = false;
             m.groundDropFell = m.groundDropFell || fall;
             if (!fall && airFeed)

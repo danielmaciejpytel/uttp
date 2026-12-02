@@ -42,7 +42,8 @@ import gt_playground_cases as pgc  # noqa: E402
 DEFAULT_KEY_S = 3.0
 LOG_TS = re.compile(r'^\[(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d+)\]')
 MARK_RE = re.compile(r'\[night\] PGRUN case=(\S+)')
-VERDICT_WORDS = {'PASS': 'passed', 'FAIL': 'failed', 'SKIP': 'skipped', 'TIMEOUT': 'stopped'}
+VERDICT_WORDS = {'PASS': 'passed', 'FAIL': 'failed', 'SKIP': 'skipped', 'TIMEOUT': 'stopped',
+                 'INVALID': 'setup wrong'}
 
 
 def project_root() -> str:
@@ -126,6 +127,29 @@ def case_spans(text: str) -> list[dict]:
     return spans
 
 
+def clip_window(span: dict, v0: datetime, offset: float = 0.0, pre: float = 2.5, post: float = 3.5,
+                dur: float = 0.0) -> tuple[float, float]:
+    """(start, end) video seconds of a case span (case_spans): from `pre` s before its key moment (never before the mark) to
+    `post` s after its last moment (never past the next mark), inside the recording (dur 0 = length unknown).
+    Video seconds = log time - offset - v0."""
+    def vs(t: datetime) -> float:
+        return (t - v0).total_seconds() - offset
+
+    a = max(vs(span['key']) - pre, vs(span['mark']))
+    last = max(span['key'], span['last']) if span.get('last') else span['key']
+    b = min(vs(last) + post, vs(span['end']) if span.get('end') else vs(last) + post)
+    return max(a, 0.0), (min(b, dur) if dur else b)
+
+
+def run_log_text(run_dir: str) -> str:
+    """The UTPP log of the run, its rotated parts oldest first, as one text."""
+    text = ''
+    for p in log_parts(run_dir):
+        with open(p, encoding='utf-8', errors='replace') as f:
+            text += f.read()
+    return text
+
+
 def plan(run_dir: str, pre: float = 2.5, post: float = 3.5, name_filter: str = '',
          captions: dict | None = None) -> tuple[str | None, list[dict], str]:
     """(recording path, clip items, why there is nothing to cut): each item {'name', 'label', 'verdict', 'start', 'end' (video
@@ -138,10 +162,7 @@ def plan(run_dir: str, pre: float = 2.5, post: float = 3.5, name_filter: str = '
     if not video or not ck.get('video_start'):
         return None, [], 'no usable recording in the run'
     v0, dur, offset = _t(ck['video_start']), float(ck.get('duration_s') or 0.0), float(ck.get('clock_offset_s') or 0.0)
-    text = ''
-    for p in log_parts(run_dir):
-        with open(p, encoding='utf-8', errors='replace') as f:
-            text += f.read()
+    text = run_log_text(run_dir)
     verdicts = {}
     cyc = os.path.join(run_dir, 'cycle.json')
     if os.path.isfile(cyc):
@@ -149,18 +170,12 @@ def plan(run_dir: str, pre: float = 2.5, post: float = 3.5, name_filter: str = '
             for s in json.load(f).get('scenarios', []):
                 verdicts[s.get('name')] = s.get('verdict')
 
-    def vs(t: datetime) -> float:
-        return (t - v0).total_seconds() - offset
-
     items = []
     for s in case_spans(text):
         if name_filter and name_filter not in s['name']:
             continue
         c = pgc.CASES[pgc.CASE_NAMES.index(s['name'])]
-        a = max(vs(s['key']) - pre, vs(s['mark']))
-        last = max(s['key'], s['last']) if s['last'] else s['key']
-        b = min(vs(last) + post, vs(s['end']) if s['end'] else vs(last) + post)
-        a, b = max(a, 0.0), min(b, dur) if dur else b
+        a, b = clip_window(s, v0, offset, pre, post, dur)
         if b - a < 0.5:
             continue
         verdict = verdicts.get(s['name']) or '?'

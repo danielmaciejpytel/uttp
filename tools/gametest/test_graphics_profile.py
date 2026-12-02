@@ -1,4 +1,5 @@
 """Unit tests of graphics_profile.py (no game, temp files only)."""
+import os as _os; _os.environ['UTPP_GT_UNITTEST'] = '1'  # never write the real game settings
 import copy
 import json
 import os
@@ -83,6 +84,38 @@ class ProfileTests(unittest.TestCase):
                 self.assertEqual(gp.load(settings), DOC)
             finally:
                 gp.game_running = old
+
+    def test_saved_test_profile_is_applied_and_the_user_values_come_back(self):
+        with tempfile.TemporaryDirectory() as d:
+            settings, prof, st = os.path.join(d, 'UserSettings.json'), os.path.join(d, 'profile.json'), os.path.join(d, 's')
+            with open(settings, 'w', encoding='utf-8') as f:
+                json.dump(DOC, f, indent=4)
+            old = gp.game_running
+            gp.game_running = lambda: False
+            try:
+                a = ['--settings', settings, '--state-dir', st, '--test-profile', prof]
+                self.assertEqual(gp.main(['--save-test'] + a), 0)
+                saved = gp.load(prof)['groups']
+                self.assertIn('/graphics/advanced', saved)
+                self.assertNotIn('/audio/volume', saved)                         # only graphics, display and performance
+                user = copy.deepcopy(DOC)                                         # the user changes graphics and audio later
+                gp.options(user)[('/graphics/advanced', 'AmbientOcclusion')].update(value='Low', index=1)
+                gp.options(user)[('/audio/volume', 'MasterVolume')]['value'] = 55
+                with open(settings, 'w', encoding='utf-8') as f:
+                    json.dump(user, f, indent=4)
+                self.assertEqual(gp.main(['--apply-test'] + a), 0)
+                o = gp.options(gp.load(settings))
+                self.assertEqual((o[('/graphics/advanced', 'AmbientOcclusion')]['value'],
+                                  o[('/graphics/advanced', 'AmbientOcclusion')]['index']), ('High', 3))
+                self.assertEqual(o[('/audio/volume', 'MasterVolume')]['value'], 55)
+                self.assertEqual(gp.main(['--save-test'] + a), 4)               # never saved while the test profile is on
+                self.assertEqual(gp.main(['--restore'] + a), 0)
+                self.assertEqual(gp.load(settings), user)
+            finally:
+                gp.game_running = old
+
+    def test_the_real_settings_file_is_refused_in_unit_tests(self):
+        self.assertEqual(gp.main(['--apply-test', '--settings', gp.settings_path(), '--state-dir', 'unused']), 6)
 
 
 if __name__ == '__main__':

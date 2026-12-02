@@ -171,23 +171,26 @@ class SaveSession:
 
 
 # ---------------------------------------------------------------------------------------------- graphics
-def apply_graphics(mode: str, settings: str | None = None, state_dir: str | None = None) -> dict:
-    """--graphics low: apply the lowest quality profile (the game must be closed). Returns {'mode', 'code', 'status' (one line),
+def apply_graphics(mode: str, settings: str | None = None, state_dir: str | None = None, test_profile: str | None = None) -> dict:
+    """--graphics low: apply the lowest quality profile; --graphics test: apply the saved test profile
+    (graphics_profile.py --save-test); the game must be closed. Returns {'mode', 'code', 'status' (one line),
     'lines'}. keep: nothing is done. restore_graphics puts the player's values back at the end of the session."""
-    if mode != 'low':
+    if mode not in ('low', 'test'):
         return {'mode': mode, 'code': 0, 'status': 'graphics profile: not touched (--graphics keep)', 'lines': []}
     argv_extra = (['--settings', settings] if settings else []) + (['--state-dir', state_dir] if state_dir else [])
+    if mode == 'test' and test_profile:
+        argv_extra += ['--test-profile', test_profile]
     buf = io.StringIO()
     err = io.StringIO()
     with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(err):
-        code = graphics_profile.main(['--apply'] + argv_extra)
+        code = graphics_profile.main(['--apply-test' if mode == 'test' else '--apply'] + argv_extra)
     lines = [ln for ln in (buf.getvalue() + err.getvalue()).splitlines() if ln.strip()]
     if code != 0:
         return {'mode': mode, 'code': code, 'status': f'graphics profile: NOT applied (code {code}): {lines[-1] if lines else ""}',
                 'lines': lines}
     tail = lines[-1] if lines else ''
     return {'mode': mode, 'code': 0, 'lines': lines,
-            'status': f'graphics profile: low ({tail}); it is put back when the session ends (--graphics-keep keeps it; '
+            'status': f'graphics profile: {mode} ({tail}); it is put back when the session ends (--graphics-keep keeps it; '
                       'python tools\\gametest\\graphics_profile.py --restore does it by hand)'}
 
 

@@ -3,6 +3,12 @@
   python graphics_profile.py --status
   python graphics_profile.py --apply      lowest settings for tests; the user's values are remembered
   python graphics_profile.py --restore    the user's values back (only the options this tool changed)
+  python graphics_profile.py --save-test  remember the current graphics and display values as the test profile
+  python graphics_profile.py --apply-test the saved test profile for a test run; the user's values are remembered as with --apply
+
+The saved test profile (Data/gametest/graphics_test_profile.json) holds every option of the graphics, display and
+performance groups. Test runs apply it before the launch and put the user's own values back after the session, so tests
+always run with the same settings even when the user plays with other settings in between.
 
 The game keeps its settings in UserSettings.json (in the user profile, outside the game folder). --apply changes only
 the quality options listed in PROFILE and stores the previous value of each one in a state file; --restore writes those
@@ -51,6 +57,25 @@ def settings_path() -> str:
     return os.path.join(os.environ.get('LOCALAPPDATA', ''), 'CD Projekt Red', 'Cyberpunk 2077', 'UserSettings.json')
 
 
+TEST_GROUPS = ('/graphics/', '/video/display', '/gameplay/performance')
+
+
+def test_profile_path() -> str:
+    return os.path.join(str(project_root()), 'Data', 'gametest', 'graphics_test_profile.json')
+
+
+def test_profile_snapshot(doc: dict) -> dict[str, dict[str, object]]:
+    """{group: {name: {'value', 'index'}}} of every option in the test groups of `doc`."""
+    out: dict[str, dict[str, object]] = {}
+    for g in doc.get('data', []):
+        group = g.get('group_name') or ''
+        if not group.startswith(TEST_GROUPS):
+            continue
+        for o in g.get('options', []):
+            out.setdefault(group, {})[o.get('name')] = {'value': o.get('value'), 'index': o.get('index')}
+    return out
+
+
 def state_dir() -> str:
     return os.path.join(str(project_root()), 'Research', 'logs', 'night', 'graphics_profile')
 
@@ -86,18 +111,22 @@ def target(opt: dict, want: object):
     return want, None
 
 
-def apply_profile(doc: dict) -> tuple[dict, list[str]]:
-    """Set the profile in `doc`; returns ({'group|name': previous value / index}, list of text lines)."""
+def apply_profile(doc: dict, profile: dict | None = None) -> tuple[dict, list[str]]:
+    """Set the profile (default: the lowest quality PROFILE; or a saved test profile {group: {name: {'value', 'index'}}}) in
+    `doc`; returns ({'group|name': previous value / index}, list of text lines)."""
     prev: dict[str, dict] = {}
     lines: list[str] = []
     opts = options(doc)
-    for group, names in PROFILE.items():
+    for group, names in (PROFILE if profile is None else profile).items():
         for name, want in names.items():
             o = opts.get((group, name))
             if o is None:
                 lines.append(f'  missing  {group} {name}')
                 continue
-            t = target(o, want)
+            if isinstance(want, dict):
+                t = (want.get('value'), want.get('index'))
+            else:
+                t = target(o, want)
             if t is None:
                 lines.append(f'  skipped  {group} {name} (no list of values)')
                 continue
@@ -133,18 +162,26 @@ def main(argv=None) -> int:
     ap.add_argument('--apply', action='store_true')
     ap.add_argument('--restore', action='store_true')
     ap.add_argument('--status', action='store_true')
+    ap.add_argument('--save-test', action='store_true')
+    ap.add_argument('--apply-test', action='store_true')
+    ap.add_argument('--test-profile', default=test_profile_path())
     ap.add_argument('--settings', default=settings_path())
     ap.add_argument('--state-dir', default=state_dir())
     a = ap.parse_args(argv)
     state_file = os.path.join(a.state_dir, 'state.json')
     have_state = os.path.exists(state_file)
-    if a.status or not (a.apply or a.restore):
+    if a.status or not (a.apply or a.restore or a.save_test or a.apply_test):
         print(f'settings file: {a.settings}')
+        print(f'saved test profile: {a.test_profile if os.path.exists(a.test_profile) else "none"}')
         print(f'test profile applied: {have_state}')
         if have_state:
             st = load(state_file)
             print(f'  applied {st.get("applied_at")}, {len(st.get("previous", {}))} options changed')
         return 0
+    if os.environ.get('UTPP_GT_UNITTEST') and (os.path.normcase(os.path.abspath(a.settings))
+                                               == os.path.normcase(os.path.abspath(settings_path()))):
+        print('unit test: the real settings file is never written', file=sys.stderr)
+        return 6
     if not os.path.exists(a.settings):
         print(f'no settings file: {a.settings}', file=sys.stderr)
         return 2
@@ -153,14 +190,30 @@ def main(argv=None) -> int:
         return 3
     doc = load(a.settings)
     os.makedirs(a.state_dir, exist_ok=True)
-    if a.apply:
+    if a.save_test:
+        if have_state:
+            print('a test profile is applied now: restore the user values first, nothing saved', file=sys.stderr)
+            return 4
+        snap = test_profile_snapshot(doc)
+        os.makedirs(os.path.dirname(a.test_profile), exist_ok=True)
+        with open(a.test_profile, 'w', encoding='utf-8', newline=chr(10)) as f:
+            json.dump({'saved_at': time.strftime('%Y-%m-%d %H:%M:%S'), 'groups': snap}, f, indent=1, ensure_ascii=False)
+        print(f'test profile saved: {sum(len(v) for v in snap.values())} options in {len(snap)} groups -> {a.test_profile}')
+        return 0
+    profile = None
+    if a.apply_test:
+        if not os.path.exists(a.test_profile):
+            print(f'no saved test profile: {a.test_profile} (python graphics_profile.py --save-test)', file=sys.stderr)
+            return 5
+        profile = load(a.test_profile).get('groups', {})
+    if a.apply or a.apply_test:
         if have_state:
             st = load(state_file)
             prev_all = st.get('previous', {})
         else:
             shutil.copy2(a.settings, os.path.join(a.state_dir, 'UserSettings.before.json'))
             prev_all = {}
-        prev, lines = apply_profile(doc)
+        prev, lines = apply_profile(doc, profile)
         for k, v in prev.items():
             prev_all.setdefault(k, v)          # keep the user's value from before the FIRST apply
         save(a.settings, doc)
