@@ -1380,6 +1380,127 @@ void EdgeZeroTests()
     }
 }
 
+// Traversal look hold (GameLookCore.hpp TravLook, setting traversal.keepFacing): the window (state enter / traversal feeds /
+// tail / unconfirmed early arm), the rotate guard with the hold, and the hand-back to the normal write without a one-tick jump.
+void TravLookTests()
+{
+    const double dt = 1.0 / 60.0;
+    {
+        TravLook t;
+        Check(t.Feed(false, true, true, 0.0) == TravEvent::None && !t.active, "trav hold: setting off -> no window");
+        Check(t.Feed(true, true, false, 0.0) == TravEvent::None && !t.active, "trav hold: first person -> no window");
+        Check(t.Arm(false, true, 0.0) == TravEvent::None && t.Arm(true, false, 0.0) == TravEvent::None && !t.active,
+              "trav hold: state enter with the setting off / first person -> no window");
+    }
+    {
+        // feed-opened window: open while the detail is fed, ends kTravTailSeconds after the last traversal feed
+        TravLook t;
+        double now = 0.0;
+        const TravEvent a = t.Feed(true, true, true, now);
+        bool held = true;
+        for (int i = 0; i < 40; ++i)
+        {
+            now += dt;
+            held = held && t.Feed(true, true, true, now) == TravEvent::None && t.active;
+        }
+        const double last = now;
+        TravEvent end = TravEvent::None;
+        while (end == TravEvent::None && now < last + 2.0)
+        {
+            now += dt;
+            end = t.Feed(true, false, true, now);
+        }
+        Check(a == TravEvent::Start && held && end == TravEvent::End && !t.active &&
+                  std::fabs((now - last) - kTravTailSeconds) <= dt + 1e-9,
+              "trav hold: opens at the first traversal feed, held through it, ends kTravTailSeconds after the last one",
+              now - last);
+    }
+    {
+        // state enter: open before the first traversal feed; a climb right after a vault keeps the same window
+        TravLook t;
+        const TravEvent a = t.Arm(true, true, 0.0);
+        const TravEvent f = t.Feed(true, true, true, dt);
+        const TravEvent g = t.Feed(true, false, true, 2.0 * dt);
+        const TravEvent b = t.Arm(true, true, 3.0 * dt);
+        Check(a == TravEvent::Start && t.early && f == TravEvent::None && g == TravEvent::None && b == TravEvent::None &&
+                  t.active && t.windows == 1 && t.earlyArms == 2,
+              "trav hold: the state enter opens it early, traversal feeds confirm it, a second enter keeps the window");
+    }
+    {
+        // an early arm that no traversal feed confirms ends after kTravArmGrace
+        TravLook t;
+        t.Arm(true, true, 0.0);
+        double now = 0.0;
+        TravEvent end = TravEvent::None;
+        while (end == TravEvent::None && now < 2.0)
+        {
+            now += dt;
+            end = t.Feed(true, false, true, now);
+        }
+        Check(end == TravEvent::End && t.unconfirmed == 1 && std::fabs(now - kTravArmGrace) <= dt + 1e-9,
+              "trav hold: an unconfirmed state enter closes after kTravArmGrace", now);
+    }
+    {
+        // switching the setting off or leaving third person ends the window at once
+        TravLook t;
+        t.Feed(true, true, true, 0.0);
+        Check(t.Feed(false, true, true, dt) == TravEvent::End && !t.active, "trav hold: setting off ends it at once");
+        TravLook u;
+        u.Feed(true, true, true, 0.0);
+        Check(u.Feed(true, true, false, dt) == TravEvent::End && !u.active, "trav hold: first person ends it at once");
+        Check(u.Close() == TravEvent::None, "trav hold: Close of a closed window is no event");
+    }
+    {
+        Check(RotateZeroGate(true, -1.0, -1.0, true) && !RotateZeroGate(false, -1.0, -1.0, true) &&
+                  !RotateZeroGate(true, -1.0, -1.0, false) && RotateZeroGate(true, 0.1, -1.0, false),
+              "trav hold: the rotate guard zeroes the player's read while holding (vehicle windows unchanged)");
+    }
+    {
+        // the hold and the hand-back with the model graph (delay 0 and 1): YawInput 175 (V runs toward the camera); the hold
+        // drives it to 0 (look along V); then the normal write restarts as a first write: feedback only, so the first delta is
+        // k * 175 (no 175 deg jump) and the look reaches the camera direction within a few ticks
+        for (Delay d : {Delay::D0, Delay::D1})
+        {
+            Graph g;
+            g.delay = d;
+            g.yawIn = 175.0f;
+            EdgeZero z;
+            z.Reset();
+            for (int i = 0; i < 30; ++i)
+            {
+                const EdgeZeroOut o = z.Step(g.ReadYaw(), true, 1.0f);
+                g.Apply(o.write ? o.yawDelta : 0.0f, 0.0f);
+            }
+            const float held = g.ReadYaw();
+            Controller c;
+            Inputs in;
+            in.targetYaw = 175.0f;
+            in.entityYaw = 0.0f;
+            in.headingLocked = true;
+            float firstDelta = 0.0f, maxDelta = 0.0f;
+            int settle = -1;
+            for (int i = 0; i < 60; ++i)
+            {
+                in.yawInput = g.ReadYaw();
+                in.pitchInput = g.ReadPitch();
+                const Output o = c.Step(in);
+                if (i == 0)
+                    firstDelta = o.yawDelta;
+                maxDelta = std::fmax(maxDelta, std::fabs(o.yawDelta));
+                g.Apply(o.write ? o.yawDelta : 0.0f, o.write ? o.pitchDelta : 0.0f);
+                if (settle < 0 && std::fabs(Wrap180(g.ReadYaw() - 175.0f)) < 1.0f)
+                    settle = i;
+            }
+            Check(std::fabs(held) < 0.01f, d == Delay::D0 ? "trav hold, delay 0: YawInput held at 0"
+                                                           : "trav hold, delay 1: YawInput held at 0", held);
+            Check(std::fabs(firstDelta - kGain * 175.0f) < 0.01f && maxDelta <= kGain * 175.0f + 0.01f && settle >= 0 && settle < 40,
+                  d == Delay::D0 ? "trav hand-back, delay 0: first write k * 175 (no one-tick jump), back on the camera within 40 ticks"
+                                 : "trav hand-back, delay 1: first write k * 175 (no one-tick jump), back on the camera within 40 ticks",
+                  settle);
+        }
+    }
+}
+
 int main(int argc, char** argv)
 {
     // convention: a rotation of +90 deg about Z (CCW) turns forward (0,1,0) to (-1,0,0): yaw +90 = atan2(-x, y)
@@ -1670,6 +1791,7 @@ int main(int argc, char** argv)
     AheadOrderTests();
     DivergenceTests();
     EdgeZeroTests();
+    TravLookTests();
     if (argc > 1)
         SiteTests(argv[1]);
     else

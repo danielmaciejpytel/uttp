@@ -449,6 +449,11 @@ bool SetFirmFeet(bool aOn);
 // Quick straightening after turns (CET mm.fastTurnExit, default off; mm/TurnExit.hpp). TurnExitCount: exit windows opened.
 bool SetFastTurnExit(bool aOn);
 bool FastTurnExit();
+// Running pace after climbs (CET traversal.exitKeepPace, default off; mm/TraversalExitPace.hpp): for up to 0.4 s after the hand-back
+// from the game's climb / vault (PSM detail 8 / 9), with the stick held and the capsule below the locomotion speed, AccelTarget
+// returns 0 (the game's own acceleration) instead of the start profile. Status: travExitPace= travExitAccel=<queries>/<windows>.
+bool SetTraversalExitKeepPace(bool aOn);
+bool TraversalExitKeepPace();
 uint64_t TurnExitCount();
 bool FirmFeet();
 // Hold limit (m, 0.01..0.35), hand-back speed (m/s, 0.01..10), knee fold margin (deg above the animated flexion, 0..57), release
@@ -537,6 +542,8 @@ void SetAllowedStates(uint32_t aMask);
 bool SetGateFade(float aHardOutSeconds, float aReopenHoldSeconds);
 // Diagnostic trace (game thread): when on, every clip transition and a 1 Hz summary are passed to aLog.
 void SetTrace(bool aOn);
+// The diagnostic trace switch (SetTrace) without taking the host lock (any thread).
+bool TraceOn();
 // Phase 4.5 contact-based foot lock with two-bone leg IK (default on). Off: locked feet blend out.
 void SetFootLock(bool aOn);
 // Input-driven trajectory on/off (default on) and the continuing-clip bias (default 0.15, re-inits the matcher).

@@ -759,4 +759,107 @@ struct EdgeZero
         return out;
     }
 };
+
+// ---- Traversal look hold (setting traversal.keepFacing, default off) ----
+// While the game's own vault or climb runs in third person (PSM LocomotionDetailed Climb 8 / Vault 9; UTPP Locomotion is
+// suspended then), the look write would keep the game's look on the camera direction: YawInput = camera yaw - entity yaw,
+// ~180 deg while V runs toward the camera. The game's traversal code turns V onto its look (RotateEntityToCamera: new
+// entity yaw = entity yaw + YawInput; in game V turned 180 deg in ~0.25 s on stand hurdles taken toward the camera). With
+// the setting on, the hook holds the look along V for the traversal window instead: the normal write pauses, YawInput is
+// driven to 0 (EdgeZero step) and the YawInput read by RotateEntityToCamera is 0 (RotateZeroGate). The window opens at the
+// PSM Climb / Vault state enter (script, before the vanilla enter code: the heading unlock may read the look in that same
+// frame) or at the first feed with the traversal detail, and ends kTravTailSeconds after the last traversal feed (the
+// exit may unlock the heading again: about the 0.3 s unlock blend). At the end the normal write starts again as a first
+// write (Controller: feedback only, no feed-forward of the target), so the look returns to the camera direction over a few
+// ticks without a one-tick jump.
+constexpr float kTravTailSeconds = 0.3f; // s of hold after the last feed with the traversal detail
+constexpr float kTravArmGrace = 0.3f;    // s an early arm (state enter) stays open without a confirming traversal feed
+
+enum class TravEvent : uint8_t
+{
+    None = 0,
+    Start, // the hold window opened
+    End,   // the hold window closed (the normal write resumes as a first write)
+};
+
+// Game thread (feed and state enter). Times in seconds of any monotonic clock.
+struct TravLook
+{
+    bool active = false;    // hold window open
+    bool confirmed = false; // a feed with the traversal detail was seen in this window
+    bool early = false;     // this window was opened by a state enter
+    double armAt = -1.0;    // time of the opening (early arm or first traversal feed)
+    double lastTrav = -1.0; // time of the last feed with the traversal detail
+    uint64_t windows = 0, earlyArms = 0, unconfirmed = 0;
+
+    // State enter (before the vanilla enter code). aOn: the setting; aTpp: UTPP third person.
+    TravEvent Arm(bool aOn, bool aTpp, double aNow)
+    {
+        if (!aOn || !aTpp)
+            return TravEvent::None;
+        ++earlyArms;
+        armAt = aNow;
+        if (active)
+            return TravEvent::None; // a climb right after a vault: the same window goes on
+        active = true;
+        confirmed = false;
+        early = true;
+        lastTrav = -1.0;
+        ++windows;
+        return TravEvent::Start;
+    }
+
+    // Every locomotion feed. aTraversal: PSM detail Climb 8 / Vault 9.
+    TravEvent Feed(bool aOn, bool aTraversal, bool aTpp, double aNow)
+    {
+        if (!aOn || !aTpp)
+            return Close();
+        if (aTraversal)
+        {
+            lastTrav = aNow;
+            if (!active)
+            {
+                active = true;
+                confirmed = true;
+                early = false;
+                armAt = aNow;
+                ++windows;
+                return TravEvent::Start;
+            }
+            confirmed = true;
+            return TravEvent::None;
+        }
+        if (!active)
+            return TravEvent::None;
+        if (!confirmed)
+        {
+            if (aNow - armAt >= static_cast<double>(kTravArmGrace))
+            {
+                ++unconfirmed;
+                return Close();
+            }
+            return TravEvent::None;
+        }
+        if (aNow - lastTrav >= static_cast<double>(kTravTailSeconds))
+            return Close();
+        return TravEvent::None;
+    }
+
+    TravEvent Close()
+    {
+        if (!active)
+            return TravEvent::None;
+        active = false;
+        confirmed = false;
+        early = false;
+        lastTrav = -1.0;
+        return TravEvent::End;
+    }
+};
+
+// RotateZeroGate with the traversal hold: the player's component only.
+inline bool RotateZeroGate(bool aPlayerComp, double aExitAge, double aEdgeAge, bool aTravHold)
+{
+    return RotateZeroGate(aPlayerComp, aExitAge, aEdgeAge) || (aPlayerComp && aTravHold);
+}
 } // namespace utpp::gamelook

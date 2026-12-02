@@ -85,6 +85,15 @@
 --                  M.OPTIONS) - a vault into a drop plays on until V has cleared the obstacle and the fall follows from the same
 --                  pose, also when the game ends its vault early; needs traversal.finishClip (native
 --                  UTPPSetMMTraversalDropVaultFinish).
+--   traversal.keepFacing bool, default false ("Keep facing direction during vaults"; DLL default off, sent with the other
+--                  M.OPTIONS) - while the game's own vault or climb runs in third person, the game's look is held along V instead
+--                  of the camera direction, so the game does not turn V toward the camera during the move; the movement target
+--                  stays the held stick direction through it (native UTPPSetMMTraversalKeepFacing; game look hook and
+--                  scripts/utpp.reds UTPPOwnMoveTarget).
+--   traversal.exitKeepPace bool, default false ("Keep running pace after climbs"; DLL default off, sent with the other
+--                  M.OPTIONS) - right after the game's climb or vault hands V back with the stick held, the capsule keeps the
+--                  game's own acceleration until V runs again (at most 0.4 s) instead of starting from standing
+--                  (native UTPPSetMMTraversalExitKeepPace).
 --   traversal.obstacleReach bool, default true ("Vault and climb from farther away") - a jump press just short of a low obstacle
 --                  waits up to 0.4 s so the game's own vault or climb check can pass (script Game.UTPPSetObstacleReach).
 --   traversal.dropVault bool, default true ("Vault into a drop") - without a floor behind a low obstacle V vaults over it into
@@ -153,7 +162,8 @@ M.want = { enabled = false, pistol1h = false, pistolAuto = true, debug = false, 
   strideWarp = true, overlayInertialSwitch = true, firmFeet = true, footYawLock = true, turnFootPin = true,
   aimRootAccumulate = true, fastTurnExit = true, travJumpStartGround = true, travRejectedFallback = true,
   travFinishClip = true, travObstacleContact = true, travObstacleReach = true, travDropVault = true, steadyAirPicks = true,
-  keepStanceOnDraw = true, travTrueDepthVault = false, travDropVaultFinish = false }
+  keepStanceOnDraw = true, travTrueDepthVault = false, travDropVaultFinish = false, travKeepFacing = false,
+  travExitKeepPace = false }
 -- aimGameUpper / slide / orientWarp / lean / leanHead / lean amounts / pelvis trim / barrel loop / walk speeds /
 -- stickSpeed start unknown (nil): the first apply sends the wanted value whatever the DLL holds
 M.rt = { sinceSync = 0, sinceStatus = 0, overlayOpen = false, status = "not read yet", applied = nil,
@@ -940,6 +950,8 @@ M.OPTIONS = {
   { want = "travObstacleContact", field = "setTravObstacleContact", native = "UTPPSetMMTraversalObstacleContact" },
   { want = "travTrueDepthVault", field = "setTravTrueDepthVault", native = "UTPPSetMMTraversalTrueDepthVault" },
   { want = "travDropVaultFinish", field = "setTravDropVaultFinish", native = "UTPPSetMMTraversalDropVaultFinish" },
+  { want = "travKeepFacing", field = "setTravKeepFacing", native = "UTPPSetMMTraversalKeepFacing" },
+  { want = "travExitKeepPace", field = "setTravExitKeepPace", native = "UTPPSetMMTraversalExitKeepPace" },
   -- script = held by the game scripts, not by the DLL: they act without the motion driver, so they are switched off with it
   { want = "travObstacleReach", field = "setTravObstacleReach", native = "UTPPSetObstacleReach", script = true },
   { want = "travDropVault", field = "setTravDropVault", native = "UTPPSetDropVault", script = true },
@@ -1161,6 +1173,17 @@ function M.RegisterSettings(core)
     desc = "While V vaults or climbs, the supporting hand rests on the obstacle's edge and V's legs and body are kept out "
       .. "of the obstacle (default). Off = the vault or climb animation plays without these corrections.",
     apply = function(v) M.SetOption("travObstacleContact", v ~= false) end })
+  core.Register({ key = "traversal.keepFacing", section = "animation", type = "bool", default = false,
+    label = "Keep facing direction during vaults",
+    desc = "While V vaults or climbs, she keeps facing the way she was running instead of turning toward the camera, for "
+      .. "example when you run toward the camera over a low obstacle. Off (default) = the game may turn her toward the camera "
+      .. "during the move.",
+    apply = function(v) M.SetOption("travKeepFacing", v == true) end })
+  core.Register({ key = "traversal.exitKeepPace", section = "animation", type = "bool", default = false,
+    label = "Keep running pace after climbs",
+    desc = "When a climb or vault ends while you keep moving, V quickly speeds up to her running pace instead of starting "
+      .. "again from standing on top of the obstacle. Off (default) = she starts running as from a standstill.",
+    apply = function(v) M.SetOption("travExitKeepPace", v == true) end })
   core.Register({ key = "traversal.obstacleReach", section = "animation", type = "bool", default = true,
     label = "Vault and climb from farther away",
     desc = "If you press jump while running at a low obstacle that is still a little too far, the jump waits up to 0.4 s so "

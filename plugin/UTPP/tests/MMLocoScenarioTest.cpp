@@ -1030,7 +1030,7 @@ void BeginSection(const char* aName); // defined before main
 // Parallel ctest shards (utpp_mm_loco_test_shard* in CMakeLists.txt): "--units=a,b,c" (anywhere after the executable name) runs only
 // the named units of the full suite, in the suite's own order; no option = every unit (the single-process full run). Units: main
 // (the inline 0.5.3 / 0.5.4 / 0.5.5 / 0.5.6 scenarios of main()), 057 058 059 060 062 063 c0c1a c1b idle knee strafe air airclips
-// airsteer vehexit. Every Section* starts from BeginSection (same base settings, ResetSessionState, test-side state cleared; the
+// airsteer vehexit travexit. Every Section* starts from BeginSection (same base settings, ResetSessionState, test-side state cleared; the
 // testorder check compares the settings with the first section) and every measured run starts with LoadDatabase (a fresh session),
 // so a unit alone prints the same PASS / FAIL / INFO lines as in the full run (wall-time numbers aside; checked by diffing the
 // lines of the shards against the single-process run). Exceptions: "airclips" reads the toe bone indices that SectionAir sets
@@ -10309,6 +10309,159 @@ void BeginSection(const char* aName)
 
 namespace
 {
+// Running pace after climbs (traversal.exitKeepPace, mm/TraversalExitPace.hpp): run, the game's traversal (PSM detail Climb 8 or
+// Vault 9, capsule stopped), hand-back with the stick held; the capsule accelerates with the driver's AccelTarget (0 = the game's
+// 24 m/s^2) as in Section059. Off: the start-profile acceleration right after the hand-back, no window query. On: 0 inside the
+// window while the capsule is below 90 % of the run speed, the start profile again once it runs (or after 0.4 s); a released stick
+// ends the window. Forced closed: option on, but toggled off and on right after the hand-back feed (the setter resets the window),
+// so every query takes the option-on path with a closed window and must return the start-profile value of the off run.
+struct TravExitRun
+{
+    std::vector<float> at;    // AccelTarget per feed after the hand-back (gate open or not)
+    std::vector<float> speed; // capsule speed per feed after the hand-back
+    std::vector<int> gate;    // gate the acceleration query of that feed saw (the one of the feed before it)
+    float toRun = -1.0f;      // s from the hand-back until the capsule reaches 3.5 m/s (-1 = not within the run)
+    float windowAccel = 0.0f; // acceleration queries answered by the window during the hand-back (status travExitAccel)
+};
+TravExitRun RunTravExit(bool aOn, float aReleaseFrom, float aReleaseTo, int aDetail, bool aForceClose)
+{
+    TravExitRun r;
+    SetTraversalExitKeepPace(aOn);
+    SetEnabled(true);
+    const float dt = 1.0f / 60.0f, run = 3.85f;
+    FeedInput in;
+    in.tppActive = true;
+    in.dt = dt;
+    in.cameraYawDeg = 0.0f;
+    in.playerYawDeg = 0.0f;
+    in.locoState = 1;
+    for (int i = 0; i < 90; ++i) // settle: idle
+    {
+        g_clock += dt;
+        Feed(in);
+    }
+    float v = 0.0f;
+    const auto frame = [&](int aLoco, uint32_t aPsm, float aStick, bool aCapsule) {
+        float a = AccelTarget(24.0f, 1.0f);
+        if (aCapsule)
+        {
+            const float acc = a > 0.0f ? std::fmin(a, 24.0f) : 24.0f;
+            const float want = run * aStick;
+            v = v < want ? std::fmin(want, v + acc * dt) : std::fmax(want, v - 20.0f * dt);
+        }
+        in.locoState = aLoco;
+        in.psmBlock = aPsm;
+        in.move[0] = 0.0f;
+        in.move[1] = aStick;
+        in.haveTarget = aStick > 0.0f;
+        in.targetYawDeg = 0.0f;
+        in.velWorld[0] = 0.0f;
+        in.velWorld[1] = v;
+        g_clock += dt;
+        Feed(in);
+        return a;
+    };
+    for (int i = 0; i < 90; ++i) // run 1.5 s
+        frame(1, 0u, 1.0f, true);
+    v = 0.0f;
+    // the game's traversal: kPsmDetailed (0x40) with the detail field at bit 16 holding detail + 1 (PsmDetailOf subtracts 1)
+    const uint32_t psm = 0x40u | (uint32_t(aDetail + 1) << 16);
+    for (int i = 0; i < 60; ++i) // the capsule ends almost still
+        frame(0, psm, 1.0f, false);
+    const float accelBefore = Field(Status(), "travExitAccel");
+    for (int i = 0; i < 60; ++i) // hand-back, 1 s
+    {
+        const float t = float(i) * dt;
+        const float stick = (t >= aReleaseFrom && t < aReleaseTo) ? 0.0f : 1.0f;
+        r.gate.push_back(int(HexField(Status(), "gate"))); // the query runs before this feed
+        const float a = frame(1, 0u, stick, true);
+        if (i == 0 && aForceClose) // the hand-back feed opened the window; a change of the setting closes it
+        {
+            SetTraversalExitKeepPace(false);
+            SetTraversalExitKeepPace(true);
+        }
+        r.at.push_back(a);
+        r.speed.push_back(v);
+        if (r.toRun < 0.0f && v >= 3.5f)
+            r.toRun = t + dt;
+    }
+    r.windowAccel = Field(Status(), "travExitAccel") - accelBefore;
+    SetTraversalExitKeepPace(false);
+    return r;
+}
+
+void CheckTravExit(int aDetail)
+{
+    const std::string tag = "travexit detail " + std::to_string(aDetail) + (aDetail == 8 ? " (climb)" : " (vault)");
+    const TravExitRun off = RunTravExit(false, -1.0f, -1.0f, aDetail, false);
+    const TravExitRun off2 = RunTravExit(false, -1.0f, -1.0f, aDetail, false);
+    const TravExitRun closed = RunTravExit(true, -1.0f, -1.0f, aDetail, true);
+    const TravExitRun on = RunTravExit(true, -1.0f, -1.0f, aDetail, false);
+    const TravExitRun rel = RunTravExit(true, 0.05f, 0.15f, aDetail, false); // stick released 0.05 .. 0.15 s after the hand-back
+    const int n = int(off.at.size());
+    int offOpen = 0, offZero = 0, offDiff = 0, onZero = 0, onZeroLate = 0, onStartAfter = 0, relZeroAfter = 0, firstOpen = -1;
+    for (int i = 0; i < n; ++i)
+    {
+        const size_t k = size_t(i);
+        if (off.gate[k] == 0 && off.at[k] > 0.0f && firstOpen < 0)
+            firstOpen = i;
+        if (off.gate[k] == 0)
+            ++offOpen;
+        if (off.gate[k] == 0 && off.at[k] == 0.0f)
+            ++offZero;
+        if (off.at[k] != closed.at[k] || off.speed[k] != closed.speed[k])
+            ++offDiff;
+        if (on.at[k] == 0.0f && on.gate[k] == 0)
+            ++onZero;
+        if (on.at[k] == 0.0f && on.gate[k] == 0 && float(i) / 60.0f > 0.41f)
+            ++onZeroLate;
+        if (on.at[k] > 0.0f && on.speed[k] >= 0.9f * 3.85f)
+            ++onStartAfter;
+        if (rel.at[k] == 0.0f && rel.gate[k] == 0 && float(i) / 60.0f >= 0.15f && rel.speed[k] < 3.4f)
+            ++relZeroAfter;
+    }
+    std::printf("[INFO] %s: first open gate %d feeds after the hand-back (off at %.2f), to 3.5 m/s off %.2f s on %.2f s, "
+                "zeroed feeds on %d, window answers on %.0f closed %.0f, released run zeroed after the release %d\n",
+                tag.c_str(), firstOpen, firstOpen >= 0 ? double(off.at[size_t(firstOpen)]) : -1.0, double(off.toRun),
+                double(on.toRun), onZero, double(on.windowAccel), double(closed.windowAccel), relZeroAfter);
+    Check(tag + " off: the start-profile acceleration after the hand-back (target > 0 on every open-gate feed), same as a second "
+          "off run",
+          offOpen > 0 && firstOpen >= 0 && offZero == 0 && off.at == off2.at && off.speed == off2.speed,
+          "open " + std::to_string(offOpen) + " zero " + std::to_string(offZero));
+    Check(tag + " off: every acceleration target equals the option-on query with the window forced closed (start profile)",
+          offDiff == 0 && closed.windowAccel == 0.0f,
+          "differing feeds " + std::to_string(offDiff) + " window answers " + std::to_string(closed.windowAccel));
+    Check(tag + " on: the game's acceleration (target 0) right after the hand-back, none after 0.4 s, the start profile once V runs",
+          firstOpen >= 0 && onZero > 0 && onZeroLate == 0 && onStartAfter > 0 && on.at[size_t(firstOpen)] == 0.0f &&
+              on.windowAccel > 0.0f,
+          "zero " + std::to_string(onZero) + " late " + std::to_string(onZeroLate) + " after " + std::to_string(onStartAfter));
+    Check(tag + " on: V runs again sooner than with the option off", on.toRun > 0.0f && (off.toRun < 0.0f || on.toRun < off.toRun),
+          std::to_string(on.toRun) + " vs " + std::to_string(off.toRun));
+    Check(tag + " on: a released stick ends the window (the start profile after the release)", relZeroAfter == 0,
+          std::to_string(relZeroAfter));
+}
+
+void SectionTravExit(int argc, char** argv, const std::vector<uint64_t>& aHashes, const std::vector<int16_t>& aParents, void* aRig)
+{
+    BeginSection("SectionTravExit");
+    (void)argc;
+    const std::wstring p(argv[1], argv[1] + std::strlen(argv[1]));
+    if (!LoadDatabase(p, "travexit"))
+    {
+        Check("travexit: database loaded", false, argv[1]);
+        return;
+    }
+    OnArmed(aRig, aHashes, aParents);
+    const bool game059 = g_game059;
+    g_game059 = true;
+    CheckTravExit(8); // climb
+    CheckTravExit(9); // vault
+    g_game059 = game059;
+}
+} // namespace
+
+namespace
+{
 void RunUnit(const char* aName, void (*aFn)(int, char**, const std::vector<uint64_t>&, const std::vector<int16_t>&, void*), int argc, char** argv,
              const std::vector<uint64_t>& aHashes, const std::vector<int16_t>& aParents, void* aRig)
 {
@@ -11127,6 +11280,7 @@ int main(int argc, char** argv)
     RunUnit("airclips", SectionAirClips, argc, argv, hashes, parents, &rig); // AIR CLIPS stage
     RunUnit("airsteer", SectionAirSteer, argc, argv, hashes, parents, &rig); // AIR STEER stage (after every other section: they keep their numbers)
     RunUnit("vehexit", SectionVehExit, argc, argv, hashes, parents, &rig);   // vehicle batch W1 (last: the earlier sections keep their numbers)
+    RunUnit("travexit", SectionTravExit, argc, argv, hashes, parents, &rig); // running pace after climbs (after vehexit: the others keep their numbers)
     // shard: the testorder leak check of the single-process run happens at the start of the next section; here the last unit of the
     // shard is checked the same way (settings reset, fingerprint compared with the first section of this process; prints only on a leak)
     if (g_unitFilter)

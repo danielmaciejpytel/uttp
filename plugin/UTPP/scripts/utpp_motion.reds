@@ -152,6 +152,14 @@ public native func UTPPSetMMTraversalTrueDepthVault(on: Bool) -> Bool
 // has cleared the obstacle and the fall animation can follow from the same pose, also when the game ends its vault early. Always
 // true. Keep in sync with MotionDriverNatives.cpp.
 public native func UTPPSetMMTraversalDropVaultFinish(on: Bool) -> Bool
+// Running pace after climbs (DLL default off; CET setting traversal.exitKeepPace): right after the game's climb or vault hands V
+// back with the stick held, the capsule keeps the game's own acceleration until V runs again (at most 0.4 s). Always true. Keep in
+// sync with MotionDriverNatives.cpp.
+public native func UTPPSetMMTraversalExitKeepPace(on: Bool) -> Bool
+// Keep facing direction during vaults (DLL default off; CET setting traversal.keepFacing): during the game's own vault or climb
+// in third person the game look is held along V, so the game does not turn V onto the camera direction (input/GameLook.cpp).
+// Always true. Keep in sync with Main.cpp.
+public native func UTPPSetMMTraversalKeepFacing(on: Bool) -> Bool
 // Steady picks in jumps, landings and traversal exits (DLL default off; CET setting mm.steadyAirPicks): no landing on a ledge-edge
 // graze, no new take-off clip while falling, one landing clip per landing and a held traversal exit. Always true. Keep in sync with
 // MotionDriverNatives.cpp.

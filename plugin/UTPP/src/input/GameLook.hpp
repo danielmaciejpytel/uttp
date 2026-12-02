@@ -28,7 +28,17 @@ bool Stop();
 // after a vehicle feed in third person starts the vehicle edge zeroing (GameLookCore.hpp EdgeZero: for 0.3 s the hook
 // drives the game's YawInput to 0, so the on-foot controller does not turn V from the exit yaw onto the held look), with or
 // without the heading lock and UTPPSetGameLook. One log line at the edge and one summary at +0.4 s (entity yaw drift).
-void OnFeed(bool aVehicleBit, bool aTpp);
+// Traversal look hold (traversal.keepFacing): aTraversal = PSM LocomotionDetailed Climb 8 / Vault 9 in this feed. aTrace
+// (mm.trace) logs a throttled per-frame trace of each traversal in third person (aEntityYaw / aCameraYaw: the feed's player
+// and camera yaw, deg), with the setting on or off.
+void OnFeed(bool aVehicleBit, bool aTpp, bool aTraversal, bool aTrace, float aEntityYaw, float aCameraYaw);
+// Game thread (native UTPPSetMMTraversalKeepFacing; default off). While on, the look is held along V during the game's own
+// vaults and climbs in third person (GameLookCore.hpp TravLook). Off ends a running hold at once. Always true.
+bool SetTraversalKeepFacing(bool aOn);
+bool TraversalKeepFacing();
+// Game thread (native UTPPGameLookTraversalStart, scripts/utpp.reds: PSM Climb / Vault state enter, before the vanilla
+// enter code). Opens the hold early when the setting is on and aUtppTpp; a traversal feed confirms it. True = holding.
+bool TraversalStart(bool aUtppTpp);
 // Game thread (script native UTPPGameLookVehicleExit, scripts/utpp_gamelook_exit.reds: PSM exit state enter). Round 2: the
 // zeroing starts at the exit start and runs through the exit until the edge window ends (max 5 s), so the game's
 // RotateEntityToCamera at the unmount (~0.13 s before the vehicle bit clears) finds YawInput 0. aUtppTpp: UTPP third

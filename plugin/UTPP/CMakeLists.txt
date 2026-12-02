@@ -198,7 +198,7 @@ set(UTPP_LOCO_SHARDS
   "air|air,airclips"
   "vehexit|vehexit"
   "airsteer_strafe|airsteer,c0c1a,strafe"
-  "rest|main,057,058,059,060,062,063,c1b,idle")
+  "rest|main,057,058,059,060,062,063,c1b,idle,travexit")
 foreach(_shard IN LISTS UTPP_LOCO_SHARDS)
   string(REPLACE "|" ";" _shard_parts "${_shard}")
   list(GET _shard_parts 0 _shard_name)
@@ -733,6 +733,13 @@ target_include_directories(utpp_turnexit_test PRIVATE src)
 target_compile_features(utpp_turnexit_test PRIVATE cxx_std_20)
 target_compile_options(utpp_turnexit_test PRIVATE ${UTPP_WARNINGS} /EHsc)
 add_test(NAME utpp_turnexit_test COMMAND utpp_turnexit_test)
+# running pace after climbs (mm/TraversalExitPace.hpp, CET traversal.exitKeepPace): the window after the hand-back from the game's
+# climb / vault (the host side: utpp_mm_loco_test unit travexit)
+add_executable(utpp_traversal_exit_pace_test tests/TraversalExitPaceTest.cpp src/mm/TraversalExitPace.hpp)
+target_include_directories(utpp_traversal_exit_pace_test PRIVATE src)
+target_compile_features(utpp_traversal_exit_pace_test PRIVATE cxx_std_20)
+target_compile_options(utpp_traversal_exit_pace_test PRIVATE ${UTPP_WARNINGS} /EHsc)
+add_test(NAME utpp_traversal_exit_pace_test COMMAND utpp_traversal_exit_pace_test)
 add_executable(utpp_orientwarp_replay EXCLUDE_FROM_ALL tests/OrientWarpReplay.cpp src/mm/OrientWarp.hpp src/mm/HeadLead.hpp)
 target_compile_features(utpp_orientwarp_replay PRIVATE cxx_std_20)
 target_compile_options(utpp_orientwarp_replay PRIVATE ${UTPP_WARNINGS} /EHsc)
