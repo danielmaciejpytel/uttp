@@ -312,7 +312,8 @@ local RETIRED_KEYS = { ["perspective.enforceWithRef"] = true,
   ["bind.lootassist_toggle"] = true, ["bind.camera_freelook"] = true, ["bind.camera_zoom_in"] = true,
   ["bind.camera_zoom_out"] = true, ["bind.loothead_kill"] = true,
   ["mm.turnSteering"] = true, ["mm.steerActiveOnly"] = true,
-  ["mm.bodyYawOffset"] = true, ["mm.bodyYawOffsetFemale"] = true, ["mm.bodyYawOffsetMale"] = true }
+  ["mm.bodyYawOffset"] = true, ["mm.bodyYawOffsetFemale"] = true, ["mm.bodyYawOffsetMale"] = true,
+  ["camera.predictBodyTurn"] = true }
 
 -- keys replaced by a new key with a converted value. Load converts the stored value (when the file has no value of
 -- the new key; a stored new key wins) and drops the old key like a retired one (the next Save no longer writes it; the Mod
@@ -362,7 +363,6 @@ M.DEFAULT_CHANGES = {
   { rev = 7, key = "mm.aimRotation", from = false, to = true },
   { rev = 8, key = "mm.groundFeet", from = false, to = true },
   { rev = 9, key = "camera.worldCamera", from = true, to = false },
-  { rev = 9, key = "camera.predictBodyTurn", from = false, to = true },
 }
 S.fileRevision = nil
 
@@ -665,7 +665,7 @@ local LAYOUT = {
   { "advanced", "debug", { "camera.aim.occlusion" } },
   { "diagnostic", "debug", { "core.log", "perspective.log", "camera.trace", "mm.trace", "mm.feedDump", "mm.debug" } },
   { "developer", "debug", { "mm.database", "camera.pitchSource", "camera.pivotSource", "camera.decoupleLocomotion",
-                            "camera.predictBodyTurn", "camera.worldCamera", "camera.worldCameraRetry", "camera.lookSync",
+                            "camera.worldCamera", "camera.worldCameraRetry", "camera.lookSync",
                             "camera.lookWrite", "camera.aim.ownYaw", "camera.poseNudge", "body.hideFpp", "body.showTpp",
                             "body.shadowProxy", "body.garments", "body.retry", "bodyturn.weaponTurn", "bodyturn.turnRate",
                             "bodyturn.aimStrafe", "bodyturn.aimChestAlign", "bodyturn.guardFix", "bodyturn.aimSmooth",

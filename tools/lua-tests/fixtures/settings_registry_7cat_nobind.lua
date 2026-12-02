@@ -59,7 +59,6 @@ return {
     ["camera.pitchSource"] = "\"fpp\"",
     ["camera.pivotSource"] = "\"capsule\"",
     ["camera.poseNudge"] = "true",
-    ["camera.predictBodyTurn"] = "true",
     ["camera.sens"] = "1",
     ["camera.side"] = "1",
     ["camera.sideRelief"] = "true",
@@ -384,7 +383,6 @@ return {
     "apply camera.aimReturnBlend(0.34999999999999998,\"ok\")",
     "apply camera.aim.enabled(true,\"ok\")",
     "apply camera.decoupleLocomotion(true,\"ok\")",
-    "apply camera.predictBodyTurn(true,\"ok\")",
     "apply camera.worldCamera(false,\"ok\")",
     "apply camera.worldCameraRetry(true,\"ok\")",
     "apply camera.trace(false,\"ok\")",
@@ -603,7 +601,6 @@ return {
     "apply camera.aimReturnBlend(0.34999999999999998,\"ok\")",
     "apply camera.aim.enabled(true,\"ok\")",
     "apply camera.decoupleLocomotion(true,\"ok\")",
-    "apply camera.predictBodyTurn(true,\"ok\")",
     "apply camera.worldCamera(false,\"ok\")",
     "apply camera.worldCameraRetry(true,\"ok\")",
     "apply camera.trace(false,\"ok\")",
@@ -1199,14 +1196,6 @@ return {
       ["type"] = "choice"
     },
     ["camera.poseNudge"] = {
-      ["default"] = "true",
-      ["hasApply"] = true,
-      ["hold"] = false,
-      ["onOff"] = false,
-      ["section"] = "camera",
-      ["type"] = "bool"
-    },
-    ["camera.predictBodyTurn"] = {
       ["default"] = "true",
       ["hasApply"] = true,
       ["hold"] = false,
@@ -2549,7 +2538,6 @@ return {
     ["camera.pitchSource"] = "\"fpp\"",
     ["camera.pivotSource"] = "\"capsule\"",
     ["camera.poseNudge"] = "true",
-    ["camera.predictBodyTurn"] = "true",
     ["camera.sens"] = "1",
     ["camera.side"] = "1",
     ["camera.sideRelief"] = "true",
@@ -2860,7 +2848,6 @@ return {
     "camera.aimReturnBlend",
     "camera.aim.enabled",
     "camera.decoupleLocomotion",
-    "camera.predictBodyTurn",
     "camera.worldCamera",
     "camera.worldCameraRetry",
     "camera.trace",
@@ -3067,7 +3054,6 @@ return {
     "camera.aimReturnBlend",
     "camera.aim.enabled",
     "camera.decoupleLocomotion",
-    "camera.predictBodyTurn",
     "camera.worldCamera",
     "camera.worldCameraRetry",
     "camera.trace",
@@ -3264,7 +3250,6 @@ return {
     "apply camera.aimReturnBlend(0.34999999999999998,\"ok\")",
     "apply camera.aim.enabled(true,\"ok\")",
     "apply camera.decoupleLocomotion(true,\"ok\")",
-    "apply camera.predictBodyTurn(true,\"ok\")",
     "apply camera.worldCamera(false,\"ok\")",
     "apply camera.worldCameraRetry(true,\"ok\")",
     "apply camera.trace(false,\"ok\")",
@@ -3471,7 +3456,6 @@ camera.aimReturn=true\r\
 camera.aimReturnBlend=0.35\r\
 camera.aim.enabled=true\r\
 camera.decoupleLocomotion=true\r\
-camera.predictBodyTurn=true\r\
 camera.worldCamera=false\r\
 camera.worldCameraRetry=true\r\
 camera.trace=false\r\
@@ -3642,7 +3626,6 @@ vehicle.jumpOutSidePush=true\r\
       "camera.aimReturnBlend",
       "camera.aim.enabled",
       "camera.decoupleLocomotion",
-      "camera.predictBodyTurn",
       "camera.worldCamera",
       "camera.worldCameraRetry",
       "camera.trace",
@@ -3860,7 +3843,6 @@ vehicle.jumpOutSidePush=true\r\
     ["camera.pitchSource"] = "\"fpp\"",
     ["camera.pivotSource"] = "\"capsule\"",
     ["camera.poseNudge"] = "true",
-    ["camera.predictBodyTurn"] = "true",
     ["camera.sens"] = "1.3",
     ["camera.side"] = "1",
     ["camera.sideRelief"] = "true",
@@ -4140,7 +4122,6 @@ camera.aimReturn=true\r\
 camera.aimReturnBlend=0.35\r\
 camera.aim.enabled=true\r\
 camera.decoupleLocomotion=true\r\
-camera.predictBodyTurn=true\r\
 camera.worldCamera=false\r\
 camera.worldCameraRetry=true\r\
 camera.trace=false\r\
@@ -4339,7 +4320,6 @@ other.module=42\r\
     "/utpp/camera|float|camera.aimReturnBlend",
     "/utpp/camera|switch|camera.aim.enabled",
     "/utpp/camera|switch|camera.decoupleLocomotion",
-    "/utpp/camera|switch|camera.predictBodyTurn",
     "/utpp/camera|switch|camera.worldCamera",
     "/utpp/camera|switch|camera.worldCameraRetry",
     "/utpp/camera|switch|camera.trace",

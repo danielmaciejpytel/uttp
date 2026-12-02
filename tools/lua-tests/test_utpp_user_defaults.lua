@@ -266,7 +266,7 @@ local USER_SETTINGS = {
   ["camera.invertY"] = false, ["camera.idleOrbit"] = true, ["camera.pitchSource"] = "fpp", ["camera.pivotSource"] = "capsule",
   ["camera.followMaxRate"] = 240, ["camera.followHoldOnFlip"] = true, ["camera.aimReturn"] = true,
   ["camera.aimReturnBlend"] = 0.35, ["camera.aim.enabled"] = true, ["camera.decoupleLocomotion"] = true,
-  ["camera.predictBodyTurn"] = true, ["camera.worldCamera"] = false, -- component camera with exact body turn compensation since defaults revision 9
+  ["camera.worldCamera"] = false, -- component camera since defaults revision 9 (its body turn compensation is always on)
   ["camera.worldCameraRetry"] = true,
   ["camera.trace"] = false, ["camera.aim.distance"] = 1.5, ["camera.aim.boomPitchScale"] = 0.35,
   ["camera.aim.boomFrame"] = 0.45, ["camera.zoomUnarmed.boomPitchScale"] = 0.25, ["camera.zoomUnarmed.boomFrame"] = 0.5,

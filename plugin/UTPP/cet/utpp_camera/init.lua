@@ -37,7 +37,7 @@
 --        movement direction under Locomotion and is turned by the game when the heading lock ends); (2) Locomotion inactive for
 --        < camera cfg decoupleHold 0.35 s keeps the free camera (no free/follow flips on flickers); (3) free camera: the
 --        entity yaw step of the coming game tick (utpp_bodyturn executor turning V) is predicted from the last body step
---        and taken out of the local transform (camera.predictBodyTurn; the CET frame runs before the game tick, the camera
+--        and taken out of the local transform (always on; the CET frame runs before the game tick, the camera
 --        component lives in the entity space); (4) mouse scale calibration: no samples while aiming / zooming / free and
 --        0.6 s after the heading lock ends, outliers rejected (CM.calibrate band); (5) camera.trace (default on for the test
 --        period): 10 Hz "camTrace ..." line in third person, "aim offset status: ..." (Game.UTPPAimOffsetStatus) at the aim
@@ -1808,14 +1808,14 @@ function M.ShownYaw()
   return G.last.yaw
 end
 -- true while the shown free view keeps its own world yaw while V turns (utpp_bodyturn's camera coupling guard):
--- the free view on the world camera written this frame, or on utppCamera with the body turn compensation
--- (camera.predictBodyTurn) on and an orbit pose written this frame, no vehicle hold, no ragdoll
+-- the free view on the world camera written this frame, or on utppCamera (body turn compensated)
+-- and an orbit pose written this frame, no vehicle hold, no ragdoll
 function M.ViewIndependent()
   local G = M.G
   if not G or not M.S.look.free then return false end
   if G.wroteWorld == true then return true end
   local w = G.lastWrite
-  return G.use == "comp" and M.cfg.predictBodyTurn ~= false and w ~= nil and w.clock == G.clock
+  return G.use == "comp" and w ~= nil and w.clock == G.clock
     and not (M.vh and M.vh.held) and G.ragPhase == nil and M.T ~= nil and M.T.state == "tpp"
 end
 -- game look sync: true while the camera shows the game's look (heading lock on, param set sent,
@@ -1866,7 +1866,7 @@ end
 -- orbit pose with its own yaw (free look / own aim yaw) this frame. Returns true when rewritten.
 function M.OnBodyStep(step)
   local G = M.G
-  if not G or G.btBefore ~= false or M.cfg.predictBodyTurn == false then return false end
+  if not G or G.btBefore ~= false then return false end
   if G.use == "world" then return false end -- the world camera does not turn with V (nothing to cancel)
   local w = G.lastWrite
   -- exact step: no prediction cap (at 30 fps V turns 17-19 deg per frame; the old 15 deg cap left those uncompensated)
@@ -2004,10 +2004,6 @@ function M.RegisterSettings(core)
     desc = "With UTPP Locomotion active (V turns toward the movement direction) the camera keeps its own world yaw and only "
       .. "the mouse / right stick turns it; off = the camera follows V's body yaw (shakes on quick direction changes).",
     apply = function(v) M.cfg.decoupleLocomotion = v end })
-  R({ key = "camera.predictBodyTurn", section = "camera", type = "bool", default = true, label = "Free camera: cancel V's turn lag",
-    desc = "While the camera keeps its own direction (free camera, aiming) and V turns, V's turn of the coming game frame "
-      .. "is taken out of the camera (the camera is attached to V and would turn with her for a frame).",
-    apply = function(v) M.cfg.predictBodyTurn = v end })
   R({ key = "camera.worldCamera", section = "camera", type = "bool", default = false,
     label = "Camera as a separate world object",
     desc = "On: the third-person camera is its own entity in the world (needs Codeware); it can lag V by a frame on uneven "
@@ -4521,11 +4517,11 @@ if type(registerForEvent) == "function" then
       -- utpp_bodyturn align hold (the same condition sets the FPP heading lock below)
       local ownView = M.S.look.free or ((A.on or ZU.on) and (M.cfg.aimOwnYaw ~= false or M.rt.alignHold == true))
       -- own camera yaw while utpp_bodyturn turns V (its last run applied a step): the turn of the coming
-      -- game tick is predicted from the body step just measured and taken out of the local transform (camera cfg
-      -- predictBodyTurn; the component is in the entity space and this CET frame runs before the tick)
+      -- game tick is predicted from the body step just measured and taken out of the local transform (always
+      -- on; the component is in the entity space and this CET frame runs before the tick)
       G.pred = 0
       -- (only for utppCamera - the world camera does not turn with V; the order stays unmeasured there)
-      if res and M.cfg.predictBodyTurn ~= false and M.T.state == "tpp" and not vh.held and G.use ~= "world"
+      if res and M.T.state == "tpp" and not vh.held and G.use ~= "world"
           and G.ragPhase == nil then
         if G.btMod == nil or (G.btMod == false and G.clock >= (G.btRetry or 0)) then
           local okB, bt = pcall(function() return GetMod("utpp_bodyturn") end)

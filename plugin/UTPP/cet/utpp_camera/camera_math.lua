@@ -495,7 +495,7 @@ CM.DEFAULTS = {
   -- than decoupleHold s keeps the camera decoupled (flicker); mouse calibration: ratios outside calibBand x the value are
   -- rejected once calibrated (calibStreak rejections in a row re-seed), none for calibUnlockHold s after the heading lock
   -- ends (the game turns V onto its camera heading then, not the mouse)
-  predictBodyTurn = true, predictMaxStep = 60, -- was 15; at 30 fps V turns 17-19 deg per frame (uncompensated = camera carried)
+  predictMaxStep = 60, -- was 15; at 30 fps V turns 17-19 deg per frame (uncompensated = camera carried)
   decoupleHold = 0.35, calibBand = 2.0, calibStreak = 20, calibUnlockHold = 0.6,
   -- game look sync (camera.lookSync): while the heading lock is wanted the FPP camera gets the param
   -- set lookSyncSet (headingLocked + maintainWorldSpaceHeading, yaw +-180) and the camera shows the game's look; ok after

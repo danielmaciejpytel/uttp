@@ -1797,42 +1797,61 @@ do
     local r8Later = bootWithFile("core.defaultsRevision=8\nmm.groundFeet=false\n")
     check("T03 defaults revision 8: a file of revision 8 keeps feet on uneven ground off as a choice",
       r8Later.Get("mm.groundFeet") == false and defaultsLines() == 0)
-    -- revision 9: the camera on V (utppCamera) with V's body turn compensated is the default (camera.worldCamera true -> false,
-    -- camera.predictBodyTurn false -> true); both options are registered by utpp_camera after the file is read; a defaults
-    -- revision is not a settings reset (no values dropped, no message)
+    -- revision 9: the camera on V (utppCamera) is the default (camera.worldCamera true -> false); it is registered by
+    -- utpp_camera after the file is read; a defaults revision is not a settings reset (no values dropped, no message).
+    -- The former camera.predictBodyTurn option (V's body turn compensation, now always on) is a retired key: a stored
+    -- line is dropped on load (logged once per start), never applied and not written again
     local function resetLines()
       local n = 0
       for _, l in ipairs(coreLines) do if string.find(l, "settings reset", 1, true) then n = n + 1 end end
       return n
     end
-    check("T03 defaults revision 9: a fresh install and the registered defaults have the camera on V with the turn compensation",
-      r3Fresh.Get("camera.worldCamera") == false and r3Fresh.Get("camera.predictBodyTurn") == true
+    local function retiredPredictLines()
+      local n = 0
+      for _, l in ipairs(coreLines) do
+        if string.find(l, "retired setting camera.predictBodyTurn dropped", 1, true) then n = n + 1 end
+      end
+      return n
+    end
+    local function predictApplied()
+      for _, l in ipairs(LOG) do if string.find(l, "apply camera.predictBodyTurn(", 1, true) then return true end end
+      return false
+    end
+    check("T03 defaults revision 9: a fresh install and the registered defaults have the camera on V; camera.predictBodyTurn "
+      .. "is no longer registered", r3Fresh.Get("camera.worldCamera") == false
       and r3Fresh.settings.defs["camera.worldCamera"].default == false
-      and r3Fresh.settings.defs["camera.predictBodyTurn"].default == true)
+      and r3Fresh.settings.defs["camera.predictBodyTurn"] == nil and r3Fresh.Get("camera.predictBodyTurn") == nil)
     local r9 = bootWithFile("core.defaultsRevision=8\ncamera.worldCamera=true\ncamera.predictBodyTurn=false\nmm.headLead=false\n")
     local r9Log = loggedLine()
     local r9Disk = readFile(tmpSettings) or ""
-    check("T03 defaults revision 9: a file of revision 8 with the old camera defaults stored moves both once",
-      r9.Get("camera.worldCamera") == false and r9.Get("camera.predictBodyTurn") == true and defaultsLines() == 1
+    local r9Retired, r9Applied = retiredPredictLines(), predictApplied()
+    check("T03 defaults revision 9: a file of revision 8 with the old world camera default stored moves it once",
+      r9.Get("camera.worldCamera") == false and defaultsLines() == 1
       and string.find(r9Log, "8 -> 9", 1, true) ~= nil
       and string.find(r9Log, "camera.worldCamera true -> false", 1, true) ~= nil
-      and string.find(r9Log, "camera.predictBodyTurn false -> true", 1, true) ~= nil, r9Log)
+      and string.find(r9Log, "camera.predictBodyTurn", 1, true) == nil, r9Log)
+    check("T03 retired camera.predictBodyTurn: a stored false is dropped (not applied, no value, one retired line)",
+      r9Retired == 1 and not r9Applied and r9.Get("camera.predictBodyTurn") == nil
+      and string.find(r9Disk, "camera.predictBodyTurn", 1, true) == nil,
+      string.format("retired lines %d applied %s", r9Retired, tostring(r9Applied)))
     check("T03 defaults revision 9: no settings reset (other stored values kept, no reset line, no message note in the file)",
       r9.Get("mm.headLead") == false and resetLines() == 0 and r9.ResetNoticeTick(30, true) == false
       and string.find(r9Disk, r9.RESET_NOTICE_KEY, 1, true) == nil
       and string.find(r9Disk, "core.defaultsRevision=9", 1, true) ~= nil, r9Disk)
     r9.Save(tmpSettings)
-    local r9Again = bootWithFile(readFile(tmpSettings))
+    local r9Saved = readFile(tmpSettings) or ""
+    check("T03 retired camera.predictBodyTurn: Save does not write it back",
+      string.find(r9Saved, "camera.predictBodyTurn", 1, true) == nil, r9Saved)
+    local r9Again = bootWithFile(r9Saved)
     check("T03 defaults revision 9: loading the rewritten file changes nothing and logs nothing",
-      r9Again.Get("camera.worldCamera") == false and r9Again.Get("camera.predictBodyTurn") == true
-      and defaultsLines() == 0 and resetLines() == 0)
+      r9Again.Get("camera.worldCamera") == false and defaultsLines() == 0 and resetLines() == 0 and retiredPredictLines() == 0)
     local r9Later = bootWithFile("core.defaultsRevision=9\ncamera.worldCamera=true\ncamera.predictBodyTurn=false\n")
-    check("T03 defaults revision 9: a file of revision 9 keeps the world camera and no turn compensation as choices",
-      r9Later.Get("camera.worldCamera") == true and r9Later.Get("camera.predictBodyTurn") == false
-      and defaultsLines() == 0 and resetLines() == 0)
+    check("T03 defaults revision 9: a file of revision 9 keeps the world camera as a choice; the retired key is dropped there too",
+      r9Later.Get("camera.worldCamera") == true and defaultsLines() == 0 and resetLines() == 0
+      and retiredPredictLines() == 1 and not predictApplied() and r9Later.Get("camera.predictBodyTurn") == nil)
     local r9Mixed = bootWithFile("core.defaultsRevision=8\ncamera.worldCamera=false\ncamera.predictBodyTurn=false\n")
-    check("T03 defaults revision 9: per key - a stored new value stays, the other old default moves",
-      r9Mixed.Get("camera.worldCamera") == false and r9Mixed.Get("camera.predictBodyTurn") == true and defaultsLines() == 1)
+    check("T03 defaults revision 9: a stored new value stays (nothing moved, no defaults line), the retired key is dropped",
+      r9Mixed.Get("camera.worldCamera") == false and defaultsLines() == 0 and retiredPredictLines() == 1)
 
     local sp2 = bootWithFile(REV .. "\nbody.shadowProxy=true\n")
     check("T03 defaults revision (body.shadowProxy): a file already at revision 2 keeps a stored true (a choice)",

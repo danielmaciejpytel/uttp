@@ -314,7 +314,7 @@ end
 
 local FIXTURE_STORED = {
   ["camera.trace"] = "true", -- release default is off (2026-10-22); the camTrace assertions below need the log lines
-  ["camera.startTpp"] = "false", ["camera.predictBodyTurn"] = "true", ["camera.aim.distance"] = "1.1", ["camera.aim.boomFrame"] = "0",
+  ["camera.startTpp"] = "false", ["camera.aim.distance"] = "1.1", ["camera.aim.boomFrame"] = "0",
   ["camera.zoomUnarmed.boomFrame"] = "0", ["camera.aim.side"] = "0.45", ["camera.aim.fov"] = "42", ["camera.zoomUnarmed.steps"] = "4",
   ["camera.zoomUnarmed.distance"] = "0.9", ["camera.zoomUnarmed.lastFov"] = "28",
   ["camera.distance"] = "2.1", ["camera.height"] = "0.12", ["camera.fov"] = "56",
@@ -1897,7 +1897,8 @@ do
   W.env.Game.UTPPLocomotionActive = function() return freeMove end
   local bt = { exec = { why = "applied", nativeOn = true } }
   local baseGetMod = W.env.GetMod
-  W.env.GetMod = function(n) if n == "utpp_bodyturn" then return bt end return baseGetMod(n) end
+  local function btGetMod(n) if n == "utpp_bodyturn" then return bt end return baseGetMod(n) end
+  W.env.GetMod = btGetMod
   local cam = loadCamera(W)
   withEnv(W, function() W.handlers.onInit() end)
   C.Set("camera.idleOrbit", false) -- standing V: the free mode below comes from Locomotion only
@@ -1932,8 +1933,11 @@ do
   check("T: Locomotion off 0.2 s keeps the free camera, 0.6 s -> follow, back on -> free", freeShort == true and followLong
         and cam.S.look.free == true and count(W.lines, "follow: UTPP Locomotion inactive") == 2)
   -- the game turns the entity 6 deg per frame in its tick, after the CET frame (perFrame = the tick of the last frame)
-  local function turnRun(predict)
-    C.Set("camera.predictBodyTurn", predict)
+  -- present = false: utpp_bodyturn not loaded (GetMod returns nil; the camera's cached handle is dropped so it looks
+  -- again) -> nothing to predict from, the compensation has no input (negative control of the measurement)
+  local function turnRun(present)
+    W.env.GetMod = present and btGetMod or baseGetMod
+    cam.G.btMod = nil
     frames(W, 0.2)
     local mx, n = 0, 0
     frames(W, 0.5, 60, function(i)
@@ -1948,9 +1952,11 @@ do
     return mx, n
   end
   local errOff = turnRun(false)
+  local noMod = cam.G.btMod == false
   local errOn, nOn = turnRun(true)
-  check("T: free camera, V turning 6 deg per tick: rendered yaw = intended with the prediction (without: 6 deg off)",
-        nOn > 20 and errOn < 0.05 and errOff > 5.5, string.format("with %.3f without %.3f", errOn, errOff))
+  check("T: free camera, V turning 6 deg per tick: rendered yaw = intended with the prediction (always on; without "
+        .. "utpp_bodyturn loaded: 6 deg off)", nOn > 20 and errOn < 0.05 and errOff > 5.5 and noMod,
+        string.format("with %.3f without %.3f (no mod seen %s)", errOn, errOff, tostring(noMod)))
   bt.exec.why = "deadband"
   local errIdle = turnRun(true)
   check("T: no prediction when utpp_bodyturn did not turn V (other turns are not repeated)", errIdle > 5.5, errIdle)
@@ -2146,7 +2152,8 @@ do
     W.env.GetMod = function(n) if n == "utpp_bodyturn" then return bt end return baseGetMod(n) end
     setW(W, C, "camera.idleOrbit", false)
     frames(W, 0.5)
-    local function turnRun()
+    -- noStep = true: nobody calls OnBodyStep (utpp_bodyturn not loaded)
+    local function turnRun(noStep)
       local mxY, mxP, n, steps = 0, 0, 0, 0
       frames(W, 0.5, 60, function(i)
         W.yaw = CM.wrapDeg(W.yaw + 6)
@@ -2159,7 +2166,7 @@ do
           mxP = math.max(mxP, CM.dist(CM.v3(xf.position.x, xf.position.y, xf.position.z), cam.vh.last))
           n = n + 1
         end
-        withEnv(W, function() if cam.OnBodyStep(6) then steps = steps + 1 end end)
+        if not noStep then withEnv(W, function() if cam.OnBodyStep(6) then steps = steps + 1 end end) end
       end)
       return mxY, mxP, n, steps
     end
@@ -2179,12 +2186,17 @@ do
           and count(W.lines, "world camera: deactivated (camera.worldCamera off)") == 1
           and count(W.lines, "world camera: released (camera.worldCamera off): StaticEntitySystem.DespawnEntity true") == 1,
           W.active .. " " .. cam.WorldCameraStatus())
-    -- component path: the entity turn is carried for a frame again unless predicted (contrast to the world camera)
-    setW(W, C, "camera.predictBodyTurn", false)
-    local eYc = turnRun()
-    check("W: component camera (setting off, no prediction): V's 6 deg tick turn shows in the camera (the root cause)",
-          eYc > 5.5 and string.find(lastTrace(W), "wcam=0", 1, true) ~= nil, string.format("%.2f", eYc))
-    setW(W, C, "camera.predictBodyTurn", true)
+    -- component path: the entity turn is carried for a frame again unless compensated (contrast to the world camera);
+    -- the compensation is always on but needs utpp_bodyturn: without it loaded (GetMod nil, cached handle dropped) there
+    -- is no prediction and no OnBodyStep call
+    W.env.GetMod = baseGetMod
+    cam.G.btMod = nil
+    local eYc = turnRun(true)
+    check("W: component camera without utpp_bodyturn (no prediction, no OnBodyStep): V's 6 deg tick turn shows in the "
+          .. "camera (the root cause)", eYc > 5.5 and cam.G.btMod == false and (cam.G.pred or 0) == 0
+          and string.find(lastTrace(W), "wcam=0", 1, true) ~= nil, string.format("%.2f", eYc))
+    W.env.GetMod = function(n) if n == "utpp_bodyturn" then return bt end return baseGetMod(n) end
+    cam.G.btMod = nil
     -- setting on again in third person: new spawn, ready, the world camera takes over at the shown pose
     setW(W, C, "camera.worldCamera", true)
     frames(W, 0.6)
@@ -3171,9 +3183,9 @@ end
 do
   local W, C, cam = lwSetup({ worldCamera = false })
   local bt = lwcBodyturn(W, cam, "applied")
-  check("LWC: camera.worldCamera registered default off, camera.predictBodyTurn default on; third person on utppCamera "
-        .. "(no world camera spawned or written)", C.settings.defs["camera.worldCamera"].default == false
-        and C.settings.defs["camera.predictBodyTurn"].default == true and lwcOnComp(W, cam) and cam.T.state == "tpp",
+  check("LWC: camera.worldCamera registered default off, camera.predictBodyTurn no longer registered (compensation always "
+        .. "on); third person on utppCamera (no world camera spawned or written)", C.settings.defs["camera.worldCamera"].default == false
+        and C.settings.defs["camera.predictBodyTurn"] == nil and lwcOnComp(W, cam) and cam.T.state == "tpp",
         string.format("use %s active %s spawns %d", tostring(cam.G.use), tostring(W.active), W.ses.spawns))
   cam.FreeLook(true)
   local n0 = #W.gl.sets
@@ -3194,13 +3206,12 @@ do
   check("LWC: after the camera: every frame's look goes out again with ahead = the step (OnBodyLookStep)", okA, txtA)
   check("LWC: free camera, V turning: the game's look = the shown camera yaw", math.abs(CM.wrapDeg(W.look - shown(cam))) < 1e-6,
         string.format("%.4f", CM.wrapDeg(W.look - shown(cam))))
-  check("LWC: ViewIndependent: utppCamera, free view, compensation on -> true", cam.ViewIndependent() == true)
-  withEnv(W, function() C.Set("camera.predictBodyTurn", false) end)
-  frames(W, 1 / 60, 60, function() W.lwTick(0, 0) end)
-  local errOff = lwcTurn(W, cam, bt, 30, false, lwcStep)
-  check("LWC: camera.predictBodyTurn off: ViewIndependent false, V's turn carries the rendered camera (> 2.5 deg)",
-        cam.ViewIndependent() == false and errOff > 2.5, string.format("%.3f", errOff))
-  withEnv(W, function() C.Set("camera.predictBodyTurn", true) end)
+  check("LWC: ViewIndependent: utppCamera, free view (no setting gates it) -> true", cam.ViewIndependent() == true)
+  -- negative control: order measured 'after' -> no prediction in the camera frame, OnBodyStep is the only compensation;
+  -- utpp_bodyturn not calling it (exact = false) leaves V's turn in the rendered camera
+  local errOff = lwcTurn(W, cam, bt, 30, false, lwcStep, false)
+  check("LWC: after the camera without the OnBodyStep rewrite: V's turn carries the rendered camera (> 2.5 deg)",
+        cam.G.btBefore == false and errOff > 2.5, string.format("%.3f", errOff))
   frames(W, 1 / 60, 60, function() W.lwTick(0, 0) end)
   cam.vh.held = true
   check("LWC: ViewIndependent false while held for a vehicle", cam.ViewIndependent() == false)
