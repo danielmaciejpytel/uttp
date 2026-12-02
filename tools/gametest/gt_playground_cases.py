@@ -125,6 +125,16 @@ def punch_toward_camera():
              'metrics': False}]
 
 
+def run_then_strike(run_s=3.8, strikes=(3.0,)):
+    """Fists drawn (the draw tap is a strike of its own), then a jog along the course with the guard stance up and RT taps
+    while running; the first running strike comes long after the draw strike has ended."""
+    return [still('settle', 1.0), draw_step(), still('guard_up', 1.5),
+            {'name': 'run', 'duration': run_s, 'interp': 'linear', 'ls': [[0, 0, 0], [0.4, 0, 1]], 'lt': [[0, 0]],
+             'rt': taps(*strikes), 'metrics': False},
+            {'name': 'release', 'duration': 2.5, 'interp': 'linear', 'ls': [[0, 0, 1], [0.15, 0, 0]], 'rt': [[0, 0]],
+             'metrics': False}]
+
+
 def block_orbit():
     def orbit(name, dur, rx):
         return {'name': name, 'duration': dur, 'interp': 'linear', 'ls': [[0, 0, 0]], 'lt': [[0, 1]], 'rt': [[0, 0]],
@@ -160,16 +170,18 @@ def block_walk():
 
 # ---------------------------------------------------------------------------------------------- cases
 def case(key, kind, start, yaw, steps, note, proof, *, speed=None, faces=(), release=None, end_limit=None,
-         presses=0, rt_taps=0, absent=(), travel=(), cam_back=False):
+         presses=0, rt_taps=0, absent=(), travel=(), cam_back=False, group=None, clear=None):
     """start = (world x, world y, standing surface height above the playground floor); yaw: 0 = +Y, counter-clockwise.
     faces = [(world y of a front face the case jumps at, depth of that box along y, planned press time)].
     proof = [(regex over the case's log lines, minimum count)]; absent = regexes that must not appear.
     travel = extra world points the case walks through (open-ground cases).
-    cam_back = the camera looks back along the course (V runs toward the camera: stick back, keyboard S)."""
+    cam_back = the camera looks back along the course (V runs toward the camera: stick back, keyboard S).
+    group = 'feedback': a case of the set playground_feedback only (not in playground_traversal / _fists / playground).
+    clear = run-up length (m along the course, any yaw) that must be free of boxes before the obstacle (check_layout)."""
     return {'key': key, 'kind': kind, 'start': start, 'yaw': yaw, 'steps': steps, 'note': note, 'proof': list(proof),
             'speed': speed, 'faces': list(faces), 'release': release, 'end_limit': end_limit, 'presses': presses,
             'rt_taps': rt_taps, 'absent': list(absent), 'travel': list(travel),
-            'cam_back': bool(cam_back)}
+            'cam_back': bool(cam_back), 'group': group, 'clear': clear}
 
 
 PILLAR_STACK = 'LevelBlock_Traversable13.StaticMesh'   # the 4.5 m stack p01 sprints past (x <= 1581.8, y 2206.1 .. 2213.1)
@@ -230,13 +242,40 @@ CASES = [
          'jog hurdle over the first 1 m box running toward the camera (stick back / S)',
          [(r'UTPP trav: action=9 .*Hurdle_1_0_run', 1), CONTACT],
          speed='jog', faces=[(2188.10, 0.2, 1.8)], release=2.7, end_limit=2191.7, presses=1, cam_back=True),
+    # set playground_feedback: the situations of a player session (start, course and speed taken from its capsule trail);
+    # the proofs only show that the situation happened, the options are compared from the logs
+    case('u01_wide_block_sprint', 'trav', (1574.92, 2209.19, 0.0), -107.0, moving(SPRINT, [1.16], 1.65, sprint=True),
+         'sprint at the 1 m box that is 2 m deep along the course (obliquely, course -107)',
+         [(r'UTPP trav: action=\d+ .*decision=', 1)], presses=1, group='feedback', clear=4.6),
+    case('u02_oblique_jog', 'trav', (1577.65, 2204.32, 0.0), -138.0, moving(JOG, [1.53], 2.7),
+         'jog obliquely (42 deg off the face normal) at the 1.2 m box, 0.5 m deep: the game reports it wider than it is',
+         [(r'UTPP trav: action=9 .*decision=', 1)], presses=1, group='feedback', clear=4.4),
+    case('u02_corner_sprint', 'trav', (1583.75, 2212.12, 0.0), 158.0, moving(SPRINT, [1.25], 1.9, sprint=True),
+         'sprint very obliquely (68 deg) at the side of the 1 m box beside the 3.5 m stack: reported wide, game slide',
+         [(r'UTPP trav: action=9 .*decision=', 1)], presses=1, group='feedback', clear=4.0),
+    case('u03_stand_hurdle_back', 'trav', (1581.00, 2199.50, 0.2), 0.0, standing(),
+         'stand hurdle over the 1.2 m box from the 0.2 m step toward the camera (stick back / S)',
+         [(r'UTPP trav: action=9 .*v=0\.\d .*decision=', 1)], presses=1, cam_back=True, group='feedback', clear=0.2),
+    case('u04_mantle_climb_jog', 'trav', (1581.10, 2201.00, 0.0), 0.0, moving(JOG, [1.63, 3.03], 4.9, hold=0.2),
+         'jog: mantle onto the 1 m platform, then climb the 2.5 m stack on it, stick held after the climb',
+         [(r'UTPP trav: action=8 .*decision=', 2)], presses=2, group='feedback', clear=4.7),
+    case('u05_drop_vault_sprint', 'trav', (1572.80, 2198.60, 2.5), 0.0, moving(SPRINT, [1.25], 1.9, sprint=True),
+         'sprint on the 2.5 m platform over its 1 m edge wall into the drop',
+         [(r'UTPP trav: action=9 .*decision=Vault .*drop=1', 1)], presses=1, group='feedback', clear=4.85),
+    case('u06_run_strike', 'fists', (1537.96, 2176.50, 0.0), 0.0, run_then_strike(),
+         'fists: jog with the guard stance up and strike while running (the draw tap is a strike too, hence 2)',
+         [(r'MMMASK on reasons=0x[13] ', 2)], rt_taps=2, travel=[(1537.96, 2190.0)], group='feedback'),
 ]
 CASE_NAMES = [PREFIX + c['key'] for c in CASES]
-TRAVERSAL_NAMES = [PREFIX + c['key'] for c in CASES if c['kind'] != 'fists']
-FISTS_NAMES = [PREFIX + c['key'] for c in CASES if c['kind'] == 'fists']
+TRAVERSAL_NAMES = [PREFIX + c['key'] for c in CASES if c['kind'] != 'fists' and not c['group']]
+FISTS_NAMES = [PREFIX + c['key'] for c in CASES if c['kind'] == 'fists' and not c['group']]
+FEEDBACK_NAMES = ([PREFIX + c['key'] for c in CASES if c['group'] == 'feedback' and c['kind'] != 'fists']
+                  + [PREFIX + c['key'] for c in CASES if c['group'] == 'feedback' and c['kind'] == 'fists'])
 SET_TRAVERSAL, SET_FISTS, SET_ALL = 'playground_traversal', 'playground_fists', 'playground'
-# the traversal cases run with empty hands, so the fists cases come last in 'playground'
-SET_MEMBERS = {SET_TRAVERSAL: TRAVERSAL_NAMES, SET_FISTS: FISTS_NAMES, SET_ALL: TRAVERSAL_NAMES + FISTS_NAMES}
+SET_FEEDBACK = 'playground_feedback'
+# the traversal cases run with empty hands, so the fists cases come last in 'playground' and in playground_feedback
+SET_MEMBERS = {SET_TRAVERSAL: TRAVERSAL_NAMES, SET_FISTS: FISTS_NAMES, SET_ALL: TRAVERSAL_NAMES + FISTS_NAMES,
+               SET_FEEDBACK: FEEDBACK_NAMES}
 
 
 def is_case(name: str) -> bool:
@@ -586,6 +625,8 @@ def check_layout(site: dict, layout_file: str, out=print) -> list[str]:
                 if t_out is None or t_out > c['steps'][1]['duration']:
                     errs.append(f'{key}: the stick is let go before V has passed the stack (y {PILLAR_PAST_Y}; passed at '
                                 f'{t_out} s, stick held {c["steps"][1]["duration"]} s)')
+        elif c.get('clear') is not None:
+            line_free(key, x, y, h, yaw, c['clear'], [], errs)
         elif c['faces']:
             last = c['faces'][-1]
             end_press = y + cos * run_up(c['speed'], last[2])

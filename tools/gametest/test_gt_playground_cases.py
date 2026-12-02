@@ -27,12 +27,21 @@ SAMPLE = os.path.join(HERE, 'testdata', 'playground_cases_sample.txt')
 
 class Cases(unittest.TestCase):
     def test_sets_and_names(self):
-        self.assertEqual(len(pgc.CASE_NAMES), 11)
-        self.assertEqual(len(set(pgc.CASE_NAMES)), 11)
+        self.assertEqual(len(pgc.CASE_NAMES), 20)
+        self.assertEqual(len(set(pgc.CASE_NAMES)), 20)
         self.assertTrue(all(n.startswith('pg_') for n in pgc.CASE_NAMES))
         self.assertEqual(gn.SETS['playground'], gn.SETS['playground_traversal'] + gn.SETS['playground_fists'])
         self.assertEqual(gn.SETS['playground_fists'], ['pg_f01_punch_at_camera', 'pg_f02_block_orbit', 'pg_f03_block_walk'])
-        self.assertEqual(gn.SETS['playground_traversal'][-1], 'pg_p01_pillar_sprint')
+        # the pillar sprint, then the hurdle run away from and toward the camera
+        self.assertEqual(gn.SETS['playground_traversal'][-3:],
+                         ['pg_p01_pillar_sprint', 'pg_t08_hurdle_jog_fwd', 'pg_t09_hurdle_jog_back'])
+        # playground_feedback: its own cases only, fists last; none of them in the other playground sets
+        fb = gn.SETS['playground_feedback']
+        self.assertEqual(len(fb), 7)
+        self.assertTrue(all(n.startswith('pg_u') for n in fb))
+        self.assertEqual(fb[-1], 'pg_u06_run_strike')
+        self.assertFalse(set(fb) & set(gn.SETS['playground']))
+        self.assertEqual(sorted(fb + gn.SETS['playground']), sorted(pgc.CASE_NAMES))
         self.assertFalse(any(pgc.is_case(n) for n in gn.resolve_sets('all')))      # 'all' keeps its meaning
         self.assertTrue(pgc.is_case('pg_t07_drop_run'))
         self.assertFalse(pgc.is_case('loco'))
@@ -176,7 +185,8 @@ class RunOrder(unittest.TestCase):
         self.assertEqual(names[-1], 'vehicle_mount_exit')
         self.assertEqual(ro.validate_order(entries, gn.SETS, gn.MACROS, night.load_all_scenarios(pgc.BASE_SCENARIO_FILE)), [])
         full = gn.resolve_sets(ro.expand_spec(ro.FULL, entries))
-        self.assertEqual([n for n in pgc.CASE_NAMES if n not in full], [])          # every playground case runs in a full run
+        # every playground case runs in a full run, except the player-session reproductions of playground_feedback
+        self.assertEqual([n for n in pgc.CASE_NAMES if n not in full and n not in pgc.FEEDBACK_NAMES], [])
 
     def test_bad_files(self):
         with self.assertRaisesRegex(ro.OrderError, 'cannot be read'):
