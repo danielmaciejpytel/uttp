@@ -1030,7 +1030,7 @@ static void TestBody(const char* aTag, const char* aDbPath, const char* aOvPath,
                   F("%s: idle pistol stance: the male flag does not apply the policy to a feminine machine", aTag));
         }
     }
-    // Keep leg stance on draw (mm.keepStanceOnDraw: OverlayFrameInputs::keepStanceOnDraw, ov::PreserveIdleWeaponLowerBody). Real evaluator,
+    // Keep leg stance on draw (mm.keepStanceOnDraw: OverlayFrameInputs::keepStanceOnDraw, ov::KeepStanceLowerKey). Real evaluator,
     // real overlay data of both bodies: Pose_Pistol2H_Stand_Relax_Idle and Pose_Rifle_Stand_Relax_Idle carry layering_legs =
     // layering_pelvis = 1, so drawing a handgun or a long gun while standing still replaced the unarmed stance by the weapon stance.
     // Flag ON: the settled Pistol2H / Rifle Relaxed standing idle keeps the unarmed lower body; flag OFF (control): the weapon pose

@@ -78,7 +78,7 @@ struct OverlayFrameInputs
     // same ov::PreserveIdlePistolLowerBody / IdlePistolRightArmStyleWeight rules as the female V, style Masculine). Independent of bodyWoman,
     // which also drives the feminine shoulder narrowing and must stay female-only.
     bool maleIdlePistolStance = false;
-    // Keep leg stance on draw (setting mm.keepStanceOnDraw; ov::PreserveIdleWeaponLowerBody): the relaxed Pistol2H / Rifle standing idle
+    // Keep leg stance on draw (setting mm.keepStanceOnDraw; ov::KeepStanceLowerKey): the relaxed Pistol2H / Rifle standing idle
     // keeps the locomotion lower body for either body. false = the authored weapon stance (bit-identical to before the setting).
     bool keepStanceOnDraw = false;
     float overlayWeight = 1.0f;           // 0 = output is the inertialized base pose exactly
@@ -419,7 +419,7 @@ public:
         m_dPs = std::make_unique<ov::Additive[]>(kStyleSlots);
         m_opSlots = std::make_unique<ov::Pose[]>(7);
         m_lowSlots = std::make_unique<ov::Pose[]>(13);
-        m_torsoPoses = std::make_unique<ov::Pose[]>(4);
+        m_torsoPoses = std::make_unique<ov::Pose[]>(6);
         // pose index per machine key and style delta index per (style, stance key): resolved once (FindOverlayPose /
         // FindDelta build strings)
         for (int k = 0; k < kPoseKeys; ++k)
@@ -761,6 +761,7 @@ private:
         if (w > 0.0f)
         {
             ToOv(m_base.data(), *m_L);
+            m_keepStance = aIn.keepStanceOnDraw; // BuildLayerInputs / BuildTorsoSides: ov::KeepStanceLowerKey
             info.curves = BuildLayerInputs();
             // swing gate (ov::LegSwingGate) on the crossfade's legs weight, before the idle pistol / air factors
             const float legsRaw = info.curves[ov::kLegs];
@@ -781,11 +782,9 @@ private:
             }
             m_legSwing.Update(legsRaw, legContactKnown ? legContact : nullptr, kneeKnown ? kneeDeg : nullptr, aDt);
             const float idleLower = m_machine.LowerIdlePistolWeight(); // idle weight of the B2 keys
-            const float idleWeapon = aIn.keepStanceOnDraw ? m_machine.LowerIdleWeaponWeight() : 0.0f; // mm.keepStanceOnDraw
             auto scaleLower = [&](ov::Curves& aCurves) { // the legs / pelvis weights of the evaluator: info.curves and the stance sides below
                 ov::PreserveIdlePistolLowerBody(m_machine, aIn.bodyWoman, aCurves, idleLower);
                 ov::PreserveIdlePistolLowerBody(m_machine, aIn.maleIdlePistolStance, aCurves, idleLower, ov::Style::Masculine);
-                ov::PreserveIdleWeaponLowerBody(aIn.keepStanceOnDraw, aCurves, idleWeapon);
 #if !(defined(UTPP_AIRLEGS_MUTATION) && UTPP_AIRLEGS_MUTATION == 3) // mutation 3: airW is not applied by the evaluator
                 ov::FadeLowerBodyInAir(aIn.machine.airW, aCurves); // P6 K1: legs follow the jump clip, not the weapon pose
 #endif
@@ -805,6 +804,7 @@ private:
                 {
                     li.torso[k].OP = &m_torsoPoses[k];
                     li.torso[k].B = &m_torsoPoses[2 + k];
+                    li.torso[k].OPLower = m_torsoLowerOn[k] ? &m_torsoPoses[4 + k] : nullptr; // keep leg stance on draw
                     li.torso[k].spine = m_torsoCurves[k][0];
                     li.torso[k].spineAdd = m_torsoCurves[k][1];
                     li.torso[k].head = m_torsoCurves[k][2];
@@ -2183,7 +2183,7 @@ private:
             {
                 const int key = lk.key[i];
                 const int p = key >= 0 && key < kPoseKeys ? m_poseOfKey[key] : -1;
-                if (p < 0)
+                if (p < 0 || ov::KeepStanceLowerKey(m_keepStance, key)) // keep leg stance on draw: the key counts as keyless here
                 {
                     lowNone += lk.w[i];
                     continue;
@@ -2305,8 +2305,10 @@ private:
         for (int side = 0; side < 2; ++side)
         {
             const int foot = m_dbToOv[m_legDb[side][2]];
-            const float d0 = OvBoneZ(*aLi.torso[0].OP, foot) - OvBoneZ(*aLi.torso[0].B, foot);
-            const float d1 = OvBoneZ(*aLi.torso[1].OP, foot) - OvBoneZ(*aLi.torso[1].B, foot);
+            const ov::Pose& op0 = aLi.torso[0].OPLower ? *aLi.torso[0].OPLower : *aLi.torso[0].OP; // the legs pose of each side
+            const ov::Pose& op1 = aLi.torso[1].OPLower ? *aLi.torso[1].OPLower : *aLi.torso[1].OP;
+            const float d0 = OvBoneZ(op0, foot) - OvBoneZ(*aLi.torso[0].B, foot);
+            const float d1 = OvBoneZ(op1, foot) - OvBoneZ(*aLi.torso[1].B, foot);
             // a leg held by the swing gate (ov::LegSwingGate) carries that share of the overlay's offset
             const float share = aLi.legsShare[side];
             const float target = share < 1.0f ? OvBoneZ(*aLi.L, foot) + share * ((1.0f - s) * c0 * d0 + s * c1 * d1)
@@ -2340,6 +2342,7 @@ private:
     void BuildTorsoSides()
     {
         m_torsoOn = false;
+        m_torsoLowerOn[0] = m_torsoLowerOn[1] = false;
         ov::OverlayMachine::StanceGroups g;
         m_machine.StanceGroupsOf(g);
         m_torsoCrouch = g.crouch;
@@ -2348,9 +2351,11 @@ private:
         for (int k = 0; k < 2; ++k)
         {
             const ov::Pose* op[6];
+            const ov::Pose* lop[6]; // keep leg stance on draw: the legs / pelvis pose of the side, an excluded key as L
             float ow[6];
             int no = 0;
-            ov::Curves c;
+            ov::Curves c, cLow; // cLow: the curves without the excluded keys (legs / pelvis)
+            bool excluded = false;
             for (int j = 0; j < g.count; ++j)
             {
                 if (!(g.w[j] > 0.0f))
@@ -2363,6 +2368,7 @@ private:
                     return; // mutation 3: a keyless group drops the spine / head to the crossfade path mid-fade
 #else
                     op[no] = m_L.get(); // the layering of L over itself is L; no curve weight
+                    lop[no] = m_L.get();
                     ow[no++] = g.w[j];
                     continue;
 #endif
@@ -2372,6 +2378,16 @@ private:
                 m_ov->FrameCurves(p, m_ov->PoseAt(p).firstFrame, ck);
                 c.Accumulate(ck, g.w[j]);
                 op[no] = &m_lowSlots[k * 6 + no];
+                if (ov::KeepStanceLowerKey(m_keepStance, key))
+                {
+                    lop[no] = m_L.get();
+                    excluded = true;
+                }
+                else
+                {
+                    lop[no] = op[no];
+                    cLow.Accumulate(ck, g.w[j]);
+                }
                 ow[no++] = g.w[j];
             }
             if (no == 0)
@@ -2385,8 +2401,13 @@ private:
             m_torsoCurves[k][1] = c.v[ov::kSpineAdd] * inv;
             m_torsoCurves[k][2] = c.v[ov::kHead] * inv;
             m_torsoCurves[k][3] = c.v[ov::kHeadAdd] * inv;
-            m_torsoCurves[k][4] = c.v[ov::kLegs] * inv;
-            m_torsoCurves[k][5] = c.v[ov::kPelvis] * inv;
+            m_torsoCurves[k][4] = (excluded ? cLow : c).v[ov::kLegs] * inv;
+            m_torsoCurves[k][5] = (excluded ? cLow : c).v[ov::kPelvis] * inv;
+            if (excluded)
+            {
+                ov::BlendPosesWeighted(lop, ow, no, m_torsoPoses[4 + k]);
+                m_torsoLowerOn[k] = true;
+            }
             const ov::Pose* bp[4];
             float bw[4];
             int nb = 0;
@@ -2453,8 +2474,11 @@ private:
     std::unique_ptr<ov::Pose[]> m_opSlots; // 6 machine keys + L for the keyless weight
     std::unique_ptr<ov::Pose[]> m_lowSlots; // 12 stance-split keys (OverlayMachine::LowerBodyKeys) + L
     // CR-4 (BuildTorsoSides): overlay pose of the stand / crouch side (0, 1), base pose of the stand / crouch side (2, 3); curves per side
-    // (spine, spine add, head, head add, legs, pelvis); m_torsoOn = the sides are valid this frame
+    // (spine, spine add, head, head add, legs, pelvis); m_torsoOn = the sides are valid this frame. 4, 5 = the legs / pelvis overlay pose
+    // of the stand / crouch side when a key is excluded there (keep leg stance on draw, m_torsoLowerOn)
     std::unique_ptr<ov::Pose[]> m_torsoPoses;
+    bool m_torsoLowerOn[2]{};
+    bool m_keepStance = false; // OverlayFrameInputs::keepStanceOnDraw of the current frame (ov::KeepStanceLowerKey)
     float m_torsoCurves[2][6]{};
     float m_torsoCrouch = 0.0f;
     bool m_torsoOn = false;

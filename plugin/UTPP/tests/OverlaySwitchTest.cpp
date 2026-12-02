@@ -20,9 +20,10 @@
 //      later steps within the quintic peak).
 //   4. toggling off: before the first frame or after a settled window = never on, bit for bit; inside a blend the remaining offset
 //      snaps (at most the switch distance) and the pose settles on the option-off pose. Both thighs are found for the leg blend.
-//   5. keep leg stance on draw (OverlayFrameInputs::keepStanceOnDraw) with the switch on and grip IK on: drawing a Pistol2H / Rifle
-//      while standing still and holstering it again leaves the toes (model space) within 1 mm of the unarmed stance on every frame;
-//      with the flag off (control) the weapon stance moves them.
+//   5. keep leg stance on draw (OverlayFrameInputs::keepStanceOnDraw), grip IK on: drawing a Pistol2H / Rifle while standing still
+//      and holstering it again (inertialized switch on and off) leaves the toes (model space) within 1 mm of the unarmed stance on every
+//      frame, with the flag off (control) the weapon stance moves them; a crouch fade from the drawn idle follows the unarmed run within
+//      1 mm; start / stop and Relaxed -> Ready -> Relaxed stay within 5 mm of the straight change (travel printed, flag on and off).
 // Arguments: woman db, woman ov, woman style, man db, man ov, man style.
 #include "../src/mm/MotionPose.hpp"
 #include <algorithm>
@@ -30,6 +31,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <functional>
 #include <fstream>
 #include <memory>
 #include <sstream>
@@ -257,6 +259,8 @@ struct RunOpts
     bool offAtInit = false;  // built with the option on, turned off before the first frame
     int toggleOffAt = -1;    // recorded frame at which the option is turned off (before that frame's switch), -1 = never
     bool keepStance = false; // OverlayFrameInputs::keepStanceOnDraw (mm.keepStanceOnDraw)
+    std::function<void(motionpose::OverlayFrameInputs&)> setup;        // before settling (initial machine state)
+    std::function<void(int, motionpose::OverlayFrameInputs&)> onFrame; // every recorded frame, before that frame's switches
 };
 
 // aSwitches: (frame index after settling, overlay) pairs; aFrames frames are recorded from the frame before the first switch
@@ -284,6 +288,8 @@ Track Run(Body& aB, bool aOn, int aHz, ov::PoseOverlay aFrom, const std::vector<
         s.in.aimYawDeg = 25.0f;
         s.in.aimPitchDeg = 15.0f;
     }
+    if (aOpt.setup)
+        aOpt.setup(s.in);
     math::Vec3 p[kPoints];
     for (int k = 0; k < 2 * aHz; ++k)
         s.Step(dt, p);
@@ -294,6 +300,8 @@ Track Run(Body& aB, bool aOn, int aHz, ov::PoseOverlay aFrom, const std::vector<
     {
         if (f == aOpt.toggleOffAt)
             s.ev->SetOverlayInertialSwitch(false);
+        if (aOpt.onFrame)
+            aOpt.onFrame(f, s.in);
         for (const auto& sw : aSwitches)
             if (sw.first == f)
             {
@@ -554,37 +562,181 @@ void ToggleChecks(Body& aB)
     }
 }
 
-// Keep leg stance on draw with the inertialized switch and grip IK on: draw at frame 0, holster after 1 s, standing still. Every
-// recorded frame's toes against the frame before the draw: flag on < 1 mm, flag off (control) > 1 cm.
+// Toes (model space) of two tracks: largest distance on the same frame.
+float ToesGap(const Track& aA, const Track& aB)
+{
+    float g = 0.0f;
+    for (size_t f = 0; f < aA.p.size() && f < aB.p.size(); ++f)
+        for (int k = kArms; k < kPoints; ++k)
+            g = std::max(g, Dist(aA.p[f][k], aB.p[f][k]));
+    return g;
+}
+// Toes of a transition: largest distance from the start (travel), and the largest excess over the straight start -> end change
+// (a frame farther from the start or from the end than start and end are from each other: a detour through a third pose).
+void ToesPath(const Track& aT, float& aTravel, float& aExcess)
+{
+    aTravel = aExcess = 0.0f;
+    for (int k = kArms; k < kPoints; ++k)
+    {
+        const math::Vec3 a = aT.p.front()[k], b = aT.p.back()[k];
+        const float d = Dist(a, b);
+        for (const auto& f : aT.p)
+        {
+            aTravel = std::max(aTravel, Dist(f[k], a));
+            aExcess = std::max(aExcess, std::max(Dist(f[k], a), Dist(f[k], b)) - d);
+        }
+    }
+}
+
+// Keep leg stance on draw with grip IK on, standing still. Toes (model space) on every recorded frame:
+//   draw at frame 0, holster after 1 s, inertialized switch on and off (crossfade): flag on < 1 mm from before the draw, flag off
+//   (control) > 1 cm;
+//   from a settled Relaxed Pistol2H / Rifle (flag on): stand -> crouch -> stand (the 1 s stance fade of B both ways) within 1 mm of
+//   the same run unarmed (the crouch keys carry no legs / pelvis weight); start / stop moving and Relaxed -> Ready -> Relaxed (raise,
+//   then the lowering after readyIdleTimeout) within kKeepStanceExcess of the straight start -> end change. Travel and excess are
+//   printed for flag on and off (the option moves the stance change from the draw to the raise).
+// Keep stance transitions (start / stop, raise / lower): largest toe excess over the straight start -> end change. The excluded idle
+// keys leave 0 - 4.0 mm (the man's leg chain bends the toe path); the summed-curve scaling it replaced left 8 - 39 mm.
+constexpr float kKeepStanceExcess = 0.005f; // m
 void KeepStanceChecks(Body& aB)
 {
     for (int hz : {30, 60, 144})
         for (ov::PoseOverlay o : {ov::PoseOverlay::Pistol2H, ov::PoseOverlay::Rifle})
         {
             const char* name = o == ov::PoseOverlay::Rifle ? "rifle" : "pistol2h";
-            const std::string tag = std::string(aB.name) + " " + std::to_string(hz) + "Hz keep stance draw + holster " + name;
-            bool ok = true;
-            RunOpts opt;
-            opt.grip = true;
-            opt.keepStance = true;
-            const std::vector<std::pair<int, ov::PoseOverlay>> sw = {{0, o}, {hz, ov::PoseOverlay::Default}};
-            const Track on = Run(aB, true, hz, ov::PoseOverlay::Default, sw, 2 * hz, false, ok, false, opt);
-            opt.keepStance = false;
-            const Track off = Run(aB, true, hz, ov::PoseOverlay::Default, sw, 2 * hz, false, ok, false, opt);
-            Check(ok, tag + ": evaluator init / finite");
-            if (!ok)
-                continue;
-            float toesOn = 0.0f, toesOff = 0.0f;
-            for (size_t f = 1; f < on.p.size(); ++f)
-                for (int k = kArms; k < kPoints; ++k)
+            for (bool inertial : {true, false})
+            {
+                const std::string tag = std::string(aB.name) + " " + std::to_string(hz) + "Hz keep stance draw + holster " + name +
+                                        (inertial ? "" : " (crossfade)");
+                bool ok = true;
+                RunOpts opt;
+                opt.grip = true;
+                opt.keepStance = true;
+                const std::vector<std::pair<int, ov::PoseOverlay>> sw = {{0, o}, {hz, ov::PoseOverlay::Default}};
+                const Track on = Run(aB, inertial, hz, ov::PoseOverlay::Default, sw, 2 * hz, false, ok, false, opt);
+                opt.keepStance = false;
+                const Track off = Run(aB, inertial, hz, ov::PoseOverlay::Default, sw, 2 * hz, false, ok, false, opt);
+                Check(ok, tag + ": evaluator init / finite");
+                if (!ok)
+                    continue;
+                float toesOn = 0.0f, toesOff = 0.0f;
+                for (size_t f = 1; f < on.p.size(); ++f)
+                    for (int k = kArms; k < kPoints; ++k)
+                    {
+                        toesOn = std::max(toesOn, Dist(on.p[f][k], on.p[0][k]));
+                        toesOff = std::max(toesOff, Dist(off.p[f][k], off.p[0][k]));
+                    }
+                std::printf("OVSWITCH %s %dHz keep stance draw + holster %-8s %-9s toes max shift on %.3f mm, off %.1f mm\n", aB.name, hz,
+                            name, inertial ? "inertial" : "crossfade", toesOn * 1000, toesOff * 1000);
+                Check(toesOn < 0.001f, tag + ": toes stay within 1 mm of the unarmed stance (" + std::to_string(toesOn * 1000) + " mm)");
+                Check(toesOff > 0.01f, tag + ": control (flag off) moves the toes (" + std::to_string(toesOff * 1000) + " mm)");
+            }
+            const std::vector<std::pair<int, ov::PoseOverlay>> none;
+            // stand -> crouch at frame 0, back to stand after 1.5 s; reference = the same run unarmed
+            {
+                const std::string tag = std::string(aB.name) + " " + std::to_string(hz) + "Hz keep stance crouch fade " + name;
+                bool ok = true;
+                RunOpts opt;
+                opt.grip = true;
+                opt.keepStance = true;
+                const int up = hz * 3 / 2;
+                opt.onFrame = [up](int f, motionpose::OverlayFrameInputs& in) {
+                    if (f == 0)
+                        in.machine.crouch = true;
+                    if (f == up)
+                        in.machine.crouch = false;
+                };
+                const Track on = Run(aB, true, hz, o, none, 3 * hz, false, ok, false, opt);
+                const Track ref = Run(aB, true, hz, ov::PoseOverlay::Default, none, 3 * hz, false, ok, false, opt);
+                Check(ok, tag + ": evaluator init / finite");
+                if (ok)
                 {
-                    toesOn = std::max(toesOn, Dist(on.p[f][k], on.p[0][k]));
-                    toesOff = std::max(toesOff, Dist(off.p[f][k], off.p[0][k]));
+                    const float gap = ToesGap(on, ref);
+                    std::printf("OVSWITCH %s %dHz keep stance crouch fade %-8s toes vs unarmed %.3f mm\n", aB.name, hz, name, gap * 1000);
+                    Check(gap < 0.001f, tag + ": toes within 1 mm of the unarmed run (" + std::to_string(gap * 1000) + " mm)");
                 }
-            std::printf("OVSWITCH %s %dHz keep stance draw + holster %-8s toes max shift on %.3f mm, off %.1f mm\n", aB.name, hz, name,
-                        toesOn * 1000, toesOff * 1000);
-            Check(toesOn < 0.001f, tag + ": toes stay within 1 mm of the unarmed stance (" + std::to_string(toesOn * 1000) + " mm)");
-            Check(toesOff > 0.01f, tag + ": control (flag off) moves the toes (" + std::to_string(toesOff * 1000) + " mm)");
+            }
+            // start moving at frame 0 (pose key and base Idle -> Move), and stop from a settled move: one recorded second each, flag on and
+            // off (control: the same change between the two weapon poses)
+            {
+                const std::string tag = std::string(aB.name) + " " + std::to_string(hz) + "Hz keep stance start / stop " + name;
+                bool ok = true;
+                float travel[2][2]{}, excess[2][2]{};
+                for (int flag = 0; flag < 2 && ok; ++flag)
+                {
+                    RunOpts opt;
+                    opt.grip = true;
+                    opt.keepStance = flag == 1;
+                    opt.onFrame = [](int f, motionpose::OverlayFrameInputs& in) {
+                        if (f == 0)
+                            in.machine.moving = true;
+                    };
+                    const Track start = Run(aB, true, hz, o, none, hz, false, ok, false, opt);
+                    opt.setup = [](motionpose::OverlayFrameInputs& in) { in.machine.moving = true; };
+                    opt.onFrame = [](int f, motionpose::OverlayFrameInputs& in) {
+                        if (f == 0)
+                            in.machine.moving = false;
+                    };
+                    const Track stop = Run(aB, true, hz, o, none, hz, false, ok, false, opt);
+                    if (!ok)
+                        break;
+                    ToesPath(start, travel[flag][0], excess[flag][0]);
+                    ToesPath(stop, travel[flag][1], excess[flag][1]);
+                }
+                Check(ok, tag + ": evaluator init / finite");
+                if (ok)
+                {
+                    std::printf("OVSWITCH %s %dHz keep stance start / stop %-8s toes travel on %.1f / %.1f mm, off %.1f / %.1f mm, excess on "
+                                "%.3f / %.3f mm, off %.3f / %.3f mm\n",
+                                aB.name, hz, name, travel[1][0] * 1000, travel[1][1] * 1000, travel[0][0] * 1000, travel[0][1] * 1000,
+                                excess[1][0] * 1000, excess[1][1] * 1000, excess[0][0] * 1000, excess[0][1] * 1000);
+                    for (int k = 0; k < 2; ++k)
+                        Check(excess[1][k] < kKeepStanceExcess, tag + (k ? ": stop" : ": start") + ": toes within " +
+                                                                    std::to_string(kKeepStanceExcess * 1000) + " mm of the straight change (" +
+                                                                    std::to_string(excess[1][k] * 1000) + " mm)");
+                }
+            }
+            // Relaxed -> Ready at frame 0 (raise), Ready released after 1 s: lowered after readyIdleTimeout; flag on and off
+            {
+                const std::string tag = std::string(aB.name) + " " + std::to_string(hz) + "Hz keep stance raise / lower " + name;
+                const ov::OverlayTimes times;
+                const int release = hz;
+                const int frames = release + static_cast<int>(std::ceil((times.readyIdleTimeout + 1.5f) * static_cast<float>(hz)));
+                float travel[2][2]{}, excess[2]{};
+                bool ok = true;
+                for (int flag = 0; flag < 2 && ok; ++flag) // flag 0 = off (printed), 1 = on
+                {
+                    RunOpts opt;
+                    opt.grip = true;
+                    opt.keepStance = flag == 1;
+                    opt.onFrame = [release](int f, motionpose::OverlayFrameInputs& in) {
+                        if (f == 0)
+                            in.machine.wantsReady = true;
+                        if (f == release)
+                            in.machine.wantsReady = false;
+                    };
+                    const Track t = Run(aB, true, hz, o, none, frames, false, ok, false, opt);
+                    if (!ok)
+                        break;
+                    Track raise, lower;
+                    raise.p.assign(t.p.begin(), t.p.begin() + release + 1);
+                    lower.p.assign(t.p.begin() + release, t.p.end());
+                    float e0, e1;
+                    ToesPath(raise, travel[flag][0], e0);
+                    ToesPath(lower, travel[flag][1], e1);
+                    excess[flag] = std::max(e0, e1);
+                }
+                Check(ok, tag + ": evaluator init / finite");
+                if (ok)
+                {
+                    std::printf("OVSWITCH %s %dHz keep stance raise / lower %-8s toes travel on %.1f / %.1f mm, off %.1f / %.1f mm, excess on "
+                                "%.3f mm, off %.3f mm\n",
+                                aB.name, hz, name, travel[1][0] * 1000, travel[1][1] * 1000, travel[0][0] * 1000, travel[0][1] * 1000,
+                                excess[1] * 1000, excess[0] * 1000);
+                    Check(excess[1] < kKeepStanceExcess, tag + ": toes within " + std::to_string(kKeepStanceExcess * 1000) +
+                                                          " mm of the straight change (" + std::to_string(excess[1] * 1000) + " mm)");
+                }
+            }
         }
 }
 } // namespace
