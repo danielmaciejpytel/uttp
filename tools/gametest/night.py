@@ -6169,7 +6169,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument('--keep-stance', default='', choices=['', 'on', 'off'],
                    help='leg stance on gun draw (mm.keepStanceOnDraw) of the session for an A/B run: on | off replaces the pinned '
                         'value; empty (default) = the pinned value')
-    p.add_argument('--option', action='append', default=[], metavar='KEY=on|off',
+    p.add_argument('--option', action='append', default=[], metavar='KEY=on|off|VALUE',
                    help='a boolean mod setting of the session for an A/B run (repeatable), e.g. --option traversal.keepFacing=on; set '
                         'through the ledger like the pinned values and put back before ExitGame')
     p.add_argument('--home-at', default='',
@@ -6398,15 +6398,15 @@ def session_overrides(args) -> dict:
     return out
 
 
-def option_extras(args) -> list[tuple[str, bool]]:
-    """--option KEY=on|off (repeatable): boolean settings of the session for an A/B run, applied through the ledger after the
-    pinned plan and put back before ExitGame."""
+def option_extras(args) -> list[tuple[str, object]]:
+    """--option KEY=on|off|VALUE (repeatable): settings of the session for an A/B run (on/off = boolean, anything else is passed as
+    text, e.g. a choice), applied through the ledger after the pinned plan and put back before ExitGame."""
     out = []
     for item in getattr(args, 'option', None) or []:
         key, _, val = str(item).partition('=')
-        if not key.strip() or val not in ('on', 'off'):
-            raise ValueError(f'--option {item!r}: KEY=on|off expected')
-        out.append((key.strip(), val == 'on'))
+        if not key.strip() or not val:
+            raise ValueError(f'--option {item!r}: KEY=VALUE expected')
+        out.append((key.strip(), val == 'on' if val in ('on', 'off') else val))
     return out
 
 
