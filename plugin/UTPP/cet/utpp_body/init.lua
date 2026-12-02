@@ -1905,9 +1905,89 @@ function M.RedsSlot(env)
     .. (ok2 and tostring(s2) or ("error " .. short(s2))) .. ") - utpp_body.reds installed?", 0)
 end
 
+-- ================================================================ hair shadow proxy
+-- Every hairstyle carries a shadow-only stand-in mesh (component "hh_<id>_<name>_shadow_npc") that is meant for NPC hair.
+-- On V in third person it shades V's own hair almost black. Switched off here while the third-person head is worn;
+-- the hair itself and every other shadow stay as they are. M.SetHairShadowProxyOff(false) puts the components back.
+M.HAIR_SHADOW_PATTERN = "^hh_.*_shadow_npc$"
+M.hairShadow = { off = true, switched = {}, names = {}, checks = 0, lastScan = nil }
+
+local function componentName(c)
+  local ok, n = pcall(function() return c:GetName() end)
+  if not ok or n == nil then return nil end
+  if type(n) == "string" then return n end
+  local okV, v = pcall(function() return n.value end)
+  if okV and type(v) == "string" then return v end
+  return nil
+end
+
+-- comps: array of components (GetName / IsEnabled / Toggle); returns how many were switched this call
+function M.ApplyHairShadowProxy(comps, logf)
+  local hs = M.hairShadow
+  local changed = 0
+  hs.checks = hs.checks + 1
+  if hs.off then
+    for _, c in ipairs(comps or {}) do
+      local name = componentName(c)
+      if name ~= nil and string.find(name, M.HAIR_SHADOW_PATTERN) then
+        local okE, enabled = pcall(function() return c:IsEnabled() end)
+        if okE and enabled == true then
+          local okT = pcall(function() c:Toggle(false) end)
+          if okT then
+            changed = changed + 1
+            hs.switched[#hs.switched + 1] = c
+            if not hs.names[name] then
+              hs.names[name] = true
+              if logf then logf("[utpp_body] hair shadow proxy off: " .. name) end
+            end
+          end
+        end
+      end
+    end
+  elseif #hs.switched > 0 then
+    for _, c in ipairs(hs.switched) do pcall(function() c:Toggle(true) end) end
+    hs.switched = {}
+    hs.names = {}
+    if logf then logf("[utpp_body] hair shadow proxy restored") end
+  end
+  return changed
+end
+
+function M.SetHairShadowProxyOff(v)
+  M.hairShadow.off = v ~= false
+  M.hairShadow.lastScan = nil -- the next update applies / restores at once
+  return M.hairShadow.off
+end
+
 -- ================================================================ in-game adapter (skipped by the offline tests)
 M.wiring = { hashMethod = nil, pathMethod = nil, compsMethod = nil, errors = 0 }
 local W = M.wiring
+
+-- the player's own components plus those of the item in the TPP head slot (where the hair proxy sits depends on the hairstyle)
+local function playerHeadComponents()
+  local out = {}
+  local p = Game.GetPlayer()
+  if p == nil then return out end
+  local function add(obj)
+    local ok, list = pcall(function() return obj:GetComponents() end)
+    if ok and type(list) == "table" then for _, c in ipairs(list) do out[#out + 1] = c end end
+  end
+  add(p)
+  local okI, item = pcall(function() return Game.GetTransactionSystem():GetItemInSlot(p, TweakDBID.new("AttachmentSlots.TppHead")) end)
+  if okI and item ~= nil then add(item) end
+  return out
+end
+
+-- once a second, only while the third-person head is worn (the game re-enables components on every head / appearance swap)
+function M.StepHairShadow(now)
+  local hs = M.hairShadow
+  if hs.lastScan ~= nil and now - hs.lastScan < 1.0 then return end
+  hs.lastScan = now
+  if M.api == nil or M.api.headSlot == nil then return end
+  local okS, slot = pcall(M.api.headSlot)
+  if hs.off and not (okS and slot == "tpp") then return end
+  M.ApplyHairShadowProxy(playerHeadComponents(), M.LogLine)
+end
 
 local function nameStr(n)
   if n == nil then return nil end
@@ -2512,6 +2592,11 @@ if type(registerForEvent) == "function" then
         W.errors = W.errors + 1
         if W.errors <= 3 then M.LogLine("[utpp_body] head guard error: " .. tostring(errG)) end
       end
+    end
+    local okHS, errHS = pcall(M.StepHairShadow, clock)
+    if not okHS then
+      W.errors = W.errors + 1
+      if W.errors <= 3 then M.LogLine("[utpp_body] hair shadow proxy error: " .. tostring(errHS)) end
     end
     -- optional utpp_vehiclecam perspective hook, found at run time (GetMod exists only after load)
     if M.vcamHook.state == "pending" and type(GetMod) == "function" then

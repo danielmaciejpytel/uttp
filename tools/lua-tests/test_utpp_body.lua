@@ -2276,5 +2276,50 @@ do
   check("feature: mutation [verify still applies it on] is caught", count(m3.feat, true) > 0)
 end
 
+-- ---- hair shadow proxy: only the hairstyle's *_shadow_npc stand-in goes off, and it comes back on request
+do
+  local function comp(name, enabled)
+    local c = { name = name, enabled = enabled, toggles = 0 }
+    function c:GetName() return { value = self.name } end
+    function c:IsEnabled() return self.enabled end
+    function c:Toggle(v) self.enabled = v; self.toggles = self.toggles + 1 end
+    return c
+  end
+  local proxy = comp("hh_051_wa__judy_shadow_npc", true)
+  local others = {
+    comp("shadow", true), comp("t0_000_pwa_base__full_shadow", true), comp("shadowSlots", true),
+    comp("s1_pwa_formal__heels_shadow", true), comp("t2_pwa_jacket__sleeves_shadow", true),
+    comp("hh_051_pwa__judy_common_cyberware_01", true), comp("hh_051_wa__judy_shadow", true),
+  }
+  local list = { proxy }
+  for _, c in ipairs(others) do list[#list + 1] = c end
+  local lines = {}
+  local function logf(s) lines[#lines + 1] = s end
+
+  M.SetHairShadowProxyOff(true)
+  local n1 = M.ApplyHairShadowProxy(list, logf)
+  check("hair shadow proxy: the *_shadow_npc stand-in is switched off", n1 == 1 and proxy.enabled == false, tostring(n1))
+  local untouched = true
+  for _, c in ipairs(others) do if c.enabled ~= true or c.toggles ~= 0 then untouched = false end end
+  check("hair shadow proxy: body, sleeve, heel, slot shadows and the first-person hair proxy are not touched", untouched)
+  check("hair shadow proxy: one log line for the switch-off", #lines == 1 and string.find(lines[1], "judy_shadow_npc", 1, true) ~= nil)
+
+  local n2 = M.ApplyHairShadowProxy(list, logf)
+  check("hair shadow proxy: a second pass over a switched-off component changes nothing", n2 == 0 and proxy.toggles == 1 and #lines == 1)
+
+  proxy.enabled = true -- the game re-enables it on a head / appearance swap
+  local n3 = M.ApplyHairShadowProxy(list, logf)
+  check("hair shadow proxy: switched off again after the game turns it back on, logged once", n3 == 1 and proxy.enabled == false and #lines == 1)
+
+  M.SetHairShadowProxyOff(false)
+  local n4 = M.ApplyHairShadowProxy(list, logf)
+  check("hair shadow proxy: the kill switch puts the component back", n4 == 0 and proxy.enabled == true)
+  check("hair shadow proxy: nothing is switched while the feature is off", M.ApplyHairShadowProxy(list, logf) == 0 and proxy.enabled == true)
+
+  M.SetHairShadowProxyOff(true)
+  check("hair shadow proxy: components that fail Toggle or have no name are skipped",
+    M.ApplyHairShadowProxy({ { GetName = function() error("boom") end }, { GetName = function() return nil end } }, logf) == 0)
+end
+
 print(string.format("utpp_body offline test: %d passed, %d failed", results.pass, results.fail))
 assert(results.fail == 0, "utpp_body offline test failed")
