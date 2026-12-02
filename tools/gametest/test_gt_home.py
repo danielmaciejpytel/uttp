@@ -222,6 +222,9 @@ class SessionOverrides(unittest.TestCase):
         plan = dict(gs.session_plan('shipped', night.session_overrides(p.parse_args(['--shooter-mode', 'on']))))
         self.assertIs(plan['bodyturn.shooterMode'], True)
         self.assertIs(plan['mm.firmFeet'], True)
+        self.assertEqual(night.session_overrides(p.parse_args(['--keep-stance', 'off'])), {'mm.keepStanceOnDraw': False})
+        plan = dict(gs.session_plan('author', night.session_overrides(p.parse_args(['--keep-stance', 'off']))))
+        self.assertIs(plan['mm.keepStanceOnDraw'], False)
 
     def test_curb_set_resolves_to_a_scenario_of_the_file(self):
         scen = night.load_scenarios(os.path.join(HERE, 'scenarios.json'))

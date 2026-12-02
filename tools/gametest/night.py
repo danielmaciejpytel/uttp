@@ -6166,6 +6166,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument('--shooter-mode', default='', choices=['', 'on', 'off'],
                    help='Shooter mode (bodyturn.shooterMode, pinned off) of the session: on = the session runs in Shooter mode (the neutral '
                         'aim grid and the head cap act only there), put back before ExitGame like every pinned value; empty (default) = off')
+    p.add_argument('--keep-stance', default='', choices=['', 'on', 'off'],
+                   help='leg stance on gun draw (mm.keepStanceOnDraw) of the session for an A/B run: on | off replaces the pinned '
+                        'value; empty (default) = the pinned value')
     p.add_argument('--home-at', default='',
                    help='X,Y,Z: after V left the start vehicle, V is teleported there (facing as before) and that place becomes the '
                         'start point that --home-radius returns to (a known spot of a scenario, e.g. next to a curb); empty = '
@@ -6378,7 +6381,7 @@ def write_body_summary(args, results: list) -> list[str]:
 
 
 def session_overrides(args) -> dict:
-    """--stride-warp / --shooter-mode on | off: the pinned session values they replace (key -> value); empty = none."""
+    """--stride-warp / --shooter-mode / --keep-stance on | off: the pinned session values they replace (key -> value); empty = none."""
     out = {}
     sw = str(getattr(args, 'stride_warp', '') or '')
     if sw:
@@ -6386,6 +6389,9 @@ def session_overrides(args) -> dict:
     sm = str(getattr(args, 'shooter_mode', '') or '')
     if sm:
         out['bodyturn.shooterMode'] = sm == 'on'
+    ks = str(getattr(args, 'keep_stance', '') or '')
+    if ks:
+        out['mm.keepStanceOnDraw'] = ks == 'on'
     return out
 
 
