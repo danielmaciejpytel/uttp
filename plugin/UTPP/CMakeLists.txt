@@ -459,6 +459,12 @@ target_compile_features(utpp_dualwield_mirror_test PRIVATE cxx_std_20)
 add_test(NAME utpp_dualwield_mirror_test COMMAND utpp_dualwield_mirror_test
          "${UTPP_DUALMIRROR_DATA}/utpp_motion_woman.utppmm" "${UTPP_DUALMIRROR_DATA}/motion/utpp_overlays_woman.utppov"
          "${UTPP_DUALMIRROR_DATA}/utpp_motion_man.utppmm" "${UTPP_DUALMIRROR_DATA}/motion/utpp_overlays_man.utppov")
+# ---- vault slide side: full-body mirror across the sagittal plane (src/mm/VaultSlideMirror.hpp), both rigs (rest pose from the databases)
+add_executable(utpp_slide_mirror_test tests/VaultSlideMirrorTest.cpp src/mm/VaultSlideMirror.hpp src/mm/MotionDatabase.hpp src/mm/MMMath.hpp)
+target_compile_options(utpp_slide_mirror_test PRIVATE ${UTPP_WARNINGS} /EHsc)
+target_compile_features(utpp_slide_mirror_test PRIVATE cxx_std_20)
+add_test(NAME utpp_slide_mirror_test COMMAND utpp_slide_mirror_test
+         "${UTPP_DUALMIRROR_DATA}/utpp_motion_woman.utppmm" "${UTPP_DUALMIRROR_DATA}/utpp_motion_man.utppmm")
 
 # ---- 0.6.4 item render plane (TPP: RPl_Weapon from the animation parameter broadcast -> RPl_Scene) ----
 target_sources(UTPP PRIVATE src/render/ItemPlane.cpp src/render/ItemPlane.hpp)

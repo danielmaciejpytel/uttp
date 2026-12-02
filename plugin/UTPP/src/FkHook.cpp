@@ -44,6 +44,7 @@
 #include "mm/NativeReloadContactsRuntime.hpp"
 #include "mm/ReloadTraceRing.hpp"
 #include "mm/VaultShoulder.hpp"
+#include "mm/VaultSlideMirror.hpp"
 #include "mm/VaultTorso.hpp"
 #include "mm/VehicleTransition.hpp"
 #include "ragdoll/RagdollEpisode.hpp"
@@ -487,13 +488,15 @@ void ApplyMotionMatching(uint8_t* aDesc, void* aRig, uint32_t aCount, int64_t aN
     // Skin helper recompute on the frames of the weight-0 writers below (BodyHelperRuntime.hpp SetZeroWriterRecompute): the window of
     // this call, opened only while one of them can write and the body is shown in third person - by the vehicle camera (mounted
     // third-person flag of the vehicle layer) for the vehicle transition, the vehicle guards and the neck cut; by the camera's
-    // pose-write permission for the vault torso and the vault shoulders.
+    // pose-write permission for the vault torso, the vault shoulders and the vault slide mirror (while its weight is above 0).
+    // The vault slide mirror's window and weight are read once per call (snapshot), so this window and its pass below use the same weight.
+    const mm::slidemirror::rt::Snap slideSnap = mm::slidemirror::rt::Snapshot(aNow, util::QpcFrequency());
     if (bodyhelperruntime::Enabled() && bodyhelperruntime::ZeroWriterRecompute())
     {
         const bool vehicleThirdPerson = mm::vehtrans::Wanted() && mm::vehtrans::g_mountTpp.load(std::memory_order_acquire);
         const int64_t vaultTps = util::QpcFrequency();
         if (vehicleThirdPerson ||
-            ((mm::vaulttorso::rt::Active(aNow, vaultTps) || mm::vaultshoulder::rt::Active(aNow, vaultTps)) &&
+            ((mm::vaulttorso::rt::Active(aNow, vaultTps) || mm::vaultshoulder::rt::Active(aNow, vaultTps) || slideSnap.Writing()) &&
              g_hot.perspectiveWrite.Allows(aNow, g_hot.perspectiveWriteMaxAge.load(std::memory_order_relaxed))))
             mm::corewrite::MarkZeroWindow(vehicleThirdPerson);
     }
@@ -502,6 +505,14 @@ void ApplyMotionMatching(uint8_t* aDesc, void* aRig, uint32_t aCount, int64_t aN
     if (mm::vehtrans::Wanted() &&
         mm::vehtrans::NeckGuard(*reinterpret_cast<uint8_t**>(aDesc + kDescBonesOff), aCount, reinterpret_cast<uint64_t>(aRig), aNow))
         mm::corewrite::Mark(mm::corewrite::kNeckGuard);
+    // Vault slide side (mm/VaultSlideMirror.hpp): the game's slide of a released vault shown as its mirror image across V's sagittal plane
+    // (option traversal.slideSide, side decided by the motion driver). Same stage and rules as the vault limiters below (the pose the FK
+    // pass receives, every write owner, TPP only, MM weight 0) and their writer bit, so the skin helper recompute rebuilds the helpers from
+    // the mirrored pose. It runs first: the limiters then work on the shown (mirrored) pose. One relaxed load while idle.
+    if (slideSnap.active &&
+        mm::slidemirror::rt::FkPass(*reinterpret_cast<uint8_t**>(aDesc + kDescBonesOff), aCount, aRig, slideSnap, aNow,
+                                    g_hot.perspectiveWrite.Allows(aNow, g_hot.perspectiveWriteMaxAge.load(std::memory_order_relaxed))))
+        mm::corewrite::Mark(mm::corewrite::kVaultTorso);
     // Vault torso limiter (mm/VaultTorso.hpp): a released vault over a vehicle with a ranged weapon in hand shows the game's own pose with the
     // weapon layer's rigid spine (MM weight 0, so no MM / aim offset layer runs). Same stage and rules as the seated neck cut: the pose the FK
     // pass receives, every write owner, TPP only. NOT gated by mmActive: the vault is the game's pose and the MM weight is 0 there (hard-out

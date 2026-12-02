@@ -8,7 +8,7 @@ set(_utpp_label_areas
   weapon    "hipfire|hipraise|recoil|barrel|aimoffset|magtap|magazine|stationary_shot|gripik|supportgrip|dualwield|itemplane|rearm|overlay_hip|aoreload|shooter_mode_slide|native_shoot"
   reload    "reload|aoreload|magtap"
   loco      "standing_stop|offsetroot|loco|locomotion|stance|strafe|steering|slowwalk|steadyrun|speedcal|Start|Stop|Capsule|Crouch|footlock|footsink|jump|air|slide|travers|travfile|matcher|chooser|inertializer|PlayRate|RootMotion|NonLoop|Reface|idlebreaks|montage|lean|shooter_mode|ShooterModeStrafe|h2session|motion_adapter_integ|mm_sim|gravity|predicates|motion_adapter_compile|motion_adapter_unit|dbswitch|feeddump|query_parity|mmdb|BlendStack|mm_integration|analogfloor|mm_loco|motion_pose|overlay|ovlegs|p1_"
-  body      "body_|Feminine|clavicle|forearm|supportgrip|shoulder|deform|pose_|Pose|Primary|offset_root|OffsetRoot|RootFrame|root_frame|chestalign|bodyturn|aospineyaw|headlead|headguard|loothead|orientwarp|Mapping|SemanticPose|quat|rest_offset|early_pose|stance_calibration|arm_slew|folded_arm|upper_envelope"
+  body      "body_|Feminine|clavicle|forearm|supportgrip|shoulder|deform|pose_|Pose|Primary|offset_root|OffsetRoot|RootFrame|root_frame|chestalign|bodyturn|aospineyaw|headlead|headguard|loothead|orientwarp|Mapping|SemanticPose|quat|rest_offset|early_pose|stance_calibration|arm_slew|folded_arm|upper_envelope|slide_mirror"
   ragdoll   "ragdoll"
   camera    "Camera|gamelook|headlead|PerspectiveWriteGate|tpprepguard"
   input     "native_input|p1_stance_latency|dualwield_psm"

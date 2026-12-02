@@ -78,6 +78,9 @@
 --                  (native UTPPSetMMTraversalFinishClip).
 --   traversal.obstacleContact bool, default true ("Hands and body stay on obstacles") - the supporting hand of a vault or
 --                  climb rests on the obstacle's edge, legs and body are kept outside it (native UTPPSetMMTraversalObstacleContact).
+--   traversal.slideSide choice, default "game" ("Vault slide side") - "auto": the slide of a vault the game plays itself is shown
+--                  mirrored when its legs would swing into a wall beside the obstacle or toward a car's rear (native
+--                  UTPPSetMMTraversalSlideSide, 0 game / 1 auto).
 --   traversal.obstacleReach bool, default true ("Vault and climb from farther away") - a jump press just short of a low obstacle
 --                  waits up to 0.4 s so the game's own vault or climb check can pass (script Game.UTPPSetObstacleReach).
 --   traversal.dropVault bool, default true ("Vault into a drop") - without a floor behind a low obstacle V vaults over it into
@@ -143,7 +146,7 @@ M.want = { enabled = false, pistol1h = false, pistolAuto = true, debug = false, 
   strideWarp = true, overlayInertialSwitch = true, firmFeet = true, footYawLock = true, turnFootPin = true,
   aimRootAccumulate = true, fastTurnExit = true, travJumpStartGround = true, travRejectedFallback = true,
   travFinishClip = true, travObstacleContact = true, travObstacleReach = true, travDropVault = true, steadyAirPicks = true,
-  keepStanceOnDraw = true }
+  keepStanceOnDraw = true, travSlideSide = "game" }
 -- aimGameUpper / slide / orientWarp / lean / leanHead / lean amounts / pelvis trim / barrel loop / walk speeds /
 -- stickSpeed start unknown (nil): the first apply sends the wanted value whatever the DLL holds
 M.rt = { sinceSync = 0, sinceStatus = 0, overlayOpen = false, status = "not read yet", applied = nil,
@@ -928,6 +931,8 @@ M.OPTIONS = {
   { want = "travRejectedFallback", field = "setTravRejectedFallback", native = "UTPPSetMMTraversalRejectedFallback" },
   { want = "travFinishClip", field = "setTravFinishClip", native = "UTPPSetMMTraversalFinishClip" },
   { want = "travObstacleContact", field = "setTravObstacleContact", native = "UTPPSetMMTraversalObstacleContact" },
+  { want = "travSlideSide", field = "setTravSlideSide", native = "UTPPSetMMTraversalSlideSide",
+    arg = function(v) return v == "auto" and 1 or 0 end },
   -- script = held by the game scripts, not by the DLL: they act without the motion driver, so they are switched off with it
   { want = "travObstacleReach", field = "setTravObstacleReach", native = "UTPPSetObstacleReach", script = true },
   { want = "travDropVault", field = "setTravDropVault", native = "UTPPSetDropVault", script = true },
@@ -1142,6 +1147,13 @@ function M.RegisterSettings(core)
     desc = "While V vaults or climbs, the supporting hand rests on the obstacle's edge and V's legs and body are kept out "
       .. "of the obstacle (default). Off = the vault or climb animation plays without these corrections.",
     apply = function(v) M.SetOption("travObstacleContact", v ~= false) end })
+  core.Register({ key = "traversal.slideSide", section = "animation", type = "choice", default = "game",
+    choices = { { "game", "Game" }, { "auto", "Auto" } },
+    label = "Vault slide side",
+    desc = "Auto = when V slides over an obstacle with the game's own vault, the slide is mirrored if V's legs would swing into "
+      .. "a wall beside the obstacle, and over a car hood the legs swing toward the car's front from either side. A ranged "
+      .. "weapon in hand keeps the game's side. Game (default) = the game's slide as it is.",
+    apply = function(v) M.SetOption("travSlideSide", v == "auto" and "auto" or "game") end })
   core.Register({ key = "traversal.obstacleReach", section = "animation", type = "bool", default = true,
     label = "Vault and climb from farther away",
     desc = "If you press jump while running at a low obstacle that is still a little too far, the jump waits up to 0.4 s so "

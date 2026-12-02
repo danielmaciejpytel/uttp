@@ -199,6 +199,7 @@ return {
     ["traversal.obstacleContact"] = "true",
     ["traversal.obstacleReach"] = "true",
     ["traversal.rejectedFallback"] = "true",
+    ["traversal.slideSide"] = "\"game\"",
     ["vehicle.approachWalk"] = "true",
     ["vehicle.forceTppOnEnter"] = "true",
     ["vehicle.jumpOutSidePush"] = "true",
@@ -324,6 +325,7 @@ return {
     "native UTPPSetMMTraversalRejectedFallback(true)",
     "native UTPPSetMMTraversalFinishClip(true)",
     "native UTPPSetMMTraversalObstacleContact(true)",
+    "native UTPPSetMMTraversalSlideSide(0)",
     "native UTPPSetObstacleReach(true)",
     "native UTPPSetDropVault(true)",
     "native UTPPSetMMSteadyAirPicks(true)",
@@ -352,6 +354,7 @@ return {
     "apply traversal.rejectedFallback(true,\"ok\")",
     "apply traversal.finishClip(true,\"ok\")",
     "apply traversal.obstacleContact(true,\"ok\")",
+    "apply traversal.slideSide(\"game\",\"ok\")",
     "apply traversal.obstacleReach(true,\"ok\")",
     "apply traversal.dropVault(true,\"ok\")",
     "apply mm.aimWorldSmooth(true,\"ok\")",
@@ -571,6 +574,7 @@ return {
     "apply traversal.rejectedFallback(true,\"ok\")",
     "apply traversal.finishClip(true,\"ok\")",
     "apply traversal.obstacleContact(true,\"ok\")",
+    "apply traversal.slideSide(\"game\",\"ok\")",
     "apply traversal.obstacleReach(true,\"ok\")",
     "apply traversal.dropVault(true,\"ok\")",
     "apply mm.aimWorldSmooth(true,\"ok\")",
@@ -2426,6 +2430,15 @@ return {
       ["section"] = "animation",
       ["type"] = "bool"
     },
+    ["traversal.slideSide"] = {
+      ["choices"] = "game,auto",
+      ["default"] = "\"game\"",
+      ["hasApply"] = true,
+      ["hold"] = false,
+      ["onOff"] = false,
+      ["section"] = "animation",
+      ["type"] = "choice"
+    },
     ["vehicle.approachWalk"] = {
       ["default"] = "true",
       ["hasApply"] = true,
@@ -2690,6 +2703,7 @@ return {
     ["traversal.obstacleContact"] = "true",
     ["traversal.obstacleReach"] = "true",
     ["traversal.rejectedFallback"] = "true",
+    ["traversal.slideSide"] = "\"game\"",
     ["vehicle.approachWalk"] = "true",
     ["vehicle.forceTppOnEnter"] = "true",
     ["vehicle.jumpOutSidePush"] = "true",
@@ -2828,6 +2842,7 @@ return {
     "traversal.rejectedFallback",
     "traversal.finishClip",
     "traversal.obstacleContact",
+    "traversal.slideSide",
     "traversal.obstacleReach",
     "traversal.dropVault",
     "mm.aimWorldSmooth",
@@ -3035,6 +3050,7 @@ return {
     "traversal.rejectedFallback",
     "traversal.finishClip",
     "traversal.obstacleContact",
+    "traversal.slideSide",
     "traversal.obstacleReach",
     "traversal.dropVault",
     "mm.aimWorldSmooth",
@@ -3232,6 +3248,7 @@ return {
     "apply traversal.rejectedFallback(true,\"ok\")",
     "apply traversal.finishClip(true,\"ok\")",
     "apply traversal.obstacleContact(true,\"ok\")",
+    "apply traversal.slideSide(\"game\",\"ok\")",
     "apply traversal.obstacleReach(true,\"ok\")",
     "apply traversal.dropVault(true,\"ok\")",
     "apply mm.aimWorldSmooth(true,\"ok\")",
@@ -3439,6 +3456,7 @@ traversal.jumpStartGround=true\r\
 traversal.rejectedFallback=true\r\
 traversal.finishClip=true\r\
 traversal.obstacleContact=true\r\
+traversal.slideSide=game\r\
 traversal.obstacleReach=true\r\
 traversal.dropVault=true\r\
 mm.aimWorldSmooth=true\r\
@@ -3598,6 +3616,7 @@ vehicle.jumpOutSidePush=true\r\
       "traversal.rejectedFallback",
       "traversal.finishClip",
       "traversal.obstacleContact",
+      "traversal.slideSide",
       "traversal.obstacleReach",
       "traversal.dropVault"
     },
@@ -4001,6 +4020,7 @@ vehicle.jumpOutSidePush=true\r\
     ["traversal.obstacleContact"] = "true",
     ["traversal.obstacleReach"] = "true",
     ["traversal.rejectedFallback"] = "true",
+    ["traversal.slideSide"] = "\"game\"",
     ["vehicle.approachWalk"] = "true",
     ["vehicle.forceTppOnEnter"] = "true",
     ["vehicle.jumpOutSidePush"] = "true",
@@ -4108,6 +4128,7 @@ traversal.jumpStartGround=true\r\
 traversal.rejectedFallback=true\r\
 traversal.finishClip=true\r\
 traversal.obstacleContact=true\r\
+traversal.slideSide=game\r\
 traversal.obstacleReach=true\r\
 traversal.dropVault=true\r\
 mm.aimWorldSmooth=true\r\
@@ -4281,6 +4302,7 @@ other.module=42\r\
     "/utpp/animation|switch|traversal.rejectedFallback",
     "/utpp/animation|switch|traversal.finishClip",
     "/utpp/animation|switch|traversal.obstacleContact",
+    "/utpp/animation|selector|traversal.slideSide",
     "/utpp/animation|switch|traversal.obstacleReach",
     "/utpp/animation|switch|traversal.dropVault",
     "/utpp/bodyturn|switch|bodyturn.weaponTurn",

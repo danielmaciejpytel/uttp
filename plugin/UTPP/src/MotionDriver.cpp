@@ -21,6 +21,7 @@
 #include "mm/SlideDeRoll.hpp"
 #include "mm/Steering.hpp"
 #include "mm/VaultShoulder.hpp" // vault shoulder limiter: the vehicle vault event without the overlay test
+#include "mm/VaultSlideMirror.hpp" // vault slide side: decision at the plan of a released vault
 #include "input/LocomotionCore.hpp" // Reason bits only (pure logic): H2 safeguard cause of a native body turn that is off
 #include "ragdoll/GetUpProbe.hpp"   // ragdoll R0 probe (pure logic: clamp, phases, watchdog, pose composition)
 #include "ragdoll/GetUpClips.hpp"   // frame 0 of the motion get-up clips (the v2 databases do not carry them)
@@ -1073,6 +1074,79 @@ void SetVehVaultEvt(bool aOn)
 {
     g_vehVaultEvt.store(aOn, std::memory_order_release);
     ::utpp::mm::vaultshoulder::rt::g_vehicleVault.store(aOn, std::memory_order_release);
+    if (!aOn) // the slide side decision lives as long as the episode (set again after this call at the plan of a released vault)
+        ::utpp::mm::slidemirror::rt::SetDecision(::utpp::mm::slidemirror::rt::kDecisionNone);
+}
+// Vault slide side (mm/VaultSlideMirror.hpp): the decision of the last released vault for the trav plan log line ("" = none).
+char g_travSideNote[128] = "";
+// The full-body mirror in game bone order (motion database names and rest pose, game parents), published for the FK detour. Rebuilt at every
+// decision (a few dozen bones, game thread): it always follows the current rig and body. Fail closed, logged.
+void SlideMirrorPublishLocked(const Bundle& aB)
+{
+    namespace sm = ::utpp::mm::slidemirror;
+    sm::Mirror m;
+    int32_t maxIndex = -1;
+    uint32_t beyond = 0;
+    if (aB.db.Loaded() && g_rig != 0 && !g_gameHashes.empty())
+    {
+        const integ::BoneMapResult map = integ::BuildBoneMap(aB.dbHashes, aB.dbParents, g_gameHashes, g_gameParents, 0);
+        if (map.ok)
+            m = sm::BuildGameOrder(
+                static_cast<uint32_t>(g_gameHashes.size()), map.gameIndex, std::min<uint32_t>(aB.db.NumBones(), integ::kMaxMMBones),
+                [&](uint32_t j) { return aB.db.BoneName(j); },
+                [&](uint32_t j) {
+                    const auto& rr = aB.db.RigRest(j);
+                    return BoneTransform{math::Vec3{rr.px, rr.py, rr.pz}, math::QuatNormalize(math::Quat{rr.qx, rr.qy, rr.qz, rr.qw})};
+                },
+                [&](uint32_t g) { return static_cast<int32_t>(g_gameParents[g]); }, &maxIndex, &beyond);
+        else
+            m.why = "bone map failed";
+    }
+    else
+        m.why = "no rig or database";
+    sm::rt::PublishRig(m, reinterpret_cast<void*>(g_rig));
+    if (g_log)
+    {
+        char line[200];
+        std::snprintf(line, sizeof line, "UTPP trav: slide mirror %s (pairs=%u bones=%u maxIndex=%d beyondLimit=%u)%s%s", m.ok ? "ready" : "off",
+                      m.pairs, m.mirrored, maxIndex, beyond, m.ok ? "" : " - ", m.why);
+        g_log(line);
+    }
+}
+
+// Decides once, at the plan of a vault the game plays (not Ok), the side the legs of its slide should go to. Under g_m. Writes the decision
+// for the motion host feed (which mirrors only when the measured side of the game's slide is the other one) and the note of the log line.
+// Option Game: nothing (the event carries no side data either).
+void TravSlideSideLocked(const Bundle& aB, const TraversalEvent& aEv, const motiontrav::GameObstacle& aO, const motiontrav::Plan& aP)
+{
+    namespace sm = ::utpp::mm::slidemirror;
+    g_travSideNote[0] = 0;
+    if (aO.action != motiontrav::GameAction::Vault || aP.result == motiontrav::StartResult::Ok ||
+        sm::rt::g_mode.load(std::memory_order_relaxed) != static_cast<int32_t>(sm::Mode::Auto))
+        return;
+    sm::DecisionInput in;
+    in.mode = sm::Mode::Auto;
+    // any item in hand (ranged or melee overlay); the motion host also keeps the mirror off while the PSM reports a drawn weapon
+    const auto pose = static_cast<ov::PoseOverlay>(g_pose);
+    in.itemInHand = pose != ov::PoseOverlay::Default && pose != ov::PoseOverlay::Injured;
+    in.obstacleKind = aO.kind;
+    in.vaultDir[0] = aEv.ownerForward[0]; // V's facing: the mirror plane is V's own sagittal plane
+    in.vaultDir[1] = aEv.ownerForward[1];
+    const double nx = -aO.collisionNormal.x, ny = -aO.collisionNormal.y;
+    const double facingToNormalDeg = std::atan2(in.vaultDir[0] * ny - in.vaultDir[1] * nx, in.vaultDir[0] * nx + in.vaultDir[1] * ny) *
+                                     180.0 / 3.14159265358979323846;
+    in.haveVehicle = aEv.haveSlideSide && aEv.haveVehicleForward;
+    in.vehicleForward[0] = aEv.vehicleForward[0];
+    in.vehicleForward[1] = aEv.vehicleForward[1];
+    in.haveProbe = aEv.haveSlideSide && aEv.sideProbed;
+    in.blockedLeft = aEv.blockedLeft;
+    in.blockedRight = aEv.blockedRight;
+    SlideMirrorPublishLocked(aB); // also without a wanted side: the FK detour measures the leg side of the game's slide (log)
+    const sm::Decision d = sm::Decide(in);
+    sm::rt::SetDecision(sm::rt::EncodeDecision(d.want)); // the motion host mirrors only when the measured side is the other one
+    std::snprintf(g_travSideNote, sizeof g_travSideNote, " side want=%s(%s) blocked=%d/%d facingToNormal=%.0f",
+                  d.want > 0 ? "left" : (d.want < 0 ? "right" : "game"), d.reason, in.haveProbe && aEv.blockedLeft ? 1 : 0,
+                  in.haveProbe && aEv.blockedRight ? 1 : 0, facingToNormalDeg);
 }
 
 // ---- ragdoll R0 probe (CET utpp_probe RagdollProbe -> UTPPRagdollGetUpProbe): publishes frame 0 of a motion get-up clip (embedded table, ragdoll/GetUpClips.hpp: the v2 databases carry no get-up clip)
@@ -3990,6 +4064,11 @@ void TravPlanInfoLocked(const motiontrav::GameObstacle& aO, const motiontrav::Ca
                       static_cast<double>(aFloorSample[0]), static_cast<double>(aFloorSample[1]), aO.behindPoint.z - aC.pos.z,
                       aDrop ? 1 : 0);
     }
+    if (g_travSideNote[0]) // vault slide side decision (traversal.slideSide Auto)
+    {
+        const size_t used = std::strlen(line);
+        std::snprintf(line + used, sizeof line - used, "%s", g_travSideNote);
+    }
     if (aP.alternative && aP.alternative[0]) // jump start / rejected fallback rows gave the plan
     {
         const size_t used = std::strlen(line);
@@ -4073,6 +4152,7 @@ void TravPlanLocked(Bundle& b)
     const motiontrav::Plan& p = g_trav.plan;
     g_travProbe.lastResult = static_cast<int32_t>(p.result);
     SetVehVaultEvt(o.action == motiontrav::GameAction::Vault && o.kind == 1 && p.result != motiontrav::StartResult::Ok); // vault torso limiter
+    TravSlideSideLocked(b, e, o, p); // vault slide side (option traversal.slideSide)
     g_travProbe.startFrame = p.startFrame;
     g_travProbe.endFrame = p.endFrame;
     g_travProbe.startOptions = (cfg.clampStartWindow ? 1 : 0) | (cfg.leadFootRow ? 2 : 0) | (cfg.jumpStartAsGround ? 0 : 4) |
