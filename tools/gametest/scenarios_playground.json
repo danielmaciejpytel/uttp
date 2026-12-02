@@ -1619,6 +1619,166 @@
      "metrics": false
     }
    ]
+  },
+  "pg_t08_hurdle_jog_fwd": {
+   "description": "test playground: jog hurdle over the first 1 m box, camera behind V (stick forward / W)",
+   "steps": [
+    {
+     "name": "settle",
+     "duration": 1.5,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       0
+      ]
+     ],
+     "rs": [
+      [
+       0,
+       0,
+       0
+      ]
+     ],
+     "lt": [
+      [
+       0,
+       0
+      ]
+     ],
+     "rt": [
+      [
+       0,
+       0
+      ]
+     ],
+     "metrics": false
+    },
+    {
+     "name": "approach",
+     "duration": 2.7,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       0
+      ],
+      [
+       0.4,
+       0,
+       1
+      ]
+     ],
+     "buttons": [
+      {
+       "t": 1.8,
+       "button": "A",
+       "hold": 0.12
+      }
+     ],
+     "metrics": false
+    },
+    {
+     "name": "release",
+     "duration": 3.0,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       1
+      ],
+      [
+       0.15,
+       0,
+       0
+      ]
+     ],
+     "metrics": false
+    }
+   ]
+  },
+  "pg_t09_hurdle_jog_back": {
+   "description": "test playground: jog hurdle over the first 1 m box running toward the camera (stick back / S)",
+   "steps": [
+    {
+     "name": "settle",
+     "duration": 1.5,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       0
+      ]
+     ],
+     "rs": [
+      [
+       0,
+       0,
+       0
+      ]
+     ],
+     "lt": [
+      [
+       0,
+       0
+      ]
+     ],
+     "rt": [
+      [
+       0,
+       0
+      ]
+     ],
+     "metrics": false
+    },
+    {
+     "name": "approach",
+     "duration": 2.7,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       0
+      ],
+      [
+       0.4,
+       0,
+       1
+      ]
+     ],
+     "buttons": [
+      {
+       "t": 1.8,
+       "button": "A",
+       "hold": 0.12
+      }
+     ],
+     "metrics": false
+    },
+    {
+     "name": "release",
+     "duration": 3.0,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       1
+      ],
+      [
+       0.15,
+       0,
+       0
+      ]
+     ],
+     "metrics": false
+    }
+   ]
   }
  }
 }

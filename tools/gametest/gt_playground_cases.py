@@ -160,14 +160,16 @@ def block_walk():
 
 # ---------------------------------------------------------------------------------------------- cases
 def case(key, kind, start, yaw, steps, note, proof, *, speed=None, faces=(), release=None, end_limit=None,
-         presses=0, rt_taps=0, absent=(), travel=()):
+         presses=0, rt_taps=0, absent=(), travel=(), cam_back=False):
     """start = (world x, world y, standing surface height above the playground floor); yaw: 0 = +Y, counter-clockwise.
     faces = [(world y of a front face the case jumps at, depth of that box along y, planned press time)].
     proof = [(regex over the case's log lines, minimum count)]; absent = regexes that must not appear.
-    travel = extra world points the case walks through (open-ground cases)."""
+    travel = extra world points the case walks through (open-ground cases).
+    cam_back = the camera looks back along the course (V runs toward the camera: stick back, keyboard S)."""
     return {'key': key, 'kind': kind, 'start': start, 'yaw': yaw, 'steps': steps, 'note': note, 'proof': list(proof),
             'speed': speed, 'faces': list(faces), 'release': release, 'end_limit': end_limit, 'presses': presses,
-            'rt_taps': rt_taps, 'absent': list(absent), 'travel': list(travel)}
+            'rt_taps': rt_taps, 'absent': list(absent), 'travel': list(travel),
+            'cam_back': bool(cam_back)}
 
 
 PILLAR_STACK = 'LevelBlock_Traversable13.StaticMesh'   # the 4.5 m stack p01 sprints past (x <= 1581.8, y 2206.1 .. 2213.1)
@@ -219,6 +221,15 @@ CASES = [
          [(r'MMMELEEFULL on why=on .* state=(8|10) ', 2), (r'MMMELEEFULL off why=speed', 1),
           (r'UTPP MOTION .*clip=\d+:\S*Walk', 1)],
          rt_taps=1, travel=[(1537.96, 2187.0), (1541.0, 2187.0), (1541.0, 2183.5)]),
+    # the same jog hurdle with the camera ahead (stick forward, W) and behind (V runs toward the camera, S)
+    case('t08_hurdle_jog_fwd', 'trav', (1580.90, 2182.25, 0.0), 0.0, moving(JOG, [1.8], 2.7),
+         'jog hurdle over the first 1 m box, camera behind V (stick forward / W)',
+         [(r'UTPP trav: action=9 .*Hurdle_1_0_run', 1), CONTACT],
+         speed='jog', faces=[(2188.10, 0.2, 1.8)], release=2.7, end_limit=2191.7, presses=1),
+    case('t09_hurdle_jog_back', 'trav', (1580.90, 2182.25, 0.0), 0.0, moving(JOG, [1.8], 2.7),
+         'jog hurdle over the first 1 m box running toward the camera (stick back / S)',
+         [(r'UTPP trav: action=9 .*Hurdle_1_0_run', 1), CONTACT],
+         speed='jog', faces=[(2188.10, 0.2, 1.8)], release=2.7, end_limit=2191.7, presses=1, cam_back=True),
 ]
 CASE_NAMES = [PREFIX + c['key'] for c in CASES]
 TRAVERSAL_NAMES = [PREFIX + c['key'] for c in CASES if c['kind'] != 'fists']
@@ -240,9 +251,24 @@ def case_of(name: str, anchor) -> dict:
 
 
 def course_target(c: dict, dist: float = 60.0) -> tuple[float, float]:
-    """A world point `dist` m ahead of the start along the case yaw (the camera is turned to it)."""
+    """A world point `dist` m ahead of the start along the case yaw (the stick points to it)."""
     fx, fy = gpg.forward_of_yaw(c['yaw'])
     return c['start'][0] + fx * dist, c['start'][1] + fy * dist
+
+
+def camera_target(c: dict, dist: float = 60.0) -> tuple[float, float]:
+    """The world point the camera is turned to: the course target, or the point behind the start for a cam_back case."""
+    if not c.get('cam_back'):
+        return course_target(c, dist)
+    fx, fy = gpg.forward_of_yaw(c['yaw'])
+    return c['start'][0] - fx * dist, c['start'][1] - fy * dist
+
+
+def camera_error(c: dict, off: float) -> float:
+    """Camera error (deg) from `off` = bearing of the course target seen from the camera (180 is right for a cam_back case)."""
+    if not c.get('cam_back'):
+        return off
+    return (off % 360.0) - 180.0
 
 
 # ---------------------------------------------------------------------------------------------- scenarios file

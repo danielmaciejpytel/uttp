@@ -3309,15 +3309,15 @@ class Night:
         """Teleport to the case start facing along the course, camera along the course (fine pulses), teleport again, the
         scenario with the left stick rotated by the remaining camera error (camera-relative movement)."""
         pad.release()
-        target = pgc.course_target(c)
+        target, cam_target = pgc.course_target(c), pgc.camera_target(c)
         pos = self.pg_teleport(pad, guard, name, c, wait=2.5)
-        if not pos.get('cf') or abs(gn.bearing_deg(pos['p'][:2], pos['cf'], target)) >= pgc.CAMERA_TOL_DEG:
-            self.camera_align(pad, guard, plan, pos, target, {'events': []}, tol=pgc.CAMERA_TOL_DEG, why='pg-align', fine=True,
-                              pulses=12)
+        if not pos.get('cf') or abs(gn.bearing_deg(pos['p'][:2], pos['cf'], cam_target)) >= pgc.CAMERA_TOL_DEG:
+            self.camera_align(pad, guard, plan, pos, cam_target, {'events': []}, tol=pgc.CAMERA_TOL_DEG, why='pg-align',
+                              fine=True, pulses=16 if c.get('cam_back') else 12)
         self.level_camera(pad, guard, plan)
         pos = self.pg_teleport(pad, guard, name, c)            # the alignment pulses leave V where and how she started
         off = gn.bearing_deg(pos['p'][:2], pos['cf'], target) if pos.get('cf') else 180.0
-        if abs(off) > pgc.CAMERA_MAX_DEG:
+        if abs(pgc.camera_error(c, off)) > pgc.CAMERA_MAX_DEG:
             self.pg_fail(f'playground: {name}: camera {off:.0f} deg off the course after the alignment')
         rec['start_pos'] = [round(v, 2) for v in pos['p']]
         rec['camera_off_deg'] = round(off, 1)
