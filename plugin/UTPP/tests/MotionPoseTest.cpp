@@ -1030,6 +1030,115 @@ static void TestBody(const char* aTag, const char* aDbPath, const char* aOvPath,
                   F("%s: idle pistol stance: the male flag does not apply the policy to a feminine machine", aTag));
         }
     }
+    // Keep leg stance on draw (mm.keepStanceOnDraw: OverlayFrameInputs::keepStanceOnDraw, ov::PreserveIdleWeaponLowerBody). Real evaluator,
+    // real overlay data of both bodies: Pose_Pistol2H_Stand_Relax_Idle and Pose_Rifle_Stand_Relax_Idle carry layering_legs =
+    // layering_pelvis = 1, so drawing a handgun or a long gun while standing still replaced the unarmed stance by the weapon stance.
+    // Flag ON: the settled Pistol2H / Rifle Relaxed standing idle keeps the unarmed lower body; flag OFF (control): the weapon pose
+    // displaces it; Ready, Aim, crouch, moving and Pistol1H are bit-identical with the flag on or off. The body policy flags (bodyWoman /
+    // maleIdlePistolStance) are set as the driver sets them and are the same in every settle, so whole poses compare.
+    {
+        motion::MatchResult r; r.clip = idle; r.clipTime = .5f;
+        const ov::Skeleton& sk = ev->Skel();
+        auto find = [&](const char* name) { for (int b = 0; b < sk.n; ++b) if (ovf->BoneName(b) == name) return b; return -1; };
+        const int lowerBones[] = {find("Hips"), find("LeftUpLeg"), find("RightUpLeg"), find("LeftLeg"), find("RightLeg"), find("LeftFoot"), find("RightFoot")};
+        const gik::Rig& rig = ev->GripRig();
+        auto settle = [&](ov::PoseOverlay overlay, bool crouch, bool moving, bool ready, bool aim, bool keep, ov::Pose& result) {
+            ev->Reset();
+            motionpose::OverlayFrameInputs in;
+            in.bodyWoman = !aMan;
+            in.maleIdlePistolStance = aMan;
+            in.machine.style = aMan ? ov::Style::Masculine : ov::Style::Feminine;
+            in.machine.overlay = overlay; in.machine.crouch = crouch; in.machine.moving = in.machine.hasVelocity = moving;
+            in.machine.wantsReady = ready; in.machine.wantsToAim = aim;
+            in.authoredTwoHandGrip = overlay == ov::PoseOverlay::Pistol2H || overlay == ov::PoseOverlay::Rifle;
+            in.keepStanceOnDraw = keep;
+            bool finite = true;
+            for (int f = 0; f < 300; ++f) finite = ev->Evaluate(dt, r, in, out.data(), n) && finite;
+            ev->ToOv(out.data(), result);
+            return finite;
+        };
+        auto model = [&](const ov::Pose& p, int b) { math::Quat q; math::Vec3 v; gik::ModelOf(sk, p, b, q, v); return v; };
+        auto modelRot = [&](const ov::Pose& p, int b) { math::Quat q; math::Vec3 v; gik::ModelOf(sk, p, b, q, v); return q; };
+        auto lowerDiff = [&](const ov::Pose& a, const ov::Pose& b, float& rotDeg, float& footM) {
+            rotDeg = 0; footM = 0;
+            for (int bone : lowerBones) if (bone >= 0) rotDeg = std::max(rotDeg, ov::AngleDeg(a.b[bone].r, b.b[bone].r));
+            for (int bone : {lowerBones[5], lowerBones[6]}) if (bone >= 0) footM = std::max(footM, gik::Len(model(a, bone) - model(b, bone)));
+        };
+        // distance of point aP to the thigh segment UpLeg -> Leg of one side (m)
+        auto thighDist = [&](const ov::Pose& p, math::Vec3 aP, int up, int knee) {
+            const math::Vec3 a = model(p, up), b = model(p, knee), ab = b - a;
+            const float len2 = math::Dot(ab, ab);
+            const float t = len2 > 0 ? std::clamp(math::Dot(aP - a, ab) / len2, 0.0f, 1.0f) : 0.0f;
+            return gik::Len(aP - (a + ab * t));
+        };
+        const bool bonesOk = lowerBones[0] >= 0 && lowerBones[1] >= 0 && lowerBones[2] >= 0 && lowerBones[3] >= 0 && lowerBones[4] >= 0 &&
+                             lowerBones[5] >= 0 && lowerBones[6] >= 0 && rig.weaponRight >= 0 && rig.right.hand >= 0 && rig.left.hand >= 0;
+        auto unarmed = std::make_unique<ov::Pose>();
+        bool finite = settle(ov::PoseOverlay::Default, false, false, false, false, false, *unarmed);
+        for (ov::PoseOverlay overlay : {ov::PoseOverlay::Pistol2H, ov::PoseOverlay::Rifle})
+        {
+            const char* name = overlay == ov::PoseOverlay::Rifle ? "Rifle" : "Pistol2H";
+            auto on = std::make_unique<ov::Pose>(), off = std::make_unique<ov::Pose>();
+            finite = settle(overlay, false, false, false, false, true, *on) && finite;
+            finite = settle(overlay, false, false, false, false, false, *off) && finite;
+            float lowerOn = 0, footOn = 0, lowerOff = 0, footOff = 0;
+            if (bonesOk) { lowerDiff(*on, *unarmed, lowerOn, footOn); lowerDiff(*off, *unarmed, lowerOff, footOff); }
+            float handShift = 0, handRot = 0, gunShift = 0, gunRot = 0, supportOn = 0, supportOff = 0, thighOn = 9, thighOff = 9;
+            if (bonesOk)
+            {
+                handShift = gik::Len(model(*on, rig.right.hand) - model(*off, rig.right.hand));
+                handRot = ov::AngleDeg(modelRot(*on, rig.right.hand), modelRot(*off, rig.right.hand));
+                gunShift = gik::Len(model(*on, rig.weaponRight) - model(*off, rig.weaponRight));
+                gunRot = ov::AngleDeg(modelRot(*on, rig.weaponRight), modelRot(*off, rig.weaponRight));
+                supportOn = gik::Len(model(*on, rig.left.hand) - model(*on, rig.weaponRight));
+                supportOff = gik::Len(model(*off, rig.left.hand) - model(*off, rig.weaponRight));
+                for (int side = 0; side < 2; ++side)
+                    for (int pt : {rig.weaponRight, rig.left.hand, rig.right.hand})
+                    {
+                        thighOn = std::min(thighOn, thighDist(*on, model(*on, pt), lowerBones[1 + side], lowerBones[3 + side]));
+                        thighOff = std::min(thighOff, thighDist(*off, model(*off, pt), lowerBones[1 + side], lowerBones[3 + side]));
+                    }
+            }
+            std::printf("[keep-stance-on-draw %s %s] vs unarmed: lower rot on %.4f off %.3f deg, foot shift on %.4f off %.3f cm; on vs off: "
+                        "RightHand %.2f cm / %.2f deg, WeaponRight %.2f cm / %.2f deg; LeftHand-WeaponRight on %.2f off %.2f cm; "
+                        "nearest hand / weapon to a thigh on %.2f off %.2f cm\n",
+                        aTag, name, lowerOn, lowerOff, footOn * 100, footOff * 100, handShift * 100, handRot, gunShift * 100, gunRot,
+                        supportOn * 100, supportOff * 100, thighOn * 100, thighOff * 100);
+            Check(finite && bonesOk, F("%s: keep stance on draw %s: bones found, evaluation finite", aTag, name));
+            Check(lowerOn < 0.01f && footOn < 0.00001f,
+                  F("%s: keep stance on draw ON: %s Relaxed standing idle keeps the unarmed lower body (%.4f deg, %.5f cm)", aTag, name, lowerOn, footOn * 100));
+            Check(lowerOff > 1.0f && footOff > 0.005f,
+                  F("%s: keep stance on draw OFF (control): the %s pose displaces the lower body (%.2f deg, %.2f cm)", aTag, name, lowerOff, footOff * 100));
+        }
+        // scope: Ready, Aim, crouch, moving and Pistol1H are bit-identical with the flag on or off; Ready / Aim standing (the weapon stance
+        // the rule leaves alone) are printed against the unarmed stance with the flag ON
+        struct Ctx { ov::PoseOverlay overlay; bool crouch, moving, ready, aim; const char* what; };
+        const Ctx ctxs[] = {{ov::PoseOverlay::Pistol2H, false, false, true, false, "Pistol2H Ready stand"},
+                            {ov::PoseOverlay::Pistol2H, false, false, true, true, "Pistol2H Aim stand"},
+                            {ov::PoseOverlay::Rifle, false, false, true, false, "Rifle Ready stand"},
+                            {ov::PoseOverlay::Rifle, false, false, true, true, "Rifle Aim stand"},
+                            {ov::PoseOverlay::Pistol2H, true, false, false, false, "Pistol2H crouch idle"},
+                            {ov::PoseOverlay::Rifle, true, false, false, false, "Rifle crouch idle"},
+                            {ov::PoseOverlay::Pistol2H, false, true, false, false, "Pistol2H Relaxed moving"},
+                            {ov::PoseOverlay::Rifle, false, true, false, false, "Rifle Relaxed moving"},
+                            {ov::PoseOverlay::Pistol1H, false, false, false, false, "Pistol1H Relaxed stand"},
+                            {ov::PoseOverlay::Default, false, false, false, false, "unarmed stand"}};
+        for (const Ctx& c : ctxs)
+        {
+            auto a = std::make_unique<ov::Pose>(), b = std::make_unique<ov::Pose>();
+            bool ok = settle(c.overlay, c.crouch, c.moving, c.ready, c.aim, true, *a);
+            ok = settle(c.overlay, c.crouch, c.moving, c.ready, c.aim, false, *b) && ok;
+            Check(ok && std::memcmp(a->b, b->b, sizeof(ov::Xf) * sk.n) == 0,
+                  F("%s: keep stance on draw leaves %s untouched (bit-identical on / off)", aTag, c.what));
+            if (c.ready && !c.crouch && !c.moving && bonesOk)
+            {
+                float rot = 0, foot = 0;
+                lowerDiff(*a, *unarmed, rot, foot);
+                std::printf("[keep-stance-on-draw %s] %s (flag ON, rule not applied) vs unarmed: lower rot %.2f deg, foot shift %.2f cm\n", aTag,
+                            c.what, rot, foot * 100);
+            }
+        }
+    }
     // Recoil activation must fade the solved arms, including the zero-delta
     // soft-reach adjustment. Verify the actual evaluator with nonzero AO, not
     // only the math helper. dt0 freezes the same-frame authored state.

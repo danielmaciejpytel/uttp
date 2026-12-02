@@ -41,6 +41,7 @@ void SetCapsuleForecast(bool aOn);
 void SetAimRotation(bool aOn);
 void SetAimRootAccumulate(bool aOn);
 void SetFarJumpGravityScale(bool aOn);
+bool SetKeepStanceOnDraw(bool aOn);
 bool SetOverlayInertialSwitch(bool aOn);
 }
 
@@ -690,6 +691,18 @@ void Native_SetMMOverlayInertialSwitch(RED4ext::IScriptable*, RED4ext::CStackFra
     if (aOut)
         *aOut = ok;
 }
+// keep leg stance on draw (CET utpp_motion mm.keepStanceOnDraw; DLL default off). Logged in the setting-call form the offline replay
+// applies.
+void Native_SetMMKeepStanceOnDraw(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, bool* aOut, int64_t)
+{
+    bool on = false;
+    RED4ext::GetParameter(aFrame, &on);
+    aFrame->code++;
+    const bool ok = SetKeepStanceOnDraw(on);
+    pluginlog::LogInfo("UTPPSetMMKeepStanceOnDraw(%d) -> %d", on ? 1 : 0, ok ? 1 : 0);
+    if (aOut)
+        *aOut = ok;
+}
 // firm feet in turns and stops (CET utpp_motion mm.firmFeet; DLL default on). Logged in the setting-call form the offline replay applies.
 void Native_SetMMFirmFeet(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, bool* aOut, int64_t)
 {
@@ -1149,6 +1162,8 @@ void RegisterNatives()
     auto* o10 = RED4ext::CGlobalFunction::Create("UTPPSetMMOverlayInertialSwitch", "UTPPSetMMOverlayInertialSwitch",
                                                  &Native_SetMMOverlayInertialSwitch);
     o10->flags = flags; o10->AddParam("Bool", "on"); o10->SetReturnType("Bool"); rtti->RegisterFunction(o10);
+    auto* oks = RED4ext::CGlobalFunction::Create("UTPPSetMMKeepStanceOnDraw", "UTPPSetMMKeepStanceOnDraw", &Native_SetMMKeepStanceOnDraw);
+    oks->flags = flags; oks->AddParam("Bool", "on"); oks->SetReturnType("Bool"); rtti->RegisterFunction(oks);
     auto* o11 = RED4ext::CGlobalFunction::Create("UTPPSetMMFirmFeet", "UTPPSetMMFirmFeet", &Native_SetMMFirmFeet);
     o11->flags = flags; o11->AddParam("Bool", "on"); o11->SetReturnType("Bool"); rtti->RegisterFunction(o11);
     auto* o12 = RED4ext::CGlobalFunction::Create("UTPPSetMMFootYawLock", "UTPPSetMMFootYawLock", &Native_SetMMFootYawLock);

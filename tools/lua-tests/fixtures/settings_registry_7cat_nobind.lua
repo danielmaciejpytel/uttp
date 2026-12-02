@@ -130,6 +130,7 @@ return {
     ["mm.headLead"] = "true",
     ["mm.helperZeroWeightWriters"] = "true",
     ["mm.idleHold"] = "true",
+    ["mm.keepStanceOnDraw"] = "true",
     ["mm.kneeFix"] = "true",
     ["mm.kneeHold"] = "true",
     ["mm.lean"] = "true",
@@ -326,6 +327,7 @@ return {
     "native UTPPSetObstacleReach(true)",
     "native UTPPSetDropVault(true)",
     "native UTPPSetMMSteadyAirPicks(true)",
+    "native UTPPSetMMKeepStanceOnDraw(true)",
     "apply mm.strideWarp(true,\"ok\")",
     "apply mm.firmFeet(true,\"ok\")",
     "apply mm.footYawLock(true,\"ok\")",
@@ -345,6 +347,7 @@ return {
     "apply mm.leanHeadScale(0.20000000000000001,\"ok\")",
     "apply mm.fastTurnExit(true,\"ok\")",
     "apply mm.steadyAirPicks(true,\"ok\")",
+    "apply mm.keepStanceOnDraw(true,\"ok\")",
     "apply traversal.jumpStartGround(true,\"ok\")",
     "apply traversal.rejectedFallback(true,\"ok\")",
     "apply traversal.finishClip(true,\"ok\")",
@@ -563,6 +566,7 @@ return {
     "apply mm.leanHeadScale(0.20000000000000001,\"ok\")",
     "apply mm.fastTurnExit(true,\"ok\")",
     "apply mm.steadyAirPicks(true,\"ok\")",
+    "apply mm.keepStanceOnDraw(true,\"ok\")",
     "apply traversal.jumpStartGround(true,\"ok\")",
     "apply traversal.rejectedFallback(true,\"ok\")",
     "apply traversal.finishClip(true,\"ok\")",
@@ -1823,6 +1827,14 @@ return {
       ["section"] = "animation",
       ["type"] = "bool"
     },
+    ["mm.keepStanceOnDraw"] = {
+      ["default"] = "true",
+      ["hasApply"] = true,
+      ["hold"] = false,
+      ["onOff"] = false,
+      ["section"] = "animation",
+      ["type"] = "bool"
+    },
     ["mm.kneeFix"] = {
       ["default"] = "true",
       ["hasApply"] = true,
@@ -2609,6 +2621,7 @@ return {
     ["mm.headLead"] = "true",
     ["mm.helperZeroWeightWriters"] = "true",
     ["mm.idleHold"] = "true",
+    ["mm.keepStanceOnDraw"] = "true",
     ["mm.kneeFix"] = "true",
     ["mm.kneeHold"] = "true",
     ["mm.lean"] = "true",
@@ -2810,6 +2823,7 @@ return {
     "mm.leanHeadScale",
     "mm.fastTurnExit",
     "mm.steadyAirPicks",
+    "mm.keepStanceOnDraw",
     "traversal.jumpStartGround",
     "traversal.rejectedFallback",
     "traversal.finishClip",
@@ -3016,6 +3030,7 @@ return {
     "mm.leanHeadScale",
     "mm.fastTurnExit",
     "mm.steadyAirPicks",
+    "mm.keepStanceOnDraw",
     "traversal.jumpStartGround",
     "traversal.rejectedFallback",
     "traversal.finishClip",
@@ -3212,6 +3227,7 @@ return {
     "apply mm.leanHeadScale(0.20000000000000001,\"ok\")",
     "apply mm.fastTurnExit(true,\"ok\")",
     "apply mm.steadyAirPicks(true,\"ok\")",
+    "apply mm.keepStanceOnDraw(true,\"ok\")",
     "apply traversal.jumpStartGround(true,\"ok\")",
     "apply traversal.rejectedFallback(true,\"ok\")",
     "apply traversal.finishClip(true,\"ok\")",
@@ -3418,6 +3434,7 @@ mm.leanScale=0.2\r\
 mm.leanHeadScale=0.2\r\
 mm.fastTurnExit=true\r\
 mm.steadyAirPicks=true\r\
+mm.keepStanceOnDraw=true\r\
 traversal.jumpStartGround=true\r\
 traversal.rejectedFallback=true\r\
 traversal.finishClip=true\r\
@@ -3576,6 +3593,7 @@ vehicle.jumpOutSidePush=true\r\
       "mm.aimAtCrosshair",
       "mm.fastTurnExit",
       "mm.steadyAirPicks",
+      "mm.keepStanceOnDraw",
       "traversal.jumpStartGround",
       "traversal.rejectedFallback",
       "traversal.finishClip",
@@ -3914,6 +3932,7 @@ vehicle.jumpOutSidePush=true\r\
     ["mm.headLead"] = "true",
     ["mm.helperZeroWeightWriters"] = "true",
     ["mm.idleHold"] = "true",
+    ["mm.keepStanceOnDraw"] = "true",
     ["mm.kneeFix"] = "true",
     ["mm.kneeHold"] = "true",
     ["mm.lean"] = "true",
@@ -4084,6 +4103,7 @@ mm.leanScale=1.1\r\
 mm.leanHeadScale=0.2\r\
 mm.fastTurnExit=true\r\
 mm.steadyAirPicks=true\r\
+mm.keepStanceOnDraw=true\r\
 traversal.jumpStartGround=true\r\
 traversal.rejectedFallback=true\r\
 traversal.finishClip=true\r\
@@ -4256,6 +4276,7 @@ other.module=42\r\
     "/utpp/animation|selector|mm.stickSpeed",
     "/utpp/animation|switch|mm.fastTurnExit",
     "/utpp/animation|switch|mm.steadyAirPicks",
+    "/utpp/animation|switch|mm.keepStanceOnDraw",
     "/utpp/animation|switch|traversal.jumpStartGround",
     "/utpp/animation|switch|traversal.rejectedFallback",
     "/utpp/animation|switch|traversal.finishClip",

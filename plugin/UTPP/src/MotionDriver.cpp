@@ -353,6 +353,7 @@ bool g_neutralAoPrevPlayerValid = false;
 float g_neutralAoPitchDeg = 0.0f; // last camera-target pitch, held while only the camera yaw is known
 int32_t g_handBackBlendReq = -1; // SetHandBackBlend: -1 = the build default of the blend stack, else 0 / 1
 bool g_overlayInertialSwitchOn = true; // SetOverlayInertialSwitch (default on, like the setting)
+bool g_keepStanceOnDraw = false; // SetKeepStanceOnDraw (DLL default off; the setting mm.keepStanceOnDraw defaults on and is sent by CET)
 int32_t g_strideWarpReq = 1;     // SetStrideWarp: 0 / 1 (starts on like the setting mm.strideWarp); -1 = the build default of the blend stack
 bool g_stepDownReachOn = adapter::kStepDownReachDefault; // SetStepDownReach (chooser mapping + runtime air state)
 bool g_steadyAirOn = false;         // SetSteadyAirPicks (chooser mapping, matcher, traversal exit latch)
@@ -2430,6 +2431,13 @@ bool SetOverlayInertialSwitch(bool aOn)
     return true;
 }
 
+bool SetKeepStanceOnDraw(bool aOn)
+{
+    std::lock_guard lock(g_m);
+    g_keepStanceOnDraw = aOn;
+    return true;
+}
+
 bool SetStrideWarp(bool aOn)
 {
     std::lock_guard lock(g_m);
@@ -3508,6 +3516,7 @@ motionpose::OverlayFrameInputs FrameInputsLocked(const Bundle& b, const motion::
     in.bodyWoman = b.body == Body::Woman;
     // Male V: same relaxed-1H idle stance policy as the female V (offline ablation 2026-11-06), without the feminine shoulder pass.
     in.maleIdlePistolStance = b.body == Body::Man;
+    in.keepStanceOnDraw = g_keepStanceOnDraw; // relaxed Pistol2H / Rifle standing idle keeps the locomotion lower body (both bodies)
     // Pistol1H / Relax / standing idle scope and movement/aim continuity use existing pose weights.
     const float *actorTarget =
         g_aimTgtOn && g_aimTgtValid

@@ -1251,6 +1251,22 @@ struct OverlayMachine
         return w;
 #endif
     }
+    // Keep leg stance on draw (mm.keepStanceOnDraw, PreserveIdleWeaponLowerBody): weight of the Pistol2H and Rifle / Relaxed / stand / idle
+    // poses in the keys the legs / pelvis regions are built from (LowerBodyKeys, the same B2 source as LowerIdlePistolWeight). Both keys
+    // carry layering_legs = layering_pelvis = 1 in both overlay files, so drawing a two-handed gun while standing still replaced the
+    // unarmed locomotion stance by the weapon stance.
+    float LowerIdleWeaponWeight() const
+    {
+        const int pistol2H = PoseKey(PoseOverlay::Pistol2H, AimState::Relaxed, false, false);
+        const int rifle = PoseKey(PoseOverlay::Rifle, AimState::Relaxed, false, false);
+        LowerKeys lk;
+        LowerBodyKeys(lk);
+        float w = 0.0f;
+        for (int i = 0; i < lk.count; ++i)
+            if (lk.key[i] == pistol2H || lk.key[i] == rifle)
+                w += lk.w[i];
+        return w;
+    }
     float AimingWeight() const { return aimW.WeightOf(static_cast<int>(AimState::Aiming)); }
     // Per-clip weight of style aS: table weights of the (crossfading) source families of the active clip.
     float FamilyWeight(Style aS, const StyleWeightTable& aT) const
@@ -1306,6 +1322,22 @@ inline void PreserveIdlePistolLowerBody(const OverlayMachine& aMachine, bool aEl
 {
     PreserveIdlePistolLowerBody(aMachine, aEligible, aCurves,
         aMachine.poses.WeightOf(PoseKey(PoseOverlay::Pistol1H, AimState::Relaxed, false, false)));
+}
+
+// Keep leg stance on draw (setting mm.keepStanceOnDraw, default off in the DLL): the relaxed Pistol2H / Rifle standing idle keeps the
+// unarmed locomotion lower body (legs and pelvis), so the feet do not move when a handgun or a long gun is drawn while V stands still.
+// Not style-scoped (both bodies). Ready, Aim, crouch, movement and Pistol1H keep their authored lower-body curves (Pistol1H has its own
+// rule above). aIdleWeight = OverlayMachine::LowerIdleWeaponWeight. aOn false leaves the curves untouched.
+inline void PreserveIdleWeaponLowerBody(bool aOn, Curves& aCurves, float aIdleWeight)
+{
+#if defined(UTPP_KEEPSTANCE_MUTATION) && UTPP_KEEPSTANCE_MUTATION == 1
+    (void)aOn; (void)aCurves; (void)aIdleWeight; // mutation 1: the weapon stance replaces the legs as before
+#else
+    if (!aOn) return;
+    const float keep = 1.0f - Clamp01(aIdleWeight);
+    aCurves.v[kLegs] *= keep;
+    aCurves.v[kPelvis] *= keep;
+#endif
 }
 
 // fix2/hip P6 K1 (recording 2026-10-21 12:15, jumps in place with a weapon). The weapon poses carry layering_legs = 1, so the leg

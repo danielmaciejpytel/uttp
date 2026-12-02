@@ -20,6 +20,9 @@
 //      later steps within the quintic peak).
 //   4. toggling off: before the first frame or after a settled window = never on, bit for bit; inside a blend the remaining offset
 //      snaps (at most the switch distance) and the pose settles on the option-off pose. Both thighs are found for the leg blend.
+//   5. keep leg stance on draw (OverlayFrameInputs::keepStanceOnDraw) with the switch on and grip IK on: drawing a Pistol2H / Rifle
+//      while standing still and holstering it again leaves the toes (model space) within 1 mm of the unarmed stance on every frame;
+//      with the flag off (control) the weapon stance moves them.
 // Arguments: woman db, woman ov, woman style, man db, man ov, man style.
 #include "../src/mm/MotionPose.hpp"
 #include <algorithm>
@@ -253,6 +256,7 @@ struct RunOpts
     bool aim = false;        // aiming with a live target (aim offset on) until a switch to Default
     bool offAtInit = false;  // built with the option on, turned off before the first frame
     int toggleOffAt = -1;    // recorded frame at which the option is turned off (before that frame's switch), -1 = never
+    bool keepStance = false; // OverlayFrameInputs::keepStanceOnDraw (mm.keepStanceOnDraw)
 };
 
 // aSwitches: (frame index after settling, overlay) pairs; aFrames frames are recorded from the frame before the first switch
@@ -269,6 +273,7 @@ Track Run(Body& aB, bool aOn, int aHz, ov::PoseOverlay aFrom, const std::vector<
     if (aOpt.offAtInit)
         s.ev->SetOverlayInertialSwitch(false);
     s.grip = aOpt.grip;
+    s.in.keepStanceOnDraw = aOpt.keepStance;
     const float dt = 1.0f / static_cast<float>(aHz);
     s.in.machine.overlay = aFrom;
     s.in.machine.wantsReady = aReady;
@@ -548,6 +553,40 @@ void ToggleChecks(Body& aB)
         Check(endGap <= 0.002f, tag + ": off inside a blend settles on the option-off pose");
     }
 }
+
+// Keep leg stance on draw with the inertialized switch and grip IK on: draw at frame 0, holster after 1 s, standing still. Every
+// recorded frame's toes against the frame before the draw: flag on < 1 mm, flag off (control) > 1 cm.
+void KeepStanceChecks(Body& aB)
+{
+    for (int hz : {30, 60, 144})
+        for (ov::PoseOverlay o : {ov::PoseOverlay::Pistol2H, ov::PoseOverlay::Rifle})
+        {
+            const char* name = o == ov::PoseOverlay::Rifle ? "rifle" : "pistol2h";
+            const std::string tag = std::string(aB.name) + " " + std::to_string(hz) + "Hz keep stance draw + holster " + name;
+            bool ok = true;
+            RunOpts opt;
+            opt.grip = true;
+            opt.keepStance = true;
+            const std::vector<std::pair<int, ov::PoseOverlay>> sw = {{0, o}, {hz, ov::PoseOverlay::Default}};
+            const Track on = Run(aB, true, hz, ov::PoseOverlay::Default, sw, 2 * hz, false, ok, false, opt);
+            opt.keepStance = false;
+            const Track off = Run(aB, true, hz, ov::PoseOverlay::Default, sw, 2 * hz, false, ok, false, opt);
+            Check(ok, tag + ": evaluator init / finite");
+            if (!ok)
+                continue;
+            float toesOn = 0.0f, toesOff = 0.0f;
+            for (size_t f = 1; f < on.p.size(); ++f)
+                for (int k = kArms; k < kPoints; ++k)
+                {
+                    toesOn = std::max(toesOn, Dist(on.p[f][k], on.p[0][k]));
+                    toesOff = std::max(toesOff, Dist(off.p[f][k], off.p[0][k]));
+                }
+            std::printf("OVSWITCH %s %dHz keep stance draw + holster %-8s toes max shift on %.3f mm, off %.1f mm\n", aB.name, hz, name,
+                        toesOn * 1000, toesOff * 1000);
+            Check(toesOn < 0.001f, tag + ": toes stay within 1 mm of the unarmed stance (" + std::to_string(toesOn * 1000) + " mm)");
+            Check(toesOff > 0.01f, tag + ": control (flag off) moves the toes (" + std::to_string(toesOff * 1000) + " mm)");
+        }
+}
 } // namespace
 
 int main(int argc, char** argv)
@@ -571,6 +610,7 @@ int main(int argc, char** argv)
             EvaluatorChecks(bodies[b]);
             GripChecks(bodies[b]);
             ToggleChecks(bodies[b]);
+            KeepStanceChecks(bodies[b]);
         }
     }
     std::printf("OverlaySwitch %d PASS %d FAIL\n", g_pass, g_fail);

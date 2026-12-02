@@ -78,6 +78,9 @@ struct OverlayFrameInputs
     // same ov::PreserveIdlePistolLowerBody / IdlePistolRightArmStyleWeight rules as the female V, style Masculine). Independent of bodyWoman,
     // which also drives the feminine shoulder narrowing and must stay female-only.
     bool maleIdlePistolStance = false;
+    // Keep leg stance on draw (setting mm.keepStanceOnDraw; ov::PreserveIdleWeaponLowerBody): the relaxed Pistol2H / Rifle standing idle
+    // keeps the locomotion lower body for either body. false = the authored weapon stance (bit-identical to before the setting).
+    bool keepStanceOnDraw = false;
     float overlayWeight = 1.0f;           // 0 = output is the inertialized base pose exactly
     const gik::Grip* leftGrip = nullptr;  // WeaponRight-space left grip (cache or table); nullptr = no left IK
     const ov::Xf* rightTarget = nullptr;  // model-space RightHand target; nullptr = no right IK
@@ -778,9 +781,11 @@ private:
             }
             m_legSwing.Update(legsRaw, legContactKnown ? legContact : nullptr, kneeKnown ? kneeDeg : nullptr, aDt);
             const float idleLower = m_machine.LowerIdlePistolWeight(); // idle weight of the B2 keys
+            const float idleWeapon = aIn.keepStanceOnDraw ? m_machine.LowerIdleWeaponWeight() : 0.0f; // mm.keepStanceOnDraw
             auto scaleLower = [&](ov::Curves& aCurves) { // the legs / pelvis weights of the evaluator: info.curves and the stance sides below
                 ov::PreserveIdlePistolLowerBody(m_machine, aIn.bodyWoman, aCurves, idleLower);
                 ov::PreserveIdlePistolLowerBody(m_machine, aIn.maleIdlePistolStance, aCurves, idleLower, ov::Style::Masculine);
+                ov::PreserveIdleWeaponLowerBody(aIn.keepStanceOnDraw, aCurves, idleWeapon);
 #if !(defined(UTPP_AIRLEGS_MUTATION) && UTPP_AIRLEGS_MUTATION == 3) // mutation 3: airW is not applied by the evaluator
                 ov::FadeLowerBodyInAir(aIn.machine.airW, aCurves); // P6 K1: legs follow the jump clip, not the weapon pose
 #endif
