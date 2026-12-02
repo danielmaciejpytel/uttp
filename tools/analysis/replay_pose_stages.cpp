@@ -374,6 +374,7 @@ void ApplyLoggedSettings(const std::string& aLog, int& aApplied, int& aUnknown)
         else if (name == "MotionBodyYawOffset" || name == "MotionBodyYawOffsets") {} // setting of earlier builds: no option now
         else if (name == "MMStrideWarp") motiondriver::SetStrideWarp(flag(0));
         else if (name == "MMOverlayInertialSwitch") motiondriver::SetOverlayInertialSwitch(flag(0));
+        else if (name == "MMKeepStanceOnDraw") motiondriver::SetKeepStanceOnDraw(flag(0));
         else if (name == "MMSteerMode" || name == "MMSteerActiveOnly") {} // turn steering options of test builds: no option now
         else if (name == "MotionLean") motiondriver::SetLean(arg(0) != 0);
         else if (name == "MotionLeanHead") motiondriver::SetLeanHead(arg(0) != 0);
@@ -432,6 +433,7 @@ void ApplyLogBaseline()
     motionhost::SetFootYawLock(false);
     motionhost::SetTurnFootPin(false);
     motiondriver::SetOverlayInertialSwitch(false);
+    motiondriver::SetKeepStanceOnDraw(false);
 }
 // --motion-log: driver trace lines -> file, stamped with the feed time of the feed being stepped
 FILE* g_motionLog = nullptr;

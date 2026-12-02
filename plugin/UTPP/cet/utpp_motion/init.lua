@@ -87,6 +87,9 @@
 --   mm.steadyAirPicks bool, default true ("Steadier jump and landing animations"; DLL default off, sent with the other
 --                  M.OPTIONS) - steadier animation picks in jumps, landings and after a vault or climb (native
 --                  UTPPSetMMSteadyAirPicks).
+--   mm.keepStanceOnDraw bool, default true ("Keep leg stance when drawing a gun"; DLL default off, sent with the other M.OPTIONS) -
+--                  while standing still with a handgun or a long gun (drawn, raised to the hip, aimed, lowered, holstered) the legs
+--                  and pelvis keep the unarmed stance (native UTPPSetMMKeepStanceOnDraw).
 --   mm.footYawLock bool, default true ("Planted feet keep their direction"; DLL default on, the value is sent with the other
 --                  M.OPTIONS) - a planted foot keeps the direction it points in while the body turns over it (turned about its toe)
 --                  instead of twisting on the ground with the animation; after a large turn it follows the animation through a spring
@@ -139,7 +142,8 @@ M.want = { enabled = false, pistol1h = false, pistolAuto = true, debug = false, 
   aimWorldSmooth = true, neutralAim = true, pelvisPlacement = false, bodyHeightSmooth = true, groundFeet = true, stairSteps = false, handBackBlend = false, stepDownReach = false, farJumpGravity = false, capsuleForecast = false, aimRotation = true, leanCoverage = "wide",
   strideWarp = true, overlayInertialSwitch = true, firmFeet = true, footYawLock = true, turnFootPin = true,
   aimRootAccumulate = true, fastTurnExit = true, travJumpStartGround = true, travRejectedFallback = true,
-  travFinishClip = true, travObstacleContact = true, travObstacleReach = true, travDropVault = true, steadyAirPicks = true }
+  travFinishClip = true, travObstacleContact = true, travObstacleReach = true, travDropVault = true, steadyAirPicks = true,
+  keepStanceOnDraw = true }
 -- aimGameUpper / slide / orientWarp / lean / leanHead / lean amounts / pelvis trim / barrel loop / walk speeds /
 -- stickSpeed start unknown (nil): the first apply sends the wanted value whatever the DLL holds
 M.rt = { sinceSync = 0, sinceStatus = 0, overlayOpen = false, status = "not read yet", applied = nil,
@@ -928,6 +932,7 @@ M.OPTIONS = {
   { want = "travObstacleReach", field = "setTravObstacleReach", native = "UTPPSetObstacleReach", script = true },
   { want = "travDropVault", field = "setTravDropVault", native = "UTPPSetDropVault", script = true },
   { want = "steadyAirPicks", field = "setSteadyAirPicks", native = "UTPPSetMMSteadyAirPicks" },
+  { want = "keepStanceOnDraw", field = "setKeepStanceOnDraw", native = "UTPPSetMMKeepStanceOnDraw" },
 }
 -- one option call; returns ok (no error), accepted (false = refused: a missing system or a refusing native)
 local function sendOption(api, o, v)
@@ -1111,6 +1116,11 @@ function M.RegisterSettings(core)
       .. "start a new jump animation, each landing plays once and the move after a vault or climb is not cut short (default). "
       .. "Off = the animations are picked as before.",
     apply = function(v) M.SetOption("steadyAirPicks", v ~= false) end })
+  core.Register({ key = "mm.keepStanceOnDraw", section = "animation", type = "bool", default = true,
+    label = "Keep leg stance when drawing a gun",
+    desc = "While V stands still, the legs and feet stay where they were when V draws, raises, aims, lowers or holsters a "
+      .. "handgun, rifle, shotgun, SMG or other gun (default). Off = V steps into the weapon's own leg stance.",
+    apply = function(v) M.SetOption("keepStanceOnDraw", v ~= false) end })
   core.Register({ key = "traversal.jumpStartGround", section = "animation", type = "bool", default = true,
     label = "Climbing straight after a jump",
     desc = "A climb or vault that starts just after a jump uses the same traversal animations as one started from the ground "

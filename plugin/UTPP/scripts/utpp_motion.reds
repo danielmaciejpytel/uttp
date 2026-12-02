@@ -160,6 +160,10 @@ public native func UTPPSetMMTurnFootPin(on: Bool) -> Bool
 // pelvis and root over 0.4 s). Always true. Keep in sync with
 // MotionDriverNatives.cpp.
 public native func UTPPSetMMOverlayInertialSwitch(on: Bool) -> Bool
+// Keep leg stance on draw (DLL default off; CET setting mm.keepStanceOnDraw): while standing still with a handgun or a long gun (drawn,
+// raised to the hip, aimed, lowered) the legs and pelvis keep the unarmed stance. Always true.
+// Keep in sync with MotionDriverNatives.cpp.
+public native func UTPPSetMMKeepStanceOnDraw(on: Bool) -> Bool
 // the motion set-trav (MotionTraversal): obstacle of a game climb (action 8) / vault (action 9) start, sent once from the
 // ClimbEvents / VaultEvents OnEnter wraps below (only while motion is on). The DLL plans one motion set traversal montage from it
 // (MotionDriver.hpp FeedTraversal); false = rejected input (invalid action / non-finite value).

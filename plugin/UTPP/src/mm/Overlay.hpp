@@ -169,6 +169,7 @@ struct LayerInputs
         const Pose* B = nullptr;
         float spine = 0.0f, spineAdd = 0.0f, head = 0.0f, headAdd = 0.0f;
         float legs = 0.0f, pelvis = 0.0f; // OVLEGS: the legs / pelvis regions take the same sides (layer weights of that side)
+        const Pose* OPLower = nullptr;    // overlay pose of the legs / pelvis of that side (KeepStanceLowerKey); null = OP
     };
     TorsoSide torso[2];
     float torsoCrouch = 0.0f; // crouch share s of B (0 < s < 1 while the sides are set)
@@ -412,11 +413,13 @@ inline void ComposeLayers(const Skeleton& aSk, const Regions& aR, const LayerInp
             MakeAdditive(aSk, *sd.B, L, true, aS.dSide);
             if ((legsLocal || shinCount > 0) && lowerSides)
                 MakeAdditive(aSk, *sd.B, L, false, aS.dSideLs); // knee hinge: the legs of each side as on the single path
-            auto side = [&](float aAdd, float aWeight, Pose& aDst, const Additive* aD = nullptr, bool aHinge = false) {
-                aS.inner = *sd.OP;
+            auto side = [&](float aAdd, float aWeight, Pose& aDst, const Additive* aD = nullptr, bool aHinge = false,
+                            const Pose* aOp = nullptr) {
+                const Pose& sideOp = aOp ? *aOp : *sd.OP;
+                aS.inner = sideOp;
                 ApplyAdditive(aSk, aS.inner, aD ? *aD : aS.dSide, aAdd);
                 if (aHinge && shinCount > 0 && aWeight > kZeroWeight)
-                    HingeShins(aSk, aS.shins, shinCount, aS.dSideLs, *sd.OP, aS.inner);
+                    HingeShins(aSk, aS.shins, shinCount, aS.dSideLs, sideOp, aS.inner);
                 if (aIn.dP && aIn.dPWeight > 0.0f)
                     ApplyAdditive(aSk, aS.inner, *aIn.dP, aAdd * aIn.dPWeight);
                 Blend(L, aS.inner, aWeight, aDst);
@@ -425,8 +428,8 @@ inline void ComposeLayers(const Skeleton& aSk, const Regions& aR, const LayerInp
             side(sd.headAdd, sd.head, aS.headSide[k]);
             if (lowerSides)
             {
-                side(1.0f, sd.legs, aS.legsSide[k], legsLocal ? &aS.dSideLs : nullptr, legsHinge);
-                side(1.0f, sd.pelvis, aS.pelvisSide[k]);
+                side(1.0f, sd.legs, aS.legsSide[k], legsLocal ? &aS.dSideLs : nullptr, legsHinge, sd.OPLower);
+                side(1.0f, sd.pelvis, aS.pelvisSide[k], nullptr, false, sd.OPLower);
             }
         }
         const float s = Clamp01(aIn.torsoCrouch);
@@ -1306,6 +1309,35 @@ inline void PreserveIdlePistolLowerBody(const OverlayMachine& aMachine, bool aEl
 {
     PreserveIdlePistolLowerBody(aMachine, aEligible, aCurves,
         aMachine.poses.WeightOf(PoseKey(PoseOverlay::Pistol1H, AimState::Relaxed, false, false)));
+}
+
+// Keep leg stance on draw (setting mm.keepStanceOnDraw, default off in the DLL): the standing idle keys of Pistol1H, Pistol2H and Rifle
+// in every aim state (Relaxed, Ready, Aiming) keep the unarmed locomotion lower body (legs and pelvis), so the feet do not move when a
+// handgun or a long gun is drawn, raised (hip fire, Ready), aimed, lowered or holstered while V stands still - also when the pose changes
+// between overlays on the way: handguns that hip-fire in Pistol1H and aim in Pistol2H, and a grenade or left-hand cyberware (Pistol1H
+// Aiming) used from a Rifle Ready / Aim. Pistol1H Relaxed already keeps the unarmed legs settled (PreserveIdlePistolLowerBody, curve
+// scaling); excluding the key as well removes the w (1 - w) share that scaling leaves in its fades (man: 15.6 mm toes on Relaxed <->
+// Ready). These keys carry layering_legs = layering_pelvis = 1 in both overlay files. The legs / pelvis regions treat them as keyless
+// (L with no curve weight, like Default) - in OPLower (PoseEvaluator::BuildLayerInputs) and in the lower-body pose of each stance side
+// (BuildTorsoSides,
+// LayerInputs::TorsoSide::OPLower) - instead of scaling the summed curves, which left a w (1 - w) share of the weapon stance in every
+// fade of the key (move / stop, crossfade draw) and mixed the two stance sides during a crouch fade. Not style-scoped (both bodies).
+// Crouch and movement keep their authored lower body; the spine / head / arms keep the key. aOn false = no key is excluded
+// (bit-identical).
+inline bool KeepStanceLowerKey(bool aOn, int aKey)
+{
+#if defined(UTPP_KEEPSTANCE_MUTATION) && UTPP_KEEPSTANCE_MUTATION == 1
+    (void)aOn; (void)aKey; // mutation 1: the weapon stance replaces the legs as before
+    return false;
+#else
+    if (!aOn)
+        return false;
+    for (PoseOverlay o : {PoseOverlay::Pistol1H, PoseOverlay::Pistol2H, PoseOverlay::Rifle})
+        for (AimState a : {AimState::Relaxed, AimState::Ready, AimState::Aiming})
+            if (aKey == PoseKey(o, a, false, false))
+                return true;
+    return false;
+#endif
 }
 
 // fix2/hip P6 K1 (recording 2026-10-21 12:15, jumps in place with a weapon). The weapon poses carry layering_legs = 1, so the leg

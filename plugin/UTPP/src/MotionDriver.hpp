@@ -336,6 +336,11 @@ bool StrideWarp();
 // style change swaps the overlay pose at once and the composed pose is inertialized instead of the 0.2 / 0.3 s crossfades: arms and
 // hands relative to the chest over 0.2 s, legs, pelvis and root over 0.4 s (kOverlaySwitchLegFactor). Applied to the installed bundle at once and to every bundle loaded later. Always true.
 bool SetOverlayInertialSwitch(bool aOn);
+// Keep leg stance on draw (CET mm.keepStanceOnDraw; MotionPose OverlayFrameInputs::keepStanceOnDraw, ov::KeepStanceLowerKey;
+// DLL default off): the Pistol1H / Pistol2H / Rifle standing idle (Relaxed, Ready, Aim) keeps the unarmed locomotion legs and pelvis,
+// so drawing, raising, aiming, lowering or holstering a handgun or a long gun while standing still does not move the feet. Crouch /
+// movement keep the weapon pose curves. Always true.
+bool SetKeepStanceOnDraw(bool aOn);
 // Run pelvis yaw trim (CET mm.pelvisYawTrim; mm/OrientWarp.hpp PelvisTrim): aDeg (+ = left, -10..10, default 0) turns the pelvis of
 // the v2 pose while V walks / runs / sprints forward on the ground (chest, head and feet keep their direction; the motion forward
 // loops carry the pelvis ~5 deg to the right, +5 squares it). Not while aiming / weapon drawn / air / crouch / slide / traversal;

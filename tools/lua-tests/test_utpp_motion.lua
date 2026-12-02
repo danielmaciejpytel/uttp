@@ -121,6 +121,11 @@ local function mock()
       t.steadyAir[#t.steadyAir + 1] = on
       return true
     end,
+    setKeepStanceOnDraw = function(on)
+      t.keepStance = t.keepStance or {}
+      t.keepStance[#t.keepStance + 1] = on
+      return true
+    end,
     setFastTurnExit = function(on)
       t.turnExit[#t.turnExit + 1] = on
       return not t.turnExitReject
@@ -740,6 +745,17 @@ do
   v.SetOption("travObstacleContact", false, t.api)
   check("obstacle contact switched off is sent once",
     #t.travContact == 2 and t.travContact[2] == false and v.Sync(t.api) == "same" and #t.travContact == 2 and #t.travFinish == 2)
+end
+
+-- mm.keepStanceOnDraw (M.OPTIONS, default on, DLL default off): sent when motion comes on, a change is sent once
+do
+  local v, t = fresh(), mock()
+  v.SetEnabled(true)
+  check("keep leg stance on draw starts on and is sent when motion comes on",
+    v.want.keepStanceOnDraw == true and v.Sync(t.api) == "enabled" and #t.keepStance == 1 and t.keepStance[1] == true)
+  v.SetOption("keepStanceOnDraw", false, t.api)
+  check("keep leg stance on draw switched off is sent once",
+    #t.keepStance == 2 and t.keepStance[2] == false and v.Sync(t.api) == "same" and #t.keepStance == 2)
 end
 
 -- traversal.obstacleReach / traversal.dropVault (script switches) and mm.steadyAirPicks (M.OPTIONS, all default on): refused

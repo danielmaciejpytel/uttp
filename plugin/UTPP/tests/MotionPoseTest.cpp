@@ -307,6 +307,21 @@ static MMSwitch MMSwitchTime(const motion::MotionDatabase& db, int aFrom, float 
     return s;
 }
 
+// UTPP_KEEPSTANCE_DUMP=<file> (optional, off by default): the keep-stance measurements append every evaluated pose they check (the
+// Evaluate output: db bone order, per bone t xyz + q xyzw, the utpp_replay_pose_stages record layout) for the offline skin deformation
+// check of the option. Lines: "names <body> <bone> ..." once per body, then "pose <body> <label> <7 x bones floats>".
+static std::FILE* g_keepStanceDump = nullptr;
+static const char* g_keepStanceDumpBody = "";
+static void DumpKeepStancePose(const std::string& aLabel, const BoneTransform* aOut, uint32_t aN)
+{
+    if (!g_keepStanceDump)
+        return;
+    std::fprintf(g_keepStanceDump, "pose %s %s", g_keepStanceDumpBody, aLabel.c_str());
+    for (uint32_t b = 0; b < aN; ++b)
+        std::fprintf(g_keepStanceDump, " %.8g %.8g %.8g %.8g %.8g %.8g %.8g", aOut[b].p.x, aOut[b].p.y, aOut[b].p.z, aOut[b].q.x, aOut[b].q.y,
+                     aOut[b].q.z, aOut[b].q.w);
+    std::fputc('\n', g_keepStanceDump);
+}
 static void TestBarrelPitch(const char* aTag, motionpose::PoseEvaluator& ev, const motion::MotionDatabase& db, const ov::OverlayFile& ovf,
                             bool aMan, int aIdle, float aDt);
 static void TestBody(const char* aTag, const char* aDbPath, const char* aOvPath, const char* aStylePath, bool aMan, const char* aRecoilDir)
@@ -334,6 +349,19 @@ static void TestBody(const char* aTag, const char* aDbPath, const char* aOvPath,
     if (!init)
         return;
     std::vector<BoneTransform> out(n), ref(n), prevOut(n);
+    if (const std::string dump = EnvValue("UTPP_KEEPSTANCE_DUMP"); !dump.empty())
+    {
+        if (!g_keepStanceDump && fopen_s(&g_keepStanceDump, dump.c_str(), "w") != 0)
+            g_keepStanceDump = nullptr;
+        g_keepStanceDumpBody = aTag;
+        if (g_keepStanceDump)
+        {
+            std::fprintf(g_keepStanceDump, "names %s", aTag);
+            for (uint32_t b = 0; b < n; ++b)
+                std::fprintf(g_keepStanceDump, " %s", std::string(db->BoneName(b)).c_str());
+            std::fputc('\n', g_keepStanceDump);
+        }
+    }
     const int idle = FindClip(*db, "M_Neutral_Stand_Idle_Loop");
     const int walk = FindClip(*db, "M_Neutral_Walk_Loop_F");
     const int run = FindClip(*db, "M_Neutral_Run_Loop_F");
@@ -1028,6 +1056,125 @@ static void TestBody(const char* aTag, const char* aDbPath, const char* aOvPath,
             ev->ToOv(out.data(), *a);
             Check(std::memcmp(a->b, off->b, sizeof(ov::Xf) * sk.n) == 0,
                   F("%s: idle pistol stance: the male flag does not apply the policy to a feminine machine", aTag));
+        }
+    }
+    // Keep leg stance on draw (mm.keepStanceOnDraw: OverlayFrameInputs::keepStanceOnDraw, ov::KeepStanceLowerKey). Real evaluator,
+    // real overlay data of both bodies: Pose_Pistol2H_Stand_Relax_Idle and Pose_Rifle_Stand_Relax_Idle carry layering_legs =
+    // layering_pelvis = 1, so drawing a handgun or a long gun while standing still replaced the unarmed stance by the weapon stance.
+    // Flag ON: the settled Pistol1H / Pistol2H / Rifle standing idle (Relaxed, Ready, Aim) keeps the unarmed lower body; flag OFF
+    // (control): the weapon pose displaces it (not Pistol1H Relaxed: PreserveIdlePistolLowerBody); crouch and moving are bit-identical.
+    // The body policy flags (bodyWoman / maleIdlePistolStance) are set as the driver sets them and are the same in every settle, so whole
+    // poses compare.
+    {
+        motion::MatchResult r; r.clip = idle; r.clipTime = .5f;
+        const ov::Skeleton& sk = ev->Skel();
+        auto find = [&](const char* name) { for (int b = 0; b < sk.n; ++b) if (ovf->BoneName(b) == name) return b; return -1; };
+        const int lowerBones[] = {find("Hips"), find("LeftUpLeg"), find("RightUpLeg"), find("LeftLeg"), find("RightLeg"), find("LeftFoot"), find("RightFoot")};
+        const gik::Rig& rig = ev->GripRig();
+        auto settle = [&](ov::PoseOverlay overlay, bool crouch, bool moving, bool ready, bool aim, bool keep, ov::Pose& result) {
+            ev->Reset();
+            motionpose::OverlayFrameInputs in;
+            in.bodyWoman = !aMan;
+            in.maleIdlePistolStance = aMan;
+            in.machine.style = aMan ? ov::Style::Masculine : ov::Style::Feminine;
+            in.machine.overlay = overlay; in.machine.crouch = crouch; in.machine.moving = in.machine.hasVelocity = moving;
+            in.machine.wantsReady = ready; in.machine.wantsToAim = aim;
+            in.authoredTwoHandGrip = overlay == ov::PoseOverlay::Pistol2H || overlay == ov::PoseOverlay::Rifle;
+            in.keepStanceOnDraw = keep;
+            bool finite = true;
+            for (int f = 0; f < 300; ++f) finite = ev->Evaluate(dt, r, in, out.data(), n) && finite;
+            ev->ToOv(out.data(), result);
+            DumpKeepStancePose(F("settle ov%d crouch%d moving%d ready%d aim%d keep%d", static_cast<int>(overlay), crouch ? 1 : 0, moving ? 1 : 0,
+                                 ready ? 1 : 0, aim ? 1 : 0, keep ? 1 : 0), out.data(), n);
+            return finite;
+        };
+        auto model = [&](const ov::Pose& p, int b) { math::Quat q; math::Vec3 v; gik::ModelOf(sk, p, b, q, v); return v; };
+        auto modelRot = [&](const ov::Pose& p, int b) { math::Quat q; math::Vec3 v; gik::ModelOf(sk, p, b, q, v); return q; };
+        auto lowerDiff = [&](const ov::Pose& a, const ov::Pose& b, float& rotDeg, float& footM) {
+            rotDeg = 0; footM = 0;
+            for (int bone : lowerBones) if (bone >= 0) rotDeg = std::max(rotDeg, ov::AngleDeg(a.b[bone].r, b.b[bone].r));
+            for (int bone : {lowerBones[5], lowerBones[6]}) if (bone >= 0) footM = std::max(footM, gik::Len(model(a, bone) - model(b, bone)));
+        };
+        // distance of point aP to the thigh segment UpLeg -> Leg of one side (m)
+        auto thighDist = [&](const ov::Pose& p, math::Vec3 aP, int up, int knee) {
+            const math::Vec3 a = model(p, up), b = model(p, knee), ab = b - a;
+            const float len2 = math::Dot(ab, ab);
+            const float t = len2 > 0 ? std::clamp(math::Dot(aP - a, ab) / len2, 0.0f, 1.0f) : 0.0f;
+            return gik::Len(aP - (a + ab * t));
+        };
+        const bool bonesOk = lowerBones[0] >= 0 && lowerBones[1] >= 0 && lowerBones[2] >= 0 && lowerBones[3] >= 0 && lowerBones[4] >= 0 &&
+                             lowerBones[5] >= 0 && lowerBones[6] >= 0 && rig.weaponRight >= 0 && rig.right.hand >= 0 && rig.left.hand >= 0;
+        auto unarmed = std::make_unique<ov::Pose>();
+        bool finite = settle(ov::PoseOverlay::Default, false, false, false, false, false, *unarmed);
+        for (ov::PoseOverlay overlay : {ov::PoseOverlay::Pistol2H, ov::PoseOverlay::Rifle, ov::PoseOverlay::Pistol1H})
+        for (int aimState = 0; aimState < 3; ++aimState) // Relaxed, Ready (hip fire), Aim
+        {
+            const bool oneHand = overlay == ov::PoseOverlay::Pistol1H;
+            const char* name = overlay == ov::PoseOverlay::Rifle ? (aimState == 0 ? "Rifle" : aimState == 1 ? "Rifle Ready" : "Rifle Aim")
+                               : oneHand ? (aimState == 0 ? "Pistol1H" : aimState == 1 ? "Pistol1H Ready" : "Pistol1H Aim")
+                                         : (aimState == 0 ? "Pistol2H" : aimState == 1 ? "Pistol2H Ready" : "Pistol2H Aim");
+            const bool ready = aimState >= 1, aim = aimState == 2;
+            auto on = std::make_unique<ov::Pose>(), off = std::make_unique<ov::Pose>();
+            finite = settle(overlay, false, false, ready, aim, true, *on) && finite;
+            finite = settle(overlay, false, false, ready, aim, false, *off) && finite;
+            float lowerOn = 0, footOn = 0, lowerOff = 0, footOff = 0;
+            if (bonesOk) { lowerDiff(*on, *unarmed, lowerOn, footOn); lowerDiff(*off, *unarmed, lowerOff, footOff); }
+            float handShift = 0, handRot = 0, gunShift = 0, gunRot = 0, supportOn = 0, supportOff = 0, thighOn = 9, thighOff = 9;
+            if (bonesOk)
+            {
+                handShift = gik::Len(model(*on, rig.right.hand) - model(*off, rig.right.hand));
+                handRot = ov::AngleDeg(modelRot(*on, rig.right.hand), modelRot(*off, rig.right.hand));
+                gunShift = gik::Len(model(*on, rig.weaponRight) - model(*off, rig.weaponRight));
+                gunRot = ov::AngleDeg(modelRot(*on, rig.weaponRight), modelRot(*off, rig.weaponRight));
+                supportOn = gik::Len(model(*on, rig.left.hand) - model(*on, rig.weaponRight));
+                supportOff = gik::Len(model(*off, rig.left.hand) - model(*off, rig.weaponRight));
+                for (int side = 0; side < 2; ++side)
+                    for (int pt : {rig.weaponRight, rig.left.hand, rig.right.hand})
+                    {
+                        thighOn = std::min(thighOn, thighDist(*on, model(*on, pt), lowerBones[1 + side], lowerBones[3 + side]));
+                        thighOff = std::min(thighOff, thighDist(*off, model(*off, pt), lowerBones[1 + side], lowerBones[3 + side]));
+                    }
+            }
+            std::printf("[keep-stance-on-draw %s %s] vs unarmed: lower rot on %.4f off %.3f deg, foot shift on %.4f off %.3f cm; on vs off: "
+                        "RightHand %.2f cm / %.2f deg, WeaponRight %.2f cm / %.2f deg; LeftHand-WeaponRight on %.2f off %.2f cm; "
+                        "nearest hand / weapon to a thigh on %.2f off %.2f cm\n",
+                        aTag, name, lowerOn, lowerOff, footOn * 100, footOff * 100, handShift * 100, handRot, gunShift * 100, gunRot,
+                        supportOn * 100, supportOff * 100, thighOn * 100, thighOff * 100);
+            Check(finite && bonesOk, F("%s: keep stance on draw %s: bones found, evaluation finite", aTag, name));
+            Check(lowerOn < 0.01f && footOn < 0.00001f,
+                  F("%s: keep stance on draw ON: %s standing idle keeps the unarmed lower body (%.4f deg, %.5f cm)", aTag, name, lowerOn, footOn * 100));
+            // control, except Pistol1H Relaxed: with the flag off its settled standing idle keeps the unarmed legs as well
+            // (PreserveIdlePistolLowerBody at idle weight 1); the key exclusion removes the w (1 - w) share of its fades (OverlaySwitchTest)
+            if (!(oneHand && aimState == 0))
+            Check(lowerOff > 1.0f && footOff > 0.005f,
+                  F("%s: keep stance on draw OFF (control): the %s pose displaces the lower body (%.2f deg, %.2f cm)", aTag, name, lowerOff, footOff * 100));
+            // the support hand stays on the gun: LeftHand -> WeaponRight distance unchanged by the option (< 1 mm); Pistol1H: the left
+            // hand is free (no grip), its distance to a thigh is part of the thigh print above
+            if (!oneHand)
+            Check(bonesOk && std::fabs(supportOn - supportOff) < 0.001f,
+                  F("%s: keep stance on draw %s: support hand to gun distance unchanged (on %.2f off %.2f cm)", aTag, name, supportOn * 100,
+                    supportOff * 100));
+        }
+        // scope: crouch and moving are bit-identical with the flag on or off
+        struct Ctx { ov::PoseOverlay overlay; bool crouch, moving, ready, aim; const char* what; };
+        const Ctx ctxs[] = {{ov::PoseOverlay::Pistol2H, true, false, false, false, "Pistol2H crouch idle"},
+                            {ov::PoseOverlay::Rifle, true, false, false, false, "Rifle crouch idle"},
+                            {ov::PoseOverlay::Pistol2H, true, false, true, true, "Pistol2H crouch Aim"},
+                            {ov::PoseOverlay::Rifle, true, false, true, true, "Rifle crouch Aim"},
+                            {ov::PoseOverlay::Pistol2H, false, true, false, false, "Pistol2H Relaxed moving"},
+                            {ov::PoseOverlay::Rifle, false, true, false, false, "Rifle Relaxed moving"},
+                            {ov::PoseOverlay::Pistol2H, false, true, true, true, "Pistol2H Aim moving"},
+                            {ov::PoseOverlay::Rifle, false, true, true, false, "Rifle Ready moving"},
+                            {ov::PoseOverlay::Pistol1H, true, false, true, true, "Pistol1H crouch Aim"},
+                            {ov::PoseOverlay::Pistol1H, false, true, true, true, "Pistol1H Aim moving"},
+                            {ov::PoseOverlay::Default, false, false, false, false, "unarmed stand"}};
+        for (const Ctx& c : ctxs)
+        {
+            auto a = std::make_unique<ov::Pose>(), b = std::make_unique<ov::Pose>();
+            bool ok = settle(c.overlay, c.crouch, c.moving, c.ready, c.aim, true, *a);
+            ok = settle(c.overlay, c.crouch, c.moving, c.ready, c.aim, false, *b) && ok;
+            Check(ok && std::memcmp(a->b, b->b, sizeof(ov::Xf) * sk.n) == 0,
+                  F("%s: keep stance on draw leaves %s untouched (bit-identical on / off)", aTag, c.what));
         }
     }
     // Recoil activation must fade the solved arms, including the zero-delta
@@ -2258,6 +2405,7 @@ struct Stats
     float errDegenerate = 0;
     float contactCell[5][25] = {};                 // per (d, pitch) 2H left hand -> grip (m), -1 = not two-handed
     float biasMin = 1e9f, biasMax = -1e9f;         // applied bias at the steady frames
+    int biasClamped = 0;                           // steady cells with the applied bias at its clamp (kBarrelBiasClampDeg)
     int cells = 0;
     float yawCell[5][25] = {};                     // per (d, pitch) |yaw error| at d >= 5 m (-1 elsewhere): "not worse"
 };
@@ -2266,7 +2414,7 @@ struct Stats
 static void RunBarrelGrid(const char* aTag, motionpose::PoseEvaluator& ev, const ov::OverlayFile& ovf, bool aMan, int aIdle,
                           int aCrouchIdle, ov::PoseOverlay aOverlay, bool aCrouch, barrel::Mode aMode, float aDt,
                           barrel::Stats& aStats, uint64_t& aDigest, bool aVerbose, uint64_t* aOwnDigest = nullptr,
-                          bool aSerpentine = false)
+                          bool aSerpentine = false, bool aKeepStance = false, const char* aDumpLabel = nullptr)
 {
     (void)aTag;
     (void)ovf;
@@ -2283,6 +2431,7 @@ static void RunBarrelGrid(const char* aTag, motionpose::PoseEvaluator& ev, const
     in.machine.crouch = aCrouch;
     in.machine.wantsToAim = true;
     in.authoredTwoHandGrip = aOverlay == ov::PoseOverlay::Rifle || aOverlay == ov::PoseOverlay::Pistol2H;
+    in.keepStanceOnDraw = aKeepStance;
     motion::MatchResult r;
     r.clip = aCrouch ? aCrouchIdle : aIdle;
     r.clipTime = 0.5f;
@@ -2342,6 +2491,9 @@ static void RunBarrelGrid(const char* aTag, motionpose::PoseEvaluator& ev, const
                 prevRes = info.barrelResidualDeg;
             }
             ev.ToOv(out.data(), *pose);
+            if (aDumpLabel)
+                DumpKeepStancePose(F("grid %s d%.0f pitch%+.0f bias%+.3f res%+.3f", aDumpLabel, dists[di], pitch, info.barrelBiasDeg,
+                                     info.barrelResidualDeg), out.data(), n);
             math::Quat wq, lq;
             math::Vec3 wt, lt;
             gik::ModelOf(sk, *pose, rig.weaponRight, wq, wt);
@@ -2358,6 +2510,8 @@ static void RunBarrelGrid(const char* aTag, motionpose::PoseEvaluator& ev, const
                 contact = gik::Len(lt - (wt + math::QuatRotate(wq, info.gripTarget.t)));
             aStats.biasMin = std::min(aStats.biasMin, info.barrelBiasDeg);
             aStats.biasMax = std::max(aStats.biasMax, info.barrelBiasDeg);
+            if (std::fabs(info.barrelBiasDeg) >= motionpose::kBarrelBiasClampDeg - 0.01f)
+                ++aStats.biasClamped;
             if (muzzleDist < barrel::kNearMuzzleDist)
             {
                 // P within the gun's own length of the muzzle (camera-near point under the 2 m clamp, floor at the feet):
@@ -2457,7 +2611,7 @@ static void TestBarrelPitch(const char* aTag, motionpose::PoseEvaluator& ev, con
             barrel::Stats loop;
             uint64_t loopDigest = 1469598103934665603ull;
             RunBarrelGrid(aTag, ev, ovf, aMan, aIdle, crouchIdle, ovs[oi], c != 0, barrel::Mode::PLoop, aDt, loop, loopDigest,
-                          verbose, nullptr, true);
+                          verbose, nullptr, true, false, c == 0 ? F("%s keep0", ovn[oi]).c_str() : nullptr);
             const char* st = c ? "crouch" : "stand";
             std::printf("[INFO] %s 10 %s %s P angles + barrel loop: |pitch err| core %.2f near %.2f steep %.2f signed core "
                         "[%+.2f, %+.2f] yaw core %.2f all %.2f contact %.4f m bias [%+.2f, %+.2f] residual max %.2f step bias %.3f "
@@ -2531,6 +2685,38 @@ static void TestBarrelPitch(const char* aTag, motionpose::PoseEvaluator& ev, con
                     loop.stepBias, loop.stepRes, loop.stepSum, motionpose::kBarrelStepDeg));
             Check(loop.residual <= motionpose::kBarrelResidualMaxDeg + 1e-4f,
                   F("%s 10 %s %s: |residual| %.3f deg <= %.1f", aTag, ovn[oi], st, loop.residual, motionpose::kBarrelResidualMaxDeg));
+            if (c == 0)
+            {
+                // keep leg stance on draw (mm.keepStanceOnDraw): the standing Aim key keeps the unarmed legs / pelvis, so the gun sits
+                // 7 - 10 cm elsewhere; the aim offset + barrel loop must still bring the barrel onto P within the same bounds, and the
+                // support hand must hold the grip as with the option off (2H only: Pistol1H has no support grip, contact -1 both)
+                barrel::Stats keepOpen, keepLoop;
+                RunBarrelGrid(aTag, ev, ovf, aMan, aIdle, crouchIdle, ovs[oi], false, barrel::Mode::POpen, aDt, keepOpen, scratch, false,
+                              nullptr, true, true);
+                RunBarrelGrid(aTag, ev, ovf, aMan, aIdle, crouchIdle, ovs[oi], false, barrel::Mode::PLoop, aDt, keepLoop, scratch, false,
+                              nullptr, true, true, F("%s keep1", ovn[oi]).c_str());
+                std::printf("[INFO] %s 10 %s stand keep stance ON vs OFF: open loop |pitch err| core %.2f / %.2f near %.2f / %.2f steep "
+                            "%.2f / %.2f yaw level %.2f / %.2f; barrel loop |pitch err| core %.2f / %.2f near %.2f / %.2f steep %.2f / "
+                            "%.2f yaw level %.2f / %.2f yaw core %.2f / %.2f contact %.4f / %.4f m\n",
+                            aTag, ovn[oi], keepOpen.errCore, open.errCore, keepOpen.errNear, open.errNear, keepOpen.errSteep,
+                            open.errSteep, keepOpen.yawLevel, open.yawLevel, keepLoop.errCore, loop.errCore, keepLoop.errNear,
+                            loop.errNear, keepLoop.errSteep, loop.errSteep, keepLoop.yawLevel, loop.yawLevel, keepLoop.yawCore,
+                            loop.yawCore, keepLoop.contact, loop.contact);
+                Check(keepLoop.errCore <= 1.0f && keepLoop.errNear <= 2.0f && keepLoop.errSteep <= 3.0f && keepLoop.yawLevel <= 1.0f,
+                      F("%s 10 %s stand keep stance ON: barrel on P with the loop (pitch core %.3f <= 1, near %.3f <= 2, steep %.3f <= 3, "
+                        "yaw %.3f <= 1 deg)", aTag, ovn[oi], keepLoop.errCore, keepLoop.errNear, keepLoop.errSteep, keepLoop.yawLevel));
+                Check(keepLoop.contact <= loop.contact + 0.001f,
+                      F("%s 10 %s stand keep stance ON: support hand -> grip %.4f m not worse than OFF %.4f + 1 mm", aTag, ovn[oi],
+                        keepLoop.contact, loop.contact));
+                std::printf("[INFO] %s 10 %s stand keep stance ON vs OFF: bias [%+.2f, %+.2f] / [%+.2f, %+.2f], cells at the %.0f deg clamp %d / %d "
+                            "of %d, residual max %.2f / %.2f (limit %.1f), step sum %.3f / %.3f\n", aTag, ovn[oi], keepLoop.biasMin,
+                            keepLoop.biasMax, loop.biasMin, loop.biasMax, motionpose::kBarrelBiasClampDeg, keepLoop.biasClamped,
+                            loop.biasClamped, loop.cells, keepLoop.residual, loop.residual, motionpose::kBarrelResidualMaxDeg,
+                            keepLoop.stepSum, loop.stepSum);
+                Check(keepLoop.stepSum <= motionpose::kBarrelStepDeg + 1e-4f && keepLoop.residual <= motionpose::kBarrelResidualMaxDeg + 1e-4f,
+                      F("%s 10 %s stand keep stance ON: per-frame correction step %.3f deg <= %.1f, |residual| %.3f deg <= %.1f", aTag,
+                        ovn[oi], keepLoop.stepSum, motionpose::kBarrelStepDeg, keepLoop.residual, motionpose::kBarrelResidualMaxDeg));
+            }
         }
     std::printf("[INFO] %s 10: loop-off output digest %016llx\n", aTag, static_cast<unsigned long long>(digestOff));
     // Review 2026-10-30: the loop-off digest is a Check against the values recorded on a build WITHOUT the loop (open-loop
