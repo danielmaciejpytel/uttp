@@ -1118,8 +1118,9 @@ function M.RegisterSettings(core)
     apply = function(v) M.SetOption("steadyAirPicks", v ~= false) end })
   core.Register({ key = "mm.keepStanceOnDraw", section = "animation", type = "bool", default = true,
     label = "Keep leg stance when drawing a gun",
-    desc = "When V draws a handgun or a rifle while standing still, the legs and feet stay where they were (default). Raising "
-      .. "the gun to shoot from the hip or to aim still uses the weapon's stance. Off = V steps into the weapon's own leg stance.",
+    desc = "When V draws a handgun, rifle, shotgun, SMG or other gun while standing still, the legs and feet stay where they were "
+      .. "(default). Raising the gun to shoot from the hip or to aim still uses the weapon's stance. Off = V steps into the "
+      .. "weapon's own leg stance.",
     apply = function(v) M.SetOption("keepStanceOnDraw", v ~= false) end })
   core.Register({ key = "traversal.jumpStartGround", section = "animation", type = "bool", default = true,
     label = "Climbing straight after a jump",

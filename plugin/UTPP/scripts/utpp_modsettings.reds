@@ -327,7 +327,7 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.category.order", "2")
   @runtimeProperty("ModSettings.order", "27")
   @runtimeProperty("ModSettings.displayName", "Keep leg stance when drawing a gun")
-  @runtimeProperty("ModSettings.description", "When V draws a handgun or a rifle while standing still, the legs and feet stay where they were (default). Raising the gun to shoot from the hip or to aim still uses the weapon's stance. Off = V steps into the weapon's own leg stance. No effect with the Game Animations pack.")
+  @runtimeProperty("ModSettings.description", "When V draws a handgun, rifle, shotgun, SMG or other gun while standing still, the legs and feet stay where they were (default). Raising the gun to shoot from the hip or to aim still uses the weapon's stance. Off = V steps into the weapon's own leg stance. No effect with the Game Animations pack.")
   public let mm_keepStanceOnDraw: Bool = true;
 
   // mm.shoulderWidth
