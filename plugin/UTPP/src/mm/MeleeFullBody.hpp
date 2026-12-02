@@ -336,9 +336,10 @@ enum GuardWhy : uint8_t
 inline constexpr bool SoftGuardDetail(int32_t aDetail) { return aDetail == 3 || aDetail == 4 || aDetail == 30; }
 
 // Guard fade timing (2026-11-13, fists guard). A raise out of the locomotion arms (the draw ends in Idle, a sprint / crouch ends) is
-// slower than the strike-time fade: the hands rise ~40 cm. The end of the guard for a SOFT reason (see GuardGate::LastSoft) uses
+// slower than the strike-time fade: the hands rise 66-76 cm (path 80-95 cm); 0.45 s keeps the peak hand speed near 9-10 cm per frame
+// at 37 Hz instead of a 0.25 s pop (2026-12-02). The end of the guard for a SOFT reason (see GuardGate::LastSoft) uses
 // the eased melee release fade (0.35 s) instead of 0.15 s, the same "no drop in 3-4 frames" rule as the release after a strike.
-inline constexpr float kGuardFadeInSeconds = 0.25f;
+inline constexpr float kGuardFadeInSeconds = 0.45f;
 
 inline const char* GuardWhyName(GuardWhy aWhy)
 {

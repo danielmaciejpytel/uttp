@@ -914,8 +914,8 @@ static void TestDriverTerms()
         g.guardWanted = true;
         melee::DriverTerms t = melee::CombineDriverTerms(g);
         melee::MaskTimes mt = melee::ComputeMaskTimes(t, false, false, kMaskFadeSeconds, 0.25f, kMeleeReleaseFadeOutSeconds);
-        Expect("fade times: guard alone holds the mask -> the raise takes kGuardFadeInSeconds 0.25, the quick fade out stays 0.15",
-               t.guardOnly && mt.in == melee::kGuardFadeInSeconds && melee::kGuardFadeInSeconds == 0.25f && mt.out == kMaskFadeSeconds);
+        Expect("fade times: guard alone holds the mask -> the raise takes kGuardFadeInSeconds 0.45, the quick fade out stays 0.15",
+               t.guardOnly && mt.in == melee::kGuardFadeInSeconds && melee::kGuardFadeInSeconds == 0.45f && mt.out == kMaskFadeSeconds);
         g.maskReasonsUpper = true;
         t = melee::CombineDriverTerms(g);
         mt = melee::ComputeMaskTimes(t, false, false, kMaskFadeSeconds, 0.25f, kMeleeReleaseFadeOutSeconds);
@@ -1529,7 +1529,7 @@ static void TestGuardSequences()
     TimeOf(fAfter, 0.5f, tSprint, mn, st);
     Expect("sequence, guard on: from 0.5 s (raise done) through punch, pause, punch, pause and walk the mask never leaves 1", mn == 1.0f, Fmt("min %.4f", mn));
     TimeOf(fAfter, 0.0f, 0.5f, mn, st);
-    Expect("sequence, guard on: the raise out of the locomotion arms is eased over kGuardFadeInSeconds (step <= 1.5 dt / 0.25)",
+    Expect("sequence, guard on: the raise out of the locomotion arms is eased over kGuardFadeInSeconds (step <= 1.5 dt / 0.45)",
            st <= 1.5f * dt / melee::kGuardFadeInSeconds + 1e-4f && st > 0.0f, Fmt("max step %.4f", st));
     bool guardEveryFeed = true;
     for (const Frame& f : fAfter)
@@ -1665,7 +1665,7 @@ static void TestGuardSequences()
         TimeOf(g, 0.0f, 0.99f, mn, st); // (feed times are sums of dt: the first Idle frame sits at ~1.0)
         float mn2 = 0.0f, st2 = 0.0f;
         TimeOf(g, 0.99f, 2.0f, mn2, st2);
-        Expect("sequence, draw: Equipping 1 keeps the locomotion arms (mask 0), the Idle 2 after it raises them eased (step <= 1.5 dt / 0.25)",
+        Expect("sequence, draw: Equipping 1 keeps the locomotion arms (mask 0), the Idle 2 after it raises them eased (step <= 1.5 dt / 0.45)",
                mn == 0.0f && st == 0.0f && st2 > 0.0f && st2 <= 1.5f * dt / melee::kGuardFadeInSeconds + 1e-4f, Fmt("max raise step %.4f", st2));
     }
 
