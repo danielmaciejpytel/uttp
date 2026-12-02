@@ -164,6 +164,22 @@ struct Config
     //    dropVaultGameS (never slower than the clip, at most dropVaultMaxRate; the root step gate applies at that rate).
     double dropVaultGameS = 0.38;
     double dropVaultMaxRate = 1.6;
+    //  - dropVaultFinish (menu option, default off; acts on dropVault plans): the hand-back of a drop vault moves on to the first
+    //    montage frame motion matching can continue the montage's sequence from (exitSearchFrames: the first searchable row of the
+    //    traversal-exit databases; the frames before it are excluded from the search, so a hand-back before it made the fresh search
+    //    jump the pose forward), and the montage keeps a release tail when the game ends its vault first; the expected fall does not
+    //    end that tail (TailInputs::dropFinish). The play rate stays the one that reaches the clearance end in dropVaultGameS.
+    bool dropVaultFinish = false;
+    // Per montage of the planned traversal file (index in TraversalFile::montages): the first montage frame with a searchable
+    // traversal-exit row, -1 = unknown. Filled by the caller, not owned; nullptr = unknown for every montage.
+    const std::vector<int>* exitSearchFrames = nullptr;
+    //  - trueDepthVault (menu option, default off): the game's topExtent can be much longer than the obstacle's depth along the
+    //    facing (obstacleEnd - topPoint projected on -collisionNormal), which sends a hurdle-sized block to the table's Mantle row
+    //    (depth >= 59 cm), Unsupported for a game vault, so the game's own vault plays. With the key on, a game vault without a drop
+    //    whose topExtent reaches trueDepthEdgeM but whose depth along the facing lies in (0, trueDepthEdgeM) gives the table that
+    //    depth (VaultTableDepthM), and the BackLedge / BackFloor targets use it as the back edge.
+    bool trueDepthVault = false;
+    double trueDepthEdgeM = 0.59; // the table's Hurdle / Mantle depth edge
     double lowHurdleMinM = 0.10;
     bool centreRootWithoutHands = true; // false = pre-review hand-less targets: every hand on topPoint (test mutation)
     // vehicle batch (TRAV-1 B): a vault over a vehicle (GameObstacle::kind 1) is Unsupported ("vehicle"): motion has no
@@ -269,6 +285,9 @@ struct Plan
     double gateWarpAdded = 0;         // max (warped - animated) root step per clip frame
     V3 gameDestination;               // HorizontalDestination (climb) / Destination (vault)
     bool dropBehind = false;          // vault with no floor behind (Config::dropVault): the game's fall takes over, no release tail
+    bool dropFinish = false;          // drop vault with Config::dropVaultFinish: keeps a release tail, the fall does not end it
+    double tableDepthM = 0;           // obstacle depth given to the table and used as the back edge (VaultTableDepthM)
+    bool trueDepth = false;           // tableDepthM is the depth along the facing instead of topExtent (Config::trueDepthVault)
     int heightStartFrames = 0;        // jump start: frames the start moved on by the root height (Config::jumpStartByHeight)
 };
 
@@ -514,6 +533,32 @@ inline bool IsDropBehind(const GameObstacle& aO, const Config& aCfg)
            aO.floorDepthM > aCfg.dropVaultMinFloorDepthM;
 }
 
+// Depth of the obstacle along the facing (-collisionNormal, horizontal): obstacleEnd - topPoint projected on it, metres
+// (0 when the normal has no horizontal part).
+inline double FacingDepthM(const GameObstacle& aO)
+{
+    const double fx = -aO.collisionNormal.x, fy = -aO.collisionNormal.y, fl = std::hypot(fx, fy);
+    if (!(fl > 1e-9))
+        return 0.0;
+    return ((aO.obstacleEnd.x - aO.topPoint.x) * fx + (aO.obstacleEnd.y - aO.topPoint.y) * fy) / fl;
+}
+
+// Obstacle depth the table and the back-edge targets use: topExtent, or (Config::trueDepthVault) the depth along the facing for a
+// game vault without a drop whose topExtent reaches the Mantle edge while the depth along the facing lies under it.
+inline double VaultTableDepthM(const GameObstacle& aO, const Config& aCfg, bool* aTrueDepth = nullptr)
+{
+    if (aTrueDepth)
+        *aTrueDepth = false;
+    if (!aCfg.trueDepthVault || aO.action != GameAction::Vault || IsDropBehind(aO, aCfg) || !(aO.topExtent >= aCfg.trueDepthEdgeM))
+        return aO.topExtent;
+    const double d = FacingDepthM(aO);
+    if (!std::isfinite(d) || !(d > 0.0) || !(d < aCfg.trueDepthEdgeM))
+        return aO.topExtent;
+    if (aTrueDepth)
+        *aTrueDepth = true;
+    return d;
+}
+
 // Chooser inputs (motion units) for a game climb / vault start.
 inline Inputs MakeGameInputs(const GameObstacle& aO, const CapsuleState& aC, const Config& aCfg, double& aHeightM,
                              double& aLandingZ)
@@ -525,7 +570,7 @@ inline Inputs MakeGameInputs(const GameObstacle& aO, const CapsuleState& aC, con
         return MakeInputsFromMetres(true, false, false, aHeightM, std::max(aO.topExtent, aCfg.climbMinMantleDepthM), 0.0,
                                     aC.speed, mode);
     const bool drop = IsDropBehind(aO, aCfg); // aLandingZ stays the game's own landing formula (its capsule destination)
-    return MakeInputsFromMetres(true, true, !drop, aHeightM, aO.topExtent,
+    return MakeInputsFromMetres(true, true, !drop, aHeightM, VaultTableDepthM(aO, aCfg),
                                 drop ? aO.floorDepthM : aO.topPoint.z - aLandingZ, aC.speed, mode);
 }
 
@@ -548,6 +593,7 @@ inline Plan PlanOnce(const DecisionTable& aTable, const TraversalFile& aFile, co
     if (Len(facing) < 0.5 || !std::isfinite(aO.topPoint.x + aO.topPoint.y + aO.topPoint.z) || aO.topExtent < 0)
         return p; // BadInput
     const Inputs in = MakeGameInputs(aO, aC, aCfg, p.obstacleHeight, p.landingZ);
+    p.tableDepthM = VaultTableDepthM(aO, aCfg, &p.trueDepth);
     if (p.obstacleHeight <= 0)
         return p;
     p.gateStepLimit = StepLimit(aFile, aC, aCfg, aO.action == GameAction::Climb);
@@ -733,7 +779,7 @@ inline Plan PlanOnce(const DecisionTable& aTable, const TraversalFile& aFile, co
         }
         else if (w.target == "BackLedge")
         {
-            t = handPoint(w) + facing * aO.topExtent;
+            t = handPoint(w) + facing * p.tableDepthM;
             t.z = aO.topPoint.z;
         }
         else if (centred) // BackFloor without hand data: the game's landing (Destination / HorizontalDestination)
@@ -743,8 +789,8 @@ inline Plan PlanOnce(const DecisionTable& aTable, const TraversalFile& aFile, co
             const V3 rel = RotZ(m.root[static_cast<size_t>(w.endFrame)].pos - frontClipContact, faceYaw - frontClipYaw);
             t = frontTarget + Horizontal(rel);
             const double ahead = rel.x * facing.x + rel.y * facing.y;
-            if (ahead < aO.topExtent + aCfg.backFloorClearM)
-                t = t + facing * (aO.topExtent + aCfg.backFloorClearM - ahead);
+            if (ahead < p.tableDepthM + aCfg.backFloorClearM)
+                t = t + facing * (p.tableDepthM + aCfg.backFloorClearM - ahead);
             t.z = p.landingZ;
         }
         targets.push_back({t, faceYaw});
@@ -778,7 +824,8 @@ inline Plan PlanOnce(const DecisionTable& aTable, const TraversalFile& aFile, co
         // [P] sum: LT:2750-2751 only stores the two durations separately; back-to-back playback is assumed
         p.gameDuration = mod * (aT.verticalDuration[k] + aT.horizontalDuration[k]);
     }
-    else
+    int rateEnd = -1; // drop vault with dropVaultFinish: the clearance end the play rate is computed for
+    if (aO.action != GameAction::Climb)
     {
         p.endFrame = p.windows.empty() ? m.frames - 1 : p.windows.back().endFrame;
         // TR-dll: a vault montage without a BackFloor window (Vault_1_0_*, Catch_Vault_*: the clip only has FrontLedge / BackLedge
@@ -805,6 +852,16 @@ inline Plan PlanOnce(const DecisionTable& aTable, const TraversalFile& aFile, co
                     break;
             }
             p.endFrame = end;
+            if (aCfg.dropVaultFinish)
+            {
+                // the hand-back moves on to the first frame the exit search can continue the sequence from; the rate stays
+                // that of the clearance end
+                p.dropFinish = true;
+                rateEnd = end;
+                const ptrdiff_t mi = &m - aFile.montages.data();
+                if (aCfg.exitSearchFrames && mi >= 0 && static_cast<size_t>(mi) < aCfg.exitSearchFrames->size())
+                    p.endFrame = std::max(p.endFrame, (*aCfg.exitSearchFrames)[static_cast<size_t>(mi)]);
+            }
         }
         if (!floorWindow && aCfg.wideVault && !drop && frontEnd >= 0)
         {
@@ -887,8 +944,11 @@ inline Plan PlanOnce(const DecisionTable& aTable, const TraversalFile& aFile, co
         p.rateClamped = p.rate != r;
     }
     else if (drop && aCfg.matchDuration && aCfg.dropVaultGameS > 0)
-        p.rate = std::clamp((p.endClipTime - static_cast<double>(p.startFrame) / m.fps) / aCfg.dropVaultGameS, 1.0,
+    {
+        const double rateEndS = rateEnd >= 0 ? static_cast<double>(std::clamp(rateEnd, 1, m.frames - 1)) / m.fps : p.endClipTime;
+        p.rate = std::clamp((rateEndS - static_cast<double>(p.startFrame) / m.fps) / aCfg.dropVaultGameS, 1.0,
                             aCfg.dropVaultMaxRate);
+    }
     // solve on the clip from startFrame (start key re-based to the capsule), then pad the skipped frames
     const size_t s = static_cast<size_t>(p.startFrame);
     std::vector<RootKey> sub(m.root.begin() + static_cast<std::ptrdiff_t>(s), m.root.end());
@@ -1029,7 +1089,7 @@ inline Plan PlanTraversal(const DecisionTable& aTable, const TraversalFile& aFil
         return p;
     // neighbouring rows, closest first
     const double speedCmS = aC.speed * 100.0;
-    const double depthCm = aO.topExtent * 100.0;
+    const double depthCm = VaultTableDepthM(aO, aCfg) * 100.0;
     struct Step
     {
         double depthCm, speedCmS;
@@ -1213,10 +1273,11 @@ private:
     double m_t0 = 0, m_t1 = 0, m_fps = 30, m_zEnd = 0, m_zRel = 0, m_hS = 0.3, m_elapsed = 0;
 };
 
-// Wall time a tail would still play at the release (0 = no tail: nothing left, no plan, or a drop whose fall the game owns).
+// Wall time a tail would still play at the release (0 = no tail: nothing left, no plan, or a drop whose fall the game owns unless
+// Config::dropVaultFinish kept the tail).
 inline double TailTimeLeftS(const Plan& aPlan, double aPoseTime)
 {
-    if (aPlan.result != StartResult::Ok || !aPlan.montage || aPlan.dropBehind)
+    if (aPlan.result != StartResult::Ok || !aPlan.montage || (aPlan.dropBehind && !aPlan.dropFinish))
         return 0.0;
     return std::max(aPlan.endClipTime - aPoseTime, 0.0) / std::max(aPlan.rate, 1e-3);
 }
@@ -1232,6 +1293,7 @@ struct TailInputs
     double heading = 0;        // yaw of the clip at its end frame, rad (forward = (-sin, cos))
     double capsuleDropM = 0;   // capsule height at the release - capsule height now
     double elapsedS = 0;
+    bool dropFinish = false;   // the tail of a drop vault (Plan::dropFinish): the capsule's fall is expected, not an abort
 };
 
 // "" = the tail goes on, otherwise the reason it ends.
@@ -1245,7 +1307,7 @@ inline const char* TailAbortReason(const TailInputs& aIn, const ReleaseConfig& a
         return "weapon";
     if (aIn.crouch)
         return "crouch";
-    if (aIn.capsuleDropM > aCfg.fallM)
+    if (!aIn.dropFinish && aIn.capsuleDropM > aCfg.fallM)
         return "fall";
     const double speed = std::hypot(aIn.velX, aIn.velY);
     if (std::isfinite(speed) && speed > aCfg.turnMinSpeedMs)

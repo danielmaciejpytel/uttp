@@ -194,11 +194,13 @@ return {
     ["ragdoll.impulseScale"] = "1",
     ["ragdoll.maxSeconds"] = "2.5",
     ["traversal.dropVault"] = "true",
+    ["traversal.dropVaultFinish"] = "false",
     ["traversal.finishClip"] = "true",
     ["traversal.jumpStartGround"] = "true",
     ["traversal.obstacleContact"] = "true",
     ["traversal.obstacleReach"] = "true",
     ["traversal.rejectedFallback"] = "true",
+    ["traversal.trueDepthVault"] = "false",
     ["vehicle.approachWalk"] = "true",
     ["vehicle.forceTppOnEnter"] = "true",
     ["vehicle.jumpOutSidePush"] = "true",
@@ -324,6 +326,8 @@ return {
     "native UTPPSetMMTraversalRejectedFallback(true)",
     "native UTPPSetMMTraversalFinishClip(true)",
     "native UTPPSetMMTraversalObstacleContact(true)",
+    "native UTPPSetMMTraversalTrueDepthVault(false)",
+    "native UTPPSetMMTraversalDropVaultFinish(false)",
     "native UTPPSetObstacleReach(true)",
     "native UTPPSetDropVault(true)",
     "native UTPPSetMMSteadyAirPicks(true)",
@@ -354,6 +358,8 @@ return {
     "apply traversal.obstacleContact(true,\"ok\")",
     "apply traversal.obstacleReach(true,\"ok\")",
     "apply traversal.dropVault(true,\"ok\")",
+    "apply traversal.trueDepthVault(false,\"ok\")",
+    "apply traversal.dropVaultFinish(false,\"ok\")",
     "apply mm.aimWorldSmooth(true,\"ok\")",
     "apply mm.neutralAim(true,\"ok\")",
     "apply mm.pelvisPlacement(false,\"ok\")",
@@ -573,6 +579,8 @@ return {
     "apply traversal.obstacleContact(true,\"ok\")",
     "apply traversal.obstacleReach(true,\"ok\")",
     "apply traversal.dropVault(true,\"ok\")",
+    "apply traversal.trueDepthVault(false,\"ok\")",
+    "apply traversal.dropVaultFinish(false,\"ok\")",
     "apply mm.aimWorldSmooth(true,\"ok\")",
     "apply mm.neutralAim(true,\"ok\")",
     "apply mm.pelvisPlacement(false,\"ok\")",
@@ -2386,6 +2394,14 @@ return {
       ["section"] = "animation",
       ["type"] = "bool"
     },
+    ["traversal.dropVaultFinish"] = {
+      ["default"] = "false",
+      ["hasApply"] = true,
+      ["hold"] = false,
+      ["onOff"] = false,
+      ["section"] = "animation",
+      ["type"] = "bool"
+    },
     ["traversal.finishClip"] = {
       ["default"] = "true",
       ["hasApply"] = true,
@@ -2420,6 +2436,14 @@ return {
     },
     ["traversal.rejectedFallback"] = {
       ["default"] = "true",
+      ["hasApply"] = true,
+      ["hold"] = false,
+      ["onOff"] = false,
+      ["section"] = "animation",
+      ["type"] = "bool"
+    },
+    ["traversal.trueDepthVault"] = {
+      ["default"] = "false",
       ["hasApply"] = true,
       ["hold"] = false,
       ["onOff"] = false,
@@ -2685,11 +2709,13 @@ return {
     ["ragdoll.impulseScale"] = "1",
     ["ragdoll.maxSeconds"] = "2.5",
     ["traversal.dropVault"] = "true",
+    ["traversal.dropVaultFinish"] = "false",
     ["traversal.finishClip"] = "true",
     ["traversal.jumpStartGround"] = "true",
     ["traversal.obstacleContact"] = "true",
     ["traversal.obstacleReach"] = "true",
     ["traversal.rejectedFallback"] = "true",
+    ["traversal.trueDepthVault"] = "false",
     ["vehicle.approachWalk"] = "true",
     ["vehicle.forceTppOnEnter"] = "true",
     ["vehicle.jumpOutSidePush"] = "true",
@@ -2830,6 +2856,8 @@ return {
     "traversal.obstacleContact",
     "traversal.obstacleReach",
     "traversal.dropVault",
+    "traversal.trueDepthVault",
+    "traversal.dropVaultFinish",
     "mm.aimWorldSmooth",
     "mm.neutralAim",
     "mm.pelvisPlacement",
@@ -3037,6 +3065,8 @@ return {
     "traversal.obstacleContact",
     "traversal.obstacleReach",
     "traversal.dropVault",
+    "traversal.trueDepthVault",
+    "traversal.dropVaultFinish",
     "mm.aimWorldSmooth",
     "mm.neutralAim",
     "mm.pelvisPlacement",
@@ -3234,6 +3264,8 @@ return {
     "apply traversal.obstacleContact(true,\"ok\")",
     "apply traversal.obstacleReach(true,\"ok\")",
     "apply traversal.dropVault(true,\"ok\")",
+    "apply traversal.trueDepthVault(false,\"ok\")",
+    "apply traversal.dropVaultFinish(false,\"ok\")",
     "apply mm.aimWorldSmooth(true,\"ok\")",
     "apply mm.neutralAim(true,\"ok\")",
     "apply mm.pelvisPlacement(false,\"ok\")",
@@ -3441,6 +3473,8 @@ traversal.finishClip=true\r\
 traversal.obstacleContact=true\r\
 traversal.obstacleReach=true\r\
 traversal.dropVault=true\r\
+traversal.trueDepthVault=false\r\
+traversal.dropVaultFinish=false\r\
 mm.aimWorldSmooth=true\r\
 mm.neutralAim=true\r\
 mm.pelvisPlacement=false\r\
@@ -3599,7 +3633,9 @@ vehicle.jumpOutSidePush=true\r\
       "traversal.finishClip",
       "traversal.obstacleContact",
       "traversal.obstacleReach",
-      "traversal.dropVault"
+      "traversal.dropVault",
+      "traversal.trueDepthVault",
+      "traversal.dropVaultFinish"
     },
     ["body"] = {
       "body.impl",
@@ -3996,11 +4032,13 @@ vehicle.jumpOutSidePush=true\r\
     ["ragdoll.impulseScale"] = "1",
     ["ragdoll.maxSeconds"] = "2.5",
     ["traversal.dropVault"] = "true",
+    ["traversal.dropVaultFinish"] = "false",
     ["traversal.finishClip"] = "true",
     ["traversal.jumpStartGround"] = "true",
     ["traversal.obstacleContact"] = "true",
     ["traversal.obstacleReach"] = "true",
     ["traversal.rejectedFallback"] = "true",
+    ["traversal.trueDepthVault"] = "false",
     ["vehicle.approachWalk"] = "true",
     ["vehicle.forceTppOnEnter"] = "true",
     ["vehicle.jumpOutSidePush"] = "true",
@@ -4110,6 +4148,8 @@ traversal.finishClip=true\r\
 traversal.obstacleContact=true\r\
 traversal.obstacleReach=true\r\
 traversal.dropVault=true\r\
+traversal.trueDepthVault=false\r\
+traversal.dropVaultFinish=false\r\
 mm.aimWorldSmooth=true\r\
 mm.neutralAim=true\r\
 mm.pelvisPlacement=false\r\
@@ -4283,6 +4323,8 @@ other.module=42\r\
     "/utpp/animation|switch|traversal.obstacleContact",
     "/utpp/animation|switch|traversal.obstacleReach",
     "/utpp/animation|switch|traversal.dropVault",
+    "/utpp/animation|switch|traversal.trueDepthVault",
+    "/utpp/animation|switch|traversal.dropVaultFinish",
     "/utpp/bodyturn|switch|bodyturn.weaponTurn",
     "/utpp/bodyturn|switch|bodyturn.aimStrafe",
     "/utpp/bodyturn|switch|bodyturn.aimStrafeUnarmed",

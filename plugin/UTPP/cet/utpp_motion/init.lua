@@ -78,6 +78,13 @@
 --                  (native UTPPSetMMTraversalFinishClip).
 --   traversal.obstacleContact bool, default true ("Hands and body stay on obstacles") - the supporting hand of a vault or
 --                  climb rests on the obstacle's edge, legs and body are kept outside it (native UTPPSetMMTraversalObstacleContact).
+--   traversal.trueDepthVault bool, default false ("Vault low blocks the game measures as wide"; DLL default off, sent with the
+--                  other M.OPTIONS) - a vault over a block that is shallow along V's facing but that the game reports as wide plays
+--                  the mod's hurdle animation instead of the game's slide (native UTPPSetMMTraversalTrueDepthVault).
+--   traversal.dropVaultFinish bool, default false ("Finish the vault before a drop"; DLL default off, sent with the other
+--                  M.OPTIONS) - a vault into a drop plays on until V has cleared the obstacle and the fall follows from the same
+--                  pose, also when the game ends its vault early; needs traversal.finishClip (native
+--                  UTPPSetMMTraversalDropVaultFinish).
 --   traversal.obstacleReach bool, default true ("Vault and climb from farther away") - a jump press just short of a low obstacle
 --                  waits up to 0.4 s so the game's own vault or climb check can pass (script Game.UTPPSetObstacleReach).
 --   traversal.dropVault bool, default true ("Vault into a drop") - without a floor behind a low obstacle V vaults over it into
@@ -143,7 +150,7 @@ M.want = { enabled = false, pistol1h = false, pistolAuto = true, debug = false, 
   strideWarp = true, overlayInertialSwitch = true, firmFeet = true, footYawLock = true, turnFootPin = true,
   aimRootAccumulate = true, fastTurnExit = true, travJumpStartGround = true, travRejectedFallback = true,
   travFinishClip = true, travObstacleContact = true, travObstacleReach = true, travDropVault = true, steadyAirPicks = true,
-  keepStanceOnDraw = true }
+  keepStanceOnDraw = true, travTrueDepthVault = false, travDropVaultFinish = false }
 -- aimGameUpper / slide / orientWarp / lean / leanHead / lean amounts / pelvis trim / barrel loop / walk speeds /
 -- stickSpeed start unknown (nil): the first apply sends the wanted value whatever the DLL holds
 M.rt = { sinceSync = 0, sinceStatus = 0, overlayOpen = false, status = "not read yet", applied = nil,
@@ -928,6 +935,8 @@ M.OPTIONS = {
   { want = "travRejectedFallback", field = "setTravRejectedFallback", native = "UTPPSetMMTraversalRejectedFallback" },
   { want = "travFinishClip", field = "setTravFinishClip", native = "UTPPSetMMTraversalFinishClip" },
   { want = "travObstacleContact", field = "setTravObstacleContact", native = "UTPPSetMMTraversalObstacleContact" },
+  { want = "travTrueDepthVault", field = "setTravTrueDepthVault", native = "UTPPSetMMTraversalTrueDepthVault" },
+  { want = "travDropVaultFinish", field = "setTravDropVaultFinish", native = "UTPPSetMMTraversalDropVaultFinish" },
   -- script = held by the game scripts, not by the DLL: they act without the motion driver, so they are switched off with it
   { want = "travObstacleReach", field = "setTravObstacleReach", native = "UTPPSetObstacleReach", script = true },
   { want = "travDropVault", field = "setTravDropVault", native = "UTPPSetDropVault", script = true },
@@ -1151,6 +1160,18 @@ function M.RegisterSettings(core)
     label = "Vault into a drop",
     desc = "When there is no floor behind a low obstacle, V vaults over it into a fall. On by default.",
     apply = function(v) M.SetOption("travDropVault", v ~= false) end })
+  core.Register({ key = "traversal.trueDepthVault", section = "animation", type = "bool", default = false,
+    label = "Vault low blocks the game measures as wide",
+    desc = "When V vaults a block that is short in the direction she runs but that the game reports as wide (for example "
+      .. "when running at it at an angle), the mod's hurdle animation plays, legs straight over the block. Off (default) = "
+      .. "the game's own sideways slide plays there.",
+    apply = function(v) M.SetOption("travTrueDepthVault", v == true) end })
+  core.Register({ key = "traversal.dropVaultFinish", section = "animation", type = "bool", default = false,
+    label = "Finish the vault before a drop",
+    desc = "When V vaults over a low obstacle into a drop, the vault animation plays on until her legs have cleared the "
+      .. "obstacle and the fall follows from the same pose, also when the game ends its vault early. Needs Finish vault "
+      .. "and climb animations. Off (default) = the vault animation stops when the game's vault ends.",
+    apply = function(v) M.SetOption("travDropVaultFinish", v == true) end })
   core.Register({ key = "mm.aimWorldSmooth", section = "motion", type = "bool", default = true,
     label = "motion: steady aim while turning",
     desc = "Aims the upper body at the camera target instead of along the body, so the spine stays on target while the body turns and short camera jerks do not jolt the body (nor the head with Head follows the camera). On (default, 12 Hz); off = the earlier aim.",

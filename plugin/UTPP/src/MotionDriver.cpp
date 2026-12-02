@@ -97,6 +97,9 @@ struct Bundle
     traversal::DecisionTable travTable;
     traversal::TraversalFile travPlay;
     std::vector<int32_t> travPlayClip;
+    // per montage of travPlay: the first montage frame with a searchable row of the clip in the traversal-exit databases (-1 = none /
+    // not in the db); motiontrav::Config::exitSearchFrames
+    std::vector<int> travExitFrame;
     std::vector<int32_t> travPoseMap;
     std::vector<BoneTransform> travRaw;
     // obstacle contact (mm/TraversalContact.hpp): body points of this rig and the pose scratch the track is built in
@@ -1055,6 +1058,8 @@ bool g_travLeadFootOn = UTPP_TRAV_LEAD_FOOT_DEFAULT != 0;
 bool g_travJumpStartGroundOn = true;  // SetTraversalJumpStartGround (motiontrav::Config::jumpStartAsGround)
 bool g_travRejectedFallbackOn = true; // SetTraversalRejectedFallback (motiontrav::Config::rejectedFallback)
 bool g_travFinishClipOn = true;       // SetTraversalFinishClip: release tail, offset fade, jump start by height
+bool g_travTrueDepthOn = false;       // SetTraversalTrueDepthVault (motiontrav::Config::trueDepthVault)
+bool g_travDropFinishOn = false;      // SetTraversalDropVaultFinish (motiontrav::Config::dropVaultFinish)
 TraversalProbe g_travProbe;
 uint64_t g_skipTrav = 0;
 int g_stepDetail = -1; // PSM detail of the last enabled Step (Skip: a yield on the event's detail ends the ownership)
@@ -1567,6 +1572,39 @@ std::unique_ptr<Bundle> LoadBundle(Body aBody, const Paths& aPaths)
             b->travPlayClip.push_back(inDb ? it->second : -1);
             b->travFromPoses += inDb ? 0u : 1u;
             b->travPlay.montages.push_back(std::move(m)); // trav is not read after the load
+        }
+        // first montage frame motion matching can continue each montage's sequence from after the hand-back: the earliest unblocked
+        // row of that clip (its first frame aside) in the traversal-exit databases, the same rows ChooserMatcher::SteadyExitOwns reads
+        b->travExitFrame.assign(b->travPlay.montages.size(), -1);
+        const double dbFps = b->db.Header().fps;
+        for (size_t i = 0; i < b->travPlay.montages.size() && dbFps > 0.0; ++i)
+        {
+            const int32_t clip = b->travPlayClip[i];
+            if (clip < 0)
+                continue;
+            const uint32_t first = b->db.Clip(static_cast<uint32_t>(clip)).firstFrame;
+            uint32_t best = UINT32_MAX;
+            for (uint32_t d = 0; d < b->db.NumDatabases(); ++d)
+            {
+                if (b->db.DbName(d).find("FromTraversal") == std::string_view::npos)
+                    continue;
+                const motion::DatabaseRecord& D = b->db.Db(d);
+                for (uint32_t e = D.firstEntry; e < D.firstEntry + D.numEntries; ++e)
+                {
+                    const motion::EntryRecord& en = b->db.Entry(e);
+                    if (static_cast<int32_t>(en.clip) != clip)
+                        continue;
+                    for (uint32_t row = 0; row < en.numRows; ++row)
+                    {
+                        const motion::RowRecord& rr = b->db.Row(en.firstRow + row);
+                        if (!(rr.flags & motion::kRowBlock) && rr.frame != first)
+                            best = std::min(best, rr.frame - first);
+                    }
+                }
+            }
+            if (best != UINT32_MAX)
+                b->travExitFrame[i] = static_cast<int>(
+                    std::ceil(static_cast<double>(best) / dbFps * b->travPlay.montages[i].fps - 1e-6));
         }
         b->travPlay.version = b->trav.version;
         b->travPlay.rigName = b->trav.rigName;
@@ -3966,7 +4004,7 @@ void TravPlanInfoLocked(const motiontrav::GameObstacle& aO, const motiontrav::Ca
     const double fx = -aO.collisionNormal.x, fy = -aO.collisionNormal.y, fl = std::hypot(fx, fy);
     const double depth = fl > 1e-9 ? ((aO.obstacleEnd.x - aO.topPoint.x) * fx + (aO.obstacleEnd.y - aO.topPoint.y) * fy) / fl : 0.0;
     const char* decision = !aP.decision.actionName.empty() ? aP.decision.actionName.c_str() : "-";
-    char line[470];
+    char line[600];
     std::snprintf(line, sizeof line,
                   "UTPP trav: action=%d h=%.2f ext=%.2f depth=%.2f back=%.2f v=%.1f kind=%d decision=%s result=%s(%s) montage=%s%s",
                   aO.action == motiontrav::GameAction::Vault ? 9 : 8, aP.obstacleHeight, aO.topExtent, depth,
@@ -3995,6 +4033,18 @@ void TravPlanInfoLocked(const motiontrav::GameObstacle& aO, const motiontrav::Ca
         const size_t used = std::strlen(line);
         std::snprintf(line + used, sizeof line - used, " alt=%s vz=%.1f rise=%.2f", aP.alternative, aC.verticalSpeed,
                       aC.haveTakeoff ? aC.pos.z - aC.takeoffZ : -1.0);
+    }
+    {
+        // tdepth = depth the table and the back edge used (true = the depth along the facing, Config::trueDepthVault); face / cap = yaw
+        // of -collisionNormal and of the capsule (deg, forward = (-sin, cos)), off = face - cap; end / rate = planned hand-back frame
+        // and play rate (-1 / 0 without a montage)
+        const double kDeg = 180.0 / 3.14159265358979323846;
+        const double faceYaw = fl > 1e-9 ? std::atan2(-fx, fy) : 0.0;
+        const double off = std::remainder(faceYaw - aC.yaw, 2.0 * 3.14159265358979323846);
+        const size_t used = std::strlen(line);
+        std::snprintf(line + used, sizeof line - used, " tdepth=%.2f true=%d face=%.1f cap=%.1f off=%.1f end=%d rate=%.2f%s",
+                      aP.tableDepthM, aP.trueDepth ? 1 : 0, faceYaw * kDeg, aC.yaw * kDeg, off * kDeg, aP.montage ? aP.endFrame : -1,
+                      aP.montage ? aP.rate : 0.0, aP.dropFinish ? " finish=1" : "");
     }
     g_log(line);
 }
@@ -4039,6 +4089,9 @@ void TravPlanLocked(Bundle& b)
     cfg.rejectedFallback = g_travRejectedFallbackOn;
     cfg.jumpStartByHeight = g_travFinishClipOn;
     cfg.dropVault = e.dropVault;
+    cfg.trueDepthVault = g_travTrueDepthOn;
+    cfg.dropVaultFinish = g_travDropFinishOn;
+    cfg.exitSearchFrames = &b.travExitFrame;
 #if defined(UTPP_MOTION_DRIVER_TEST_FAULTS) || defined(UTPP_MOTION_DRIVER_TEST_TRAV)
     cfg.forceMontage = g_testForceMontage;
     cfg.gate = g_testTravGate;
@@ -4166,7 +4219,10 @@ void TravContactBuildLocked(Bundle& b)
     if (!g_travObstacleContactOn || !b.contactRig.ok || !b.travPosesOk || !g_trav.plan.montage || !g_trav.plan.montage->HasPose())
         return;
     const traversal::TravMontage& m = *g_trav.plan.montage;
-    g_trav.contact = traversal::contact::Build(g_trav.plan, g_trav.obstacle, g_trav.feetZ, b.contactRig, b.contactPose.data(),
+    motiontrav::GameObstacle boxObstacle = g_trav.obstacle;
+    if (g_trav.plan.trueDepth) // Config::trueDepthVault: the obstacle box ends at the depth the plan used, not at topExtent
+        boxObstacle.topExtent = g_trav.plan.tableDepthM;
+    g_trav.contact = traversal::contact::Build(g_trav.plan, boxObstacle, g_trav.feetZ, b.contactRig, b.contactPose.data(),
                                                [&](int aFrame, BoneTransform* aOut) { SampleTravPose(b, m, aFrame / m.fps, aOut); });
     const traversal::contact::Track& t = g_trav.contact;
     if (!t.valid)
@@ -4327,6 +4383,7 @@ motiontrav::TailInputs TravTailInputsLocked(const motionhost::FeedInput& aRaw, i
     const double capZ = aRaw.haveExtra && std::isfinite(aRaw.capsulePos[2]) ? aRaw.capsulePos[2] : g_trav.cap[2];
     in.capsuleDropM = g_trav.tailCapZ - capZ;
     in.elapsedS = g_trav.releaseTail.Elapsed();
+    in.dropFinish = g_trav.plan.dropFinish;
     return in;
 }
 
@@ -7727,6 +7784,18 @@ void SetTraversalFinishClip(bool aOn)
 {
     std::lock_guard lock(g_m);
     g_travFinishClipOn = aOn;
+}
+
+void SetTraversalTrueDepthVault(bool aOn)
+{
+    std::lock_guard lock(g_m);
+    g_travTrueDepthOn = aOn;
+}
+
+void SetTraversalDropVaultFinish(bool aOn)
+{
+    std::lock_guard lock(g_m);
+    g_travDropFinishOn = aOn;
 }
 
 // UTPP-MOTION SEAM trav

@@ -144,6 +144,14 @@ public native func UTPPSetMMTraversalFinishClip(on: Bool) -> Bool
 // Obstacle contact of traversal animations (DLL default on; CET setting traversal.obstacleContact): the supporting hand is placed
 // on the obstacle's edge and V's body is kept out of the obstacle. Always true. Keep in sync with MotionDriverNatives.cpp.
 public native func UTPPSetMMTraversalObstacleContact(on: Bool) -> Bool
+// Vault low blocks the game measures as wide (DLL default off; CET setting traversal.trueDepthVault): a vault over a block that is
+// shallow along V's facing but reported wide by the game plays the mod's hurdle animation instead of the game's slide. Always true.
+// Keep in sync with MotionDriverNatives.cpp.
+public native func UTPPSetMMTraversalTrueDepthVault(on: Bool) -> Bool
+// Finish the vault before a drop (DLL default off; CET setting traversal.dropVaultFinish): a vault into a drop plays on until V
+// has cleared the obstacle and the fall animation can follow from the same pose, also when the game ends its vault early. Always
+// true. Keep in sync with MotionDriverNatives.cpp.
+public native func UTPPSetMMTraversalDropVaultFinish(on: Bool) -> Bool
 // Steady picks in jumps, landings and traversal exits (DLL default off; CET setting mm.steadyAirPicks): no landing on a ledge-edge
 // graze, no new take-off clip while falling, one landing clip per landing and a held traversal exit. Always true. Keep in sync with
 // MotionDriverNatives.cpp.

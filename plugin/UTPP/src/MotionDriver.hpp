@@ -651,6 +651,12 @@ void SetTraversalFinishClip(bool aOn);
 // Obstacle contact of traversal montages (mm/TraversalContact.hpp, default on): supporting hand on the obstacle top, body
 // kept out of the obstacle.
 void SetTraversalObstacleContact(bool aOn);
+// Traversal plan options for the next plans, both default off (CET traversal.trueDepthVault / traversal.dropVaultFinish):
+// motiontrav::Config::trueDepthVault (a game vault whose topExtent reads wide while the obstacle is shallow along the facing uses
+// that depth, so it is a hurdle) and dropVaultFinish (a drop vault hands back where motion matching can continue its clip and keeps
+// a release tail through the fall; the tail needs SetTraversalFinishClip on).
+void SetTraversalTrueDepthVault(bool aOn);
+void SetTraversalDropVaultFinish(bool aOn);
 // UTPP-MOTION SEAM trav (task A, agreed with the runtime session): true while v2 owns the current Climb 8 / Vault 9
 // episode, i.e. it accepted a traversal plan for it. Lock-free (one std::atomic<bool> load, no v2 mutex): the v1 gate
 // ('travRelease', runtime side) calls it inside MMDriver Feed under the v1 g_mutex, before v2's Step of that feed.

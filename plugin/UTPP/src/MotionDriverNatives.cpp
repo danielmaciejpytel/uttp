@@ -192,6 +192,28 @@ void Native_SetMMTraversalFinishClip(RED4ext::IScriptable*, RED4ext::CStackFrame
         *aOut = true;
 }
 
+// CET utpp_motion traversal.trueDepthVault / traversal.dropVaultFinish (both default off)
+void Native_SetMMTraversalTrueDepthVault(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, bool* aOut, int64_t)
+{
+    bool on = false;
+    RED4ext::GetParameter(aFrame, &on);
+    aFrame->code++;
+    motiondriver::SetTraversalTrueDepthVault(on);
+    pluginlog::LogInfo("UTPPSetMMTraversalTrueDepthVault(%d) -> 1", on ? 1 : 0);
+    if (aOut)
+        *aOut = true;
+}
+void Native_SetMMTraversalDropVaultFinish(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, bool* aOut, int64_t)
+{
+    bool on = false;
+    RED4ext::GetParameter(aFrame, &on);
+    aFrame->code++;
+    motiondriver::SetTraversalDropVaultFinish(on);
+    pluginlog::LogInfo("UTPPSetMMTraversalDropVaultFinish(%d) -> 1", on ? 1 : 0);
+    if (aOut)
+        *aOut = true;
+}
+
 // CET utpp_motion traversal.obstacleContact (default on)
 void Native_SetMMTraversalObstacleContact(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, bool* aOut, int64_t)
 {
@@ -1068,6 +1090,12 @@ void RegisterNatives()
     auto* f11 = RED4ext::CGlobalFunction::Create("UTPPSetMMTraversalObstacleContact", "UTPPSetMMTraversalObstacleContact",
                                                  &Native_SetMMTraversalObstacleContact);
     f11->flags = flags; f11->AddParam("Bool", "on"); f11->SetReturnType("Bool"); rtti->RegisterFunction(f11);
+    auto* f12 = RED4ext::CGlobalFunction::Create("UTPPSetMMTraversalTrueDepthVault", "UTPPSetMMTraversalTrueDepthVault",
+                                                 &Native_SetMMTraversalTrueDepthVault);
+    f12->flags = flags; f12->AddParam("Bool", "on"); f12->SetReturnType("Bool"); rtti->RegisterFunction(f12);
+    auto* f13 = RED4ext::CGlobalFunction::Create("UTPPSetMMTraversalDropVaultFinish", "UTPPSetMMTraversalDropVaultFinish",
+                                                 &Native_SetMMTraversalDropVaultFinish);
+    f13->flags = flags; f13->AddParam("Bool", "on"); f13->SetReturnType("Bool"); rtti->RegisterFunction(f13);
 
     // ragdoll R0 probe
     auto* r1 = RED4ext::CGlobalFunction::Create("UTPPRagdollGetUpProbe", "UTPPRagdollGetUpProbe", &Native_RagdollGetUpProbe);

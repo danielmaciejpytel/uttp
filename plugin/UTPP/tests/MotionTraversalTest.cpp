@@ -1091,6 +1091,230 @@ static void ReleaseRules(const DecisionTable& aT, const TraversalFile& aF, const
     Check(why(x) == "time", r + " release: the tail is bounded in time");
 }
 
+// Plans equal field by field, the warped root track included (an option that is off must not change a plan).
+static bool SamePlan(const Plan& aA, const Plan& aB)
+{
+    if (aA.result != aB.result || std::string(aA.reason) != aB.reason || aA.montage != aB.montage ||
+        aA.decision.actionName != aB.decision.actionName || aA.startFrame != aB.startFrame || aA.endFrame != aB.endFrame ||
+        aA.endClipTime != aB.endClipTime || aA.rate != aB.rate || aA.windows.size() != aB.windows.size() ||
+        aA.gatePlanarStep != aB.gatePlanarStep || aA.gateWarpAdded != aB.gateWarpAdded || aA.dropBehind != aB.dropBehind ||
+        aA.dropFinish != aB.dropFinish || aA.trueDepth != aB.trueDepth || std::string(aA.alternative) != aB.alternative ||
+        aA.warped.size() != aB.warped.size() || aA.windowTargets.size() != aB.windowTargets.size())
+        return false;
+    for (size_t i = 0; i < aA.windowTargets.size(); ++i)
+        if (aA.windowTargets[i].x != aB.windowTargets[i].x || aA.windowTargets[i].y != aB.windowTargets[i].y ||
+            aA.windowTargets[i].z != aB.windowTargets[i].z)
+            return false;
+    for (size_t i = 0; i < aA.warped.size(); ++i)
+        if (aA.warped[i].pos.x != aB.warped[i].pos.x || aA.warped[i].pos.y != aB.warped[i].pos.y ||
+            aA.warped[i].pos.z != aB.warped[i].pos.z || aA.warped[i].yaw != aB.warped[i].yaw)
+            return false;
+    return true;
+}
+
+// A vault whose topExtent differs from its depth along the facing (MakeVault ties obstacleEnd to topExtent).
+static Case MakeShallowVault(double aH, double aExtent, double aDepth, double aSpeed, double aDist)
+{
+    Case k = MakeVault(aH, aExtent, 0.0, aSpeed, aDist, 0.0, false);
+    k.o.obstacleEnd = k.o.topPoint + V3{0, aDepth, 0};
+    k.o.behindPoint = V3{k.o.obstacleEnd.x, k.o.obstacleEnd.y + 0.3, 0.0};
+    char b[160];
+    std::snprintf(b, sizeof b, "vault h %.2f ext %.2f depth %.2f v %.1f", aH, aExtent, aDepth, aSpeed);
+    k.tag = b;
+    return k;
+}
+
+// Config::trueDepthVault: off = every plan bit-identical; on = a game vault reported wide (topExtent >= 0.59) over a block shallow
+// along the facing (< 0.59) takes the Hurdle row with that depth as the back edge; a block that is wide both ways stays Unsupported.
+static void TrueDepthVault(const DecisionTable& aT, const TraversalFile& aF, const char* aRig)
+{
+    const std::string r(aRig);
+    Config on;
+    on.trueDepthVault = true;
+    auto plan = [&](const Case& aC, const Config& aCfg) { return PlanTraversal(aT, aF, aC.o, aC.c, GameTweaks{}, aCfg); };
+    // not applicable: identical plans for the grid vaults, the wide grid and the climbs (topExtent = depth along the facing)
+    int same = 0, n = 0;
+    std::vector<Case> all = VaultCases();
+    for (const Case& c : WideVaultCases())
+        all.push_back(c);
+    for (const Case& c : ClimbCases())
+        all.push_back(c);
+    for (const Case& c : all)
+    {
+        ++n;
+        const Plan a = plan(c, Config{}), b = plan(c, on);
+        if (SamePlan(a, b))
+            ++same;
+        else
+            std::printf("%s true depth: changed %s: %s -> %s\n", aRig, c.tag.c_str(), Describe(a).c_str(), Describe(b).c_str());
+    }
+    Check(same == n, r + " true depth: obstacles whose topExtent equals the depth along the facing must plan identically (" +
+                         std::to_string(same) + " of " + std::to_string(n) + ")");
+    // the logged events: ext 0.78 / depth 0.29 at a sprint, ext 0.66 / 0.50, 0.60 / 0.44 and 0.63 / 0.50 at run and sprint
+    struct Shallow
+    {
+        double h, ext, depth, speed;
+    };
+    static const Shallow kShallow[] = {{1.00, 0.78, 0.29, 8.2}, {1.20, 0.66, 0.50, 3.9}, {1.00, 0.60, 0.44, 3.9},
+                                       {1.20, 0.63, 0.50, 8.3}, {1.00, 0.78, 0.29, 3.9}, {1.00, 0.78, 0.29, 1.5}};
+    for (const Shallow& s : kShallow)
+    {
+        const Case k = MakeShallowVault(s.h, s.ext, s.depth, s.speed, 0.8);
+        const std::string tag = r + " true depth [" + k.tag + "]";
+        const Plan off = plan(k, Config{}), p = plan(k, on);
+        Config offExplicit;
+        offExplicit.trueDepthVault = false;
+        Check(SamePlan(off, plan(k, offExplicit)), tag + ": key off must be the default plan");
+        Check(off.result == StartResult::Unsupported && off.decision.actionName == "Mantle" && !off.trueDepth,
+              tag + ": key off must stay Unsupported (table Mantle), got " + Describe(off));
+        std::printf("%s true depth [%s]: off %s | on %s alt '%s' depth %.2f end %d rate %.2f planar %.3f warp %.3f\n", aRig,
+                    k.tag.c_str(), Describe(off).c_str(), Describe(p).c_str(), p.alternative, p.tableDepthM, p.endFrame, p.rate,
+                    p.gatePlanarStep, p.gateWarpAdded);
+        Check(p.trueDepth && std::fabs(p.tableDepthM - s.depth) < 1e-9 && p.decision.actionName == "Hurdle" &&
+                  p.result != StartResult::Unsupported && p.montage && p.montage->action == "Hurdle",
+              tag + ": key on must take the Hurdle row with the depth along the facing, got " + Describe(p));
+        // no BackLedge target past the obstacle's real back edge (the window's hand offset aside)
+        if (p.montage)
+            for (size_t w = 0; w < p.montage->windows.size() && w < p.windowTargets.size(); ++w)
+                if (p.montage->windows[w].target == "BackLedge")
+                    Check(p.windowTargets[w].y <= k.o.obstacleEnd.y + 0.25,
+                          tag + ": BackLedge target lies past the obstacle's back edge");
+        if (p.result == StartResult::Ok)
+        {
+            Metrics m60;
+            Run(p, GameExpect(k.o, k.c), 1.0 / 60.0, m60);
+            Check(m60.doneCount == 1 && m60.planarTick <= kStepMax && m60.warpAdded <= kStepMax,
+                  tag + ": accepted plan breaks the step limit or the hand-back");
+        }
+        else
+            Check(p.result == StartResult::Rejected && p.reason[0], tag + ": a plan that is not Ok must be a gate rejection");
+        // a drop behind it: the drop rule decides, the true depth is not used
+        Case drop = k;
+        drop.o.floorDepthM = 4.5;
+        Config dropOn;
+        dropOn.dropVault = true;
+        Config dropBoth = dropOn;
+        dropBoth.trueDepthVault = true;
+        Check(SamePlan(plan(drop, dropOn), plan(drop, dropBoth)), tag + ": a drop vault must ignore the true depth");
+        Case veh = k;
+        veh.o.kind = 1;
+        const Plan v = plan(veh, on);
+        Check(v.result == StartResult::Unsupported && std::string(v.reason) == "vehicle", tag + ": vehicle rule first");
+    }
+    // wide both ways (logged ext 2.09 / depth 2.00): still Unsupported
+    const Case wide = MakeShallowVault(1.00, 2.09, 2.00, 8.2, 0.8);
+    const Plan w = plan(wide, on);
+    Check(w.result == StartResult::Unsupported && w.decision.actionName == "Mantle" && !w.trueDepth,
+          r + " true depth: a block 2.0 m deep along the facing must stay Unsupported, got " + Describe(w));
+    // depth along the facing not positive (bad obstacleEnd): topExtent as before
+    const Case bad = MakeShallowVault(1.00, 0.78, -0.10, 8.2, 0.8);
+    Check(SamePlan(plan(bad, Config{}), plan(bad, on)), r + " true depth: a non-positive depth along the facing keeps topExtent");
+}
+
+// Config::dropVaultFinish on the recorded drop stations: off = identical plans; on = the hand-back moves on to the first searchable
+// exit frame of the montage (rate, start and the vault part unchanged), the plan keeps a release tail, and the tail is not ended by
+// the fall (the other aborts unchanged).
+static void DropVaultFinish(const DecisionTable& aT, const TraversalFile& aF, const char* aRig)
+{
+    static const Station kDrops[] = {
+        {"vault before a drop, running", false, {1581.096, 2211.750, 380.600}, 4.5, 3.9, 1.00, 1, 0.9, 0.21, 0.20, 1.00, "", ""},
+        {"vault before a drop, standing", false, {1581.009, 2212.400, 380.600}, 2.2, 0.0, 1.00, 1, 0.5, 0.21, 0.20, 1.00, "", ""},
+        {"vault before a drop, walking", false, {1580.600, 2212.100, 380.600}, 4.5, 1.9, 1.00, 1, 0.6, 0.21, 0.20, 1.00, "", ""},
+        {"vault before a drop, sprinting", false, {1581.096, 2211.750, 380.600}, 4.5, 7.8, 1.00, 1, 0.9, 0.21, 0.20, 1.00, "", ""},
+    };
+    constexpr int kExitFrame = 38; // first searchable exit row of the running vault-and-fall clip in the game data (1.267 s at 30 fps)
+    const std::string r(aRig);
+    std::vector<int> exits(aF.montages.size(), -1);
+    for (size_t i = 0; i < aF.montages.size(); ++i)
+        if (aF.montages[i].name.find("_Vault_1_0_") != std::string::npos)
+            exits[i] = kExitFrame;
+    const ReleaseConfig rc;
+    for (const Station& st : kDrops)
+    {
+        Case k = MakeStation(st, false);
+        k.o.floorDepthM = 4.5;
+        const std::string tag = r + " drop finish [" + k.tag + "]";
+        Config drop;
+        drop.dropVault = true;
+        Config offWithFrames = drop;
+        offWithFrames.exitSearchFrames = &exits;
+        Config on = offWithFrames;
+        on.dropVaultFinish = true;
+        Config onUnknown = drop;
+        onUnknown.dropVaultFinish = true;
+        const Plan off = PlanTraversal(aT, aF, k.o, k.c, GameTweaks{}, drop);
+        const Plan p = PlanTraversal(aT, aF, k.o, k.c, GameTweaks{}, on);
+        const Plan u = PlanTraversal(aT, aF, k.o, k.c, GameTweaks{}, onUnknown);
+        std::printf("%s drop finish [%s]: off %s start %d end %d rate %.2f | on %s start %d end %d rate %.2f planar %.3f warp %.3f\n",
+                    aRig, k.tag.c_str(), Describe(off).c_str(), off.startFrame, off.endFrame, off.rate, Describe(p).c_str(),
+                    p.startFrame, p.endFrame, p.rate, p.gatePlanarStep, p.gateWarpAdded);
+        Check(SamePlan(off, PlanTraversal(aT, aF, k.o, k.c, GameTweaks{}, offWithFrames)),
+              tag + ": key off must plan identically with the exit frames given");
+        Check(off.result == StartResult::Ok && off.dropBehind && !off.dropFinish && TailTimeLeftS(off, 0.0) == 0.0,
+              tag + ": key off: an accepted drop vault without a tail, got " + Describe(off));
+        if (!off.montage || off.result != StartResult::Ok)
+            continue;
+        Check(p.montage == off.montage && p.startFrame == off.startFrame && p.rate == off.rate && p.dropFinish,
+              tag + ": key on keeps the montage, the start and the rate");
+        Check(p.endFrame == std::min(std::max(off.endFrame, kExitFrame), p.montage->frames - 1) && p.endFrame >= kExitFrame,
+              tag + ": key on must hand back at the first searchable exit frame, got " + std::to_string(p.endFrame));
+        bool vaultPart = p.warped.size() == off.warped.size();
+        for (int f = 0; vaultPart && f <= off.endFrame && f < static_cast<int>(p.warped.size()); ++f)
+            vaultPart = p.warped[static_cast<size_t>(f)].pos.x == off.warped[static_cast<size_t>(f)].pos.x &&
+                        p.warped[static_cast<size_t>(f)].pos.y == off.warped[static_cast<size_t>(f)].pos.y &&
+                        p.warped[static_cast<size_t>(f)].pos.z == off.warped[static_cast<size_t>(f)].pos.z;
+        Check(vaultPart, tag + ": the vault part of the root track must not change");
+        Check(u.dropFinish && u.endFrame == off.endFrame && u.rate == off.rate,
+              tag + ": an unknown exit frame keeps the hand-back frame and only adds the tail");
+        Check(p.result == StartResult::Ok, tag + ": key on must stay accepted (gate), got " + Describe(p));
+        if (p.result == StartResult::Ok)
+        {
+            Metrics m60;
+            Run(p, GameExpect(k.o, k.c), 1.0 / 60.0, m60);
+            Check(m60.doneCount == 1 && m60.justTraversedOnDone && m60.planarTick <= kStepMax && m60.warpAdded <= kStepMax,
+                  tag + ": hand-back once and root steps within the limit");
+            // the game ends its vault 0.27 s after the start (logged): the tail plays the rest of the montage
+            const double tRelease = static_cast<double>(p.startFrame) / p.montage->fps + 0.27 * p.rate;
+            const double left = TailTimeLeftS(p, tRelease);
+            std::printf("%s drop finish [%s]: tail after a release 0.27 s in: %.3f s\n", aRig, k.tag.c_str(), left);
+            Check(left > rc.minTailS && left < rc.maxTailS,
+                  tag + ": a release 0.27 s in must leave a tail within the tail limit, got " + std::to_string(left));
+        }
+    }
+    // tail aborts of a drop vault tail: the fall goes on, the other reasons stay
+    TailInputs in;
+    in.velY = 4.0;
+    in.dropFinish = true;
+    in.capsuleDropM = 2.5;
+    Check(!TailAbortReason(in, rc)[0], r + " drop finish: the fall does not end a drop vault tail");
+    TailInputs x = in;
+    x.groundOrFall = false;
+    Check(std::string(TailAbortReason(x, rc)) == "movement", r + " drop finish: a jump still ends the tail");
+    x = in;
+    x.velY = 0.0;
+    x.velX = 4.0;
+    Check(std::string(TailAbortReason(x, rc)) == "turn", r + " drop finish: a turn still ends the tail");
+    x = in;
+    x.elapsedS = rc.maxTailS + 0.01;
+    Check(std::string(TailAbortReason(x, rc)) == "time", r + " drop finish: the tail is still bounded in time");
+    x = in;
+    x.weaponBusy = true;
+    Check(std::string(TailAbortReason(x, rc)) == "weapon", r + " drop finish: a weapon action still ends the tail");
+    x = in;
+    x.dropFinish = false;
+    Check(std::string(TailAbortReason(x, rc)) == "fall", r + " drop finish: without the flag the fall ends the tail as before");
+    // a vault with a floor behind it: the key changes nothing
+    const Case hurdle = MakeVault(1.0, 0.3, 0.0, 3.9, 0.8, 0.0);
+    Config hOn;
+    hOn.dropVault = true;
+    hOn.exitSearchFrames = &exits;
+    Config hBoth = hOn;
+    hBoth.dropVaultFinish = true;
+    Check(SamePlan(PlanTraversal(aT, aF, hurdle.o, hurdle.c, GameTweaks{}, hOn),
+                   PlanTraversal(aT, aF, hurdle.o, hurdle.c, GameTweaks{}, hBoth)),
+          r + " drop finish: a hurdle with a floor behind it must plan identically");
+}
+
 static void LegacyIdentity(const DecisionTable& aT, const TraversalFile& aF, const char* aRig, int aRigIdx)
 {
     Config legacy;
@@ -1375,6 +1599,8 @@ int main(int argc, char** argv)
         RecordedStations(table, files[i], rigs[i]);
         ReleaseRules(table, files[i], rigs[i]);
         DropVault(table, files[i], rigs[i]);
+        TrueDepthVault(table, files[i], rigs[i]);
+        DropVaultFinish(table, files[i], rigs[i]);
         const char* cn[6] = {"High", "Mid", "Low", "vault", "wide vault", "low hurdle"};
         for (int k = 0; k < 2; ++k)
             for (const auto& [alt, n] : (k == 0 ? tc : tv).alternatives)

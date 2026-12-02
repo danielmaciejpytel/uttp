@@ -106,6 +106,16 @@ local function mock()
       t.travContact[#t.travContact + 1] = on
       return true
     end,
+    setTravTrueDepthVault = function(on)
+      t.travTrueDepth = t.travTrueDepth or {}
+      t.travTrueDepth[#t.travTrueDepth + 1] = on
+      return true
+    end,
+    setTravDropVaultFinish = function(on)
+      t.travDropFinish = t.travDropFinish or {}
+      t.travDropFinish[#t.travDropFinish + 1] = on
+      return true
+    end,
     setTravObstacleReach = function(on)
       t.travReach = t.travReach or {}
       t.travReach[#t.travReach + 1] = on
@@ -745,6 +755,24 @@ do
   v.SetOption("travObstacleContact", false, t.api)
   check("obstacle contact switched off is sent once",
     #t.travContact == 2 and t.travContact[2] == false and v.Sync(t.api) == "same" and #t.travContact == 2 and #t.travFinish == 2)
+end
+
+-- traversal.trueDepthVault / traversal.dropVaultFinish (M.OPTIONS, default off, DLL default off): sent when motion comes on, a
+-- change is sent once and does not resend the other one
+do
+  local v, t = fresh(), mock()
+  v.SetEnabled(true)
+  check("true depth vault and drop vault finish start off and are sent when motion comes on",
+    v.want.travTrueDepthVault == false and v.want.travDropVaultFinish == false and v.Sync(t.api) == "enabled"
+    and #t.travTrueDepth == 1 and t.travTrueDepth[1] == false and #t.travDropFinish == 1 and t.travDropFinish[1] == false)
+  v.SetOption("travTrueDepthVault", true, t.api)
+  check("true depth vault switched on is sent once",
+    #t.travTrueDepth == 2 and t.travTrueDepth[2] == true and v.Sync(t.api) == "same" and #t.travTrueDepth == 2
+    and #t.travDropFinish == 1)
+  v.SetOption("travDropVaultFinish", true, t.api)
+  check("drop vault finish switched on is sent once",
+    #t.travDropFinish == 2 and t.travDropFinish[2] == true and v.Sync(t.api) == "same" and #t.travDropFinish == 2
+    and #t.travTrueDepth == 2)
 end
 
 -- mm.keepStanceOnDraw (M.OPTIONS, default on, DLL default off): sent when motion comes on, a change is sent once
