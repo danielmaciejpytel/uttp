@@ -2701,6 +2701,32 @@ void Native_GameLookVehicleExit(RED4ext::IScriptable*, RED4ext::CStackFrame* aFr
     if (aOut)
         *aOut = ok;
 }
+// Traversal look hold (CET utpp_motion traversal.keepFacing; DLL default off). Logged in the setting-call form.
+void Native_SetMMTraversalKeepFacing(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, bool* aOut, int64_t)
+{
+    bool on = false;
+    RED4ext::GetParameter(aFrame, &on);
+    aFrame->code++;
+    const bool ok = utpp::gamelook::SetTraversalKeepFacing(on);
+    LogInfo("UTPPSetMMTraversalKeepFacing(%d) -> %d", on ? 1 : 0, ok ? 1 : 0);
+    if (aOut)
+        *aOut = ok;
+}
+void Native_MMTraversalKeepFacing(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, bool* aOut, int64_t)
+{
+    aFrame->code++;
+    if (aOut)
+        *aOut = utpp::gamelook::TraversalKeepFacing();
+}
+void Native_GameLookTraversalStart(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, bool* aOut, int64_t)
+{
+    bool utppTpp = false;
+    RED4ext::GetParameter(aFrame, &utppTpp);
+    aFrame->code++;
+    const bool ok = utpp::gamelook::TraversalStart(utppTpp); // logs its own line when the hold opens
+    if (aOut)
+        *aOut = ok;
+}
 void Native_GameLookStatus(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, RED4ext::CString* aOut, int64_t)
 {
     aFrame->code++;
@@ -3226,7 +3252,12 @@ void Native_FeedLocomotion(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, 
         BodyHeightOnFeed(GetPlayerEntityRaw(), in.haveExtra ? in.capsulePos[2] : std::nanf(""),
                          g_hot.timing.load(std::memory_order_relaxed), &MMTraceLog);
     aimofs::OnFeed(tpp, static_cast<uint32_t>(psmBlock)); // 0.6.3 aim offset guards (UpperBody, melee, vehicle, TPP)
-    utpp::gamelook::OnFeed((static_cast<uint32_t>(psmBlock) & mm::integ::kPsmVehicle) != 0, tpp); // vehicle edge look zeroing
+    {
+        // vehicle edge look zeroing; traversal look hold (traversal.keepFacing) and its trace (mm.trace)
+        const uint32_t psm = static_cast<uint32_t>(psmBlock);
+        const bool traversal = (psm & mm::integ::kPsmDetailed) != 0 && mm::integ::PsmIsClimbDetail(mm::integ::PsmDetailOf(psm));
+        utpp::gamelook::OnFeed((psm & mm::integ::kPsmVehicle) != 0, tpp, traversal, motionhost::TraceOn(), playerYaw, camYaw);
+    }
 }
 
 // ---- Phase 5.1 body yaw from the MM animation ----
@@ -3837,6 +3868,24 @@ void PostRegisterTypes()
         g065d->AddParam("Int32", "rideTpp");
         g065d->SetReturnType("Bool");
         rtti->RegisterFunction(g065d);
+        // traversal look hold (traversal.keepFacing; scripts/utpp.reds)
+        auto* g065e = RED4ext::CGlobalFunction::Create("UTPPSetMMTraversalKeepFacing", "UTPPSetMMTraversalKeepFacing",
+                                                       &Native_SetMMTraversalKeepFacing);
+        g065e->flags = flags;
+        g065e->AddParam("Bool", "on");
+        g065e->SetReturnType("Bool");
+        rtti->RegisterFunction(g065e);
+        auto* g065f = RED4ext::CGlobalFunction::Create("UTPPMMTraversalKeepFacing", "UTPPMMTraversalKeepFacing",
+                                                       &Native_MMTraversalKeepFacing);
+        g065f->flags = flags;
+        g065f->SetReturnType("Bool");
+        rtti->RegisterFunction(g065f);
+        auto* g065g = RED4ext::CGlobalFunction::Create("UTPPGameLookTraversalStart", "UTPPGameLookTraversalStart",
+                                                       &Native_GameLookTraversalStart);
+        g065g->flags = flags;
+        g065g->AddParam("Bool", "utppTpp");
+        g065g->SetReturnType("Bool");
+        rtti->RegisterFunction(g065g);
     }
 
     // loco P0 derived class data recompute

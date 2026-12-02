@@ -194,8 +194,10 @@ return {
     ["ragdoll.impulseScale"] = "1",
     ["ragdoll.maxSeconds"] = "2.5",
     ["traversal.dropVault"] = "true",
+    ["traversal.exitKeepPace"] = "false",
     ["traversal.finishClip"] = "true",
     ["traversal.jumpStartGround"] = "true",
+    ["traversal.keepFacing"] = "false",
     ["traversal.obstacleContact"] = "true",
     ["traversal.obstacleReach"] = "true",
     ["traversal.rejectedFallback"] = "true",
@@ -324,6 +326,8 @@ return {
     "native UTPPSetMMTraversalRejectedFallback(true)",
     "native UTPPSetMMTraversalFinishClip(true)",
     "native UTPPSetMMTraversalObstacleContact(true)",
+    "native UTPPSetMMTraversalKeepFacing(false)",
+    "native UTPPSetMMTraversalExitKeepPace(false)",
     "native UTPPSetObstacleReach(true)",
     "native UTPPSetDropVault(true)",
     "native UTPPSetMMSteadyAirPicks(true)",
@@ -352,6 +356,8 @@ return {
     "apply traversal.rejectedFallback(true,\"ok\")",
     "apply traversal.finishClip(true,\"ok\")",
     "apply traversal.obstacleContact(true,\"ok\")",
+    "apply traversal.keepFacing(false,\"ok\")",
+    "apply traversal.exitKeepPace(false,\"ok\")",
     "apply traversal.obstacleReach(true,\"ok\")",
     "apply traversal.dropVault(true,\"ok\")",
     "apply mm.aimWorldSmooth(true,\"ok\")",
@@ -571,6 +577,8 @@ return {
     "apply traversal.rejectedFallback(true,\"ok\")",
     "apply traversal.finishClip(true,\"ok\")",
     "apply traversal.obstacleContact(true,\"ok\")",
+    "apply traversal.keepFacing(false,\"ok\")",
+    "apply traversal.exitKeepPace(false,\"ok\")",
     "apply traversal.obstacleReach(true,\"ok\")",
     "apply traversal.dropVault(true,\"ok\")",
     "apply mm.aimWorldSmooth(true,\"ok\")",
@@ -2386,6 +2394,14 @@ return {
       ["section"] = "animation",
       ["type"] = "bool"
     },
+    ["traversal.exitKeepPace"] = {
+      ["default"] = "false",
+      ["hasApply"] = true,
+      ["hold"] = false,
+      ["onOff"] = false,
+      ["section"] = "animation",
+      ["type"] = "bool"
+    },
     ["traversal.finishClip"] = {
       ["default"] = "true",
       ["hasApply"] = true,
@@ -2396,6 +2412,14 @@ return {
     },
     ["traversal.jumpStartGround"] = {
       ["default"] = "true",
+      ["hasApply"] = true,
+      ["hold"] = false,
+      ["onOff"] = false,
+      ["section"] = "animation",
+      ["type"] = "bool"
+    },
+    ["traversal.keepFacing"] = {
+      ["default"] = "false",
       ["hasApply"] = true,
       ["hold"] = false,
       ["onOff"] = false,
@@ -2685,8 +2709,10 @@ return {
     ["ragdoll.impulseScale"] = "1",
     ["ragdoll.maxSeconds"] = "2.5",
     ["traversal.dropVault"] = "true",
+    ["traversal.exitKeepPace"] = "false",
     ["traversal.finishClip"] = "true",
     ["traversal.jumpStartGround"] = "true",
+    ["traversal.keepFacing"] = "false",
     ["traversal.obstacleContact"] = "true",
     ["traversal.obstacleReach"] = "true",
     ["traversal.rejectedFallback"] = "true",
@@ -2828,6 +2854,8 @@ return {
     "traversal.rejectedFallback",
     "traversal.finishClip",
     "traversal.obstacleContact",
+    "traversal.keepFacing",
+    "traversal.exitKeepPace",
     "traversal.obstacleReach",
     "traversal.dropVault",
     "mm.aimWorldSmooth",
@@ -3035,6 +3063,8 @@ return {
     "traversal.rejectedFallback",
     "traversal.finishClip",
     "traversal.obstacleContact",
+    "traversal.keepFacing",
+    "traversal.exitKeepPace",
     "traversal.obstacleReach",
     "traversal.dropVault",
     "mm.aimWorldSmooth",
@@ -3232,6 +3262,8 @@ return {
     "apply traversal.rejectedFallback(true,\"ok\")",
     "apply traversal.finishClip(true,\"ok\")",
     "apply traversal.obstacleContact(true,\"ok\")",
+    "apply traversal.keepFacing(false,\"ok\")",
+    "apply traversal.exitKeepPace(false,\"ok\")",
     "apply traversal.obstacleReach(true,\"ok\")",
     "apply traversal.dropVault(true,\"ok\")",
     "apply mm.aimWorldSmooth(true,\"ok\")",
@@ -3439,6 +3471,8 @@ traversal.jumpStartGround=true\r\
 traversal.rejectedFallback=true\r\
 traversal.finishClip=true\r\
 traversal.obstacleContact=true\r\
+traversal.keepFacing=false\r\
+traversal.exitKeepPace=false\r\
 traversal.obstacleReach=true\r\
 traversal.dropVault=true\r\
 mm.aimWorldSmooth=true\r\
@@ -3598,6 +3632,8 @@ vehicle.jumpOutSidePush=true\r\
       "traversal.rejectedFallback",
       "traversal.finishClip",
       "traversal.obstacleContact",
+      "traversal.keepFacing",
+      "traversal.exitKeepPace",
       "traversal.obstacleReach",
       "traversal.dropVault"
     },
@@ -3996,8 +4032,10 @@ vehicle.jumpOutSidePush=true\r\
     ["ragdoll.impulseScale"] = "1",
     ["ragdoll.maxSeconds"] = "2.5",
     ["traversal.dropVault"] = "true",
+    ["traversal.exitKeepPace"] = "false",
     ["traversal.finishClip"] = "true",
     ["traversal.jumpStartGround"] = "true",
+    ["traversal.keepFacing"] = "false",
     ["traversal.obstacleContact"] = "true",
     ["traversal.obstacleReach"] = "true",
     ["traversal.rejectedFallback"] = "true",
@@ -4108,6 +4146,8 @@ traversal.jumpStartGround=true\r\
 traversal.rejectedFallback=true\r\
 traversal.finishClip=true\r\
 traversal.obstacleContact=true\r\
+traversal.keepFacing=false\r\
+traversal.exitKeepPace=false\r\
 traversal.obstacleReach=true\r\
 traversal.dropVault=true\r\
 mm.aimWorldSmooth=true\r\
@@ -4281,6 +4321,8 @@ other.module=42\r\
     "/utpp/animation|switch|traversal.rejectedFallback",
     "/utpp/animation|switch|traversal.finishClip",
     "/utpp/animation|switch|traversal.obstacleContact",
+    "/utpp/animation|switch|traversal.keepFacing",
+    "/utpp/animation|switch|traversal.exitKeepPace",
     "/utpp/animation|switch|traversal.obstacleReach",
     "/utpp/animation|switch|traversal.dropVault",
     "/utpp/bodyturn|switch|bodyturn.weaponTurn",

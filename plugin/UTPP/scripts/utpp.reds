@@ -299,7 +299,11 @@ public func UTPPIsTppActive(game: GameInstance) -> Bool {
 //   * otherwise the game moves the capsule relative to the body (vanilla): target = player yaw + atan2(-x, y) of the move
 //     input. In utpp_camera's default mode the game turns V with the mouse (player yaw == camera yaw), so this equals
 //     camera yaw + stick angle; in free look / idle orbit it stays the real run direction.
-public func UTPPOwnMoveTarget(cameraYawDeg: Float, playerYawDeg: Float, move: Vector2, out targetYawDeg: Float) -> Bool {
+//   * traversalHold (UTPPTraversalKeepsFacing: setting traversal.keepFacing on and UTPP Locomotion suspended only by the game's
+//     own vault or climb): the scripts see the raw stick (Locomotion does not rewrite it then), camera-relative as with
+//     Locomotion, so target = camera yaw + stick angle. The game may turn the body during the traversal; the target stays on the
+//     held direction through it and at the hand-back.
+public func UTPPOwnMoveTarget(cameraYawDeg: Float, playerYawDeg: Float, move: Vector2, traversalHold: Bool, out targetYawDeg: Float) -> Bool {
   targetYawDeg = 0.0;
   if UTPPLocomotionActive() {
     if !UTPPLocomotionHasInput() {
@@ -311,8 +315,62 @@ public func UTPPOwnMoveTarget(cameraYawDeg: Float, playerYawDeg: Float, move: Ve
   if move.X * move.X + move.Y * move.Y <= 0.0225 {
     return false;
   }
+  if traversalHold {
+    targetYawDeg = cameraYawDeg + UTPPYawDegFromForward(Vector4(move.X, move.Y, 0.0, 0.0));
+    return true;
+  }
   targetYawDeg = playerYawDeg + UTPPYawDegFromForward(Vector4(move.X, move.Y, 0.0, 0.0));
   return true;
+}
+
+// Keep facing direction during vaults (setting traversal.keepFacing, native UTPPSetMMTraversalKeepFacing; DLL default off).
+// UTPPMMTraversalKeepFacing: the setting. UTPPGameLookTraversalStart: the PSM Climb / Vault state enter, before the vanilla
+// enter code; with the setting on and UTPP third person the native game look hook (input/GameLook.cpp) holds the game's look
+// along V for the traversal, so the game does not turn V onto the camera direction (true = holding).
+public native func UTPPMMTraversalKeepFacing() -> Bool
+public native func UTPPGameLookTraversalStart(utppTpp: Bool) -> Bool
+
+// The game's own vault or climb (PSM LocomotionDetailed Climb 8 / Vault 9) is the only reason UTPP Locomotion is inactive, and
+// the setting is on. Locomotion reasons: the traversal bit 2048, and the stale bit 131072 (ClimbEvents.OnUpdate does not call
+// super, so the Locomotion heartbeat stops during a climb); any other bit = Locomotion is off for another reason.
+public func UTPPTraversalKeepsFacing(scriptInterface: ref<StateGameScriptInterface>) -> Bool {
+  if !UTPPMMTraversalKeepFacing() {
+    return false;
+  }
+  let bb: ref<IBlackboard> = scriptInterface.localBlackboard;
+  if !IsDefined(bb) {
+    return false;
+  }
+  let detailed: Int32 = bb.GetInt(GetAllBlackboardDefs().PlayerStateMachine.LocomotionDetailed);
+  if detailed != 8 && detailed != 9 {
+    return false;
+  }
+  return (UTPPLocomotionReasons() & -133121) == 0; // -133121 = every bit except 2048 and 131072
+}
+
+public func UTPPGameLookTraversalEnter(scriptInterface: ref<StateGameScriptInterface>) -> Void {
+  if !UTPPMMTraversalKeepFacing() {
+    return;
+  }
+  let player: ref<PlayerPuppet> = scriptInterface.executionOwner as PlayerPuppet;
+  if IsDefined(player) {
+    UTPPGameLookTraversalStart(UTPPIsTppActive(player.GetGame()));
+  }
+}
+
+// Climb / vault state enter: the look hold opens before the vanilla enter code (it may unlock the heading and turn V onto
+// the look in the same frame). The other wraps of these methods (utpp_motion.reds, utpp_traversal.reds) call the vanilla
+// code after their own work, so the vanilla enter code always runs after this call.
+@wrapMethod(ClimbEvents)
+public func OnEnter(stateContext: ref<StateContext>, scriptInterface: ref<StateGameScriptInterface>) -> Void {
+  UTPPGameLookTraversalEnter(scriptInterface);
+  wrappedMethod(stateContext, scriptInterface);
+}
+
+@wrapMethod(VaultEvents)
+public func OnEnter(stateContext: ref<StateContext>, scriptInterface: ref<StateGameScriptInterface>) -> Void {
+  UTPPGameLookTraversalEnter(scriptInterface);
+  wrappedMethod(stateContext, scriptInterface);
 }
 
 // gate signals from the player state machine blackboard (fail closed: missing blackboard -> blocked).
@@ -1099,7 +1157,7 @@ public func UTPPFeedFromLocomotion(stateName: CName, timeDelta: Float, scriptInt
   let tpp: Bool = UTPPIsTppActive(game);
   let haveTarget: Bool = false;
   // target facing (the stick test is inside: UTPP Locomotion rewrites what the scripts see)
-  haveTarget = tpp && UTPPOwnMoveTarget(cameraYaw, playerYaw, move, targetYaw);
+  haveTarget = tpp && UTPPOwnMoveTarget(cameraYaw, playerYaw, move, UTPPTraversalKeepsFacing(scriptInterface), targetYaw);
   UTPPFeedLocomotionExtra(walkToggled, player.GetWorldPosition());
   UTPPFeedAirFromLocomotion(player, scriptInterface); // AIR HOLD stage: right before the feed
   UTPPFeedMovingPlatform(UTPPOnMovingPlatform(scriptInterface)); // right before the feed, like the air fields

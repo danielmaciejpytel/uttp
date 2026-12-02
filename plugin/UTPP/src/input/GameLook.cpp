@@ -49,6 +49,10 @@
 // 2026-10-28 vehicle edge zeroing (OnFeed, GameLookCore.hpp EdgeZero): after the PSM vehicle bit clears in third person the
 // hook drives YawInput to 0 for 0.3 s (no heading lock or target needed; pitch untouched), so the on-foot controller has no
 // look offset to turn V onto (unmount swivel, feed yaw +10.9 -> -8.3 in 0.2 s). The component is resolved at the edge.
+// Traversal look hold (setting traversal.keepFacing, default off; GameLookCore.hpp TravLook): while the game's own vault or
+// climb runs in third person the normal write pauses and the look is held along V (YawInput driven to 0, the
+// RotateEntityToCamera read zeroed), so the game does not turn V onto the camera direction; the write resumes as a first
+// write at the end. A per-frame trace of the traversal (mm.trace, throttled) shows the mechanism with the setting on or off.
 // Runtime checks (per SetTarget): RTTI sizes / property offsets, the component of the player (GetFPPCameraComponent, owner
 // +0x50), the feature type at +0x360, the graph source at +0x380, and the raw entity yaw against GetWorldOrientation.
 
@@ -183,6 +187,20 @@ std::atomic<float> g_edgeFirstYawIn{0}, g_edgeLastYawIn{0}, g_edgeLastEntYaw{0},
     g_edgeMaxDelta{0};
 std::atomic<uint64_t> g_edgeArms{0}, g_edgeWritesTotal{0};
 
+// Traversal look hold (GameLookCore.hpp TravLook; setting traversal.keepFacing, default off). Published by the game thread
+// (state enter / feed): the sequence, then the hold flag. Hook state only inside g_busy.
+std::atomic<bool> g_travKeep{false};  // the setting
+std::atomic<bool> g_travHold{false};  // hold window open
+std::atomic<bool> g_travTrace{false}; // diagnostic trace window (traversal in third person while mm.trace is on)
+std::atomic<uint32_t> g_travSeq{0};
+EdgeZero g_travZero;        // only inside g_busy
+uint32_t g_travSeenSeq = 0; // only inside g_busy
+// hook values for the trace and the window summary (relaxed)
+std::atomic<uint64_t> g_travTicks{0}, g_travWritesTotal{0}, g_travRotZeroed{0}, g_travOwnerMiss{0};
+std::atomic<float> g_travEntYaw{0}, g_travYawIn{0}, g_travBlend{0}, g_travLastDelta{0};
+std::atomic<bool> g_travLocked{false};
+std::atomic<int64_t> g_travTickNs{0};
+
 // cold (game thread)
 std::mutex g_coldMutex;
 std::string g_installWhy = "not installed (Install not called)";
@@ -204,6 +222,19 @@ uint64_t g_edgeNoTpp = 0, g_edgeCancels = 0, g_edgeArmFails = 0, g_edgeLogs = 0;
 std::string g_edgeLast = "-"; // last edge result (status)
 uint64_t g_exitStarts = 0, g_exitNoTpp = 0;       // round 2: exit starts seen / not in third person
 float g_exitEntYaw0 = 0.0f, g_exitYawIn0 = 0.0f; // at the exit start
+// traversal look hold, game thread (g_coldMutex)
+TravLook g_travLook;
+uint64_t g_travLogs = 0, g_travArmFails = 0;
+float g_travEntYaw0 = 0.0f;              // entity yaw at the window start (hook read)
+uint64_t g_travTicksAt = 0, g_travWritesAt = 0, g_travRotZeroedAt = 0; // counters at the window start
+// diagnostic trace (mm.trace): one line per kTravTraceStepNs at most, kTravTraceMaxLines per window
+constexpr int64_t kTravTraceStepNs = 50'000'000;
+constexpr int kTravTraceMaxLines = 60;
+bool g_travTraceOn = false;
+int64_t g_travTraceT0 = 0, g_travTraceLastNs = 0;
+int g_travTraceLines = 0;
+uint64_t g_travTraceRotAt = 0;
+int g_travTraceLocked = -1; // heading lock seen by the last trace line (-1 = none yet)
 
 using pluginlog::LogInfo;
 using pluginlog::LogWarn;
@@ -332,10 +363,12 @@ void DetourApply(void* aComp, float aDt, float aYaw, float aPitch, float aExtYaw
     bool wroteOvr = false;
     float wroteYaw = 0.0f, wrotePitch = 0.0f;
     void* comp = g_comp.load(std::memory_order_acquire);
+    // traversal look hold (traversal.keepFacing): the normal write pauses, the block below holds the look along V
+    const bool travHold = g_travHold.load(std::memory_order_acquire);
     if (comp && aComp == comp)
     {
         g_callsComp.fetch_add(1, std::memory_order_relaxed);
-        if (g_active.load(std::memory_order_acquire))
+        if (g_active.load(std::memory_order_acquire) && !travHold)
         {
             const int64_t now = NowNs();
             if (now - g_stampNs.load(std::memory_order_relaxed) > kTtlNs)
@@ -469,6 +502,49 @@ void DetourApply(void* aComp, float aDt, float aYaw, float aPitch, float aExtYaw
     // wrote this tick), so RotateEntityToCamera at the unmount finds no look offset; the entity yaw drift is tracked from
     // the edge until the report (kEdgeReportSeconds, OnFeed clears the edge arm time). Pitch and the external pitch pass
     // unchanged.
+    // Traversal look hold (GameLookCore.hpp TravLook): YawInput driven to 0 like the vehicle edge (EdgeZero step, own
+    // instance, reset at each window); the trace window only reads (entity yaw, YawInput, heading lock, unlock blend).
+    bool travWrote = false;
+    const bool travTrace = g_travTrace.load(std::memory_order_relaxed);
+    if ((travHold || travTrace) && comp && aComp == comp)
+    {
+        if (!locked && !g_busy.test_and_set(std::memory_order_acquire))
+            locked = true;
+        if (locked)
+        {
+            const uint32_t seq = g_travSeq.load(std::memory_order_acquire);
+            if (seq != g_travSeenSeq)
+            {
+                g_travSeenSeq = seq;
+                g_travZero.Reset();
+            }
+            CompRead r{};
+            if (!SehReadComp(static_cast<const uint8_t*>(aComp), &r) ||
+                r.owner != g_owner.load(std::memory_order_relaxed) || !r.hasRot)
+                g_travOwnerMiss.fetch_add(1, std::memory_order_relaxed);
+            else
+            {
+                g_travEntYaw.store(YawFromQuat(r.q[0], r.q[1], r.q[2], r.q[3]), std::memory_order_relaxed);
+                g_travYawIn.store(r.yawIn, std::memory_order_relaxed);
+                g_travLocked.store(r.locked, std::memory_order_relaxed);
+                g_travBlend.store(r.unlockBlend, std::memory_order_relaxed);
+                g_travTickNs.store(NowNs(), std::memory_order_relaxed);
+                g_travTicks.fetch_add(1, std::memory_order_relaxed);
+                if (travHold && !wrote)
+                {
+                    const EdgeZeroOut o = g_travZero.Step(r.yawIn, r.locked, g_lastYawMult.load(std::memory_order_relaxed));
+                    if (o.write)
+                    {
+                        aYaw = o.yawDelta;
+                        aExtYaw = 0.0f;
+                        travWrote = true;
+                        g_travLastDelta.store(o.yawDelta, std::memory_order_relaxed);
+                        g_travWritesTotal.fetch_add(1, std::memory_order_relaxed);
+                    }
+                }
+            }
+        }
+    }
     bool edgeWrote = false;
     float edgeYaw = 0.0f;
     const int64_t edgeArm = g_edgeArmNs.load(std::memory_order_acquire);
@@ -513,7 +589,7 @@ void DetourApply(void* aComp, float aDt, float aYaw, float aPitch, float aExtYaw
                         StoreMax(g_edgeMaxDrift, drift);
                 }
                 g_edgeLastEntYaw.store(entYaw, std::memory_order_relaxed);
-                if (inWindow && !wrote)
+                if (inWindow && !wrote && !travWrote)
                 {
                     if (r.unlockBlend > 0.0f)
                         g_edgeBlend.fetch_add(1, std::memory_order_relaxed);
@@ -549,6 +625,14 @@ void DetourApply(void* aComp, float aDt, float aYaw, float aPitch, float aExtYaw
         }
     }
     g_origApply(aComp, aDt, aYaw, aPitch, aExtYaw, aExtPitch);
+    if (travWrote)
+    {
+        // the game's rubber band factor for the next correction of the hold
+        FeatRead f{0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 0.0f, 0.0f};
+        if (SehReadFeature(static_cast<const uint8_t*>(aComp), &f) && Finite(f.yawMult) && f.yawMult > 0.0f &&
+            f.yawMult <= 2.0f)
+            g_lastYawMult.store(f.yawMult, std::memory_order_relaxed);
+    }
     if (edgeWrote)
     {
         // the game's rubber band factor for the next correction; did the apply replace the yaw delta (diagnostic)
@@ -633,7 +717,8 @@ __declspec(noinline) bool DetourLookVars(void* aComp, float* aOut)
     g_rotLastYaw.store(yaw, std::memory_order_relaxed);
     g_rotLastNs.store(now, std::memory_order_relaxed);
     bool zeroed = false;
-    if (!RotateZeroGate(playerComp, exitAge, edgeAge))
+    const bool travHold = g_travHold.load(std::memory_order_acquire); // traversal look hold (traversal.keepFacing)
+    if (!RotateZeroGate(playerComp, exitAge, edgeAge, travHold))
         g_rotPassed.fetch_add(1, std::memory_order_relaxed);
     else if (!RotateYawZeroable(yaw))
         g_rotNotValue.fetch_add(1, std::memory_order_relaxed);
@@ -641,6 +726,8 @@ __declspec(noinline) bool DetourLookVars(void* aComp, float* aOut)
     {
         aOut[kLookVarsYawOffset / sizeof(float)] = 0.0f;
         g_rotZeroed.fetch_add(1, std::memory_order_relaxed);
+        if (travHold)
+            g_travRotZeroed.fetch_add(1, std::memory_order_relaxed);
         zeroed = true;
     }
     g_rotLastZeroed.store(zeroed, std::memory_order_relaxed);
@@ -1142,11 +1229,153 @@ bool VehicleExitStart(bool aUtppTpp, int aRideTpp)
     return true;
 }
 
-void OnFeed(bool aVehicleBit, bool aTpp)
+namespace
+{
+// Game thread, g_coldMutex held: "last RotateEntityToCamera read <age> ms ago: yawIn <v> -> <0 (zeroed) | kept> (entYaw <e>)"
+std::string RotLastLocked(int64_t aNow)
+{
+    char buf[200];
+    const int64_t rn = g_rotLastNs.load(std::memory_order_relaxed);
+    if (!g_rotHook.load(std::memory_order_relaxed))
+        std::snprintf(buf, sizeof(buf), "rotate guard not installed");
+    else if (rn == 0)
+        std::snprintf(buf, sizeof(buf), "no RotateEntityToCamera read yet");
+    else
+        std::snprintf(buf, sizeof(buf), "last RotateEntityToCamera read %.0f ms ago: yawIn %.2f -> %s (entYaw %.2f)",
+                      static_cast<double>(aNow - rn) * 1e-6, static_cast<double>(g_rotLastYaw.load()),
+                      g_rotLastZeroed.load() ? "0 (zeroed)" : "kept", static_cast<double>(g_rotLastEntYaw.load()));
+    return buf;
+}
+
+// Game thread, g_coldMutex held: a TravLook Start / End event is published to the hooks.
+void TravEventLocked(TravEvent aEv, bool aEarly, int64_t aNow)
+{
+    if (aEv == TravEvent::Start)
+    {
+        std::string why;
+        CompRead r{};
+        if (!ResolveForZeroLocked(r, why))
+        {
+            ++g_travArmFails;
+            g_travLook.Close(); // nothing to hold: the game look stays with the normal write
+            if (g_travLogs++ < 100)
+                LogWarn("UTPP gamelook: traversal look hold not possible: %s", why.c_str());
+            return;
+        }
+        const float entYaw = YawFromQuat(r.q[0], r.q[1], r.q[2], r.q[3]);
+        g_travEntYaw0 = entYaw;
+        g_travTicksAt = g_travTicks.load(std::memory_order_relaxed);
+        g_travWritesAt = g_travWritesTotal.load(std::memory_order_relaxed);
+        g_travRotZeroedAt = g_travRotZeroed.load(std::memory_order_relaxed);
+        g_travSeq.fetch_add(1, std::memory_order_acq_rel);
+        g_resetReq.store(true, std::memory_order_relaxed); // the paused normal write restarts as a first write
+        g_travHold.store(true, std::memory_order_release);
+        if (g_travLogs++ < 100)
+            LogInfo("UTPP gamelook: traversal look hold ON (%s; entYaw=%.2f yawIn=%.2f lookYaw=%.2f headingLocked=%d "
+                    "unlockBlend=%.3f lookWrite=%d target=%.1f; %s)",
+                    aEarly ? "state enter" : "traversal feed", static_cast<double>(entYaw), static_cast<double>(r.yawIn),
+                    static_cast<double>(Wrap180(entYaw + r.yawIn)), r.locked ? 1 : 0, static_cast<double>(r.unlockBlend),
+                    g_active.load() ? 1 : 0, static_cast<double>(g_targetYaw.load()), RotLastLocked(aNow).c_str());
+    }
+    else if (aEv == TravEvent::End && g_travHold.exchange(false, std::memory_order_acq_rel))
+    {
+        // the normal write starts again as a first write: feedback only, so the look returns to the camera direction
+        // over a few ticks (no one-tick jump)
+        g_resetReq.store(true, std::memory_order_relaxed);
+        if (g_travLogs++ < 100)
+            LogInfo("UTPP gamelook: traversal look hold OFF (entYaw %.2f -> %.2f, yawIn last %.2f, hook ticks=%llu writes=%llu "
+                    "rotateZeroed=%llu ownerMiss=%llu; the look write resumes)",
+                    static_cast<double>(g_travEntYaw0), static_cast<double>(g_travEntYaw.load()),
+                    static_cast<double>(g_travYawIn.load()),
+                    static_cast<unsigned long long>(g_travTicks.load() - g_travTicksAt),
+                    static_cast<unsigned long long>(g_travWritesTotal.load() - g_travWritesAt),
+                    static_cast<unsigned long long>(g_travRotZeroed.load() - g_travRotZeroedAt),
+                    static_cast<unsigned long long>(g_travOwnerMiss.load()));
+    }
+}
+
+// Game thread, g_coldMutex held: diagnostic trace of a traversal in third person (mm.trace on, the setting on or off), so an
+// in-game A/B shows whether the game turns V onto the look: entity yaw (feed and hook), YawInput, the look yaw the game
+// holds (entity + YawInput), the written target, heading lock, unlock blend and the RotateEntityToCamera reads.
+void TravTraceLocked(bool aWant, bool aTraversal, float aFeedYaw, float aCamYaw, int64_t aNow)
+{
+    g_travTrace.store(aWant, std::memory_order_relaxed);
+    if (!aWant)
+    {
+        g_travTraceOn = false;
+        return;
+    }
+    const uint64_t rot = g_rotCalls.load(std::memory_order_relaxed);
+    if (!g_travTraceOn)
+    {
+        g_travTraceOn = true;
+        g_travTraceT0 = aNow;
+        g_travTraceLastNs = 0;
+        g_travTraceLines = 0;
+        g_travTraceRotAt = rot;
+        g_travTraceLocked = -1;
+        LogInfo("UTPP gamelook trav: trace start (setting=%d hold=%d feedEnt=%.1f cam=%.1f lookWrite=%d target=%.1f; %s)",
+                g_travKeep.load() ? 1 : 0, g_travHold.load() ? 1 : 0, static_cast<double>(aFeedYaw),
+                static_cast<double>(aCamYaw), g_active.load() ? 1 : 0, static_cast<double>(g_targetYaw.load()),
+                RotLastLocked(aNow).c_str());
+    }
+    const int lockedNow = g_travLocked.load(std::memory_order_relaxed) ? 1 : 0;
+    const bool lockFlip = g_travTraceLocked >= 0 && lockedNow != g_travTraceLocked; // heading lock change: never throttled
+    if (g_travTraceLines >= kTravTraceMaxLines || (!lockFlip && aNow - g_travTraceLastNs < kTravTraceStepNs))
+        return;
+    ++g_travTraceLines;
+    g_travTraceLastNs = aNow;
+    g_travTraceLocked = lockedNow;
+    const float ent = g_travEntYaw.load(), yawIn = g_travYawIn.load();
+    const int64_t tick = g_travTickNs.load(std::memory_order_relaxed);
+    LogInfo("UTPP gamelook trav: t=+%.3f detail=%d hold=%d feedEnt=%.1f cam=%.1f hookEnt=%.1f yawIn=%.1f look=%.1f "
+            "target=%.1f locked=%d unlockBlend=%.3f hookTickAge=%.0fms holdDelta=%.2f rotReads=+%llu rotYaw=%.2f rotZeroed=%d",
+            static_cast<double>(aNow - g_travTraceT0) * 1e-9, aTraversal ? 1 : 0, g_travHold.load() ? 1 : 0,
+            static_cast<double>(aFeedYaw), static_cast<double>(aCamYaw), static_cast<double>(ent),
+            static_cast<double>(yawIn), static_cast<double>(Wrap180(ent + yawIn)), static_cast<double>(g_targetYaw.load()),
+            lockedNow, static_cast<double>(g_travBlend.load()),
+            tick != 0 ? static_cast<double>(aNow - tick) * 1e-6 : -1.0, static_cast<double>(g_travLastDelta.load()),
+            static_cast<unsigned long long>(rot - g_travTraceRotAt), static_cast<double>(g_rotLastYaw.load()),
+            g_rotLastZeroed.load() ? 1 : 0);
+}
+} // namespace
+
+bool SetTraversalKeepFacing(bool aOn)
 {
     std::lock_guard lock(g_coldMutex);
-    const EdgeEvent ev = g_vehEdge.Feed(aVehicleBit, aTpp);
+    g_travKeep.store(aOn, std::memory_order_relaxed);
+    if (!aOn)
+        TravEventLocked(g_travLook.Close(), false, NowNs());
+    return true;
+}
+
+bool TraversalKeepFacing()
+{
+    return g_travKeep.load(std::memory_order_relaxed);
+}
+
+bool TraversalStart(bool aUtppTpp)
+{
+    std::lock_guard lock(g_coldMutex);
     const int64_t now = NowNs();
+    const TravEvent ev = g_travLook.Arm(g_travKeep.load(std::memory_order_relaxed), aUtppTpp, static_cast<double>(now) * 1e-9);
+    TravEventLocked(ev, true, now);
+    return g_travHold.load(std::memory_order_relaxed);
+}
+
+void OnFeed(bool aVehicleBit, bool aTpp, bool aTraversal, bool aTrace, float aEntityYaw, float aCameraYaw)
+{
+    std::lock_guard lock(g_coldMutex);
+    const int64_t now = NowNs();
+    {
+        // traversal look hold: opened by a traversal feed (unless a state enter opened it already), closed after the tail
+        const TravEvent tev = g_travLook.Feed(g_travKeep.load(std::memory_order_relaxed), aTraversal, aTpp,
+                                              static_cast<double>(now) * 1e-9);
+        TravEventLocked(tev, false, now);
+        TravTraceLocked(aTrace && aTpp && (aTraversal || g_travHold.load(std::memory_order_relaxed)), aTraversal, aEntityYaw,
+                        aCameraYaw, now);
+    }
+    const EdgeEvent ev = g_vehEdge.Feed(aVehicleBit, aTpp);
     if (ev == EdgeEvent::Cancel)
     {
         const int64_t arm = g_edgeArmNs.load(std::memory_order_relaxed);
@@ -1257,9 +1486,14 @@ std::string Status()
 {
     std::string why, inst, edgeLast;
     uint64_t sets, fails, stops, aheadSets, aheadBad, rearms, edgeNoTpp, edgeCancels, edgeArmFails, exitStarts, exitNoTpp;
+    uint64_t travWindows, travEarly, travUnconfirmed, travArmFails;
     float entCheck;
     {
         std::lock_guard lock(g_coldMutex);
+        travWindows = g_travLook.windows;
+        travEarly = g_travLook.earlyArms;
+        travUnconfirmed = g_travLook.unconfirmed;
+        travArmFails = g_travArmFails;
         edgeLast = g_edgeLast;
         edgeNoTpp = g_edgeNoTpp;
         edgeCancels = g_edgeCancels;
@@ -1340,6 +1574,13 @@ std::string Status()
                   static_cast<unsigned long long>(exitStarts), static_cast<unsigned long long>(exitNoTpp),
                   u(g_exitExpired), g_exitArmNs.load() != 0 ? 1 : 0, g_rotHook.load() ? 1 : 0, u(g_rotCalls),
                   u(g_rotZeroed), u(g_rotPassed), u(g_rotNotValue));
+    s += buf;
+    std::snprintf(buf, sizeof(buf),
+                  "travKeep=%d travHold=%d travWindows=%llu travEarlyArms=%llu travUnconfirmed=%llu travArmFails=%llu "
+                  "travWrites=%llu travRotZeroed=%llu ",
+                  g_travKeep.load() ? 1 : 0, g_travHold.load() ? 1 : 0, static_cast<unsigned long long>(travWindows),
+                  static_cast<unsigned long long>(travEarly), static_cast<unsigned long long>(travUnconfirmed),
+                  static_cast<unsigned long long>(travArmFails), u(g_travWritesTotal), u(g_travRotZeroed));
     s += buf;
     s += "edge=\"" + edgeLast + "\" last=\"" + why + "\" install=\"" + inst + "\"";
     g_maxAbsYawDelta.store(0.0f, std::memory_order_relaxed); // per status interval

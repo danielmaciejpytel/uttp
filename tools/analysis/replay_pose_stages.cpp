@@ -394,6 +394,8 @@ void ApplyLoggedSettings(const std::string& aLog, int& aApplied, int& aUnknown)
         else if (name == "MMClimbRelease") motionhost::SetClimbRelease(arg(0) != 0);
         else if (name == "MMFirmFeet") motionhost::SetFirmFeet(flag(0));
         else if (name == "MMFastTurnExit") motionhost::SetFastTurnExit(flag(0));
+        else if (name == "MMTraversalExitKeepPace") motionhost::SetTraversalExitKeepPace(flag(0));
+        else if (name == "MMTraversalKeepFacing") {} // game look option (no effect on the replayed pose)
         else if (name == "MMSteadyAirPicks") motiondriver::SetSteadyAirPicks(flag(0));
         else if (name == "MMFootYawLock") motionhost::SetFootYawLock(flag(0));
         else if (name == "MMTurnFootPin") motionhost::SetTurnFootPin(flag(0));

@@ -144,6 +144,14 @@ public native func UTPPSetMMTraversalFinishClip(on: Bool) -> Bool
 // Obstacle contact of traversal animations (DLL default on; CET setting traversal.obstacleContact): the supporting hand is placed
 // on the obstacle's edge and V's body is kept out of the obstacle. Always true. Keep in sync with MotionDriverNatives.cpp.
 public native func UTPPSetMMTraversalObstacleContact(on: Bool) -> Bool
+// Running pace after climbs (DLL default off; CET setting traversal.exitKeepPace): right after the game's climb or vault hands V
+// back with the stick held, the capsule keeps the game's own acceleration until V runs again (at most 0.4 s). Always true. Keep in
+// sync with MotionDriverNatives.cpp.
+public native func UTPPSetMMTraversalExitKeepPace(on: Bool) -> Bool
+// Keep facing direction during vaults (DLL default off; CET setting traversal.keepFacing): during the game's own vault or climb
+// in third person the game look is held along V, so the game does not turn V onto the camera direction (input/GameLook.cpp).
+// Always true. Keep in sync with Main.cpp.
+public native func UTPPSetMMTraversalKeepFacing(on: Bool) -> Bool
 // Steady picks in jumps, landings and traversal exits (DLL default off; CET setting mm.steadyAirPicks): no landing on a ledge-edge
 // graze, no new take-off clip while falling, one landing clip per landing and a held traversal exit. Always true. Keep in sync with
 // MotionDriverNatives.cpp.

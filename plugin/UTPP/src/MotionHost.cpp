@@ -30,6 +30,7 @@
 #include "MutationSelect.hpp"
 #include "State.hpp"
 #include "mm/TurnExit.hpp"
+#include "mm/TraversalExitPace.hpp"
 #include "mm/AirState.hpp" // AIR HOLD stage
 #include "mm/AirTable.hpp" // AIR CLIPS stage
 #include "mm/BodyTurn.hpp"
@@ -112,6 +113,7 @@ int64_t g_lastFeedTicks = 0;
 
 // diagnostic trace
 bool g_trace = false;
+std::atomic<bool> g_traceFlag{false}; // copy of g_trace for readers outside g_mutex (TraceOn)
 
 // speed mapping (defaults: game run measured 3.85 m/s in 2.31; db = motion subset loops after retarget scaling)
 // Per locomotion state: up to 3 (game m/s -> database m/s) points, piecewise linear through (0,0), extrapolated
@@ -342,6 +344,9 @@ bool g_followFed = false;        // last feed used the follow mode (body spring 
 bool g_fastTurnExitOn = false;   // quick straightening after turns (CET mm.fastTurnExit, default off)
 turnexit::Detector g_turnExit;   // mm/TurnExit.hpp: end of a sustained turn of the input heading while running
 constexpr float kTurnExitMinSpeed = 2.0f; // m/s, planar capsule speed of a run
+bool g_travExitPaceOn = false;   // running pace after climbs (CET traversal.exitKeepPace, default off)
+travexit::Window g_travExit;     // mm/TraversalExitPace.hpp: window after the hand-back from the game's climb / vault
+uint64_t g_travExitAccel = 0;    // acceleration queries answered with the game's own acceleration by that window
 bool g_dwellOn = true;           // kill switch UTPPSetMMDwell: minimum segment dwell + relative cost threshold
 float g_minDwell = 0.3f, g_dwellRatio = 0.5f;
 bool g_curationOn = true;        // kill switch UTPPSetMMCuration: per-search clip-class exclusion
@@ -2670,6 +2675,7 @@ void ResetSessionStateLocked()
     g_bodyTurnFed = false;
     g_followFed = false;
     g_turnExit.Reset();
+    g_travExit.Reset();
     g_lastCmdTicks = 0;
     g_lastCmdDeg = g_lastCmdCurDeg = g_lastCmdBaseDeg = g_lastCmdDt = 0.0f;
     g_cmdFeed = ~0ull;
@@ -3915,6 +3921,8 @@ void Feed(const FeedInput& aRawIn)
     ++g_feedCalls;
     if (!aRawIn.synthetic)
         ragdoll::g_recoverWindow.Step(PsmDetailOf(aRawIn.psmBlock), aRawIn.dt); // section 5: opens when the knockdown detail ends
+    if (!aRawIn.synthetic) // running pace after climbs: the hand-back from the game's climb / vault opens the window
+        g_travExit.Feed((aRawIn.psmBlock & kPsmDetailed) != 0 && PsmIsClimbDetail(PsmDetailOf(aRawIn.psmBlock)), aRawIn.dt);
     g_motionHandbackFeed = false;
     g_chestValid = false; // B2 strafe S2: set by the leg pipeline of this feed
     g_lastFeed = aRaw;
@@ -6290,6 +6298,22 @@ float AccelTarget(float aBaseAccel, float aAppliedMul)
         loco > 0 && loco < 4)
         t = (g_capSyncOn && g_accelTarget[loco] != 0.0f && g_capProfile.accel[loco] > 0.0f) ? g_capProfile.accel[loco] // 0.5.9
                                                                                               : g_accelTarget[loco];
+    // Running pace after climbs (traversal.exitKeepPace): right after the hand-back from the game's climb / vault, with the
+    // stick held and the capsule below the locomotion speed, the game's own acceleration stays (0 = no target) instead of the
+    // start profile, so V does not start again from standing on top of the obstacle. Off = the start profile as before. The
+    // window is checked before the large-turn block below, which still lowers the acceleration in a sharp turn.
+    if (t > 0.0f && g_travExitPaceOn)
+    {
+        const float mv = std::sqrt(g_lastFeed.move[0] * g_lastFeed.move[0] + g_lastFeed.move[1] * g_lastFeed.move[1]);
+        const float vx = std::isfinite(g_lastFeed.velWorld[0]) ? g_lastFeed.velWorld[0] : 0.0f;
+        const float vy = std::isfinite(g_lastFeed.velWorld[1]) ? g_lastFeed.velWorld[1] : 0.0f;
+        const float want = g_stateTargetSpeed[loco] * std::fmin(mv, 1.0f);
+        if (g_travExit.Want(mv, std::sqrt(vx * vx + vy * vy), want))
+        {
+            t = 0.0f;
+            ++g_travExitAccel;
+        }
+    }
     // 0.3.8: during an animation-led large turn (|target - body| > 90 deg, stick held) the capsule acceleration is lowered
     // to the pivot clips' redirect rate, so the capsule does not slide sideways / backwards ahead of the turning body.
     g_pivotAccelActive = false;
@@ -6440,6 +6464,12 @@ void SetTrace(bool aOn)
 {
     std::lock_guard lock(g_mutex);
     g_trace = aOn;
+    g_traceFlag.store(aOn, std::memory_order_relaxed);
+}
+
+bool TraceOn()
+{
+    return g_traceFlag.load(std::memory_order_relaxed);
 }
 
 void SetLogger(void (*aLog)(const char*))
@@ -6906,7 +6936,8 @@ std::string Status()
         char s9[1024];
         std::snprintf(s9, sizeof s9, " capsuleSync=%d decelTarget=%.2f decelBase=%.2f decelMul=%.3f decelQueries=%llu decelActive=%llu "
                       "capAccel=%.2f/%.2f/%.2f capDecel=%.2f/%.2f/%.2f offCatchup=%d catchCfg=%.2f/%.2f/%.2f/%.3f offSoftS=%.2f offSatS=%.2f "
-                      "offFar=%.2f offFarMax=%.2f offSoftDecays=%llu footSlip=%.3f/%.3f footSlips=%llu trajCal=%d trajHl=%.3f trajCalFeeds=%llu",
+                      "offFar=%.2f offFarMax=%.2f offSoftDecays=%llu footSlip=%.3f/%.3f footSlips=%llu trajCal=%d trajHl=%.3f trajCalFeeds=%llu "
+                      "travExitPace=%d travExitAccel=%llu/%llu",
                       g_capSyncOn ? 1 : 0, static_cast<double>(g_decelLastTarget), static_cast<double>(g_decelBase),
                       static_cast<double>(g_decelMul), static_cast<unsigned long long>(g_decelQueries),
                       static_cast<unsigned long long>(g_decelActive), static_cast<double>(g_capProfile.accel[1]),
@@ -6918,7 +6949,9 @@ std::string Status()
                       static_cast<double>(od.farTimeMax), static_cast<unsigned long long>(od.softDecays),
                       static_cast<double>(g_catchupOn ? g_slipStart : 0.0f), static_cast<double>(g_slipHalflife),
                       static_cast<unsigned long long>(g_footLock.Diagnostics().slips), g_trajCalOn ? 1 : 0,
-                      static_cast<double>(g_trajHlApplied), static_cast<unsigned long long>(g_trajCalFeeds));
+                      static_cast<double>(g_trajHlApplied), static_cast<unsigned long long>(g_trajCalFeeds),
+                      g_travExitPaceOn ? 1 : 0, static_cast<unsigned long long>(g_travExitAccel),
+                      static_cast<unsigned long long>(g_travExit.Opens()));
         out += s9;
         // 0.6.0
         char s6[640];
@@ -7506,6 +7539,21 @@ bool SetFastTurnExit(bool aOn)
         g_turnExit.Reset();
     g_fastTurnExitOn = aOn;
     return true;
+}
+
+bool SetTraversalExitKeepPace(bool aOn)
+{
+    std::lock_guard lock(g_mutex);
+    if (g_travExitPaceOn != aOn)
+        g_travExit.Reset();
+    g_travExitPaceOn = aOn;
+    return true;
+}
+
+bool TraversalExitKeepPace()
+{
+    std::lock_guard lock(g_mutex);
+    return g_travExitPaceOn;
 }
 
 bool FastTurnExit()
