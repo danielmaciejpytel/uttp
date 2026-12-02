@@ -32,8 +32,8 @@ enum class Outcome : uint32_t { Committed, Ragdoll, Gate, Identity, Perspective,
 inline constexpr const char* kOutcomeNames[size_t(Outcome::Count)] = {
     "commit", "ragdoll", "gate", "identity", "perspective", "receipt", "body", "build", "commitrej", "noeval", "probe",
     "ref", "fade", "noref"};
-inline constexpr size_t kWriterRows = 7; // mm::corewrite::kWriterCount writers + kNoWriter
-inline constexpr size_t kNoWriter = 6;
+inline constexpr size_t kWriterRows = 8; // mm::corewrite::kWriterCount writers + kNoWriter
+inline constexpr size_t kNoWriter = 7;
 struct Coverage
 {
     uint64_t calls = 0; // player FK calls counted (evaluated or not)

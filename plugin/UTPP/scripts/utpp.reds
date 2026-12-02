@@ -26,6 +26,9 @@ public native func UTPPBodyPoseTraceContinuous(on: Bool) -> Bool
 // Skin helper recompute on the frames of the core writers that run at motion weight 0 (vehicle transition, vehicle guards, seated neck
 // cut, vault torso). On by default; off = only the frames of the published pose are recomputed. Always returns true.
 public native func UTPPSetHelperZeroWeightWriters(on: Bool) -> Bool
+// Rig length guard: the spine, neck, head, legs, feet, forearms and hands keep V's own bone lengths (within a band) when a game animation
+// pulls the joints apart (a released vault or slide, a heavy landing). Off by default. Always returns true.
+public native func UTPPSetRigLengthGuard(on: Bool) -> Bool
 // Melee full pose: at a clip switch the arms and the spine above the layer blend from the pose of the previous frame into the new clip
 // over 0.1 s instead of the game's hard cut. Off by default. Always returns true.
 public native func UTPPSetMeleeSwitchBlend(on: Bool) -> Bool
