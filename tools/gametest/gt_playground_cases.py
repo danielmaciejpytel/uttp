@@ -50,7 +50,7 @@ EXPECTED = {
     'traversal.finishClip': True, 'traversal.obstacleContact': True, 'camera.sideRelief': True,
     'bodyturn.meleeFreeStrike': True, 'bodyturn.meleeStrikeTurn': True,
     'traversal.obstacleReach': True, 'traversal.dropVault': True, 'traversal.jumpStartGround': True,
-    'traversal.rejectedFallback': True, 'mm.steadyAirPicks': True, 'mm.fastTurnExit': True,
+    'traversal.rejectedFallback': True, 'mm.steadyAirPicks': True, 'mm.fastTurnExit': True, 'traversal.noClipVault': True,
     'camera.vaultRise': 0.6, 'camera.collision': True,
     'melee.fullBody': True, 'melee.guard': True, 'melee.guardFullBody': False, 'melee.aimTilt': True,
     'bodyturn.shooterMode': False, 'camera.side': 1, 'animation.pack': 'utpp',
@@ -188,6 +188,10 @@ PILLAR_STACK = 'LevelBlock_Traversable13.StaticMesh'   # the 4.5 m stack p01 spr
 PILLAR_PAST_Y = 2206.1                                  # world y of its far end: V must still run when she passes it
 TAIL = (r'UTPP trav tail: start', 1)
 CONTACT = (r'UTPP trav contact: depth=', 1)
+# traversal.noClipVault: a game vault the mod would leave to the game's own slide is refused (DLL check line, verdict 0)
+REFUSED = (r'UTPP trav check: action=9 .*verdict=0 ', 1)
+# a game vault that started (refused or not, the check line is not a start)
+VAULT_START = r'UTPP trav: action=9 '
 
 CASES = [
     case('t01_chain_run', 'trav', (1580.90, 2182.25, 0.0), 0.0, moving(JOG, [1.8, 2.92, 3.93, 4.95], 5.9),
@@ -245,14 +249,18 @@ CASES = [
     # set playground_feedback: the situations of a player session (start, course and speed taken from its capsule trail);
     # the proofs only show that the situation happened, the options are compared from the logs
     case('u01_wide_block_sprint', 'trav', (1574.92, 2209.19, 0.0), -107.0, moving(SPRINT, [1.16], 1.65, sprint=True),
-         'sprint at the 1 m box that is 2 m deep along the course (obliquely, course -107)',
-         [(r'UTPP trav: action=\d+ .*decision=', 1)], presses=1, group='feedback', clear=4.6),
+         'sprint at the 1 m box that is 2 m deep along the course (obliquely, course -107): the game vault (its slide would '
+         'pass through the box) is refused and V climbs onto the box',
+         [REFUSED, (r'UTPP trav: action=8 .*decision=Mantle', 1)], presses=1, group='feedback', clear=4.6,
+         absent=[VAULT_START]),
     case('u02_oblique_jog', 'trav', (1577.65, 2204.32, 0.0), -138.0, moving(JOG, [1.53], 2.7),
-         'jog obliquely (42 deg off the face normal) at the 1.2 m box, 0.5 m deep: the game reports it wider than it is',
-         [(r'UTPP trav: action=9 .*decision=', 1)], presses=1, group='feedback', clear=4.4),
+         'jog obliquely (42 deg off the face normal) at the 1.2 m box, 0.5 m deep: the game reports it wider than it is '
+         '(traversal.trueDepthVault on: hurdle; off: the game vault is refused and V climbs)',
+         [(r'UTPP trav(?: check)?: action=9 .*decision=', 1)], presses=1, group='feedback', clear=4.4),
     case('u02_corner_sprint', 'trav', (1583.75, 2212.12, 0.0), 158.0, moving(SPRINT, [1.25], 1.9, sprint=True),
-         'sprint very obliquely (68 deg) at the side of the 1 m box beside the 3.5 m stack: reported wide, game slide',
-         [(r'UTPP trav: action=9 .*decision=', 1)], presses=1, group='feedback', clear=4.0),
+         'sprint very obliquely (68 deg) at the side of the 1 m box beside the 3.5 m stack: reported wide, the game vault '
+         'is refused (no slide through the box)',
+         [(r'UTPP trav(?: check)?: action=9 .*decision=', 1)], presses=1, group='feedback', clear=4.0),
     case('u03_stand_hurdle_back', 'trav', (1581.00, 2199.50, 0.2), 0.0, standing(),
          'stand hurdle over the 1.2 m box from the 0.2 m step toward the camera (stick back / S)',
          [(r'UTPP trav: action=9 .*v=0\.\d .*decision=', 1)], presses=1, cam_back=True, group='feedback', clear=0.2),
@@ -401,9 +409,9 @@ CAM_RE = re.compile(r'camTrace .*?body=([-\d.]+) out=([-\d.]+) pitch=\S+ .*?free
 CLIP_RE = re.compile(r'^UTPP MOTION .*? clip=(\d+:\S+)')
 MASK_RE = re.compile(r'UTPP MMMASK (?:on|off) reasons=0x([0-9A-Fa-f]+)')
 MARK_RE = re.compile(r'\[night\] PGRUN case=(\S+)')
-KEEP = ('UTPP trav:', 'UTPP trav contact:', 'UTPP trav tail:', '[utpp_jump_probe]', 'MMAIR phase=TakeOff', 'MMAIR phase=Recover',
-        'travRelease', 'camera vault rise', 'camera side relief', 'MMMELEEFULL', 'MMMASK', 'MMGUARD', 'melee strike turn',
-        '[night] FISTS')
+KEEP = ('UTPP trav:', 'UTPP trav check:', '[utpp_trav]', 'UTPP trav contact:', 'UTPP trav tail:', '[utpp_jump_probe]',
+        'MMAIR phase=TakeOff', 'MMAIR phase=Recover', 'travRelease', 'camera vault rise', 'camera side relief', 'MMMELEEFULL',
+        'MMMASK', 'MMGUARD', 'melee strike turn', '[night] FISTS')
 
 
 def angle_diff(a: float, b: float) -> float:

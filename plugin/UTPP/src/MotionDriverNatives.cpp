@@ -388,6 +388,90 @@ void Native_FeedTraversal(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, b
         *aOut = ok;
 }
 
+// UTPPMMTraversalVaultPlayable (scripts/utpp_traversal.reds, VaultDecisions.EnterCondition wrap, only on a frame the game's vault check
+// passes; option traversal.noClipVault): the verdict of motiondriver::QueryTraversalVault for the event UTPPFeedTraversal would send for
+// that vault, with the obstacle kind and the measured back floor passed directly (the one-event pending values of the real feed are
+// not touched). The back floor is quantised like UTPPFeedTraversalBackFloor. -1 / 0 / 1 / 2 as QueryTraversalVault.
+void Native_MMTraversalVaultPlayable(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, int32_t* aOut, int64_t)
+{
+    RED4ext::Vector4 top{}, normal{}, behind{}, end{}, input{}, pos{}, fwd{};
+    float topExtent = 0.0f, speed = 0.0f, fwdStep = -1.0f;
+    float floorM[2] = {-1.0f, -1.0f};
+    bool airborne = false, dropVault = false;
+    int32_t kind = 0;
+    RED4ext::GetParameter(aFrame, &top);
+    RED4ext::GetParameter(aFrame, &normal);
+    RED4ext::GetParameter(aFrame, &topExtent);
+    RED4ext::GetParameter(aFrame, &behind);
+    RED4ext::GetParameter(aFrame, &end);
+    RED4ext::GetParameter(aFrame, &input);
+    RED4ext::GetParameter(aFrame, &pos);
+    RED4ext::GetParameter(aFrame, &fwd);
+    RED4ext::GetParameter(aFrame, &speed);
+    RED4ext::GetParameter(aFrame, &airborne);
+    RED4ext::GetParameter(aFrame, &fwdStep);
+    RED4ext::GetParameter(aFrame, &kind);
+    RED4ext::GetParameter(aFrame, &floorM[0]);
+    RED4ext::GetParameter(aFrame, &floorM[1]);
+    RED4ext::GetParameter(aFrame, &dropVault);
+    aFrame->code++; // ParamEnd
+    TraversalEvent ev;
+    auto put = [](float* aDst, const RED4ext::Vector4& aV) {
+        aDst[0] = aV.X;
+        aDst[1] = aV.Y;
+        aDst[2] = aV.Z;
+    };
+    ev.action = 9;
+    put(ev.topPoint, top);
+    put(ev.collisionNormal, normal);
+    ev.topExtent = topExtent;
+    put(ev.behindPoint, behind);
+    put(ev.obstacleEnd, end);
+    put(ev.inputDirection, input);
+    put(ev.playerPos, pos);
+    put(ev.ownerForward, fwd);
+    ev.speed = speed;
+    ev.airborne = airborne;
+    ev.climbSpeedModifier = 1.0f; // a vault sends 1 (utpp_motion.reds VaultEvents.OnEnter)
+    ev.haveTweaks = true;         // vault: no climb class / duration tweaks (-1 = defaults), only forwardStep
+    ev.highThreshold = ev.midThreshold = -1.0f;
+    for (int k = 0; k < 3; ++k)
+        ev.verticalDuration[k] = ev.horizontalDuration[k] = -1.0f;
+    ev.forwardStep = fwdStep;
+    ev.obstacleKind = kind >= kObstacleStatic && kind <= kObstacleOtherEntity ? kind : kObstacleStatic;
+    for (int k = 0; k < 2; ++k)
+    {
+        const float d = floorM[k];
+        const int32_t cm = std::isfinite(d) && d >= 0.0f ? static_cast<int32_t>((d < 99.0f ? d : 99.0f) * 100.0f + 0.5f) : -1;
+        ev.floorSample[k] = cm >= 0 ? static_cast<float>(cm) * 0.01f : -1.0f;
+        if (cm >= 0 && (ev.floorDepth < 0.0f || ev.floorSample[k] < ev.floorDepth))
+            ev.floorDepth = ev.floorSample[k];
+    }
+    ev.dropVault = dropVault;
+    int32_t verdict = -1;
+    try // natives run inside the game's script VM: no exception may leave them
+    {
+        verdict = QueryTraversalVault(ev);
+    }
+    catch (...)
+    {
+    }
+    if (aOut)
+        *aOut = verdict;
+}
+
+// CET utpp_motion traversal.noClipVault (default on)
+void Native_SetMMTraversalNoClipVault(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, bool* aOut, int64_t)
+{
+    bool on = false;
+    RED4ext::GetParameter(aFrame, &on);
+    aFrame->code++;
+    motiondriver::SetTraversalNoClipVault(on);
+    pluginlog::LogInfo("UTPPSetMMTraversalNoClipVault(%d) -> 1", on ? 1 : 0);
+    if (aOut)
+        *aOut = true;
+}
+
 // UTPPSetVehicleEntryHoldCap(seconds: Float) -> Void (scripts/utpp_vehicle_door.reds): per-mount limit of the standing-entry root hold
 // (vehtrans HOLD CAP). Seconds after the mount cut by which the visible root must be back on the entity path; < 0 = none.
 void Native_SetVehicleEntryHoldCap(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, void*, int64_t)
@@ -1178,6 +1262,29 @@ void RegisterNatives()
     f15->flags = flags; f15->AddParam("Int32", "mode"); f15->SetReturnType("Bool"); rtti->RegisterFunction(f15);
     auto* f16 = RED4ext::CGlobalFunction::Create("UTPPMMTraversalSlideSide", "UTPPMMTraversalSlideSide", &Native_MMTraversalSlideSide);
     f16->flags = flags; f16->SetReturnType("Int32"); rtti->RegisterFunction(f16);
+    auto* f17 = RED4ext::CGlobalFunction::Create("UTPPSetMMTraversalNoClipVault", "UTPPSetMMTraversalNoClipVault",
+                                                 &Native_SetMMTraversalNoClipVault);
+    f17->flags = flags; f17->AddParam("Bool", "on"); f17->SetReturnType("Bool"); rtti->RegisterFunction(f17);
+    auto* f18 = RED4ext::CGlobalFunction::Create("UTPPMMTraversalVaultPlayable", "UTPPMMTraversalVaultPlayable",
+                                                 &Native_MMTraversalVaultPlayable);
+    f18->flags = flags;
+    f18->AddParam("Vector4", "topPoint");
+    f18->AddParam("Vector4", "collisionNormal");
+    f18->AddParam("Float", "topExtent");
+    f18->AddParam("Vector4", "behindPoint");
+    f18->AddParam("Vector4", "obstacleEnd");
+    f18->AddParam("Vector4", "inputDirection");
+    f18->AddParam("Vector4", "playerPos");
+    f18->AddParam("Vector4", "ownerForward");
+    f18->AddParam("Float", "speed");
+    f18->AddParam("Bool", "airborne");
+    f18->AddParam("Float", "forwardStep");
+    f18->AddParam("Int32", "kind");
+    f18->AddParam("Float", "floorNearM");
+    f18->AddParam("Float", "floorFarM");
+    f18->AddParam("Bool", "dropVault");
+    f18->SetReturnType("Int32");
+    rtti->RegisterFunction(f18);
 
     // ragdoll R0 probe
     auto* r1 = RED4ext::CGlobalFunction::Create("UTPPRagdollGetUpProbe", "UTPPRagdollGetUpProbe", &Native_RagdollGetUpProbe);

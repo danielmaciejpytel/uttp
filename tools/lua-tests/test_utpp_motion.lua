@@ -116,6 +116,11 @@ local function mock()
       t.travDropFinish[#t.travDropFinish + 1] = on
       return true
     end,
+    setTravNoClipVault = function(on)
+      t.travNoClip = t.travNoClip or {}
+      t.travNoClip[#t.travNoClip + 1] = on
+      return true
+    end,
     setTravObstacleReach = function(on)
       t.travReach = t.travReach or {}
       t.travReach[#t.travReach + 1] = on
@@ -773,6 +778,19 @@ do
   check("drop vault finish switched on is sent once",
     #t.travDropFinish == 2 and t.travDropFinish[2] == true and v.Sync(t.api) == "same" and #t.travDropFinish == 2
     and #t.travTrueDepth == 2)
+end
+
+-- traversal.noClipVault (M.OPTIONS, default on, DLL default on): sent when motion comes on, a change is sent once and does not
+-- resend the other traversal options
+do
+  local v, t = fresh(), mock()
+  v.SetEnabled(true)
+  check("climb instead of passing through starts on and is sent when motion comes on",
+    v.want.travNoClipVault == true and v.Sync(t.api) == "enabled" and #t.travNoClip == 1 and t.travNoClip[1] == true)
+  v.SetOption("travNoClipVault", false, t.api)
+  check("climb instead of passing through switched off is sent once",
+    #t.travNoClip == 2 and t.travNoClip[2] == false and v.Sync(t.api) == "same" and #t.travNoClip == 2
+    and #t.travTrueDepth == 1 and #t.travDropFinish == 1)
 end
 
 -- mm.keepStanceOnDraw (M.OPTIONS, default on, DLL default off): sent when motion comes on, a change is sent once

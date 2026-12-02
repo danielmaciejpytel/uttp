@@ -672,6 +672,12 @@ protected const func EnterCondition(const stateContext: ref<StateContext>, const
   if !IsDefined(scriptInterface) || !IsDefined(scriptInterface.owner) {
     return result;
   }
+  // climb instead of passing through (traversal.noClipVault, utpp_traversal.reds): a vault the game's own slide would play is refused
+  if result && Equals(this.GetClassName(), n"VaultDecisions")
+      && UTPPNoClipVaultRefuses(scriptInterface, !this.IsTouchingGround(scriptInterface),
+                                this.GetStaticFloatParameterDefault("forwardStep", 0.50)) {
+    return false;
+  }
   let game: GameInstance = scriptInterface.owner.GetGame();
   let state: ref<UTPPVehicleVaultState> = UTPPVehicleVaultStateOf(game);
   if !IsDefined(state) || (result && !state.IsLog()) || (!result && !state.IsAssist() && !state.IsLog()) {

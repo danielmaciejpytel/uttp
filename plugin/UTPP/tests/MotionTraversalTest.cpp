@@ -22,6 +22,7 @@
 #include <cmath>
 #include <cstdio>
 #include <array>
+#include <chrono>
 #include <fstream>
 #include <map>
 #include <sstream>
@@ -1211,6 +1212,99 @@ static void TrueDepthVault(const DecisionTable& aT, const TraversalFile& aF, con
     Check(SamePlan(plan(bad, Config{}), plan(bad, on)), r + " true depth: a non-positive depth along the facing keeps topExtent");
 }
 
+// Vault verdict (option traversal.noClipVault, PlanVaultVerdict): 0 where the start of the game vault would hand it to the game's own
+// vault animation, 1 where the motion montage plays, 2 for a vault over a vehicle; always the verdict of the plan PlanTraversal returns
+// for the same inputs. Prints how many grid vaults would be refused (verdict 0) and the time of one plan.
+static void VaultVerdicts(const DecisionTable& aT, const TraversalFile& aF, const char* aRig)
+{
+    const std::string r(aRig);
+    const Config cfg; // the driver's defaults (finish clip, jump start, rejected fallback on; true depth / drop vault off)
+    auto verdict = [&](const Case& aC, const Config& aCfg, Plan* aP = nullptr) {
+        return PlanVaultVerdict(aT, aF, aC.o, aC.c, GameTweaks{}, aCfg, aP);
+    };
+    // the logged block: 1 m high, 2.0 m deep along the course, topExtent 2.06-2.09, sprint / run
+    for (const Case& k : {MakeShallowVault(1.00, 2.09, 2.00, 8.2, 0.8), MakeShallowVault(1.00, 2.06, 1.99, 6.7, 1.2),
+                          MakeShallowVault(1.00, 2.08, 2.00, 3.8, 0.8)})
+    {
+        Plan p;
+        const VaultVerdict v = verdict(k, cfg, &p);
+        Check(v == VaultVerdict::GameAnimation && p.result == StartResult::Unsupported && p.decision.actionName == "Mantle",
+              r + " verdict [" + k.tag + "]: a block 2 m deep must be refused (0, table Mantle), got " + std::to_string(int(v)) + " " +
+                  Describe(p));
+        Case veh = k;
+        veh.o.kind = 1;
+        Check(verdict(veh, cfg) == VaultVerdict::Vehicle, r + " verdict [" + k.tag + "]: over a vehicle it stays the game's (2)");
+        Case other = k;
+        other.o.kind = 2;
+        Check(verdict(other, cfg) == VaultVerdict::GameAnimation, r + " verdict [" + k.tag + "]: another entity is refused like geometry");
+    }
+    // a normal hurdle block (1.0 / 1.2 m high, 0.2-0.5 m deep) at walk, run and sprint: the motion montage plays
+    for (const Case& k : {MakeVault(1.0, 0.2, 0.0, 3.9, 0.8, 0.0, false), MakeVault(1.0, 0.45, 0.0, 3.9, 0.8, 0.0, false),
+                          MakeVault(1.2, 0.5, 0.0, 6.7, 1.2, 0.0, false), MakeVault(1.0, 0.2, 0.0, 1.6, 0.6, 0.0, false)})
+    {
+        Plan p;
+        const VaultVerdict v = verdict(k, cfg, &p);
+        Check(v == VaultVerdict::Montage && p.result == StartResult::Ok && p.montage && p.montage->action == "Hurdle",
+              r + " verdict [" + k.tag + "]: a hurdle block must play the montage (1), got " + std::to_string(int(v)) + " " + Describe(p));
+        Case veh = k;
+        veh.o.kind = 1;
+        Check(verdict(veh, cfg) == VaultVerdict::Vehicle, r + " verdict [" + k.tag + "]: over a vehicle it stays the game's (2)");
+    }
+    // a vault into a drop with the drop option on (the default menu value): the vault-and-fall montage plays
+    {
+        Case k = MakeVault(1.0, 0.2, 0.0, 3.9, 0.9, 0.0, false);
+        k.o.floorDepthM = 4.5;
+        Config drop = cfg;
+        drop.dropVault = true;
+        Plan p;
+        const VaultVerdict v = verdict(k, drop, &p);
+        std::printf("%s verdict [%s, drop 4.5 m]: %d %s\n", aRig, k.tag.c_str(), int(v), Describe(p).c_str());
+        Check(v == VaultVerdict::Montage, r + " verdict: a vault into a drop must play the montage (1), got " + Describe(p));
+    }
+    // the verdict is the plan's: over the grids, VaultVerdictOf(plan) equals PlanVaultVerdict and only Ok plans count as 1
+    struct Grid
+    {
+        const char* name;
+        std::vector<Case> cases;
+    };
+    const Grid grids[] = {{"vault", VaultCases()}, {"wide vault", WideVaultCases()}, {"low hurdle", LowHurdleCases()}};
+    for (const Grid& g : grids)
+    {
+        int n = 0, refused = 0, mismatch = 0;
+        std::map<std::string, int> why;
+        for (const Case& c : g.cases)
+        {
+            ++n;
+            Plan p;
+            const VaultVerdict v = verdict(c, cfg, &p);
+            const Plan q = PlanTraversal(aT, aF, c.o, c.c, GameTweaks{}, cfg);
+            if (v != VaultVerdictOf(c.o, cfg, q) || (v == VaultVerdict::Montage) != (q.result == StartResult::Ok))
+                ++mismatch;
+            if (v == VaultVerdict::GameAnimation)
+            {
+                ++refused;
+                ++why[std::string(ToString(p.result)) + "(" + (p.reason && p.reason[0] ? p.reason : "-") + ")"];
+            }
+        }
+        std::printf("%s verdict %s grid: %d of %d refused (0)", aRig, g.name, refused, n);
+        for (const auto& [k, c] : why)
+            std::printf(" %s %d", k.c_str(), c);
+        std::printf("\n");
+        Check(mismatch == 0, r + " verdict " + g.name + " grid: the verdict must be the plan's (" + std::to_string(mismatch) + " differ)");
+    }
+    // cost of one verdict (one PlanTraversal): the deep block and a hurdle
+    for (const Case& k : {MakeShallowVault(1.00, 2.09, 2.00, 8.2, 0.8), MakeVault(1.0, 0.2, 0.0, 3.9, 0.8, 0.0, false)})
+    {
+        const int reps = 50;
+        const auto t0 = std::chrono::steady_clock::now();
+        int sink = 0;
+        for (int i = 0; i < reps; ++i)
+            sink += int(verdict(k, cfg));
+        const double us = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count() / reps;
+        std::printf("%s verdict cost [%s]: %.1f us per call (verdict %d)\n", aRig, k.tag.c_str(), us, sink / reps);
+    }
+}
+
 // Config::dropVaultFinish on the recorded drop stations: off = identical plans; on = the hand-back moves on to the first searchable
 // exit frame of the montage (rate, start and the vault part unchanged), the plan keeps a release tail, and the tail is not ended by
 // the fall (the other aborts unchanged).
@@ -1601,6 +1695,7 @@ int main(int argc, char** argv)
         DropVault(table, files[i], rigs[i]);
         TrueDepthVault(table, files[i], rigs[i]);
         DropVaultFinish(table, files[i], rigs[i]);
+        VaultVerdicts(table, files[i], rigs[i]);
         const char* cn[6] = {"High", "Mid", "Low", "vault", "wide vault", "low hurdle"};
         for (int k = 0; k < 2; ++k)
             for (const auto& [alt, n] : (k == 0 ? tc : tv).alternatives)

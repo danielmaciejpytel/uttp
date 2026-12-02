@@ -200,6 +200,7 @@ return {
     ["traversal.finishClip"] = "true",
     ["traversal.jumpStartGround"] = "true",
     ["traversal.keepFacing"] = "false",
+    ["traversal.noClipVault"] = "true",
     ["traversal.obstacleContact"] = "true",
     ["traversal.obstacleReach"] = "true",
     ["traversal.rejectedFallback"] = "true",
@@ -337,6 +338,7 @@ return {
     "native UTPPSetMMTraversalKeepFacing(false)",
     "native UTPPSetMMTraversalExitKeepPace(false)",
     "native UTPPSetMMTraversalSlideSide(0)",
+    "native UTPPSetMMTraversalNoClipVault(true)",
     "native UTPPSetObstacleReach(true)",
     "native UTPPSetDropVault(true)",
     "native UTPPSetMMSteadyAirPicks(true)",
@@ -368,6 +370,7 @@ return {
     "apply traversal.keepFacing(false,\"ok\")",
     "apply traversal.exitKeepPace(false,\"ok\")",
     "apply traversal.slideSide(\"game\",\"ok\")",
+    "apply traversal.noClipVault(true,\"ok\")",
     "apply traversal.obstacleReach(true,\"ok\")",
     "apply traversal.dropVault(true,\"ok\")",
     "apply traversal.trueDepthVault(false,\"ok\")",
@@ -594,6 +597,7 @@ return {
     "apply traversal.keepFacing(false,\"ok\")",
     "apply traversal.exitKeepPace(false,\"ok\")",
     "apply traversal.slideSide(\"game\",\"ok\")",
+    "apply traversal.noClipVault(true,\"ok\")",
     "apply traversal.obstacleReach(true,\"ok\")",
     "apply traversal.dropVault(true,\"ok\")",
     "apply traversal.trueDepthVault(false,\"ok\")",
@@ -2459,6 +2463,14 @@ return {
       ["section"] = "animation",
       ["type"] = "bool"
     },
+    ["traversal.noClipVault"] = {
+      ["default"] = "true",
+      ["hasApply"] = true,
+      ["hold"] = false,
+      ["onOff"] = false,
+      ["section"] = "animation",
+      ["type"] = "bool"
+    },
     ["traversal.obstacleContact"] = {
       ["default"] = "true",
       ["hasApply"] = true,
@@ -2765,6 +2777,7 @@ return {
     ["traversal.finishClip"] = "true",
     ["traversal.jumpStartGround"] = "true",
     ["traversal.keepFacing"] = "false",
+    ["traversal.noClipVault"] = "true",
     ["traversal.obstacleContact"] = "true",
     ["traversal.obstacleReach"] = "true",
     ["traversal.rejectedFallback"] = "true",
@@ -2912,6 +2925,7 @@ return {
     "traversal.keepFacing",
     "traversal.exitKeepPace",
     "traversal.slideSide",
+    "traversal.noClipVault",
     "traversal.obstacleReach",
     "traversal.dropVault",
     "traversal.trueDepthVault",
@@ -3125,6 +3139,7 @@ return {
     "traversal.keepFacing",
     "traversal.exitKeepPace",
     "traversal.slideSide",
+    "traversal.noClipVault",
     "traversal.obstacleReach",
     "traversal.dropVault",
     "traversal.trueDepthVault",
@@ -3328,6 +3343,7 @@ return {
     "apply traversal.keepFacing(false,\"ok\")",
     "apply traversal.exitKeepPace(false,\"ok\")",
     "apply traversal.slideSide(\"game\",\"ok\")",
+    "apply traversal.noClipVault(true,\"ok\")",
     "apply traversal.obstacleReach(true,\"ok\")",
     "apply traversal.dropVault(true,\"ok\")",
     "apply traversal.trueDepthVault(false,\"ok\")",
@@ -3541,6 +3557,7 @@ traversal.obstacleContact=true\r\
 traversal.keepFacing=false\r\
 traversal.exitKeepPace=false\r\
 traversal.slideSide=game\r\
+traversal.noClipVault=true\r\
 traversal.obstacleReach=true\r\
 traversal.dropVault=true\r\
 traversal.trueDepthVault=false\r\
@@ -3706,6 +3723,7 @@ vehicle.jumpOutSidePush=true\r\
       "traversal.keepFacing",
       "traversal.exitKeepPace",
       "traversal.slideSide",
+      "traversal.noClipVault",
       "traversal.obstacleReach",
       "traversal.dropVault",
       "traversal.trueDepthVault",
@@ -4112,6 +4130,7 @@ vehicle.jumpOutSidePush=true\r\
     ["traversal.finishClip"] = "true",
     ["traversal.jumpStartGround"] = "true",
     ["traversal.keepFacing"] = "false",
+    ["traversal.noClipVault"] = "true",
     ["traversal.obstacleContact"] = "true",
     ["traversal.obstacleReach"] = "true",
     ["traversal.rejectedFallback"] = "true",
@@ -4228,6 +4247,7 @@ traversal.obstacleContact=true\r\
 traversal.keepFacing=false\r\
 traversal.exitKeepPace=false\r\
 traversal.slideSide=game\r\
+traversal.noClipVault=true\r\
 traversal.obstacleReach=true\r\
 traversal.dropVault=true\r\
 traversal.trueDepthVault=false\r\
@@ -4407,6 +4427,7 @@ other.module=42\r\
     "/utpp/animation|switch|traversal.keepFacing",
     "/utpp/animation|switch|traversal.exitKeepPace",
     "/utpp/animation|selector|traversal.slideSide",
+    "/utpp/animation|switch|traversal.noClipVault",
     "/utpp/animation|switch|traversal.obstacleReach",
     "/utpp/animation|switch|traversal.dropVault",
     "/utpp/animation|switch|traversal.trueDepthVault",

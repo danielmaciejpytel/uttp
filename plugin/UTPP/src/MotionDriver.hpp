@@ -664,6 +664,14 @@ void SetTraversalObstacleContact(bool aOn);
 // a release tail through the fall; the tail needs SetTraversalFinishClip on).
 void SetTraversalTrueDepthVault(bool aOn);
 void SetTraversalDropVaultFinish(bool aOn);
+// Climb instead of passing through (CET traversal.noClipVault, default on): QueryTraversalVault answers only while it is on.
+void SetTraversalNoClipVault(bool aOn);
+// Verdict on a game vault before the game starts it (aEv = the event UTPPFeedTraversal would send for it, action 9): planned with
+// the same inputs, options and driver state as FeedTraversal would plan it, on local values only (no pending event, plan, ownership,
+// probe counter except vaultChecks / vaultRefusals, or episode change). motiontrav::VaultVerdict: 1 the motion montage plays, 2 a
+// vehicle (the game's hood slide), 0 the game's own vault animation would play. -1 = no verdict: option off, motion off, released,
+// no bundle / traversal data for the body, a global fallback, or invalid input (the game's vault stays).
+int32_t QueryTraversalVault(const TraversalEvent& aEv);
 // UTPP-MOTION SEAM trav (task A, agreed with the runtime session): true while v2 owns the current Climb 8 / Vault 9
 // episode, i.e. it accepted a traversal plan for it. Lock-free (one std::atomic<bool> load, no v2 mutex): the v1 gate
 // ('travRelease', runtime side) calls it inside MMDriver Feed under the v1 g_mutex, before v2's Step of that feed.
@@ -694,6 +702,7 @@ struct TraversalProbe // tests / status
 {
     uint64_t events = 0, plans = 0, accepted = 0, yields = 0, frames = 0, handbacks = 0;
     uint64_t tails = 0;      // release tails started (finish traversal animations)
+    uint64_t vaultChecks = 0, vaultRefusals = 0; // QueryTraversalVault answers / verdicts 0 (the game vault is refused)
     bool tail = false;       // the montage plays on after the game left its vault / climb
     char tailEnd[16] = {};   // why the last tail ended ("landed", "turn", "movement", ...), "" while it runs
     float carry[3] = {};     // world offset still fading out on the MM frame of the last Step

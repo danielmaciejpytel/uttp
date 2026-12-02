@@ -1781,7 +1781,7 @@
    ]
   },
   "pg_u01_wide_block_sprint": {
-   "description": "test playground: sprint at the 1 m box that is 2 m deep along the course (obliquely, course -107)",
+   "description": "test playground: sprint at the 1 m box that is 2 m deep along the course (obliquely, course -107): the game vault (its slide would pass through the box) is refused and V climbs onto the box",
    "steps": [
     {
      "name": "settle",
@@ -1866,7 +1866,7 @@
    ]
   },
   "pg_u02_oblique_jog": {
-   "description": "test playground: jog obliquely (42 deg off the face normal) at the 1.2 m box, 0.5 m deep: the game reports it wider than it is",
+   "description": "test playground: jog obliquely (42 deg off the face normal) at the 1.2 m box, 0.5 m deep: the game reports it wider than it is (traversal.trueDepthVault on: hurdle; off: the game vault is refused and V climbs)",
    "steps": [
     {
      "name": "settle",
@@ -1946,7 +1946,7 @@
    ]
   },
   "pg_u02_corner_sprint": {
-   "description": "test playground: sprint very obliquely (68 deg) at the side of the 1 m box beside the 3.5 m stack: reported wide, game slide",
+   "description": "test playground: sprint very obliquely (68 deg) at the side of the 1 m box beside the 3.5 m stack: reported wide, the game vault is refused (no slide through the box)",
    "steps": [
     {
      "name": "settle",

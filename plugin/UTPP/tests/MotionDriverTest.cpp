@@ -1529,6 +1529,28 @@ int main(int argc, char** argv)
         const Fed climb = feed(drawn | (uint32_t(mm::adapter::kPsmClimb + 1) << mm::integ::kPsmDetailShift));
         Check(tripped3 && keptBefore3 && !climb.step && climb.budget && field("budgetKeep=") == "0",
               "8k2 climb in a kept pause: base path", "step " + std::to_string(climb.step) + " budgetKeep=" + field("budgetKeep="));
+        // vault query (traversal.noClipVault) inside a kept pause: the fed vault would end the keep and not be planned, so the
+        // game's vault animation would play -> refused (0); a vehicle stays the game's (2); the query itself keeps the pause
+        fresh();
+        const bool tripped5 = runToTrip(drawn, 700);
+        const bool keptBefore5 = feed(drawn).step;
+        motiondriver::TraversalEvent hurdle = ClimbEvent(0.8f, 1.0f);
+        hurdle.action = 9;
+        hurdle.topExtent = 0.45f;
+        hurdle.obstacleEnd[1] = 0.8f + 0.4f;
+        hurdle.behindPoint[1] = 0.8f + 0.7f;
+        hurdle.behindPoint[2] = 0.0f;
+        hurdle.speed = 4.5f;
+        const size_t budgetChecks = LogCount("result=NotPlanned(budget)");
+        const int32_t vKept = motiondriver::QueryTraversalVault(hurdle);
+        motiondriver::TraversalEvent hurdleVeh = hurdle;
+        hurdleVeh.obstacleKind = motiondriver::kObstacleVehicle;
+        const int32_t vKeptVeh = motiondriver::QueryTraversalVault(hurdleVeh);
+        const std::string keep5 = field("budgetKeep=");
+        Check(tripped5 && keptBefore5 && vKept == 0 && vKeptVeh == 2 && keep5 == "1" &&
+                  LogCount("result=NotPlanned(budget)") == budgetChecks + 2,
+              "8k2 vault query in a kept pause: refused (0), vehicle 2, two NotPlanned(budget) lines, the pause stays kept",
+              "verdict " + std::to_string(vKept) + " vehicle " + std::to_string(vKeptVeh) + " budgetKeep=" + keep5);
         // melee release inside a kept pause ends it too
         fresh();
         const bool tripped4 = runToTrip(drawn, 700);
@@ -1812,6 +1834,40 @@ int main(int argc, char** argv)
               std::to_string(p0.playable) + " / " + std::to_string(p0.playableFromPoses));
         for (int i = 0; i < 10; ++i)
             (void)TravStep(-1);
+        // (0) vault query (traversal.noClipVault): a 1 m block 2 m deep is refused (0), the same over a vehicle stays the game's (2),
+        // option off / a climb event -> -1; no traversal state changes (events, plans, ownership), only the query counters
+        {
+            motiondriver::TraversalEvent deep = ClimbEvent(0.8f, 1.0f);
+            deep.action = 9;
+            deep.topExtent = 2.09f;
+            deep.obstacleEnd[1] = 0.8f + 2.0f;
+            deep.behindPoint[1] = 0.8f + 2.3f;
+            deep.behindPoint[2] = 0.0f;
+            deep.speed = 6.7f;
+            const motiondriver::TraversalProbe q0 = motiondriver::ProbeTraversal();
+            const bool own0 = motiondriver::OwnsTraversal();
+            const int32_t vDeep = motiondriver::QueryTraversalVault(deep);
+            motiondriver::TraversalEvent veh = deep;
+            veh.obstacleKind = motiondriver::kObstacleVehicle;
+            const int32_t vVeh = motiondriver::QueryTraversalVault(veh);
+            const int32_t vClimb = motiondriver::QueryTraversalVault(ClimbEvent(0.6f, 1.0f));
+            motiondriver::SetTraversalNoClipVault(false);
+            const int32_t vOff = motiondriver::QueryTraversalVault(deep);
+            motiondriver::SetTraversalNoClipVault(true);
+            const motiondriver::TraversalProbe q1 = motiondriver::ProbeTraversal();
+            char d[200];
+            std::snprintf(d, sizeof d, "deep %d vehicle %d climb %d off %d; events %llu->%llu plans %llu->%llu checks +%llu refusals +%llu",
+                          vDeep, vVeh, vClimb, vOff, static_cast<unsigned long long>(q0.events), static_cast<unsigned long long>(q1.events),
+                          static_cast<unsigned long long>(q0.plans), static_cast<unsigned long long>(q1.plans),
+                          static_cast<unsigned long long>(q1.vaultChecks - q0.vaultChecks),
+                          static_cast<unsigned long long>(q1.vaultRefusals - q0.vaultRefusals));
+            Check(vDeep == 0 && vVeh == 2 && vClimb == -1 && vOff == -1,
+                  "8g vault query: deep block refused (0), vehicle left to the game (2), climb event / option off -> -1", d);
+            Check(q1.events == q0.events && q1.plans == q0.plans && q1.accepted == q0.accepted && q1.yields == q0.yields &&
+                      motiondriver::OwnsTraversal() == own0 && q1.vaultChecks == q0.vaultChecks + 2 &&
+                      q1.vaultRefusals == q0.vaultRefusals + 1,
+                  "8g vault query: no traversal state change (events, plans, ownership), two checks and one refusal counted", d);
+        }
         // (a) accept -> true at FeedTraversal, through the montage and the MM part of the episode; detail leaves 8 -> false
         motiondriver::TestForceTraversal(mantle, false);
         const bool before = motiondriver::OwnsTraversal();

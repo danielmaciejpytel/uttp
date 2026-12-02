@@ -94,6 +94,10 @@
 --                  M.OPTIONS) - right after the game's climb or vault hands V back with the stick held, the capsule keeps the
 --                  game's own acceleration until V runs again (at most 0.4 s) instead of starting from standing
 --                  (native UTPPSetMMTraversalExitKeepPace).
+--   traversal.noClipVault bool, default true ("Climb instead of passing through"; DLL default on, sent with the other
+--                  M.OPTIONS) - a vault the game would play with its own slide animation (no mod animation fits it, not a
+--                  vehicle) is refused, so V climbs onto the obstacle instead of passing through it (native
+--                  UTPPSetMMTraversalNoClipVault; the check is scripts/utpp_traversal.reds UTPPNoClipVaultRefuses).
 --   traversal.slideSide choice, default "game" ("Vault slide side") - "auto": the slide of a vault the game plays itself is shown
 --                  mirrored when its legs would swing into a wall beside the obstacle or toward a car's rear (native
 --                  UTPPSetMMTraversalSlideSide, 0 game / 1 auto).
@@ -166,7 +170,7 @@ M.want = { enabled = false, pistol1h = false, pistolAuto = true, debug = false, 
   aimRootAccumulate = true, fastTurnExit = true, travJumpStartGround = true, travRejectedFallback = true,
   travFinishClip = true, travObstacleContact = true, travObstacleReach = true, travDropVault = true, steadyAirPicks = true,
   keepStanceOnDraw = true, travTrueDepthVault = false, travDropVaultFinish = false, travKeepFacing = false,
-  travExitKeepPace = false, travSlideSide = "game" }
+  travExitKeepPace = false, travSlideSide = "game", travNoClipVault = true }
 -- aimGameUpper / slide / orientWarp / lean / leanHead / lean amounts / pelvis trim / barrel loop / walk speeds /
 -- stickSpeed start unknown (nil): the first apply sends the wanted value whatever the DLL holds
 M.rt = { sinceSync = 0, sinceStatus = 0, overlayOpen = false, status = "not read yet", applied = nil,
@@ -957,6 +961,7 @@ M.OPTIONS = {
   { want = "travExitKeepPace", field = "setTravExitKeepPace", native = "UTPPSetMMTraversalExitKeepPace" },
   { want = "travSlideSide", field = "setTravSlideSide", native = "UTPPSetMMTraversalSlideSide",
     arg = function(v) return v == "auto" and 1 or 0 end },
+  { want = "travNoClipVault", field = "setTravNoClipVault", native = "UTPPSetMMTraversalNoClipVault" },
   -- script = held by the game scripts, not by the DLL: they act without the motion driver, so they are switched off with it
   { want = "travObstacleReach", field = "setTravObstacleReach", native = "UTPPSetObstacleReach", script = true },
   { want = "travDropVault", field = "setTravDropVault", native = "UTPPSetDropVault", script = true },
@@ -1196,6 +1201,12 @@ function M.RegisterSettings(core)
       .. "a wall beside the obstacle, and over a car hood the legs swing toward the car's front from either side. Any item "
       .. "in hand keeps the game's side. Game (default) = the game's slide as it is.",
     apply = function(v) M.SetOption("travSlideSide", v == "auto" and "auto" or "game") end })
+  core.Register({ key = "traversal.noClipVault", section = "animation", type = "bool", default = true,
+    label = "Climb instead of passing through",
+    desc = "When no smooth vault or slide over an obstacle fits (for example a block too deep to vault), V climbs onto it "
+      .. "instead of the game's own vault, which lets her pass through the obstacle. Cars keep the game's slide over the "
+      .. "hood. On by default.",
+    apply = function(v) M.SetOption("travNoClipVault", v ~= false) end })
   core.Register({ key = "traversal.obstacleReach", section = "animation", type = "bool", default = true,
     label = "Vault and climb from farther away",
     desc = "If you press jump while running at a low obstacle that is still a little too far, the jump waits up to 0.4 s so "

@@ -1124,6 +1124,30 @@ inline Plan PlanTraversal(const DecisionTable& aTable, const TraversalFile& aFil
     return p;
 }
 
+// Verdict on a game vault before the game starts it (option "climb instead of passing through"): what the start of that vault
+// would do with this plan. The plan is the one PlanTraversal returns for the same obstacle, capsule, tweaks and config.
+enum class VaultVerdict : int32_t
+{
+    GameAnimation = 0, // not a vehicle and no accepted plan: the game's own vault animation would play (Unsupported, Rejected, ...)
+    Montage = 1,       // accepted plan: the motion montage plays
+    Vehicle = 2        // a vault over a vehicle: the game's hood slide (Config::vehicleVaultToGame), left to the game
+};
+inline VaultVerdict VaultVerdictOf(const GameObstacle& aO, const Config& aCfg, const Plan& aP)
+{
+    if (aO.action == GameAction::Vault && aO.kind == 1 && aCfg.vehicleVaultToGame)
+        return VaultVerdict::Vehicle;
+    return aP.result == StartResult::Ok && aP.montage ? VaultVerdict::Montage : VaultVerdict::GameAnimation;
+}
+inline VaultVerdict PlanVaultVerdict(const DecisionTable& aTable, const TraversalFile& aFile, const GameObstacle& aO,
+                                     const CapsuleState& aC, const GameTweaks& aT, const Config& aCfg, Plan* aPlanOut = nullptr)
+{
+    Plan p = PlanTraversal(aTable, aFile, aO, aC, aT, aCfg);
+    const VaultVerdict v = VaultVerdictOf(aO, aCfg, p);
+    if (aPlanOut)
+        *aPlanOut = std::move(p);
+    return v;
+}
+
 // Per-tick player of a planned traversal: root motion + pose time until the hand-back frame.
 class Player
 {

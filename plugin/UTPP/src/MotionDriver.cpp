@@ -1061,6 +1061,7 @@ bool g_travRejectedFallbackOn = true; // SetTraversalRejectedFallback (motiontra
 bool g_travFinishClipOn = true;       // SetTraversalFinishClip: release tail, offset fade, jump start by height
 bool g_travTrueDepthOn = false;       // SetTraversalTrueDepthVault (motiontrav::Config::trueDepthVault)
 bool g_travDropFinishOn = false;      // SetTraversalDropVaultFinish (motiontrav::Config::dropVaultFinish)
+bool g_travNoClipVaultOn = true;      // SetTraversalNoClipVault: QueryTraversalVault answers (else -1)
 TraversalProbe g_travProbe;
 uint64_t g_skipTrav = 0;
 int g_stepDetail = -1; // PSM detail of the last enabled Step (Skip: a yield on the event's detail ends the ownership)
@@ -4128,15 +4129,20 @@ void TravPlanInfoLocked(const motiontrav::GameObstacle& aO, const motiontrav::Ca
     g_log(line);
 }
 
-// The plan of the pending event (FeedTraversal when the bundle is ready, else the next Step that reaches the traversal code):
-// Ok -> planned + planOk, v2 owns the traversal (OwnsTraversal) until the episode ends; anything but Ok -> planned, not Ok:
-// the episode yields (TravStartLocked).
-void TravPlanLocked(Bundle& b)
+// Planning inputs of a traversal event (obstacle, capsule, config, live tweaks) with the driver state of the event's moment (lead foot,
+// vertical speed, take-off): shared by the real plan of a fed event (TravPlanLocked) and the vault query (QueryTraversalVault), so
+// both plan with the same values and the same current options. No side effects.
+struct TravPlanInputs
 {
-    g_trav.havePending = false;
-    ++g_travProbe.plans;
-    const TraversalEvent& e = g_trav.ev;
     motiontrav::GameObstacle o;
+    motiontrav::CapsuleState c;
+    motiontrav::Config cfg;
+    motiontrav::GameTweaks tw;
+};
+void TravPlanInputsLocked(const Bundle& b, const TraversalEvent& e, uint8_t aLeadFoot, float aVerticalSpeed, bool aHaveTakeoff,
+                          float aTakeoffZ, TravPlanInputs& aOut)
+{
+    motiontrav::GameObstacle& o = aOut.o;
     o.action = e.action == 9 ? motiontrav::GameAction::Vault : motiontrav::GameAction::Climb;
     o.topPoint = TravV(e.topPoint);
     o.collisionNormal = TravV(e.collisionNormal);
@@ -4149,19 +4155,17 @@ void TravPlanLocked(Bundle& b)
     o.rightHand = TravV(e.rightHand);
     o.kind = e.obstacleKind; // TRAV-1 B (vehicle batch)
     o.floorDepthM = e.floorDepth;
-    motiontrav::CapsuleState c;
+    motiontrav::CapsuleState& c = aOut.c;
     c.pos = TravV(e.playerPos);
     c.yaw = std::atan2(-static_cast<double>(e.ownerForward[0]), static_cast<double>(e.ownerForward[1])); // forward = (-sin, cos)
     c.speed = e.speed;
     c.airborne = e.airborne;
     c.climbSpeedModifier = e.climbSpeedModifier;
-    c.leadFoot = g_trav.leadFoot;
-    c.verticalSpeed = g_trav.verticalSpeed;
-    c.haveTakeoff = g_trav.haveTakeoff;
-    c.takeoffZ = g_trav.takeoffZ;
-    g_trav.obstacle = o;
-    g_trav.feetZ = g_trav.haveTakeoff && c.airborne ? std::min<double>(c.pos.z, g_trav.takeoffZ) : c.pos.z;
-    motiontrav::Config cfg;
+    c.leadFoot = aLeadFoot;
+    c.verticalSpeed = aVerticalSpeed;
+    c.haveTakeoff = aHaveTakeoff;
+    c.takeoffZ = aTakeoffZ;
+    motiontrav::Config& cfg = aOut.cfg;
     cfg.clampStartWindow = g_travStartWindowOn;
     cfg.leadFootRow = g_travLeadFootOn;
     cfg.jumpStartAsGround = g_travJumpStartGroundOn;
@@ -4178,9 +4182,8 @@ void TravPlanLocked(Bundle& b)
 #if UTPP_MOTION_DRIVER_TRAV_MUTATION == 2
     cfg.centreRootWithoutHands = false; // mutation 2: pre-review hand-less targets (hands on topPoint)
 #endif
-    g_trav.plan = motiontrav::Plan{};
     // review minor 5: the live tweaks of the event (each value falls back to the 2.31 data when missing / non-finite / <= 0)
-    motiontrav::GameTweaks tw;
+    motiontrav::GameTweaks& tw = aOut.tw;
 #if UTPP_MOTION_DRIVER_TRAV_MUTATION != 3 // mutation 3: GameTweaks{} instead of the fed tweaks
     if (e.haveTweaks)
     {
@@ -4198,6 +4201,25 @@ void TravPlanLocked(Bundle& b)
         use(e.action == 9 ? tw.vaultForwardStep : tw.climbForwardStep, e.forwardStep);
     }
 #endif
+}
+
+// The plan of the pending event (FeedTraversal when the bundle is ready, else the next Step that reaches the traversal code):
+// Ok -> planned + planOk, v2 owns the traversal (OwnsTraversal) until the episode ends; anything but Ok -> planned, not Ok:
+// the episode yields (TravStartLocked).
+void TravPlanLocked(Bundle& b)
+{
+    g_trav.havePending = false;
+    ++g_travProbe.plans;
+    const TraversalEvent& e = g_trav.ev;
+    TravPlanInputs in;
+    TravPlanInputsLocked(b, e, g_trav.leadFoot, g_trav.verticalSpeed, g_trav.haveTakeoff, g_trav.takeoffZ, in);
+    const motiontrav::GameObstacle& o = in.o;
+    const motiontrav::CapsuleState& c = in.c;
+    const motiontrav::Config& cfg = in.cfg;
+    const motiontrav::GameTweaks& tw = in.tw;
+    g_trav.obstacle = o;
+    g_trav.feetZ = g_trav.haveTakeoff && c.airborne ? std::min<double>(c.pos.z, g_trav.takeoffZ) : c.pos.z;
+    g_trav.plan = motiontrav::Plan{};
     if (b.travOk)
         g_trav.plan = motiontrav::PlanTraversal(b.travTable, b.travPlay, o, c, tw, cfg);
     else
@@ -7878,6 +7900,12 @@ void SetTraversalDropVaultFinish(bool aOn)
     g_travDropFinishOn = aOn;
 }
 
+void SetTraversalNoClipVault(bool aOn)
+{
+    std::lock_guard lock(g_m);
+    g_travNoClipVaultOn = aOn;
+}
+
 // UTPP-MOTION SEAM trav
 bool FeedTraversal(const TraversalEvent& aEv)
 {
@@ -7935,6 +7963,89 @@ bool FeedTraversal(const TraversalEvent& aEv)
     catch (...)
     {
         return false;
+    }
+}
+
+// Vault query (option traversal.noClipVault): the verdict the start of this game vault would get, planned like FeedTraversal plans
+// the real event (same inputs, same options, the driver state of now) but on local values only: no pending event, plan, ownership,
+// probe counter or episode state changes. One "UTPP trav check:" line per call.
+int32_t QueryTraversalVault(const TraversalEvent& aEv)
+{
+    if (aEv.action != 9)
+        return -1;
+    const float* vs[] = {aEv.topPoint, aEv.collisionNormal, aEv.behindPoint, aEv.obstacleEnd, aEv.inputDirection, aEv.playerPos,
+                         aEv.ownerForward};
+    for (const float* v : vs)
+        if (!std::isfinite(v[0]) || !std::isfinite(v[1]) || !std::isfinite(v[2]))
+            return -1;
+    if (!std::isfinite(aEv.topExtent) || !std::isfinite(aEv.speed))
+        return -1;
+    try
+    {
+        std::lock_guard lock(g_m);
+        if (!g_travNoClipVaultOn || !g_enabled)
+            return -1; // option off / motion off: the game's vault as before
+        // The gate of a fed vault (FeedTraversal: BudgetKeepEndLocked ends a weapon-kept budget pause first, so any budget trip
+        // counts; TravCanPlanLaterLocked / ResolveLocked): where the real event would not be planned, the game's own vault
+        // animation plays, so a non-vehicle vault is refused here instead of planned.
+        const bool canPlan = g_body != Body::Unknown && !g_faulted && !g_budgetTripped && !g_release && g_bundle &&
+                             g_bundle->body == g_body && g_bundle->travOk && ResolveLocked() == Fallback::None;
+        if (!canPlan)
+        {
+            motiontrav::GameObstacle o;
+            o.action = motiontrav::GameAction::Vault;
+            o.kind = aEv.obstacleKind;
+            const motiontrav::VaultVerdict v = motiontrav::VaultVerdictOf(o, motiontrav::Config{}, motiontrav::Plan{});
+            ++g_travProbe.vaultChecks;
+            if (v == motiontrav::VaultVerdict::GameAnimation)
+                ++g_travProbe.vaultRefusals;
+            if (g_log)
+            {
+                char line[240];
+                std::snprintf(line, sizeof line,
+                              "UTPP trav check: action=9 ext=%.2f v=%.1f kind=%d decision=- result=NotPlanned(%s) montage=- "
+                              "verdict=%d (%s)",
+                              aEv.topExtent, aEv.speed, aEv.obstacleKind,
+                              g_budgetTripped ? "budget" : g_faulted ? "fault" : g_release ? "release" : "fallback",
+                              static_cast<int>(v),
+                              v == motiontrav::VaultVerdict::Vehicle ? "vehicle, game slide" : "game vault refused -> climb");
+                g_log(line);
+            }
+            return static_cast<int32_t>(v);
+        }
+        const Bundle& b = *g_bundle;
+        TravPlanInputs in;
+        TravPlanInputsLocked(b, aEv, LeadFootLocked(), g_travAir.vz,
+                             g_travAir.haveGround && g_travAir.sinceGround <= kTravTakeoffMaxAgeS, g_travAir.groundZ, in);
+        motiontrav::Plan p;
+        const motiontrav::VaultVerdict v = motiontrav::PlanVaultVerdict(b.travTable, b.travPlay, in.o, in.c, in.tw, in.cfg, &p);
+        ++g_travProbe.vaultChecks;
+        if (v == motiontrav::VaultVerdict::GameAnimation)
+            ++g_travProbe.vaultRefusals;
+        if (g_log)
+        {
+            const motiontrav::GameObstacle& o = in.o;
+            const double fx = -o.collisionNormal.x, fy = -o.collisionNormal.y, fl = std::hypot(fx, fy);
+            const double depth =
+                fl > 1e-9 ? ((o.obstacleEnd.x - o.topPoint.x) * fx + (o.obstacleEnd.y - o.topPoint.y) * fy) / fl : 0.0;
+            char line[400];
+            std::snprintf(line, sizeof line,
+                          "UTPP trav check: action=9 h=%.2f ext=%.2f depth=%.2f v=%.1f kind=%d decision=%s result=%s(%s) montage=%s "
+                          "verdict=%d (%s)",
+                          p.obstacleHeight, o.topExtent, depth, in.c.speed, o.kind,
+                          !p.decision.actionName.empty() ? p.decision.actionName.c_str() : "-", motiontrav::ToString(p.result),
+                          p.reason && p.reason[0] ? p.reason : "-", p.montage ? p.montage->name.c_str() : "-",
+                          static_cast<int>(v),
+                          v == motiontrav::VaultVerdict::Montage    ? "montage"
+                          : v == motiontrav::VaultVerdict::Vehicle ? "vehicle, game slide"
+                                                                    : "game vault refused -> climb");
+            g_log(line);
+        }
+        return static_cast<int32_t>(v);
+    }
+    catch (...) // allocation in PlanTraversal: no verdict, the game's vault stays
+    {
+        return -1;
     }
 }
 

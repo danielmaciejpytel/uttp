@@ -152,6 +152,10 @@ public native func UTPPSetMMTraversalTrueDepthVault(on: Bool) -> Bool
 // has cleared the obstacle and the fall animation can follow from the same pose, also when the game ends its vault early. Always
 // true. Keep in sync with MotionDriverNatives.cpp.
 public native func UTPPSetMMTraversalDropVaultFinish(on: Bool) -> Bool
+// Climb instead of passing through (DLL default on; CET setting traversal.noClipVault): while on, UTPPMMTraversalVaultPlayable answers
+// and a game vault that would play the game's own vault animation (no motion montage, not a vehicle) is refused, so the game's climb
+// onto the obstacle can start instead (utpp_traversal.reds). Always true. Keep in sync with MotionDriverNatives.cpp.
+public native func UTPPSetMMTraversalNoClipVault(on: Bool) -> Bool
 // Running pace after climbs (DLL default off; CET setting traversal.exitKeepPace): right after the game's climb or vault hands V
 // back with the stick held, the capsule keeps the game's own acceleration until V runs again (at most 0.4 s). Always true. Keep in
 // sync with MotionDriverNatives.cpp.
@@ -1764,26 +1768,35 @@ public func UTPPMotionFeedTraversalFrom(action: Int32, scriptInterface: ref<Stat
     return;
   }
   let d: ref<GeometryDescriptionResult> = climbInfo.descResult;
-  let vel: Vector4 = DefaultTransition.GetLinearVelocity(scriptInterface);
-  vel.Z = 0.00;
-  // obstacle kind (orphans.script:27701 GeometryDescriptionResult.climbedEntity, read by vanilla ClimbEvents LT:2728)
-  let kind: Int32 = 0;
-  let climbed: ref<Entity> = d.climbedEntity;
-  if IsDefined(climbed) {
-    let veh: ref<VehicleObject> = climbed as VehicleObject;
-    kind = IsDefined(veh) ? 1 : 2;
-  }
-  UTPPFeedTraversalObstacleKind(kind);
+  UTPPFeedTraversalObstacleKind(UTPPMotionTraversalObstacleKind(d));
   if action == 9 {
     UTPPTraversalSendBackFloor(scriptInterface, climbInfo); // measured floor behind (utpp_traversal.reds)
     if UTPPMMTraversalSlideSide() == 1 {
-      UTPPTraversalSendSlideSide(scriptInterface, climbInfo, climbed as VehicleObject); // vault slide side (utpp_traversal.reds)
+      UTPPTraversalSendSlideSide(scriptInterface, climbInfo, d.climbedEntity as VehicleObject); // vault slide side (utpp_traversal.reds)
     }
   }
   UTPPFeedTraversal(action, d.topPoint, d.collisionNormal, d.topExtent, d.behindPoint, climbInfo.obstacleEnd,
     climbInfo.inputDirection, ikHands, UTPPMotionTraversalHand(d.leftHandData), UTPPMotionTraversalHand(d.rightHandData),
-    DefaultTransition.GetPlayerPosition(scriptInterface), scriptInterface.GetOwnerForward(), Vector4.Length(vel), airborne,
-    climbSpeed, t[0], t[1], t[2], t[3], t[4], t[5], t[6], t[7], t[8]);
+    DefaultTransition.GetPlayerPosition(scriptInterface), scriptInterface.GetOwnerForward(), UTPPMotionTraversalSpeed(scriptInterface),
+    airborne, climbSpeed, t[0], t[1], t[2], t[3], t[4], t[5], t[6], t[7], t[8]);
+}
+
+// Obstacle kind of a climb / vault (orphans.script:27701 GeometryDescriptionResult.climbedEntity, read by vanilla ClimbEvents
+// LT:2728): 0 static geometry, 1 vehicle, 2 other entity. Also read by the vault check (utpp_traversal.reds), so both send the same.
+public func UTPPMotionTraversalObstacleKind(d: ref<GeometryDescriptionResult>) -> Int32 {
+  let climbed: ref<Entity> = d.climbedEntity;
+  if !IsDefined(climbed) {
+    return 0;
+  }
+  let veh: ref<VehicleObject> = climbed as VehicleObject;
+  return IsDefined(veh) ? 1 : 2;
+}
+
+// Horizontal speed of a climb / vault event (linear velocity without its vertical part).
+public func UTPPMotionTraversalSpeed(const scriptInterface: ref<StateGameScriptInterface>) -> Float {
+  let vel: Vector4 = DefaultTransition.GetLinearVelocity(scriptInterface);
+  vel.Z = 0.00;
+  return Vector4.Length(vel);
 }
 
 // LT:2800 ClimbEvents.OnEnter (sets LocomotionDetailed Climb 8, LT:2804).
