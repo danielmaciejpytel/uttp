@@ -1246,6 +1246,31 @@ local function msPairs(fields)
   return list
 end
 
+-- Mod Settings class default of an option: the registry default, except a negative number default, which redscript cannot
+-- declare (gen_modsettings.py writes 0 for it, its PLACEHOLDER_DEFAULTS)
+local function msClassDefault(def)
+  if (def.type == "float" or def.type == "int") and type(def.default) == "number" and def.default < 0 then return 0 end
+  return def.default
+end
+M.ModSettingsClassDefault = msClassDefault
+
+-- true when the snapshot is Mod Settings' "Restore defaults" of the UTPP entry: every shown option holds its class default
+-- and at least one of them changed since the last sync / snapshot. The placeholder options then mean the registry default.
+local function msRestoredDefaults(pairsList, base)
+  local changed = false
+  for _, p in ipairs(pairsList) do
+    local ms = M.ModSettingsDecode(p.def, p.raw)
+    if ms == nil or not M.ModSettingsSame(p.def, ms, msClassDefault(p.def)) then return false end
+    local seen = base[p.key] ~= nil and validate(p.def, base[p.key]) or nil
+    if seen ~= nil then
+      if not M.ModSettingsSame(p.def, ms, seen) then changed = true end
+    elseif MS.msSeen[p.key] ~= nil and MS.msSeen[p.key] ~= p.raw then
+      changed = true
+    end
+  end
+  return changed
+end
+
 -- reconciles CET with a Mod Settings snapshot (field -> text); returns imported, toPush
 function M.ModSettingsSync(fields, why)
   local base = msLoadBase()
@@ -1253,12 +1278,21 @@ function M.ModSettingsSync(fields, why)
   base = base or {}
   local pairsList = msPairs(fields)
   local imported = 0
+  local restored = (not firstRun) and #pairsList > 0 and msRestoredDefaults(pairsList, base)
   MS.importing = true
   local ok, err = pcall(function()
     for _, p in ipairs(pairsList) do
       local def, key = p.def, p.key
       local ms, cet = M.ModSettingsDecode(def, p.raw), S.values[key]
       p.ms = ms
+      if restored and ms ~= nil and not M.ModSettingsSame(def, msClassDefault(def), def.default) then
+        -- the placeholder Mod Settings shows after "Restore defaults": the real default is applied and pushed back below
+        if not M.ModSettingsSame(def, def.default, cet) then
+          M.Set(key, def.default, { noSave = true })
+          imported = imported + 1
+        end
+        ms = nil
+      end
       if ms ~= nil and not M.ModSettingsSame(def, ms, cet) then
         local b = nil -- (not "x and validate(...) or nil": a false baseline of a switch would read as no baseline)
         if base[p.key] ~= nil then b = validate(def, base[p.key]) end
@@ -1298,7 +1332,7 @@ function M.ModSettingsSync(fields, why)
   MS.stats.syncs = MS.stats.syncs + 1
   MS.stats.imported = MS.stats.imported + imported
   M.Log(string.format("Mod Settings sync (%s): %d options, %d imported, %d to push%s", tostring(why), #pairsList, imported,
-    toPush, firstRun and " (first run: CET values kept)" or ""))
+    toPush, (firstRun and " (first run: CET values kept)" or "") .. (restored and " (Mod Settings restored the defaults)" or "")))
   return imported, toPush
 end
 

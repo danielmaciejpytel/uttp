@@ -528,6 +528,39 @@ local ok, err = pcall(function()
   check("T17 CET change of the switch is pushed", m17.fields.t_lead == "false" and #m17.pushes >= 2 and next(c17.msync.dirty) == nil)
   check("T17 hidden option stays settable from the console", c17.Set("headLook.maxYaw", 120) == 120 and c17.Get("headLook.maxYaw") == 120
     and c17.Set("headLook.impl", true) == true and string.find(c17.Status(), "headLook=true", 1, true) ~= nil)
+
+  -- ---------------------------------------------------------------- T18 "Restore defaults" with a negative default
+  -- redscript cannot declare a negative field default, so Mod Settings' class default of such an option is 0 (as camera.height);
+  -- its "Restore defaults" must still give the registry default, not 0. A player's own 0 stays 0.
+  os.remove(settingsFile)
+  os.remove(baseFile)
+  local c18 = newCore()
+  c18.Register({ key = "t.height", section = "test", type = "float", default = -0.35, min = -0.5, max = 1.0, label = "Height" })
+  check("T18 class default of a negative default is 0", c18.ModSettingsClassDefault(c18.settings.defs["t.height"]) == 0
+    and c18.ModSettingsClassDefault(c18.settings.defs["t.steps"]) == 3)
+  c18.Set("t.height", 0.2)
+  c18.Set("t.steps", 5)
+  local m18 = mockMS({ t_view = "1", t_steps = "3", t_height = "0.000000" })
+  c18.msync.api = m18.api
+  tick(c18, 1)
+  check("T18 start: CET values pushed", m18.fields.t_height == "0.200000" and m18.fields.t_steps == "5"
+    and next(c18.msync.dirty) == nil, m18.pushes[1])
+  m18.open = true
+  tick(c18, 2)
+  m18.fields.t_height, m18.fields.t_steps, m18.fields.t_view = "0.000000", "3", "1"  -- Restore defaults of the UTPP entry
+  m18.open = false
+  tick(c18, 2)
+  check("T18 restore defaults: the negative default comes back, not the placeholder 0", math.abs(c18.Get("t.height") + 0.35) < 1e-6
+    and c18.Get("t.steps") == 3, tostring(c18.Get("t.height")))
+  check("T18 restore defaults: the real default is pushed back to Mod Settings", m18.fields.t_height == "-0.350000"
+    and next(c18.msync.dirty) == nil, m18.fields.t_height)
+  m18.open = true
+  tick(c18, 2)
+  m18.fields.t_height, m18.fields.t_steps = "0.000000", "4"  -- the player's own 0 (another option off its default)
+  m18.open = false
+  tick(c18, 2)
+  check("T18 a player's own 0 is imported as 0", c18.Get("t.height") == 0 and c18.Get("t.steps") == 4
+    and m18.fields.t_height == "0.000000", tostring(c18.Get("t.height")))
 end)
 if not ok then check("no Lua error", false, err) end
 
