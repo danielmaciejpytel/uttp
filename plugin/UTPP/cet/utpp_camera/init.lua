@@ -4553,7 +4553,7 @@ if type(registerForEvent) == "function" then
               G.btBefore = G.ordPrev < 0.5 * G.ordNow
               M.Log(string.format("predict: utpp_bodyturn runs %s the camera in the CET frame (40 turn frames: err prev-step %.1f, "
                 .. "this-step %.1f deg) -> %s", G.btBefore and "BEFORE" or "after", G.ordPrev, G.ordNow,
-                G.btBefore and "exact requested step used" or "predicted step kept"))
+                G.btBefore and "exact requested step used" or "exact rewrite after its request (OnBodyStep)"))
             end
           end
           G.sPrev = s
