@@ -106,7 +106,7 @@ for _, k in ipairs({ "mm.pelvisYawTrim", "mm.walkToggleSpeed", "mm.minAnalogWalk
   "camera.followHoldOnFlip", "vehicle.approachWalk", "mm.headLead", "mm.neutralAim", "traversal.jumpStartGround",
   "traversal.rejectedFallback", "traversal.finishClip", "traversal.obstacleContact", "traversal.obstacleReach", "traversal.dropVault",
   "traversal.trueDepthVault", "traversal.dropVaultFinish", "traversal.keepFacing", "traversal.exitKeepPace",
-  "mm.steadyAirPicks", "mm.keepStanceOnDraw", "body.rigLengthGuard" }) do
+  "traversal.slideSide", "mm.steadyAirPicks", "mm.keepStanceOnDraw", "body.rigLengthGuard" }) do
   M.PACK_DEPENDENT[k] = true
 end
 -- applied: pack in force; requested: value of the setting; pending: a change waits for a safe moment; sent: what the game
@@ -606,8 +606,9 @@ local LAYOUT = {
   -- farther away" and "Vault into a drop" (traversal.obstacleReach / traversal.dropVault, utpp_motion, both default on),
   -- then "Finish vault and climb animations" (traversal.finishClip, utpp_motion, default on) and "Hands and body stay on
   -- obstacles" (traversal.obstacleContact, utpp_motion, default on), then "Vault low blocks the game measures as wide",
-  -- "Finish the vault before a drop", "Keep facing direction during vaults" and "Keep running pace after climbs"
-  -- (traversal.trueDepthVault / dropVaultFinish / keepFacing / exitKeepPace, utpp_motion, all default off)
+  -- "Finish the vault before a drop", "Keep facing direction during vaults", "Keep running pace after climbs" and "Vault
+  -- slide side" (traversal.trueDepthVault / dropVaultFinish / keepFacing / exitKeepPace, default off; traversal.slideSide,
+  -- default Game; all utpp_motion)
   --   "Shoulder width (female V, cm)" (mm.shoulderWidth, utpp_motion) last: the menu has no body category and the
   -- other options that shape how V looks in the third-person view are here; after them "Keep V's body proportions"
   -- (body.rigLengthGuard, utpp_motion: the bone lengths of the spine, neck, head, legs and arms stay V's own, default off)
@@ -647,7 +648,7 @@ local LAYOUT = {
                            "perspective.scanner", "traversal.jumpStartGround", "traversal.rejectedFallback",
                            "traversal.obstacleReach", "traversal.dropVault", "traversal.finishClip",
                            "traversal.obstacleContact", "traversal.trueDepthVault", "traversal.dropVaultFinish",
-                           "traversal.keepFacing", "traversal.exitKeepPace" } },
+                           "traversal.keepFacing", "traversal.exitKeepPace", "traversal.slideSide" } },
   -- Vehicles (vehicle.safeTeleportExit: registered by utpp_vehiclecam)
   --   Release scope: the ragdoll after a car hit is not part of the release (no ragdoll archives are shipped), so
   -- ragdoll.enabled is developer level (not in Mod Settings) and defaults to off

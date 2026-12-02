@@ -46,6 +46,7 @@
 #include "mm/ReloadTraceRing.hpp"
 #include "mm/RigLengthGuard.hpp"
 #include "mm/VaultShoulder.hpp"
+#include "mm/VaultSlideMirror.hpp"
 #include "mm/VaultTorso.hpp"
 #include "mm/VehicleTransition.hpp"
 #include "ragdoll/RagdollEpisode.hpp"
@@ -491,15 +492,18 @@ void ApplyMotionMatching(uint8_t* aDesc, void* aRig, uint32_t aCount, int64_t aN
     // Skin helper recompute on the frames of the weight-0 writers below (BodyHelperRuntime.hpp SetZeroWriterRecompute): the window of
     // this call, opened only while one of them can write and the body is shown in third person - by the vehicle camera (mounted
     // third-person flag of the vehicle layer) for the vehicle transition, the vehicle guards and the neck cut; by the camera's
-    // pose-write permission for the vault torso, the vault shoulders and the rig length guard (while it is on: on the game's own pose and
-    // within a short tail after its last write; a write also opens the window of its own call, below).
+    // pose-write permission for the vault torso, the vault shoulders, the vault slide mirror (while its weight is above 0) and the rig
+    // length guard (while it is on: on the game's own pose and within a short tail after its last write; a write also opens the window
+    // of its own call, below). The vault slide mirror's window and weight are read once per call (snapshot), so this window and its
+    // pass below use the same weight.
+    const mm::slidemirror::rt::Snap slideSnap = mm::slidemirror::rt::Snapshot(aNow, util::QpcFrequency());
     const bool zeroWriterRecompute = bodyhelperruntime::Enabled() && bodyhelperruntime::ZeroWriterRecompute();
     if (zeroWriterRecompute)
     {
         const bool vehicleThirdPerson = mm::vehtrans::Wanted() && mm::vehtrans::g_mountTpp.load(std::memory_order_acquire);
         const int64_t vaultTps = util::QpcFrequency();
         if (vehicleThirdPerson ||
-            ((mm::vaulttorso::rt::Active(aNow, vaultTps) || mm::vaultshoulder::rt::Active(aNow, vaultTps) ||
+            ((mm::vaulttorso::rt::Active(aNow, vaultTps) || mm::vaultshoulder::rt::Active(aNow, vaultTps) || slideSnap.Writing() ||
               mm::riglength::rt::WindowWanted(aNow, vaultTps, g_hot.mmActive.load(std::memory_order_acquire))) &&
              g_hot.perspectiveWrite.Allows(aNow, g_hot.perspectiveWriteMaxAge.load(std::memory_order_relaxed))))
             mm::corewrite::MarkZeroWindow(vehicleThirdPerson);
@@ -509,6 +513,14 @@ void ApplyMotionMatching(uint8_t* aDesc, void* aRig, uint32_t aCount, int64_t aN
     if (mm::vehtrans::Wanted() &&
         mm::vehtrans::NeckGuard(*reinterpret_cast<uint8_t**>(aDesc + kDescBonesOff), aCount, reinterpret_cast<uint64_t>(aRig), aNow))
         mm::corewrite::Mark(mm::corewrite::kNeckGuard);
+    // Vault slide side (mm/VaultSlideMirror.hpp): the game's slide of a released vault shown as its mirror image across V's sagittal plane
+    // (option traversal.slideSide, side decided by the motion driver). Same stage and rules as the vault limiters below (the pose the FK
+    // pass receives, every write owner, TPP only, MM weight 0) and their writer bit, so the skin helper recompute rebuilds the helpers from
+    // the mirrored pose. It runs first: the limiters then work on the shown (mirrored) pose. One relaxed load while idle.
+    if (slideSnap.active &&
+        mm::slidemirror::rt::FkPass(*reinterpret_cast<uint8_t**>(aDesc + kDescBonesOff), aCount, aRig, slideSnap, aNow,
+                                    g_hot.perspectiveWrite.Allows(aNow, g_hot.perspectiveWriteMaxAge.load(std::memory_order_relaxed))))
+        mm::corewrite::Mark(mm::corewrite::kVaultTorso);
     // Rig length guard (mm/RigLengthGuard.hpp, setting body.rigLengthGuard, default off): the local translation length of the rigid bones
     // (spine, neck, head, legs, feet, forearms, hands) stays within V's own length band, so a game clip that pulls the joints apart (a
     // released vault / slide, a heavy landing) cannot stretch or squash V's body. Same stage and rules as the seated neck cut: the pose the

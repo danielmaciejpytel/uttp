@@ -629,6 +629,13 @@ struct TraversalEvent
     float floorDepth = -1.0f;
     float floorSample[2] = {-1.0f, -1.0f}; // the two rays behind the back edge (log only; floorDepth = the shallower one)
     bool dropVault = false;
+    // Vault slide side (UTPPFeedTraversalSlideSide right before UTPPFeedTraversal, one event; sent only while traversal.slideSide is
+    // Auto): the climbed vehicle's forward axis (world xy) and the two lateral probes at the obstacle top (V's left / right).
+    bool haveSlideSide = false;
+    bool haveVehicleForward = false;
+    float vehicleForward[2] = {0.0f, 0.0f};
+    bool sideProbed = false;
+    bool blockedLeft = false, blockedRight = false;
 };
 inline constexpr int32_t kObstacleStatic = 0;      // no climbed entity (world geometry)
 inline constexpr int32_t kObstacleVehicle = 1;     // VehicleObject

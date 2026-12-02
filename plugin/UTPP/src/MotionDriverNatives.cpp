@@ -19,6 +19,7 @@
 #include "MotionDriver.hpp"
 #include "mm/GroundFeetRuntime.hpp" // feet on uneven ground: natives of the stage and the ground recorder
 #include "mm/StairSteps.hpp"       // steps fitted to stair treads (mm.stairSteps)
+#include "mm/VaultSlideMirror.hpp" // vault slide side (traversal.slideSide)
 #include "PluginLog.hpp"
 #include "ragdoll/RagdollSlotProbe.hpp" // ragdoll get-up: standing belly reference sign (PelvisTracker)
 
@@ -244,6 +245,52 @@ void Native_FeedTraversalBackFloor(RED4ext::IScriptable*, RED4ext::CStackFrame* 
     g_pendingDropVault.store(drop, std::memory_order_relaxed);
 }
 
+// UTPPFeedTraversalSlideSide(vehicleForward: Vector4, haveVehicle: Bool, probed: Bool, blockedLeft: Bool, blockedRight: Bool) -> Void
+// (scripts/utpp_traversal.reds, right before UTPPFeedTraversal of a vault while traversal.slideSide is Auto): the vehicle's forward axis
+// and the two lateral probes at the obstacle top. The same one-event pending value as the back floor.
+struct PendingSlideSide
+{
+    float vehicleForward[2] = {0.0f, 0.0f};
+    bool haveVehicle = false, probed = false, blockedLeft = false, blockedRight = false;
+    bool set = false;
+};
+PendingSlideSide g_pendingSlideSide; // game thread only (the natives run in the script VM of the same state OnEnter)
+
+void Native_FeedTraversalSlideSide(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, void*, int64_t)
+{
+    RED4ext::Vector4 fwd{};
+    PendingSlideSide p;
+    RED4ext::GetParameter(aFrame, &fwd);
+    RED4ext::GetParameter(aFrame, &p.haveVehicle);
+    RED4ext::GetParameter(aFrame, &p.probed);
+    RED4ext::GetParameter(aFrame, &p.blockedLeft);
+    RED4ext::GetParameter(aFrame, &p.blockedRight);
+    aFrame->code++; // ParamEnd
+    p.vehicleForward[0] = std::isfinite(fwd.X) ? fwd.X : 0.0f;
+    p.vehicleForward[1] = std::isfinite(fwd.Y) ? fwd.Y : 0.0f;
+    p.set = true;
+    g_pendingSlideSide = p;
+}
+
+// CET utpp_motion traversal.slideSide (0 Game = off, default; 1 Auto). Logged in the setting-call form.
+void Native_SetMMTraversalSlideSide(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, bool* aOut, int64_t)
+{
+    int32_t mode = 0;
+    RED4ext::GetParameter(aFrame, &mode);
+    aFrame->code++;
+    const int32_t m = mode == 1 ? 1 : 0;
+    ::utpp::mm::slidemirror::rt::g_mode.store(m, std::memory_order_relaxed);
+    pluginlog::LogInfo("UTPPSetMMTraversalSlideSide(%d) -> 1", m);
+    if (aOut)
+        *aOut = true;
+}
+void Native_MMTraversalSlideSide(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, int32_t* aOut, int64_t)
+{
+    aFrame->code++;
+    if (aOut)
+        *aOut = ::utpp::mm::slidemirror::rt::g_mode.load(std::memory_order_relaxed);
+}
+
 // UTPP-MOTION SEAM trav: UTPPFeedTraversal (scripts/utpp_motion.reds ClimbEvents / VaultEvents OnEnter wraps). Parameter order =
 // the redscript declaration; read in order like the other natives (GetParameter per parameter, then ParamEnd).
 void Native_FeedTraversal(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, bool* aOut, int64_t)
@@ -318,6 +365,17 @@ void Native_FeedTraversal(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, b
             ev.floorDepth = ev.floorSample[k];
     }
     ev.dropVault = g_pendingDropVault.exchange(false, std::memory_order_relaxed);
+    if (g_pendingSlideSide.set)
+    {
+        ev.haveSlideSide = true;
+        ev.vehicleForward[0] = g_pendingSlideSide.vehicleForward[0];
+        ev.vehicleForward[1] = g_pendingSlideSide.vehicleForward[1];
+        ev.haveVehicleForward = g_pendingSlideSide.haveVehicle;
+        ev.sideProbed = g_pendingSlideSide.probed;
+        ev.blockedLeft = g_pendingSlideSide.blockedLeft;
+        ev.blockedRight = g_pendingSlideSide.blockedRight;
+    }
+    g_pendingSlideSide = PendingSlideSide{}; // one event only
     bool ok = false;
     try // natives run inside the game's script VM: no exception may leave them
     {
@@ -1108,6 +1166,18 @@ void RegisterNatives()
     auto* f13 = RED4ext::CGlobalFunction::Create("UTPPSetMMTraversalDropVaultFinish", "UTPPSetMMTraversalDropVaultFinish",
                                                  &Native_SetMMTraversalDropVaultFinish);
     f13->flags = flags; f13->AddParam("Bool", "on"); f13->SetReturnType("Bool"); rtti->RegisterFunction(f13);
+    auto* f14 = RED4ext::CGlobalFunction::Create("UTPPFeedTraversalSlideSide", "UTPPFeedTraversalSlideSide", &Native_FeedTraversalSlideSide);
+    f14->flags = flags;
+    f14->AddParam("Vector4", "vehicleForward");
+    f14->AddParam("Bool", "haveVehicle");
+    f14->AddParam("Bool", "probed");
+    f14->AddParam("Bool", "blockedLeft");
+    f14->AddParam("Bool", "blockedRight");
+    rtti->RegisterFunction(f14);
+    auto* f15 = RED4ext::CGlobalFunction::Create("UTPPSetMMTraversalSlideSide", "UTPPSetMMTraversalSlideSide", &Native_SetMMTraversalSlideSide);
+    f15->flags = flags; f15->AddParam("Int32", "mode"); f15->SetReturnType("Bool"); rtti->RegisterFunction(f15);
+    auto* f16 = RED4ext::CGlobalFunction::Create("UTPPMMTraversalSlideSide", "UTPPMMTraversalSlideSide", &Native_MMTraversalSlideSide);
+    f16->flags = flags; f16->SetReturnType("Int32"); rtti->RegisterFunction(f16);
 
     // ragdoll R0 probe
     auto* r1 = RED4ext::CGlobalFunction::Create("UTPPRagdollGetUpProbe", "UTPPRagdollGetUpProbe", &Native_RagdollGetUpProbe);

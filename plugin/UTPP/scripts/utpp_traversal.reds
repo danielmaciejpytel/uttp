@@ -25,6 +25,11 @@
 // points past the back edge (99 = nothing within the ray, < 0 = not measured; the shallower one counts), and the drop vault
 // option.
 public native func UTPPFeedTraversalBackFloor(nearM: Float, farM: Float, dropVault: Bool) -> Void
+// DLL: vault slide side of the NEXT UTPPFeedTraversal call (sent only while traversal.slideSide is Auto): the vaulted vehicle's forward
+// axis, and whether the space beside the obstacle top is blocked on V's left / right. UTPPMMTraversalSlideSide: the option (0 Game, 1 Auto).
+public native func UTPPFeedTraversalSlideSide(vehicleForward: Vector4, haveVehicle: Bool, probed: Bool, blockedLeft: Bool,
+                                              blockedRight: Bool) -> Void
+public native func UTPPMMTraversalSlideSide() -> Int32
 
 // longest time a jump press is held for the game's climb / vault check
 public func UTPPObstacleMaxHoldS() -> Float { return 0.40; }
@@ -246,6 +251,41 @@ public func UTPPTraversalSendBackFloor(scriptInterface: ref<StateGameScriptInter
   }
   let state: ref<UTPPTraversalState> = UTPPTraversalStateOf(scriptInterface.owner.GetGame());
   UTPPFeedTraversalBackFloor(nearDepth, farDepth, IsDefined(state) && state.DropVaultOn());
+}
+
+// ---- vault slide side: the space beside the obstacle top where the legs swing out ----
+
+// height above the obstacle top and sideways reach of the two probes, m
+public func UTPPSlideSideProbeUpM() -> Float { return 0.30; }
+public func UTPPSlideSideProbeReachM() -> Float { return 0.90; }
+
+// Called by the vault feed (utpp_motion.reds) right before UTPPFeedTraversal while traversal.slideSide is Auto.
+public func UTPPTraversalSendSlideSide(scriptInterface: ref<StateGameScriptInterface>, info: ref<PlayerClimbInfo>,
+                                       veh: ref<VehicleObject>) -> Void {
+  let fwd: Vector4 = Vector4(0.0, 0.0, 0.0, 0.0);
+  let haveVehicle: Bool = IsDefined(veh);
+  if haveVehicle {
+    fwd = veh.GetWorldForward();
+  }
+  let probed: Bool = false;
+  let blockedLeft: Bool = false;
+  let blockedRight: Bool = false;
+  // V's facing: the slide is mirrored across V's own sagittal plane, so left / right are V's
+  let facing: Vector4 = UTPPObstacleFlat(scriptInterface.GetOwnerForward());
+  if !haveVehicle && Vector4.Length(facing) > 0.5 {
+    let sqs: ref<SpatialQueriesSystem> = scriptInterface.GetSpatialQueriesSystem();
+    let top: Vector4 = info.descResult.topPoint;
+    let end: Vector4 = info.obstacleEnd;
+    // middle of the top along the vault, above the surface where the legs pass
+    let from: Vector4 = Vector4((top.X + end.X) * 0.5, (top.Y + end.Y) * 0.5, top.Z + UTPPSlideSideProbeUpM(), 1.0);
+    let left: Vector4 = Vector4(-facing.Y, facing.X, 0.0, 0.0);
+    let reach: Float = UTPPSlideSideProbeReachM();
+    let hit: TraceResult;
+    blockedLeft = UTPPObstacleRay(sqs, from, Vector4(from.X + left.X * reach, from.Y + left.Y * reach, from.Z, 1.0), hit);
+    blockedRight = UTPPObstacleRay(sqs, from, Vector4(from.X - left.X * reach, from.Y - left.Y * reach, from.Z, 1.0), hit);
+    probed = true;
+  }
+  UTPPFeedTraversalSlideSide(fwd, haveVehicle, probed, blockedLeft, blockedRight);
 }
 
 public class UTPPObstacleHit {

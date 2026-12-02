@@ -45,6 +45,7 @@
 #include "mm/MeleeFullBody.hpp" // melee full body (2026-11-09)
 #include "mm/MovingPlatform.hpp" // moving platform (elevator) feed conditioning
 #include "mm/VaultShoulder.hpp" // vault shoulder limiter (2026-11-15)
+#include "mm/VaultSlideMirror.hpp" // vault slide side (traversal.slideSide)
 #include "mm/VaultTorso.hpp" // vault torso limiter (2026-11-10)
 #include "mm/BaseMatcher.hpp"
 #include "mm/OffsetRoot.hpp"
@@ -3118,6 +3119,7 @@ void OnDisarmed()
     g_weight.Reset();
     mm::vaulttorso::rt::OnDisarmed(); // vault torso limiter: forgets the rig and the episode (under g_mutex, like its Feed)
     mm::vaultshoulder::rt::OnDisarmed(); // vault shoulder limiter: the same
+    mm::slidemirror::rt::OnDisarmed(); // vault slide side: the same
     PublishLocked(0.0f);
 }
 
@@ -4460,6 +4462,37 @@ void Feed(const FeedInput& aRawIn)
                                       static_cast<double>(mm::vaulttorso::rt::g_minElevDeg.load()),
                                       static_cast<double>(mm::vaulttorso::rt::g_maxCorrDeg.load()));
                     g_log(line);
+                }
+                // Vault slide side (mm/VaultSlideMirror.hpp): the same gate inputs; the decision of the motion driver; option Auto only.
+                const mm::slidemirror::rt::FeedOut slide = mm::slidemirror::rt::Feed(vaultGate, aRaw.dt, Qpc(), vaultTps);
+                if (g_log && (slide.edge != 0 || slide.latched))
+                {
+                    namespace smrt = mm::slidemirror::rt;
+                    auto sideName = [](int aSide) { return aSide > 0 ? "left" : (aSide < 0 ? "right" : "none"); };
+                    const float peak = smrt::g_legPeakM.load();
+                    char line[240];
+                    if (slide.edge > 0)
+                    {
+                        std::snprintf(line, sizeof(line), "UTPP trav: slide side window on (want=%s)",
+                                      sideName(smrt::WantOf(smrt::g_decision.load(std::memory_order_relaxed))));
+                        g_log(line);
+                    }
+                    if (slide.latched)
+                    {
+                        std::snprintf(line, sizeof(line), "UTPP trav: slide side decided %s (want=%s measured=%+.2f m %s)",
+                                      smrt::LatchName(slide.latch), sideName(slide.want), static_cast<double>(slide.measuredM),
+                                      sideName(slide.measuredM > 0.0f ? 1 : (slide.measuredM < 0.0f ? -1 : 0)));
+                        g_log(line);
+                    }
+                    if (slide.edge < 0)
+                    {
+                        std::snprintf(line, sizeof(line),
+                                      "UTPP trav: slide side window off (want=%s legPeak=%+.2f m legSide=%s result=%s calls=%llu applied=%llu)",
+                                      sideName(slide.want), static_cast<double>(peak), sideName(peak > 0.0f ? 1 : (peak < 0.0f ? -1 : 0)),
+                                      smrt::LatchName(slide.latch), static_cast<unsigned long long>(smrt::g_calls.load()),
+                                      static_cast<unsigned long long>(smrt::g_applied.load()));
+                        g_log(line);
+                    }
                 }
                 // Vault shoulder limiter (mm/VaultShoulder.hpp): the same feed inputs, any weapon state (the motion driver's vehicle vault event
                 // without the overlay test).

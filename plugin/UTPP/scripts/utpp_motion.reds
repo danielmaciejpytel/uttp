@@ -160,6 +160,9 @@ public native func UTPPSetMMTraversalExitKeepPace(on: Bool) -> Bool
 // in third person the game look is held along V, so the game does not turn V onto the camera direction (input/GameLook.cpp).
 // Always true. Keep in sync with Main.cpp.
 public native func UTPPSetMMTraversalKeepFacing(on: Bool) -> Bool
+// Vault slide side (DLL default 0 = Game; CET setting traversal.slideSide): 1 = Auto, the slide of a vault the game plays is shown
+// mirrored when its legs would swing into a wall or toward a vehicle's rear. Always true. Keep in sync with MotionDriverNatives.cpp.
+public native func UTPPSetMMTraversalSlideSide(mode: Int32) -> Bool
 // Steady picks in jumps, landings and traversal exits (DLL default off; CET setting mm.steadyAirPicks): no landing on a ledge-edge
 // graze, no new take-off clip while falling, one landing clip per landing and a held traversal exit. Always true. Keep in sync with
 // MotionDriverNatives.cpp.
@@ -1773,6 +1776,9 @@ public func UTPPMotionFeedTraversalFrom(action: Int32, scriptInterface: ref<Stat
   UTPPFeedTraversalObstacleKind(kind);
   if action == 9 {
     UTPPTraversalSendBackFloor(scriptInterface, climbInfo); // measured floor behind (utpp_traversal.reds)
+    if UTPPMMTraversalSlideSide() == 1 {
+      UTPPTraversalSendSlideSide(scriptInterface, climbInfo, climbed as VehicleObject); // vault slide side (utpp_traversal.reds)
+    }
   }
   UTPPFeedTraversal(action, d.topPoint, d.collisionNormal, d.topExtent, d.behindPoint, climbInfo.obstacleEnd,
     climbInfo.inputDirection, ikHands, UTPPMotionTraversalHand(d.leftHandData), UTPPMotionTraversalHand(d.rightHandData),
