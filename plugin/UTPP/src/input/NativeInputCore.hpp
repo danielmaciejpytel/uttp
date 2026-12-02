@@ -17,8 +17,16 @@
 //
 // Evidence status: the reader and its call sites are OBSERVED in the 2.5 exe
 // (sha256 d36e74c4...fab4). That the capsule translation consumes +0x90 / +0x94 (or the anim variables) is NOT proven: the
-// first armed run decides it (dpos in the approach tick log). The +0xAC / +0xB0 record is not rewritten (reaching it needs the
-// owner's vtable chain +0x28/+0x1E0 and a ref-counted handle copied from locals of the reader; not replicated).
+// first armed run decides it (dpos in the approach tick log).
+//
+// Obstacle record mirror (climb / vault scan direction): the reader mirrors its vector into a per-player obstacle record
+// (+0xAC / +0xB0) through a small leaf (RVA 0x648EF8, called only at 0x648733 inside the reader, before it returns). The
+// obstacle query (consumer at 0x7A8179) reads that vector as a stick in the ENTITY frame and rotates the entity forward by
+// it to get the climb / vault scan direction. With UTPP Locomotion V faces her movement direction while the stick stays
+// camera-relative, so running toward the camera ((0,-1)) scanned behind V and no vault / climb was found. A second
+// function-level hook on that leaf rewrites only the vector it stores (never the reader's +0x90 / +0x94 or the anim
+// variables) to (0, min(|v|, 1)) while Locomotion is active and |v| >= the deadzone (the same rule FilterAxis applies for the
+// scripts); otherwise it passes the original pointer through unchanged. VerifyRecordMirror is its fail-closed byte proof.
 
 #pragma once
 
@@ -46,6 +54,12 @@ constexpr uint32_t kOffHeadObj = 0x38;                // slot-0 result +0x38: th
 constexpr uint32_t kOffHeadRef = 0x40;                // slot-0 result +0x40: ref block whose first int is the strong count (0 = bail)
 constexpr uint32_t kOffContainerPtr = 0x58;           // slot-1 result +0x58 -> anim variable block
 constexpr uint32_t kOffContainerAdd = 0xC060;         // + this = the container passed to kRvaAnimSet
+constexpr uint64_t kRvaRecordMirror = 0x648EF8;      // leaf: rec = lookup(sys, handle); if (rec) rec+0xAC/+0xB0 = v[0]/v[1]
+constexpr uint64_t kRvaMirrorCall = 0x648733;        // its only caller (E8 rel32, inside the reader tail)
+constexpr uint64_t kRvaRecordLookup = 0x648F68;      // per-player record lookup (record array at sys+0xF0), NOT hooked
+constexpr uint64_t kRvaClimbScanTest = 0x7A8179;     // obstacle query: tests rec+0xAC / +0xB0 against 0, then builds the yaw
+constexpr uint32_t kOffRecordX = 0xAC;
+constexpr uint32_t kOffRecordY = 0xB0;
 constexpr uint64_t kHashMoveX = 0xE386BCF96B1AB2A4ull;
 constexpr uint64_t kHashMoveY = 0xE386BDF96B1AB457ull;
 
@@ -115,6 +129,29 @@ inline constexpr Pat kPatBranch{0x648656, kBranch, sizeof(kBranch), -1, 0, -1, 0
 inline constexpr Pat kPatAnimX{0x6486C1, kAnimX, sizeof(kAnimX), 19, kRvaAnimKeyX, 35, kRvaAnimSet};
 inline constexpr Pat kPatAnimY{0x6486E8, kAnimY, sizeof(kAnimY), 23, kRvaAnimKeyY, 39, kRvaAnimSet};
 inline constexpr Pat kPatAnimSet{kRvaAnimSet, kAnimSetPrologue, sizeof(kAnimSetPrologue), -1, 0, -1, 0};
+
+// Record mirror leaf (46 bytes): push rbx; sub rsp,20h; mov rbx,r8; call lookup; test rax,rax; jz ret;
+// movss xmm0,[rbx+4]; mov ecx,[rbx]; movss [rax+0B0h],xmm0; mov [rax+0ACh],ecx; add rsp,20h; pop rbx; ret.
+// rcx = system, rdx = entity handle, r8 = vector. The first 9 bytes have no rip-relative operand and no branch.
+constexpr uint8_t kMirrorLeaf[] = {0x40, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x49, 0x8B, 0xD8, 0xE8, 0, 0, 0, 0, 0x48, 0x85,
+                                   0xC0, 0x74, 0x15, 0xF3, 0x0F, 0x10, 0x43, 0x04, 0x8B, 0x0B, 0xF3, 0x0F, 0x11, 0x80, 0xB0, 0x00,
+                                   0x00, 0x00, 0x89, 0x88, 0xAC, 0x00, 0x00, 0x00, 0x48, 0x83, 0xC4, 0x20, 0x5B, 0xC3};
+// Reader tail (0x648713): head = sub.vtable[0](sub); sys = head+0x28 ->vtable[+0x1E0](); call leaf(sys, [rsp+20h], rdi = this+0x90)
+constexpr uint8_t kMirrorCallSite[] = {0x48, 0x8B, 0x03, 0x48, 0x8B, 0xCB, 0xFF, 0x10, 0x48, 0x8B, 0x48, 0x28, 0x48,
+                                       0x8B, 0x01, 0xFF, 0x90, 0xE0, 0x01, 0x00, 0x00, 0x48, 0x8B, 0x54, 0x24, 0x20,
+                                       0x4C, 0x8B, 0xC7, 0x48, 0x8B, 0xC8, 0xE8, 0,    0,    0,    0};
+// Record lookup prologue: mov [rsp+10h],rdx; push rbx; sub rsp,20h; test rdx,rdx; jz; lea rbx,[rcx+0F0h] (record array)
+constexpr uint8_t kRecordLookupPrologue[] = {0x48, 0x89, 0x54, 0x24, 0x10, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x48,
+                                             0x85, 0xD2, 0x74, 0x47, 0x48, 0x8D, 0x99, 0xF0, 0x00, 0x00, 0x00};
+// Obstacle query consumer: movss xmm5,[r9+0ACh]; ucomiss xmm5,xmm6; jne; ucomiss xmm6,[r9+0B0h]; jne (stick present -> yaw)
+constexpr uint8_t kClimbScanTest[] = {0xF3, 0x41, 0x0F, 0x10, 0xA9, 0xAC, 0x00, 0x00, 0x00, 0x0F, 0x2E,
+                                      0xEE, 0x0F, 0x85, 0x14, 0x01, 0x00, 0x00, 0x41, 0x0F, 0x2E, 0xB1,
+                                      0xB0, 0x00, 0x00, 0x00, 0x0F, 0x85, 0x06, 0x01, 0x00, 0x00};
+
+inline constexpr Pat kPatMirrorLeaf{kRvaRecordMirror, kMirrorLeaf, sizeof(kMirrorLeaf), 10, kRvaRecordLookup, -1, 0};
+inline constexpr Pat kPatMirrorCall{kRvaMirrorCall - 32, kMirrorCallSite, sizeof(kMirrorCallSite), 33, kRvaRecordMirror, -1, 0};
+inline constexpr Pat kPatRecordLookup{kRvaRecordLookup, kRecordLookupPrologue, sizeof(kRecordLookupPrologue), -1, 0, -1, 0};
+inline constexpr Pat kPatClimbScanTest{kRvaClimbScanTest, kClimbScanTest, sizeof(kClimbScanTest), -1, 0, -1, 0};
 
 struct Verdict
 {
@@ -207,6 +244,59 @@ Verdict VerifyReader(uint64_t aHandlerRva, uint64_t aHashX, uint64_t aHashY, Rea
     }
     v.animOk = true;
     return v;
+}
+
+// Fail-closed proof of the obstacle record mirror (run only after the reader is proven and hooked). A mismatch means the
+// mirror hook is not attached; the reader verdict is unaffected.
+template<typename Read>
+Verdict VerifyRecordMirror(Read&& aRead)
+{
+    Verdict v;
+    struct Step
+    {
+        const Pat* pat;
+        const char* why;
+    };
+    const Step required[] = {
+        {&kPatMirrorLeaf, "record mirror leaf mismatch"},
+        {&kPatMirrorCall, "record mirror call site mismatch (not the known single caller in the reader)"},
+        {&kPatRecordLookup, "record lookup prologue mismatch"},
+        {&kPatClimbScanTest, "obstacle query record test mismatch"},
+    };
+    for (const Step& s : required)
+    {
+        if (!CheckPat(*s.pat, aRead))
+        {
+            v.why = s.why;
+            return v;
+        }
+    }
+    v.ok = true;
+    v.why = "record mirror proven";
+    return v;
+}
+
+// Vector stored into the obstacle record while Locomotion is active (the caller checks Active). Same decision as
+// Core::FilterAxis for the scripts: |v| >= deadzone -> (0, min(|v|, 1)) and true (V faces the move direction, so the move is
+// straight ahead in the entity frame); below the deadzone -> the input unchanged and false; non-finite -> (0, 0) and false.
+inline bool RecordVector(float aX, float aY, float aDeadzone, float& aOutX, float& aOutY)
+{
+    if (!std::isfinite(aX) || !std::isfinite(aY))
+    {
+        aOutX = 0.0f;
+        aOutY = 0.0f;
+        return false;
+    }
+    const float mag = std::sqrt(aX * aX + aY * aY);
+    if (!(mag >= aDeadzone))
+    {
+        aOutX = aX;
+        aOutY = aY;
+        return false;
+    }
+    aOutX = 0.0f;
+    aOutY = mag > 1.0f ? 1.0f : mag;
+    return true;
 }
 
 // The reader's early-out test on the slot-0 result: ref block present, strong count non-zero, object present. aCount is the
