@@ -3516,7 +3516,7 @@ motionpose::OverlayFrameInputs FrameInputsLocked(const Bundle& b, const motion::
     in.bodyWoman = b.body == Body::Woman;
     // Male V: same relaxed-1H idle stance policy as the female V (offline ablation 2026-11-06), without the feminine shoulder pass.
     in.maleIdlePistolStance = b.body == Body::Man;
-    in.keepStanceOnDraw = g_keepStanceOnDraw; // Pistol2H / Rifle standing idle (Relaxed / Ready / Aim) keeps the locomotion lower body (both bodies)
+    in.keepStanceOnDraw = g_keepStanceOnDraw; // Pistol1H / Pistol2H / Rifle standing idle (Relaxed / Ready / Aim) keeps the locomotion lower body (both bodies)
     // Pistol1H / Relax / standing idle scope and movement/aim continuity use existing pose weights.
     const float *actorTarget =
         g_aimTgtOn && g_aimTgtValid
