@@ -8,6 +8,7 @@ return {
     ["body.hideFpp"] = "true",
     ["body.impl"] = "true",
     ["body.retry"] = "true",
+    ["body.rigLengthGuard"] = "false",
     ["body.shadowProxy"] = "false",
     ["body.showTpp"] = "true",
     ["bodyturn.aimChestAlign"] = "true",
@@ -295,6 +296,8 @@ return {
     "apply mm.orientWarp(true,\"ok\")",
     "apply mm.shoulderWidth(0,\"ok\")",
     "apply mm.feminineFigure(true,\"ok\")",
+    "native UTPPSetRigLengthGuard(false)",
+    "apply body.rigLengthGuard(false,\"ok\")",
     "native UTPPSetMotionPelvisYawTrim(2)",
     "apply mm.pelvisYawTrim(2,\"ok\")",
     "native UTPPSetMotionWalkSpeed(1.8999999999999999)",
@@ -550,6 +553,8 @@ return {
     "apply mm.orientWarp(true,\"ok\")",
     "apply mm.shoulderWidth(0,\"ok\")",
     "apply mm.feminineFigure(true,\"ok\")",
+    "native UTPPSetRigLengthGuard(false)",
+    "apply body.rigLengthGuard(false,\"ok\")",
     "apply mm.pelvisYawTrim(2,\"ok\")",
     "apply mm.walkToggleSpeed(1.8999999999999999,\"ok\")",
     "apply mm.minAnalogWalkSpeed(0.81999999999999995,\"ok\")",
@@ -744,6 +749,14 @@ return {
       ["hold"] = false,
       ["onOff"] = false,
       ["section"] = "body",
+      ["type"] = "bool"
+    },
+    ["body.rigLengthGuard"] = {
+      ["default"] = "false",
+      ["hasApply"] = true,
+      ["hold"] = false,
+      ["onOff"] = false,
+      ["section"] = "animation",
       ["type"] = "bool"
     },
     ["body.shadowProxy"] = {
@@ -2499,6 +2512,7 @@ return {
     ["body.hideFpp"] = "true",
     ["body.impl"] = "true",
     ["body.retry"] = "true",
+    ["body.rigLengthGuard"] = "false",
     ["body.shadowProxy"] = "false",
     ["body.showTpp"] = "true",
     ["bodyturn.aimChestAlign"] = "true",
@@ -2807,6 +2821,7 @@ return {
     "mm.orientWarp",
     "mm.shoulderWidth",
     "mm.feminineFigure",
+    "body.rigLengthGuard",
     "mm.pelvisYawTrim",
     "mm.walkToggleSpeed",
     "mm.minAnalogWalkSpeed",
@@ -3014,6 +3029,7 @@ return {
     "mm.orientWarp",
     "mm.shoulderWidth",
     "mm.feminineFigure",
+    "body.rigLengthGuard",
     "mm.pelvisYawTrim",
     "mm.walkToggleSpeed",
     "mm.minAnalogWalkSpeed",
@@ -3211,6 +3227,7 @@ return {
     "apply mm.orientWarp(true,\"ok\")",
     "apply mm.shoulderWidth(0,\"ok\")",
     "apply mm.feminineFigure(true,\"ok\")",
+    "apply body.rigLengthGuard(false,\"ok\")",
     "apply mm.pelvisYawTrim(2,\"ok\")",
     "apply mm.walkToggleSpeed(1.8999999999999999,\"ok\")",
     "apply mm.minAnalogWalkSpeed(0.81999999999999995,\"ok\")",
@@ -3418,6 +3435,7 @@ mm.slide=true\r\
 mm.orientWarp=true\r\
 mm.shoulderWidth=0\r\
 mm.feminineFigure=true\r\
+body.rigLengthGuard=false\r\
 mm.pelvisYawTrim=2\r\
 mm.walkToggleSpeed=1.9\r\
 mm.minAnalogWalkSpeed=0.82\r\
@@ -3581,6 +3599,7 @@ vehicle.jumpOutSidePush=true\r\
       "mm.orientWarp",
       "mm.shoulderWidth",
       "mm.feminineFigure",
+      "body.rigLengthGuard",
       "mm.pelvisYawTrim",
       "mm.walkToggleSpeed",
       "mm.minAnalogWalkSpeed",
@@ -3810,6 +3829,7 @@ vehicle.jumpOutSidePush=true\r\
     ["body.hideFpp"] = "true",
     ["body.impl"] = "true",
     ["body.retry"] = "false",
+    ["body.rigLengthGuard"] = "false",
     ["body.shadowProxy"] = "false",
     ["body.showTpp"] = "true",
     ["bodyturn.aimChestAlign"] = "true",
@@ -4087,6 +4107,7 @@ mm.slide=true\r\
 mm.orientWarp=true\r\
 mm.shoulderWidth=0\r\
 mm.feminineFigure=true\r\
+body.rigLengthGuard=false\r\
 mm.pelvisYawTrim=2\r\
 mm.walkToggleSpeed=1.9\r\
 mm.minAnalogWalkSpeed=0.82\r\
@@ -4267,6 +4288,7 @@ other.module=42\r\
     "/utpp/animation|switch|mm.orientWarp",
     "/utpp/animation|float|mm.shoulderWidth",
     "/utpp/animation|switch|mm.feminineFigure",
+    "/utpp/animation|switch|body.rigLengthGuard",
     "/utpp/animation|float|mm.walkToggleSpeed",
     "/utpp/animation|switch|mm.strideWarp",
     "/utpp/animation|switch|mm.firmFeet",

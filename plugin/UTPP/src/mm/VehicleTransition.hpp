@@ -1721,6 +1721,7 @@ inline bool CaptureIfWanted(const uint8_t* aBones, uint32_t aCount, uint64_t aRi
     cap.snap.upperScale = 1.0f;
     cap.snap.lowerScale = 1.0f;   // melee full body: a capture is always written in full
     cap.snap.meleeAimWeight = 0.0f;
+    cap.snap.meleeGuardMaskWeight = 0.0f;
     cap.snap.publishTicks = aNow;
     if (!integ::CaptureMappedGamePose(aBones, aCount, c.frozen, cap.snap.pose, integ::kMaxMMBones, c.frozen.firstBone))
         return false;

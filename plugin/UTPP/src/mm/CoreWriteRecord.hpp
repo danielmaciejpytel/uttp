@@ -18,20 +18,21 @@ enum Writer : uint32_t
     kNeckGuard = 3,         // seated neck cut
     kVaultTorso = 4,        // vault torso limiter
     kVehicleGuards = 5,     // mounted seat pose switch guard and pop filter
-    kWriterCount = 6,
+    kRigLength = 6,         // rig length guard (bone translation lengths)
+    kWriterCount = 7,
 };
-inline constexpr const char* kWriterNames[kWriterCount] = {"driver", "host", "vehtrans", "neck", "vault", "vehguard"};
+inline constexpr const char* kWriterNames[kWriterCount] = {"driver", "host", "vehtrans", "neck", "vault", "vehguard", "riglen"};
 inline constexpr uint32_t Bit(Writer aWriter) { return 1u << static_cast<uint32_t>(aWriter); }
 inline constexpr uint32_t kWriterMask = (1u << kWriterCount) - 1u;
 inline constexpr uint32_t kPlayerCall = 1u << 31; // the FK call was matched as the player's (set by the FK detour)
 inline constexpr uint32_t kEvaluated = 1u << 30;  // the helper recompute ran on this call (set by bodyhelperruntime::Evaluate)
 // Set by the FK detour before the layers run, only while the weight-0 writer recompute is switched on: a weight-0 writer (vehicle
-// transition, vehicle guards, neck cut, vault torso) can write core bones in this call and the body is shown in third person.
+// transition, vehicle guards, neck cut, vault torso, rig length guard) can write core bones in this call and the body is shown in third person.
 inline constexpr uint32_t kZeroWindow = 1u << 29;
 // With kZeroWindow: the vehicle camera shows the third-person body in this call (mounted third-person flag of the vehicle layer).
 inline constexpr uint32_t kVehicleThirdPerson = 1u << 28;
 // Writers that run at a published motion weight of 0 (their frames are not covered by the published-pose path) and the published ones.
-inline constexpr uint32_t kZeroWriterMask = Bit(kVehicleTransition) | Bit(kNeckGuard) | Bit(kVaultTorso) | Bit(kVehicleGuards);
+inline constexpr uint32_t kZeroWriterMask = Bit(kVehicleTransition) | Bit(kNeckGuard) | Bit(kVaultTorso) | Bit(kVehicleGuards) | Bit(kRigLength);
 inline constexpr uint32_t kPublishedMask = Bit(kDriver) | Bit(kHost);
 
 inline thread_local uint32_t t_record = 0;

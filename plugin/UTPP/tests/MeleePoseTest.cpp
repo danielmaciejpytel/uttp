@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <limits>
 #include <fstream>
 #include <iterator>
 #include <memory>
@@ -419,6 +420,45 @@ void TestGuardSynthetic()
     // inactive: nothing stored, the state is cleared
     std::vector<uint8_t> ref4 = refPose(7.0f);
     Check(meleepose::GuardStep(st, rig, ref4.data(), nb, false, 300, 0.0f) == meleepose::GuardResult::Off && !st.have, "inactive clears");
+
+    // GuardEngineWeight: the guard runs with the melee aim tilt fade OR the upper-body mask of the melee state / fists guard
+    Check(meleepose::GuardEngineWeight(0.0f, 0.0f) == 0.0f, "engine weight: no melee, no guard -> 0");
+    Check(meleepose::GuardEngineWeight(0.0f, 1.0f) == 1.0f, "engine weight: guard stance (tilt 0, mask 1) -> 1");
+    Check(meleepose::GuardEngineWeight(0.07f, 1.0f) == 1.0f, "engine weight: first strike (tilt 0.07, mask 1) -> 1");
+    Check(meleepose::GuardEngineWeight(0.4f, 0.0f) == 0.4f, "engine weight: tilt alone keeps its value");
+    Check(meleepose::GuardEngineWeight(0.0f, 0.3f) == 0.3f, "engine weight: mask fading in -> its weight");
+    Check(meleepose::GuardEngineWeight(std::nanf(""), std::numeric_limits<float>::infinity()) == 0.0f, "engine weight: non-finite -> 0");
+    Check(meleepose::GuardEngineWeight(-1.0f, 2.0f) == 1.0f, "engine weight: clamped to [0, 1]");
+    // Recorded case (first strike out of the fists guard while running): the guard stance shows the game's upper body at mask weight 1
+    // with the tilt weight 0; the strike's first frame is the reference pose. With the engine weight the stance frames are stored and the
+    // reference frame is replaced. With the tilt weight alone (the old input) the guard was off through the stance and the frame passed.
+    {
+        meleepose::GuardState now, old;
+        bool stanceStored = true, oldOff = true;
+        for (int f = 0; f < 6; ++f)
+        {
+            std::vector<uint8_t> stance = pose(38.0f + float(f), 29.0f, 4.0f), stanceOld = stance;
+            stanceStored = stanceStored && meleepose::GuardStep(now, rig, stance.data(), nb, meleepose::GuardEngineWeight(0.0f, 1.0f) > 0.0f,
+                                                                int64_t(f) * 16, 0.016f) == meleepose::GuardResult::Stored;
+            oldOff = oldOff && meleepose::GuardStep(old, rig, stanceOld.data(), nb, 0.0f > 0.0f, int64_t(f) * 16, 0.016f) ==
+                                   meleepose::GuardResult::Off;
+        }
+        Check(stanceStored, "guard stance (tilt 0, mask 1): every frame stored");
+        Check(oldOff, "guard stance with the tilt weight alone: guard off (the defect)");
+        std::vector<uint8_t> strike = refPose(4.0f), strikeOld = refPose(4.0f);
+        const std::vector<uint8_t> lastStance = pose(43.0f, 29.0f, 4.0f);
+        // first strike: tilt fade starts (0.07), mask 1
+        Check(meleepose::GuardStep(now, rig, strike.data(), nb, meleepose::GuardEngineWeight(0.07f, 1.0f) > 0.0f, 96, 0.016f) ==
+                  meleepose::GuardResult::Held,
+              "first strike reference frame after the guard stance: held");
+        bool sameAsStance = true;
+        for (uint32_t k : {2u, 3u, 4u, 6u})
+            sameAsStance = sameAsStance && std::memcmp(strike.data() + k * integ::kGameBoneStride, lastStance.data() + k * integ::kGameBoneStride,
+                                                       integ::kGameBoneStride) == 0;
+        Check(sameAsStance, "held frame = last guard stance frame");
+        Check(meleepose::GuardStep(old, rig, strikeOld.data(), nb, 0.07f > 0.0f, 96, 0.016f) == meleepose::GuardResult::Passed,
+              "same frame with the tilt weight alone: passes (no stored pose)");
+    }
 }
 
 // Recorded engine poses ("MPG1", tools/melee/melee_pose_guard_fixture.py): windows around every reference-pose frame of a melee run plus

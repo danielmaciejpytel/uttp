@@ -162,7 +162,19 @@ inline bool GuardSignature(const uint8_t* aBones, const GuardRig& aRig)
     return GuardAngleDeg(GuardRot(aBones, uint32_t(aRig.leftArm)), GuardRot(aBones, uint32_t(aRig.rightArm))) < kGuardSignatureDeg;
 }
 
-// One FK call. aActive = the melee mask reason is on (PoseSnapshot::meleeAimWeight > 0); aAgeSeconds = time since aS.ticks (ignored
+// Weight that keeps the guard running (GuardEngine, FK detour): the melee aim tilt fade (PoseSnapshot::meleeAimWeight, the melee mask
+// reason) or the upper-body mask weight while the melee upper body is shown from the game pose for the melee state, the fists guard or
+// its tail (PoseSnapshot::meleeGuardMaskWeight). The guard stance shows the game's upper body at mask weight 1 while the tilt stays 0 (its
+// guard tilt is off by default): without the second term the guard was off there, stored no pose, and the reference frame of the first
+// strike out of the stance reached the screen. Non-finite inputs count as 0; the result is in [0, 1].
+inline float GuardEngineWeight(float aAimWeight, float aGuardMaskWeight)
+{
+    const float a = std::isfinite(aAimWeight) && aAimWeight > 0.0f ? (aAimWeight < 1.0f ? aAimWeight : 1.0f) : 0.0f;
+    const float g = std::isfinite(aGuardMaskWeight) && aGuardMaskWeight > 0.0f ? (aGuardMaskWeight < 1.0f ? aGuardMaskWeight : 1.0f) : 0.0f;
+    return a > g ? a : g;
+}
+
+// One FK call. aActive = GuardEngineWeight(...) > 0 (melee mask reason, or the melee / guard upper body on the game pose); aAgeSeconds = time since aS.ticks (ignored
 // without a stored pose). aBones = the engine's local records (aCount bones) before any mod layer reads or writes them.
 inline GuardResult GuardStep(GuardState& aS, const GuardRig& aRig, uint8_t* aBones, uint32_t aCount, bool aActive, int64_t aNowTicks,
                              float aAgeSeconds)

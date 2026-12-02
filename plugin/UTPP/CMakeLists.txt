@@ -618,6 +618,11 @@ add_executable(utpp_body_deformer_trace_test tests/BodyDeformerTraceTest.cpp src
 target_compile_features(utpp_body_deformer_trace_test PRIVATE cxx_std_20)
 target_compile_options(utpp_body_deformer_trace_test PRIVATE ${UTPP_WARNINGS} /EHsc)
 add_test(NAME utpp_body_deformer_trace_test COMMAND utpp_body_deformer_trace_test)
+# rig length guard (header-only, FK detour after the seated neck cut; setting body.rigLengthGuard)
+add_executable(utpp_body_rig_length_test tests/RigLengthGuardTest.cpp src/mm/RigLengthGuard.hpp src/mm/GameIntegration.hpp)
+target_compile_features(utpp_body_rig_length_test PRIVATE cxx_std_20)
+target_compile_options(utpp_body_rig_length_test PRIVATE ${UTPP_WARNINGS} /EHsc)
+add_test(NAME utpp_body_rig_length_test COMMAND utpp_body_rig_length_test)
 add_executable(utpp_body_deformer_tracks_test tests/BodyDeformerTracksTest.cpp src/mm/BodyDeformerOffline.hpp)
 target_compile_features(utpp_body_deformer_tracks_test PRIVATE cxx_std_20)
 target_compile_options(utpp_body_deformer_tracks_test PRIVATE ${UTPP_WARNINGS} /EHsc)
@@ -977,7 +982,7 @@ add_executable(utpp_melee_base_offline EXCLUDE_FROM_ALL tests/MeleeBaseOffline.c
 target_compile_options(utpp_melee_base_offline PRIVATE ${UTPP_WARNINGS} /EHsc)
 # ---- melee full pose: the clip's lower body while standing strikes run (self-contained block) ----
 # MeleePose.hpp: data file (tools/melee/melee_pose_table.py), clip clock, seam hold, lower body write (header-only core).
-target_sources(UTPP PRIVATE src/mm/MeleePose.cpp src/mm/MeleePose.hpp src/mm/MeleePoseRuntime.hpp)
+target_sources(UTPP PRIVATE src/mm/MeleePose.cpp src/mm/MeleePose.hpp src/mm/MeleePoseRuntime.hpp src/mm/RigLengthGuard.hpp)
 add_executable(utpp_melee_pose_test tests/MeleePoseTest.cpp src/mm/MeleePose.hpp src/mm/MeleeBase.hpp src/mm/MeleeBaseData.hpp
                src/mm/AimOffset.hpp src/mm/GameIntegration.hpp src/mm/MMMath.hpp)
 target_compile_options(utpp_melee_pose_test PRIVATE ${UTPP_WARNINGS} /EHsc)

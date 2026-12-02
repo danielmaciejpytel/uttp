@@ -34,6 +34,7 @@
 #include "mm/GroundFeetRuntime.hpp"
 #include "mm/MeleeAimRuntime.hpp"
 #include "mm/MeleeBaseRuntime.hpp"
+#include "mm/MeleePoseGuard.hpp"
 #include "mm/MeleePoseRuntime.hpp"
 #include "mm/HeadLookRuntime.hpp"
 #include "mm/GamePoseCapture.hpp"
@@ -43,6 +44,7 @@
 #include "BodyHelperRuntime.hpp"
 #include "mm/NativeReloadContactsRuntime.hpp"
 #include "mm/ReloadTraceRing.hpp"
+#include "mm/RigLengthGuard.hpp"
 #include "mm/VaultShoulder.hpp"
 #include "mm/VaultTorso.hpp"
 #include "mm/VehicleTransition.hpp"
@@ -293,8 +295,10 @@ uint32_t ApplyPoseSnapshot(void*, uint8_t* aDesc, uint8_t* bones, uint32_t aCoun
         captured = mm::posetrace::Capture(trace, 0, bones, aCount);
     }
     // melee reference pose guard (mm/MeleePoseGuard.hpp): a frame where the graph left the upper body on the skeleton's reference pose
-    // gets the last good engine pose back before any layer reads it
-    utpp::meleepose::GuardEngine(bones, aCount, reinterpret_cast<void*>(aMergedRig), snap.meleeAimWeight, aNow);
+    // gets the last good engine pose back before any layer reads it. It runs (and stores good poses) whenever the melee upper body is
+    // shown from the game pose, the fists guard stance included, not only while the melee aim tilt fades in (GuardEngineWeight).
+    utpp::meleepose::GuardEngine(bones, aCount, reinterpret_cast<void*>(aMergedRig),
+                                 mm::meleepose::GuardEngineWeight(snap.meleeAimWeight, snap.meleeGuardMaskWeight), aNow);
     // melee full body: when the engine pose of Hips is not where MM's Hips are (the kneeling engine base of Male V) the lower body stays on MM
     const float keepLowerOnMM = snap.lowerScale < 1.0f ? utpp::meleebase::LowerBodyKeepWeight(bones, aCount, reinterpret_cast<void*>(aMergedRig), snap, aNow)
                                                        : utpp::meleebase::LowerBodyReset();
@@ -487,13 +491,16 @@ void ApplyMotionMatching(uint8_t* aDesc, void* aRig, uint32_t aCount, int64_t aN
     // Skin helper recompute on the frames of the weight-0 writers below (BodyHelperRuntime.hpp SetZeroWriterRecompute): the window of
     // this call, opened only while one of them can write and the body is shown in third person - by the vehicle camera (mounted
     // third-person flag of the vehicle layer) for the vehicle transition, the vehicle guards and the neck cut; by the camera's
-    // pose-write permission for the vault torso and the vault shoulders.
-    if (bodyhelperruntime::Enabled() && bodyhelperruntime::ZeroWriterRecompute())
+    // pose-write permission for the vault torso, the vault shoulders and the rig length guard (while it is on: on the game's own pose and
+    // within a short tail after its last write; a write also opens the window of its own call, below).
+    const bool zeroWriterRecompute = bodyhelperruntime::Enabled() && bodyhelperruntime::ZeroWriterRecompute();
+    if (zeroWriterRecompute)
     {
         const bool vehicleThirdPerson = mm::vehtrans::Wanted() && mm::vehtrans::g_mountTpp.load(std::memory_order_acquire);
         const int64_t vaultTps = util::QpcFrequency();
         if (vehicleThirdPerson ||
-            ((mm::vaulttorso::rt::Active(aNow, vaultTps) || mm::vaultshoulder::rt::Active(aNow, vaultTps)) &&
+            ((mm::vaulttorso::rt::Active(aNow, vaultTps) || mm::vaultshoulder::rt::Active(aNow, vaultTps) ||
+              mm::riglength::rt::WindowWanted(aNow, vaultTps, g_hot.mmActive.load(std::memory_order_acquire))) &&
              g_hot.perspectiveWrite.Allows(aNow, g_hot.perspectiveWriteMaxAge.load(std::memory_order_relaxed))))
             mm::corewrite::MarkZeroWindow(vehicleThirdPerson);
     }
@@ -502,6 +509,32 @@ void ApplyMotionMatching(uint8_t* aDesc, void* aRig, uint32_t aCount, int64_t aN
     if (mm::vehtrans::Wanted() &&
         mm::vehtrans::NeckGuard(*reinterpret_cast<uint8_t**>(aDesc + kDescBonesOff), aCount, reinterpret_cast<uint64_t>(aRig), aNow))
         mm::corewrite::Mark(mm::corewrite::kNeckGuard);
+    // Rig length guard (mm/RigLengthGuard.hpp, setting body.rigLengthGuard, default off): the local translation length of the rigid bones
+    // (spine, neck, head, legs, feet, forearms, hands) stays within V's own length band, so a game clip that pulls the joints apart (a
+    // released vault / slide, a heavy landing) cannot stretch or squash V's body. Same stage and rules as the seated neck cut: the pose the
+    // FK pass receives, every write owner, third person only; lengths learned only from calls that carry the full motion matching pose of
+    // this rig (early mapping owner, published weight and body scales at 1: the snapshot is read only until the lengths are learned). FK
+    // thread only (about 18 square roots per call); one relaxed load while the setting is off.
+    if (mm::riglength::rt::Active())
+    {
+        const bool rigLenAllows = g_hot.perspectiveWrite.Allows(aNow, g_hot.perspectiveWriteMaxAge.load(std::memory_order_relaxed));
+        const bool rigLenMotionOwns = g_hot.mmActive.load(std::memory_order_acquire);
+        const uint32_t rigLenOwner = earlyruntime::CurrentOwner() == earlyruntime::Owner::FK ? 1u : 0u;
+        bool rigLenFullPose = false;
+        if (rigLenOwner == 0 && rigLenMotionOwns && rigLenAllows && mm::riglength::rt::Learning())
+        {
+            mm::integ::PoseSnapshot rigLenSnap;
+            rigLenFullPose = g_mmPose.Read(rigLenSnap) && rigLenSnap.rig == reinterpret_cast<uint64_t>(aRig) &&
+                             mm::riglength::FullMotionPose(rigLenOwner, rigLenSnap.weight, rigLenSnap.upperScale, rigLenSnap.lowerScale);
+        }
+        if (mm::riglength::rt::FkPass(*reinterpret_cast<uint8_t**>(aDesc + kDescBonesOff), aCount, aRig, aNow, util::QpcFrequency(),
+                                      rigLenAllows, rigLenMotionOwns, rigLenFullPose, rigLenOwner))
+        {
+            mm::corewrite::Mark(mm::corewrite::kRigLength);
+            if (zeroWriterRecompute)
+                mm::corewrite::MarkZeroWindow(false);
+        }
+    }
     // Vault torso limiter (mm/VaultTorso.hpp): a released vault over a vehicle with a ranged weapon in hand shows the game's own pose with the
     // weapon layer's rigid spine (MM weight 0, so no MM / aim offset layer runs). Same stage and rules as the seated neck cut: the pose the FK
     // pass receives, every write owner, TPP only. NOT gated by mmActive: the vault is the game's pose and the MM weight is 0 there (hard-out

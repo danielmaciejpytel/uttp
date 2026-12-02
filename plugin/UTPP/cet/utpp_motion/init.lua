@@ -90,6 +90,9 @@
 --   mm.keepStanceOnDraw bool, default true ("Keep leg stance when drawing a gun"; DLL default off, sent with the other M.OPTIONS) -
 --                  while standing still with a handgun or a long gun (drawn, raised to the hip, aimed, lowered, holstered) the legs
 --                  and pelvis keep the unarmed stance (native UTPPSetMMKeepStanceOnDraw).
+--   body.rigLengthGuard bool, default false ("Keep V's body proportions"; DLL default off, sent by its own apply, not with
+--                  M.OPTIONS: it acts on every pose owner) - the local bone lengths of the spine, neck, head, legs, feet, forearms and
+--                  hands stay within V's own length band when a game animation pulls the joints apart (native UTPPSetRigLengthGuard).
 --   mm.footYawLock bool, default true ("Planted feet keep their direction"; DLL default on, the value is sent with the other
 --                  M.OPTIONS) - a planted foot keeps the direction it points in while the body turns over it (turned about its toe)
 --                  instead of twisting on the ground with the animation; after a large turn it follows the animation through a spring
@@ -1026,6 +1029,13 @@ function M.RegisterSettings(core)
     desc = "Female V stands and moves with sloping, set-back shoulders, her arms closer to the body and her head a little lower. "
       .. "With a weapon her hands stay where the animation puts them. Off = the figure of the earlier versions. No effect on male V.",
     apply = function(v) M.SetFeminineFigure(v) end })
+  core.Register({ key = "body.rigLengthGuard", section = "animation", type = "bool", default = false,
+    label = "Keep V's body proportions",
+    desc = "When a game animation pulls V's joints apart (a slide or vault the game plays itself, a heavy landing), V's waist, neck, "
+      .. "legs and arms keep their own length instead of stretching or squashing. The lengths are taken from V's own animations "
+      .. "after loading. Off (default) = the game's animation is shown as it is.",
+    -- not an M.OPTIONS entry: the guard acts on every pose owner, so it is sent whether or not the motion driver is on
+    apply = function(v) pcall(function() return Game.UTPPSetRigLengthGuard(v == true) end) end })
   core.Register({ key = "mm.pelvisYawTrim", section = "animation", type = "float", default = 2, min = -10, max = 10, step = 0.5,
     label = "Run pelvis yaw trim (deg)",
     desc = "Turns V's hips around the vertical axis while she walks, runs or sprints forward (+ = to the left, - = to the right); her "

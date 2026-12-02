@@ -635,6 +635,9 @@ struct PoseSnapshot
     // Melee chest base correction (mm/MeleeBase.hpp): 1 = fists drawn (script flag) and V stands on the ground (not crouch / sprint /
     // slide / air): the fists clip table may correct the chest. 0 (default) = the layer does nothing.
     uint32_t meleeBase = 0;
+    // Melee reference pose guard (mm/MeleePoseGuard.hpp GuardEngineWeight): the upper-body mask weight while the melee upper body is
+    // shown from the game pose (melee mask reason, fists guard wanted or its tail); 0 (default) otherwise.
+    float meleeGuardMaskWeight = 0.0f;
 };
 static_assert(std::is_trivially_copyable_v<PoseSnapshot>);
 static_assert(sizeof(PoseSnapshot) % 4 == 0);

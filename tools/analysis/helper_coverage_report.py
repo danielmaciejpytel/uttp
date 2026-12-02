@@ -5,7 +5,7 @@
 
 The DLL writes one line about once per second while "Diagnostic logs" (or mm.trace) is on:
 
-  UTPP skin helpers coverage: calls=N w[driver=.. host=.. vehtrans=.. neck=.. vault=.. vehguard=.. none=..]
+  UTPP skin helpers coverage: calls=N w[driver=.. host=.. vehtrans=.. neck=.. vault=.. vehguard=.. riglen=.. none=..]
       c[driver=.. ...] o.<writer>[<outcome>=.. ...] state[src=.. w=.. body=.. fallback=.. skip=.. detail=..]
 
 All counts are cumulative since the DLL was loaded: calls = player FK calls; w = calls in which the writer wrote core bones of the
@@ -36,7 +36,7 @@ for _p in (os.path.join(TOOLS, 'gametest'), TOOLS):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
-WRITERS = ('driver', 'host', 'vehtrans', 'neck', 'vault', 'vehguard', 'none')
+WRITERS = ('driver', 'host', 'vehtrans', 'neck', 'vault', 'vehguard', 'riglen', 'none')
 OUTCOMES = ('ragdoll', 'gate', 'identity', 'perspective', 'receipt', 'body', 'build', 'commitrej', 'noeval', 'probe')
 TS_FMT = '%Y-%m-%d %H:%M:%S.%f'
 TS_RE = re.compile(r'^\[(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d+)\]')

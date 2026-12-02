@@ -51,6 +51,7 @@
 #include "mm/MeleeBaseRuntime.hpp" // melee chest base correction (2026-11-13)
 #include "mm/MeleePoseRuntime.hpp" // melee full pose
 #include "mm/HeadLookRuntime.hpp" // head look layer
+#include "mm/RigLengthGuard.hpp" // rig length guard (body.rigLengthGuard)
 #include "mm/VaultShoulder.hpp" // vault shoulder limiter (2026-11-15)
 #include "mm/VaultTorso.hpp" // vault torso limiter (2026-11-10)
 #include "mm/BodyDeformerTrace.hpp"
@@ -805,6 +806,7 @@ void DisarmLocked()
     utpp::meleebase::OnDisarmed(); // melee chest base correction (2026-11-13)
     utpp::meleepose::OnDisarmed(); // melee full pose
     utpp::headlook::OnDisarmed(); // head look layer
+    utpp::mm::riglength::rt::OnDisarmed(); // rig length guard: forgets the rig and its learned lengths
 }
 
 int32_t ArmLocked(bool aLogAlways)
@@ -900,6 +902,7 @@ int32_t ArmLocked(bool aLogAlways)
         utpp::headlook::OnArmed(info.metaRig, hashes, parents); // head look: Spine3, Neck, Neck1, Head, eyes (fail closed)
         utpp::mm::vaulttorso::rt::OnArmed(info.metaRig, hashes, parents); // vault torso limiter: Hips, Spine..Spine3 (fail closed)
         utpp::mm::vaultshoulder::rt::OnArmed(info.metaRig, hashes, parents); // vault shoulder limiter: Spine3, shoulders, upper arms (fail closed)
+        utpp::mm::riglength::rt::OnArmed(info.metaRig, hashes); // rig length guard: rigid bones by name (fail closed), lengths learned again
         g_hot.armed.store(true, std::memory_order_release);
         PublishBodyTraceContinuousLocked(info, hashes, parents); // continuous capture follows the rig (no-op unless on)
     }
@@ -2507,6 +2510,18 @@ void Native_SetHelperZeroWeightWriters(RED4ext::IScriptable*, RED4ext::CStackFra
         *aOut = true;
 }
 
+// ---- rig length guard (mm/RigLengthGuard.hpp; CET setting body.rigLengthGuard, default off)
+void Native_SetRigLengthGuard(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, bool* aOut, int64_t)
+{
+    bool on = false;
+    RED4ext::GetParameter(aFrame, &on);
+    aFrame->code++;
+    utpp::mm::riglength::rt::SetEnabled(on);
+    LogInfo("UTPPSetRigLengthGuard(%d)", on ? 1 : 0);
+    if (aOut)
+        *aOut = true;
+}
+
 // ---- melee full pose: switch blend of the arms and the spine at a clip switch (utpp::meleepose::SetSwitchBlend; CET setting
 // melee.switchBlend, developer option, default off)
 void Native_SetMeleeSwitchBlend(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, bool* aOut, int64_t)
@@ -3227,6 +3242,10 @@ void Native_FeedLocomotion(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, 
                          g_hot.timing.load(std::memory_order_relaxed), &MMTraceLog);
     aimofs::OnFeed(tpp, static_cast<uint32_t>(psmBlock)); // 0.6.3 aim offset guards (UpperBody, melee, vehicle, TPP)
     utpp::gamelook::OnFeed((static_cast<uint32_t>(psmBlock) & mm::integ::kPsmVehicle) != 0, tpp); // vehicle edge look zeroing
+    // rig length guard: 'UTPP RIGLEN' lines (learned lengths once per arm, one line per finished episode) with the trace only; after the
+    // motion feed, one relaxed load while the trace is off
+    if (g_hot.timing.load(std::memory_order_relaxed))
+        utpp::mm::riglength::rt::DrainLog(&MMTraceLog);
 }
 
 // ---- Phase 5.1 body yaw from the MM animation ----
@@ -4086,6 +4105,14 @@ void PostRegisterTypes()
         hz->AddParam("Bool", "on");
         hz->SetReturnType("Bool");
         rtti->RegisterFunction(hz);
+    }
+    // rig length guard
+    {
+        auto* rl = RED4ext::CGlobalFunction::Create("UTPPSetRigLengthGuard", "UTPPSetRigLengthGuard", &Native_SetRigLengthGuard);
+        rl->flags = flags;
+        rl->AddParam("Bool", "on");
+        rl->SetReturnType("Bool");
+        rtti->RegisterFunction(rl);
     }
 
     // melee full pose: switch blend at a clip switch

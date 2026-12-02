@@ -16,7 +16,7 @@ HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import helper_coverage_report as hc  # noqa: E402
 
-WRITERS = ('driver', 'host', 'vehtrans', 'neck', 'vault', 'vehguard', 'none')
+WRITERS = ('driver', 'host', 'vehtrans', 'neck', 'vault', 'vehguard', 'riglen', 'none')
 T0 = datetime(2026, 11, 14, 12, 0, 0)
 
 
