@@ -365,7 +365,6 @@ bool g_keepStanceOnDraw = false; // SetKeepStanceOnDraw (DLL default off; the se
 int32_t g_strideWarpReq = 1;     // SetStrideWarp: 0 / 1 (starts on like the setting mm.strideWarp); -1 = the build default of the blend stack
 bool g_stepDownReachOn = adapter::kStepDownReachDefault; // SetStepDownReach (chooser mapping + runtime air state)
 bool g_steadyAirOn = false;         // SetSteadyAirPicks (chooser mapping, matcher, traversal exit latch)
-bool g_travExitSettleOn = true;     // SetTraversalExitSettle (chooser mapping: the settle onto the top after the game's climb stays ground)
 float g_steadyTravExitLeft = 0.0f;  // s of ChooserState::justTraversed left after a traversal hand-back (SetSteadyAirPicks)
 uint32_t g_steadyTravFrames = 0;    // telemetry: feeds the latch kept justTraversed
 int32_t g_steadyMontageClip = -1;   // the database clip of the last montage frame (-1 = none)
@@ -2613,13 +2612,6 @@ bool SetSteadyAirPicks(bool aOn)
     g_steadyAirOn = aOn;
     if (!aOn)
         g_steadyTravExitLeft = 0.0f;
-    return true;
-}
-
-bool SetTraversalExitSettle(bool aOn)
-{
-    std::lock_guard lock(g_m);
-    g_travExitSettleOn = aOn;
     return true;
 }
 
@@ -6380,7 +6372,6 @@ bool StepLocked(const motionhost::FeedInput& aRaw, uint32_t aEffGate, float aDt)
                       utpp::mm::air::kStepDownMaxSeconds == adapter::kGroundDropStepMaxS,
                   "the runtime air state and the chooser mapping agree on a step-down");
     mc.stepDownReach = g_stepDownReachOn; // SetStepDownReach (same switch as the runtime air state)
-    mc.travExitSettleM = g_travExitSettleOn ? adapter::kTravExitSettleM : 0.0f; // SetTraversalExitSettle (traversal.exitKeepPace)
     mc.steadyAirPicks = g_steadyAirOn;    // SetSteadyAirPicks
     b.matcher.SetSteadyAirPicks(g_steadyAirOn);
     mc.capsuleForecast = g_capsuleForecastOn; // SetCapsuleForecast

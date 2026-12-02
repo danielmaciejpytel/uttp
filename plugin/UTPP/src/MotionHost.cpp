@@ -3925,8 +3925,7 @@ void Feed(const FeedInput& aRawIn)
     if (!aRawIn.synthetic)
         ragdoll::g_recoverWindow.Step(PsmDetailOf(aRawIn.psmBlock), aRawIn.dt); // section 5: opens when the knockdown detail ends
     if (!aRawIn.synthetic) // running pace after climbs: the hand-back from the game's climb / vault opens the window
-        g_travExit.Feed((aRawIn.psmBlock & kPsmDetailed) != 0 && PsmIsClimbDetail(PsmDetailOf(aRawIn.psmBlock)), aRawIn.dt,
-                        aRawIn.locoState);
+        g_travExit.Feed((aRawIn.psmBlock & kPsmDetailed) != 0 && PsmIsClimbDetail(PsmDetailOf(aRawIn.psmBlock)), aRawIn.dt);
     g_motionHandbackFeed = false;
     g_chestValid = false; // B2 strafe S2: set by the leg pipeline of this feed
     g_lastFeed = aRaw;
@@ -6342,10 +6341,7 @@ float AccelTarget(float aBaseAccel, float aAppliedMul)
         const float mv = std::sqrt(g_lastFeed.move[0] * g_lastFeed.move[0] + g_lastFeed.move[1] * g_lastFeed.move[1]);
         const float vx = std::isfinite(g_lastFeed.velWorld[0]) ? g_lastFeed.velWorld[0] : 0.0f;
         const float vy = std::isfinite(g_lastFeed.velWorld[1]) ? g_lastFeed.velWorld[1] : 0.0f;
-        // the larger of this state's speed and the one V ran into the obstacle with (a sprint climb hands back as Stand)
-        const int entry = g_travExit.EntryLoco();
-        const float stateSpeed = (entry > 0 && entry < 4) ? std::fmax(g_stateTargetSpeed[loco], g_stateTargetSpeed[entry]) : g_stateTargetSpeed[loco];
-        const float want = stateSpeed * std::fmin(mv, 1.0f);
+        const float want = g_stateTargetSpeed[loco] * std::fmin(mv, 1.0f);
         if (g_travExit.Want(mv, std::sqrt(vx * vx + vy * vy), want))
         {
             t = 0.0f;

@@ -46,15 +46,14 @@ static std::vector<Row> RecordedDrop(float aDepthScale = 1.0f, bool aProbe = tru
     return rows;
 }
 
-// movementMode per feed; mc as the runtime builds it (grace 0.12 s, step reach 0.30 m; aSettle = MapConfig::travExitSettleM)
-static std::vector<int> Modes(const std::vector<Row>& aRows, bool aReach, float aSettle = 0.0f)
+// movementMode per feed; mc as the runtime builds it (grace 0.12 s, step reach 0.30 m)
+static std::vector<int> Modes(const std::vector<Row>& aRows, bool aReach)
 {
     adapter::MapConfig mc;
     mc.groundDropGraceS = adapter::kGroundDropGraceSeconds;
     mc.groundDropStepM = adapter::kGroundDropStepM;
     mc.gravity = 16.0f;
     mc.stepDownReach = aReach;
-    mc.travExitSettleM = aSettle;
     adapter::MapState ms;
     std::vector<int> out;
     for (const Row& r : aRows)
@@ -80,40 +79,6 @@ static int AirFeeds(const std::vector<int>& aModes)
     for (int m : aModes)
         n += m == 1 ? 1 : 0;
     return n;
-}
-
-// Logged hand-backs from the game's climb (feed dump rows, dt / vz / probe / onGround / PSM detail; -2 = not probed): a sprint mantle onto a
-// 1 m platform (2026-12-02 21:34:02, hand-back at 378.51 m, floor 378.10 m, PSM Fall 14 on the last three airborne feeds) and a jog climb
-// onto the 3.5 m stack (16:48:50, 381.00 -> 380.60 m). Both settle ~0.41 m in 0.17-0.25 s and land on the next feed.
-static std::vector<Row> ClimbSettle(bool aSprint, int aHoverFeeds = 0)
-{
-    std::vector<Row> rows;
-    for (int i = 0; i < 20; ++i)
-        rows.push_back({1.0f / 50.0f, 0.0f, -2.0f, true, adapter::kPsmSprint});
-    for (int i = 0; i < 30; ++i) // the game's climb: Climb 8, not grounded, the capsule rising
-        rows.push_back({1.0f / 50.0f, 2.6f, -2.0f, false, adapter::kPsmClimb});
-    for (int i = 0; i < aHoverFeeds; ++i) // a hand-back that hangs above the known floor before it settles (window test)
-        rows.push_back({1.0f / 50.0f, -0.01f, 0.40f, false, -1});
-    static const Row sprint[] = {
-        {0.0187f, 0.058f, -2.0f, false, -1}, {0.0208f, -0.242f, -2.0f, false, -1}, {0.0209f, -0.574f, -2.0f, false, -1},
-        {0.0206f, -0.908f, 0.374f, false, -1}, {0.0198f, -1.238f, -2.0f, false, -1}, {0.0212f, -1.554f, 0.317f, false, -1},
-        {0.0195f, -1.893f, -2.0f, false, -1}, {0.0206f, -2.205f, 0.234f, false, -1}, {0.0210f, -2.535f, -2.0f, false, adapter::kPsmFall},
-        {0.0196f, -2.871f, 0.122f, false, adapter::kPsmFall}, {0.0206f, -3.185f, -2.0f, false, adapter::kPsmFall},
-        {0.0198f, 0.0f, -2.0f, true, -1}, {0.0208f, 0.0f, -2.0f, true, -1}, {0.0215f, 0.0f, -2.0f, true, -1}};
-    static const Row jog[] = {
-        {0.0240f, 0.012f, -2.0f, false, -1}, {0.0254f, -0.373f, -2.0f, false, -1}, {0.0245f, -0.779f, 0.370f, false, -1},
-        {0.0242f, -1.172f, -2.0f, false, -1}, {0.0248f, -1.559f, 0.304f, false, -1}, {0.0244f, -1.956f, -2.0f, false, -1},
-        {0.0268f, -2.345f, 0.198f, false, -1}, {0.0237f, -2.774f, -2.0f, false, adapter::kPsmFall},
-        {0.0257f, -3.543f, -2.0f, true, -1}, {0.0251f, 0.0f, -2.0f, true, -1}, {0.0243f, 0.0f, -2.0f, true, -1}};
-    if (aSprint)
-        for (const Row& r : sprint)
-            rows.push_back(r);
-    else
-        for (const Row& r : jog)
-            rows.push_back(r);
-    for (int i = 0; i < 10; ++i)
-        rows.push_back({1.0f / 50.0f, 0.0f, -2.0f, true, adapter::kPsmSprint});
-    return rows;
 }
 
 int main()
@@ -157,48 +122,6 @@ int main()
             }
         CHECK(AirFeeds(Modes(miss, true)) == 0, "reach on: probe misses after the first hit keep its floor (dead-reckoned)");
         CHECK(AirFeeds(Modes(miss, false)) >= 1, "reach off: the same feeds turn InAir as before");
-    }
-
-    // the settle onto the top after the game's climb (MapConfig::travExitSettleM)
-    CHECK(adapter::MapConfig{}.travExitSettleM == 0.0f, "MapConfig default: no traversal exit settle (the runtime sets it)");
-    {
-        const float settleM = adapter::kTravExitSettleM;
-        for (const bool sprint : {true, false})
-        {
-            const char* tag = sprint ? "sprint mantle 21:34:02" : "jog climb 16:48:50";
-            CHECK(AirFeeds(Modes(ClimbSettle(sprint), false)) >= 1, "settle off: the logged %s hand-back turns InAir (%d air feeds)", tag,
-                  AirFeeds(Modes(ClimbSettle(sprint), false)));
-            CHECK(AirFeeds(Modes(ClimbSettle(sprint), false, settleM)) == 0, "settle on: the logged %s hand-back stays on the ground (%d air feeds)",
-                  tag, AirFeeds(Modes(ClimbSettle(sprint), false, settleM)));
-            CHECK(AirFeeds(Modes(ClimbSettle(sprint), true, settleM)) == 0, "settle on, reach on: the logged %s hand-back stays on the ground", tag);
-            // a settle that starts 0.4 s after the hand-back (past kTravExitSettleS, the floor known 0.40 m below) still turns InAir
-            CHECK(AirFeeds(Modes(ClimbSettle(sprint, 20), false, settleM)) >= 1, "settle on: the %s hand-back settling after the window turns InAir",
-                  tag);
-        }
-        // a floor deeper than travExitSettleM below the hand-back height still turns InAir (the probes scaled to a 0.55 m settle)
-        {
-            std::vector<Row> deep = ClimbSettle(true);
-            for (Row& r : deep)
-                if (r.dist >= 0.0f)
-                    r.dist += 0.14f;
-            CHECK(AirFeeds(Modes(deep, false, settleM)) >= 1, "settle on: a 0.55 m drop after the climb turns InAir");
-        }
-        // ledge drops without a traversal before them: unchanged with the settle on
-        CHECK(Modes(RecordedDrop(1.08f), false, settleM) == Modes(RecordedDrop(1.08f), false), "settle on: a 0.335 m ledge drop maps as before");
-        CHECK(Modes(RecordedDrop(1.4f, true, false), true, settleM) == Modes(RecordedDrop(1.4f, true, false), true),
-              "settle on: a 0.43 m ledge drop maps as before");
-        CHECK(AirFeeds(Modes(RecordedDrop(1.4f, true, false), false, settleM)) >= 1, "settle on: a 0.43 m ledge drop still turns InAir");
-        // a ledge drop after the hand-back and a grounded feed (the window ends on the ground)
-        {
-            std::vector<Row> later = ClimbSettle(true);
-            const std::vector<Row> ledge = RecordedDrop(1.4f, true, false);
-            later.insert(later.end(), ledge.begin(), ledge.end());
-            int n = 0;
-            const std::vector<int> mm = Modes(later, false, settleM);
-            for (size_t i = ClimbSettle(true).size(); i < mm.size(); ++i)
-                n += mm[i] == 1 ? 1 : 0;
-            CHECK(n >= 1, "settle on: a 0.43 m ledge drop after the landing on the top still turns InAir");
-        }
     }
 
     // chooser time to land at the reference gravity

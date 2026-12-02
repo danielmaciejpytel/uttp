@@ -8,9 +8,6 @@
 // climb. The hand-back from the traversal detail opens a short window; while it is open, the stick is held and the capsule is
 // below the locomotion speed, the host leaves the game's own acceleration in place (target 0). The window ends after windowS,
 // when the capsule reaches speedFraction of the locomotion speed, or when the stick is released.
-// The locomotion speed is the larger of the current state's and the one before the traversal (EntryLoco): the game reports Stand
-// on the feeds after a sprint climb (the capsule settles onto the top for ~0.2 s) and restores Sprint only on the landing, so a
-// run-speed bound alone closed the window before the sprint came back.
 #include <cstdint>
 
 namespace utpp::mm::travexit
@@ -33,18 +30,13 @@ public:
         m_inTrav = false;
         m_open = false;
         m_age = 0.0f;
-        m_groundLoco = 0;
-        m_entryLoco = 0;
     }
 
-    // Every real locomotion feed: aTraversal = the PSM traversal detail (Climb 8 / Vault 9) in this feed, aDt = feed dt (s),
-    // aLoco = the fed locomotion state (1 stand, 2 crouch, 3 sprint; 0 = other).
-    void Feed(bool aTraversal, float aDt, int aLoco = 0)
+    // Every real locomotion feed: aTraversal = the PSM traversal detail (Climb 8 / Vault 9) in this feed, aDt = feed dt (s).
+    void Feed(bool aTraversal, float aDt)
     {
         if (aTraversal)
         {
-            if (!m_inTrav)
-                m_entryLoco = m_groundLoco; // the gait V had running into the obstacle
             m_inTrav = true;
             m_open = false; // a new traversal (a climb right after a mantle) waits for its own hand-back
             return;
@@ -57,8 +49,6 @@ public:
             ++m_opens;
             return;
         }
-        if (!m_open && aLoco > 0 && aLoco < 4)
-            m_groundLoco = aLoco;
         if (m_open)
         {
             const float dt = (aDt > 0.0f && aDt == aDt) ? (aDt < m_p.maxDtS ? aDt : m_p.maxDtS) : 0.0f;
@@ -83,7 +73,6 @@ public:
     }
 
     bool Open() const { return m_open; }
-    int EntryLoco() const { return m_open ? m_entryLoco : 0; } // locomotion state before the traversal while the window is open
     float Age() const { return m_age; }
     uint64_t Opens() const { return m_opens; }
 
@@ -93,7 +82,5 @@ private:
     bool m_open = false;
     float m_age = 0.0f;
     uint64_t m_opens = 0;
-    int m_groundLoco = 0; // last fed locomotion state 1..3 outside a traversal and an open window
-    int m_entryLoco = 0;  // m_groundLoco when the traversal began
 };
 } // namespace utpp::mm::travexit
