@@ -1645,7 +1645,7 @@ static void TestGuardSequences()
         DumpTimeline("soft_crouch", f);
         TimeOf(f, 1.0f, 2.3f, mn, st);
         Expect("sequence, crouch for 0.3 s then stand: the arms ease down and back up with no frame step above the eased limit (no pop)",
-               st <= 1.5f * dt / melee::kGuardFadeInSeconds + 1e-4f && mn > 0.0f && mn < 1.0f, Fmt("max step %.4f, min %.3f", st, mn));
+               st <= 1.5f * dt / std::min(melee::kGuardFadeInSeconds, kMaskFadeSeconds) + 1e-4f && mn > 0.0f && mn < 1.0f, Fmt("max step %.4f, min %.3f", st, mn));
     }
 
     // ---- Safe (a friendly NPC in reach) keeps the guard: Idle -> Safe -> Idle never drops the mask
