@@ -964,7 +964,7 @@ class Night:
             info['session_settings_conflict'] = clash
             self.log(f'[settings] WARNING: --cet already sets {clash}: the ledger records those values as "previous" and puts them back, '
                      'not the player\'s own; drop those --cet commands when --settings is used')
-        for key, value in gs.session_plan(mode, session_overrides(self.args)):
+        for key, value in gs.session_plan(mode, session_overrides(self.args)) + option_extras(self.args):
             ent = self.settings.apply(self.settings_io(None, guard), key, value, '--settings')
             if ent['state'] == 'applied':
                 values[key] = value
@@ -6169,6 +6169,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument('--keep-stance', default='', choices=['', 'on', 'off'],
                    help='leg stance on gun draw (mm.keepStanceOnDraw) of the session for an A/B run: on | off replaces the pinned '
                         'value; empty (default) = the pinned value')
+    p.add_argument('--option', action='append', default=[], metavar='KEY=on|off',
+                   help='a boolean mod setting of the session for an A/B run (repeatable), e.g. --option traversal.keepFacing=on; set '
+                        'through the ledger like the pinned values and put back before ExitGame')
     p.add_argument('--home-at', default='',
                    help='X,Y,Z: after V left the start vehicle, V is teleported there (facing as before) and that place becomes the '
                         'start point that --home-radius returns to (a known spot of a scenario, e.g. next to a curb); empty = '
@@ -6392,6 +6395,18 @@ def session_overrides(args) -> dict:
     ks = str(getattr(args, 'keep_stance', '') or '')
     if ks:
         out['mm.keepStanceOnDraw'] = ks == 'on'
+    return out
+
+
+def option_extras(args) -> list[tuple[str, bool]]:
+    """--option KEY=on|off (repeatable): boolean settings of the session for an A/B run, applied through the ledger after the
+    pinned plan and put back before ExitGame."""
+    out = []
+    for item in getattr(args, 'option', None) or []:
+        key, _, val = str(item).partition('=')
+        if not key.strip() or val not in ('on', 'off'):
+            raise ValueError(f'--option {item!r}: KEY=on|off expected')
+        out.append((key.strip(), val == 'on'))
     return out
 
 
