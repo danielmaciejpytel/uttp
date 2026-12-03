@@ -260,7 +260,7 @@ local function defaultApi()
   api.queueHolster = function()
     local p = Game.GetPlayer()
     local req = EquipmentSystemWeaponManipulationRequest.new()
-    req.requestType = EquipmentManipulationAction.UnequipWeapon
+    req.requestType = Enum.new("EquipmentManipulationAction", "UnequipWeapon")
     req.owner = p
     Game.GetScriptableSystemsContainer():Get("EquipmentSystem"):QueueRequest(req)
     return true

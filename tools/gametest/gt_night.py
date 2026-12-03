@@ -59,6 +59,10 @@ SETS = {
     # idle animations (not in 'all'; the harness pins mm.idleBreaks=off): run with --option mm.idleBreaks=neutral | relaxed, and
     # idle_breaks_pistol once with --option mm.idleBreaksWeapon=always and once with =unarmed
     'idle_breaks': ['idle_breaks_stand', 'idle_breaks_crouch', 'idle_breaks_pistol'],
+    # its own set: --option applies to the whole session, and =holster would put the weapon away in idle_breaks_pistol, while
+    # =always / =unarmed would leave idle_breaks_holster (no holster step) armed. Run with --option mm.idleBreaks=neutral
+    # --option mm.idleBreaksWeapon=holster (not in 'all')
+    'idle_holster': ['idle_breaks_holster'],
 }
 # The car scenario runs FIRST: both test saves start at (or in) the car, so V is next to it. At the end of the set
 # the walking scenarios had taken V 50-80 m away and the summoned car parked wherever the game chose (2026-11-12
