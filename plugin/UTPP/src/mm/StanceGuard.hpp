@@ -125,11 +125,44 @@ public:
     // False (default) = the 0.3.9 / batch 2 path bit for bit.
     static constexpr float kPlantedSwivelGain = 0.3f; // offline sweep 0 / 0.15 / 0.3 / 0.5 (v6, utpp_base): 0.3 best on both
     void SetPlantedHold(bool aOn) { m_plantedHold = aOn; }
+    // Knee over the planted foot (host option mm.kneeOverFoot; false in a fresh guard = the poleMode path bit for bit). Smooth path
+    // with contacts only: a planted leg keeps the knee direction of the animation instead of the swivel toward the pole; the share is
+    // the foot's planted weight (contact, full at contactOn, x how level the foot is) through a kFootBlendTime filter, and the share
+    // is rate limited so the knee angle it moves changes at most kKneeOverFootRate (also while the swivel is suppressed in crouch and
+    // when the option is switched off: the share fades out, no knee pop). The swing leg keeps the poleMode swivel against the
+    // bow-legged walk. Measured on the
+    // female run stop (replay of the reported clip): the pelvis-forward pole turned the right knee of the out-turned planted foot 31 deg inward (knock-kneed) in every stand, creeping in over 2-3 s; a foot-forward pole instead
+    // pushed it up to 27 deg outward of the animation while the stop clip pivots the foot, creeping as well; a knee following the foot
+    // as the yaw lock shows it turned up to 51 deg at up to 500 deg/s in turn starts (the lock holds a planted foot up to 60 deg there).
+    // aKeep (0..1): share of the planted weight in force now; the host passes 0 while a moving turn clip (reface, pivot, turn: the
+    // planted foot pivots under a turning hip; not a turn in place) plays, so the swivel keeps undoing the hip twist of those clips as before; changes of the share go
+    // through the same filter and rate limit (no knee pop at the clip change).
+    void SetKneeOverFoot(bool aOn, float aKeep = 1.0f)
+    {
+        m_kneeOverFoot = aOn;
+        m_keep = std::isfinite(aKeep) ? std::fmax(0.0f, std::fmin(1.0f, aKeep)) : 1.0f;
+    }
+    bool KneeOverFoot() const { return m_kneeOverFoot; }
+    // Reset() plus: the next update starts the filtered knee swivel at its target instead of 0 (no knee turning in over the filter
+    // time on a standing V after a session / pose stream reset or a guard setting change). Not for the airborne reset (the swivel
+    // fades back in after a landing as before).
+    void ResetAndSeed()
+    {
+        Reset();
+        m_seed[0] = m_seed[1] = true;
+    }
     // Share (0..1) of the lateral push and of the knee swivel written to the output; the held push and the swivel filter keep running
     // at their full values. 1 (default) = the full correction, bit for bit. Used to fade the guard out and in (ground loss).
     void SetOutputWeight(float aWeight) { m_weight = std::isfinite(aWeight) ? std::fmax(0.0f, std::fmin(1.0f, aWeight)) : 1.0f; }
     float OutputWeight() const { return m_weight; }
-    void Reset() { m_held[0] = m_held[1] = m_swivel[0] = m_swivel[1] = m_heldVel[0] = m_heldVel[1] = 0.0f; }
+    void Reset()
+    {
+        m_held[0] = m_held[1] = m_swivel[0] = m_swivel[1] = m_heldVel[0] = m_heldVel[1] = 0.0f;
+        m_seed[0] = m_seed[1] = false;
+        m_footW[0] = m_footW[1] = 0.0f;
+        m_share[0] = m_share[1] = 0.0f;
+        m_shareValid[0] = m_shareValid[1] = false;
+    }
     void ResetDiagnostics() { m_diag = StanceGuardDiagnostics{}; } // b5 testorder (driver session reset)
     // b5 testorder repair: the filtered knee swivel / held push is non-zero (state Reset() clears)
     bool FilterActive() const
@@ -332,12 +365,54 @@ public:
                     // batch 5 knee fix bit 4 (see SetPlantedHold): slowed while planted, full gain again with the lift-off
                     if (m_plantedHold && swing && !m_swivelOff)
                         kf *= kPlantedSwivelGain + (1.0f - kPlantedSwivelGain) * std::fmax(0.0f, 1.0f - contacts[s] / m_cfg.contactOn);
-                    m_swivel[s] += (tgt - m_swivel[s]) * kf;
+                    const bool seed = m_seed[s] && m_kneeOverFoot; // ResetAndSeed, honoured with the foot pole option on
+                    m_seed[s] = false;
+                    if (seed)
+                        m_swivel[s] = tgt; // start at the target
+                    else
+                        m_swivel[s] += (tgt - m_swivel[s]) * kf;
                     if (!std::isfinite(m_swivel[s]))
                         m_swivel[s] = 0.0f;
-                    if (!(std::fabs(m_swivel[s]) > 1e-6f))
+                    // knee over the planted foot (SetKneeOverFoot): a planted leg keeps the animation's knee direction instead of the
+                    // swivel toward the pole. applied = swivel x (1 - share): the share follows the foot weight through its own filter
+                    // (kFootBlendTime, not slowed while planted) and then a rate limit, so the knee angle it moves changes at most
+                    // kKneeOverFootRate (a lifting foot or a turn clip lets the swivel back in without a knee pop). The share is limited,
+                    // not the angle taken away: the applied angle then follows the filtered swivel itself where that moves (the swivel
+                    // fading out in crouch, or back in when V stands up) instead of lagging behind it to the other side. It keeps running
+                    // while the swivel is suppressed (crouch: the planted knee stays where it is while the swivel fades) and fades out
+                    // the same way when the option is switched off or the contacts are missing; with no share left the swivel is the
+                    // poleMode swivel exactly.
+                    float applied = m_swivel[s];
+                    const bool overFoot = m_kneeOverFoot && swing;
+                    if (overFoot || m_share[s] > 0.0f)
+                    {
+                        const float w = overFoot ? FootWeight(s, gc.p, contacts[s]) * m_keep : 0.0f;
+                        if (seed)
+                            m_footW[s] = w;
+                        else
+                            m_footW[s] += (w - m_footW[s]) * (dt > 0.0f ? 1.0f - std::exp(-dt / kFootBlendTime) : 1.0f);
+                        float share = m_footW[s];
+                        if (!seed && m_shareValid[s] && dt > 0.0f)
+                        {
+                            const float step = kKneeOverFootRate * dt / std::fmax(std::fabs(m_swivel[s]), 1e-3f);
+                            share = m_share[s] + std::fmax(-step, std::fmin(step, share - m_share[s]));
+                        }
+                        share = std::fmax(0.0f, std::fmin(1.0f, share));
+                        if (!overFoot && !(share > 1e-4f))
+                            share = 0.0f; // faded out: back on the poleMode path
+                        m_share[s] = share;
+                        m_shareValid[s] = share > 0.0f || overFoot;
+                        applied -= m_swivel[s] * share;
+                    }
+                    else
+                    {
+                        m_footW[s] = 0.0f;
+                        m_share[s] = 0.0f;
+                        m_shareValid[s] = false;
+                    }
+                    if (!(std::fabs(applied) > 1e-6f))
                         continue;
-                    const math::Quat r = rotS(m_swivel[s] * m_weight);
+                    const math::Quat r = rotS(applied * m_weight);
                     const math::Quat qa = math::QuatNormalize(math::QuatMul(r, ga.q));
                     const math::Quat qb = math::QuatNormalize(math::QuatMul(r, gb.q));
                     const math::Quat la = math::QuatNormalize(math::QuatMul(math::QuatInv(gp.q), qa));
@@ -350,7 +425,7 @@ public:
                     }
                     m_out[size_t(m_chain[s][0])].q = la;
                     m_out[size_t(m_chain[s][2])].q = lc;
-                    m_diag.swivel[s] = m_swivel[s];
+                    m_diag.swivel[s] = applied;
                     any = true;
                     continue;
                 }
@@ -480,6 +555,29 @@ private:
         return f * (1.0f / l);
     }
 
+    // SetKneeOverFoot: how planted the leg's foot is, 0..1 = contact share (full at contactOn) x level share (a foot pointing down in a deep
+    // swing is not standing on anything).
+    float FootWeight(int aSide, math::Vec3 aAnkle, float aContact) const
+    {
+        if (!std::isfinite(aContact) || !(aContact > 0.0f))
+            return 0.0f;
+        auto smooth = [](float x) {
+            x = std::fmin(1.0f, std::fmax(0.0f, x));
+            return x * x * (3.0f - 2.0f * x);
+        };
+        float level = 1.0f;
+        if (m_toe[aSide] >= 0)
+        {
+            const math::Vec3 d = Model(m_toe[aSide]).p - aAnkle;
+            const float len = std::sqrt(math::Dot(d, d)), h = std::sqrt(d.x * d.x + d.y * d.y);
+            level = len > 1e-3f ? smooth((h / len - kFootLevelLo) / (kFootLevelHi - kFootLevelLo)) : 0.0f;
+        }
+        return smooth(aContact / m_cfg.contactOn) * level;
+    }
+    static constexpr float kFootLevelLo = 0.5f, kFootLevelHi = 0.85f; // horizontal share of ankle -> toe: not / fully level
+    static constexpr float kFootBlendTime = 0.12f; // s, filter time of the planted share (SetKneeOverFoot)
+    static constexpr float kKneeOverFootRate = 1.0471976f; // rad/s (60 deg/s), largest knee angle change from the planted share (SetKneeOverFoot)
+
     bool m_ok = false;
     StanceGuardConfig m_cfg{};
     int32_t m_toe[2] = {-1, -1};
@@ -492,6 +590,12 @@ private:
     float m_heldVel[2] = {0.0f, 0.0f}; // 0.3.9 push spring velocity
     bool m_swivelOff = false;          // batch 2 knee fix (SetSwivelSuppressed)
     bool m_plantedHold = false;        // batch 5 knee fix bit 4 (SetPlantedHold)
+    bool m_kneeOverFoot = false;           // SetKneeOverFoot (knee over the planted foot)
+    bool m_seed[2] = {false, false};    // ResetAndSeed: the next filtered swivel starts at its target
+    float m_footW[2] = {0.0f, 0.0f};    // SetKneeOverFoot: filtered planted share per leg
+    float m_share[2] = {0.0f, 0.0f};    // SetKneeOverFoot: rate-limited planted share of the last update (applied = swivel x (1 - share))
+    bool m_shareValid[2] = {false, false};
+    float m_keep = 1.0f;                // SetKneeOverFoot: share of the planted weight in force (0 in turn clips)
     float m_weight = 1.0f;             // SetOutputWeight: share of the push / swivel applied to the output
     float m_speed = 0.0f;              // 0.3.9 capsule speed (SetSpeed) // 0.3.9 filtered knee swivel per leg (rad) // 0.3.7 swing mode: current push per foot (m)
 };

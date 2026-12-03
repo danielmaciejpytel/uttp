@@ -45,6 +45,7 @@
 #include "mm/NativeReloadContactsRuntime.hpp"
 #include "mm/ReloadTraceRing.hpp"
 #include "mm/RigLengthGuard.hpp"
+#include "mm/KneeGuard.hpp"
 #include "mm/VaultShoulder.hpp"
 #include "mm/VaultSlideMirror.hpp"
 #include "mm/VaultTorso.hpp"
@@ -162,7 +163,9 @@ uintptr_t SehTransformComponent(void* aPlayer)
 }
 } // namespace
 
-void ApplyBodyHeight(mm::integ::PoseSnapshot& aSnapshot, int64_t aNow)
+namespace
+{
+void ApplyBodyHeightStages(mm::integ::PoseSnapshot& aSnapshot, int64_t aNow)
 {
     const bool bodyHeight = mm::bodyheight::rt::Enabled();
     const bool groundFeet = mm::groundfeet::rt::Enabled();
@@ -192,6 +195,23 @@ void ApplyBodyHeight(mm::integ::PoseSnapshot& aSnapshot, int64_t aNow)
     }
     if (bodyHeight)
         mm::bodyheight::rt::ApplyToSnapshot(aSnapshot, off);
+}
+} // namespace
+
+// The animation-thread leg stages on the local copy of the published pose: body height, ground feet, then the knee guard's stage part
+// (mm/KneeGuard.hpp ClampStage: the knee rotation those stages added is held; setting body.kneeGuard).
+void ApplyBodyHeight(mm::integ::PoseSnapshot& aSnapshot, int64_t aNow)
+{
+    mm::kneeguard::LegKnee before[2];
+    mm::bodyheight::LegRig rig;
+    const bool knee = mm::kneeguard::Enabled() && aSnapshot.weight > 0.0f &&
+                      (mm::bodyheight::rt::Enabled() || mm::groundfeet::rt::Enabled()) && mm::bodyheight::rt::g_rig.Read(rig) &&
+                      rig.Valid() && rig.numBones == aSnapshot.numBones;
+    if (knee)
+        mm::kneeguard::Measure(rig, aSnapshot.pose, before);
+    ApplyBodyHeightStages(aSnapshot, aNow);
+    if (knee)
+        mm::kneeguard::ClampStage(rig, before, aSnapshot.pose, mm::kneeguard::g_stageMax.load(std::memory_order_relaxed));
 }
 
 void BodyHeightOnFeed(void* aPlayer, float aFeedZ, bool aTrace, void (*aLog)(const char*))

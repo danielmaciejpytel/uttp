@@ -181,6 +181,12 @@ public native func UTPPSetMMSteadyAirPicks(on: Bool) -> Bool
 // turns over it, turned about its toe, and follows the animation again only after a large turn. Always true. Keep in sync with
 // MotionDriverNatives.cpp.
 public native func UTPPSetMMFootYawLock(on: Bool) -> Bool
+// Knees over planted feet (DLL default on; CET setting mm.kneeOverFoot): the knee swivel keeps the animation's knee direction on a planted
+// leg and a planted foot's held yaw is bounded in stops. Always true. Keep in sync with MotionDriverNatives.cpp.
+public native func UTPPSetMMKneeOverFoot(on: Bool) -> Bool
+// Knee guard (DLL default on; CET setting body.kneeGuard): the last leg stage bounds the knee rotation the leg layers add and its rate.
+// Always true. Keep in sync with MotionDriverNatives.cpp.
+public native func UTPPSetKneeGuard(on: Bool) -> Bool
 // Firm pivot foot in turns in place (DLL default off; CET setting mm.turnFootPin): with the firm feet on, the foot V pivots on during a
 // turn in place stays fixed on the ground (the knee may bend a little more). Always true. Keep in sync with MotionDriverNatives.cpp.
 public native func UTPPSetMMTurnFootPin(on: Bool) -> Bool

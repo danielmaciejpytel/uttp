@@ -61,6 +61,7 @@
 #include "ragdoll/RagdollEpisode.hpp" // ragdoll episode: game-owned feed
 #include "mm/BodyHeightRuntime.hpp" // body height smoothing (option, default on): gate + leg rig for the animation-thread stage
 #include "mm/GroundFeetRuntime.hpp" // feet on uneven ground (option, default on): gate + probe points for the animation-thread stage
+#include "mm/KneeGuard.hpp" // knee guard (option body.kneeGuard, default on): last stage of the leg tail
 #include "mm/VehicleTransition.hpp" // vehicle batch W1 P2: mount pop / exit hand-in (CAR-5 / MOTO-3, MOTO-6 / CAR-1 step 5)
 
 namespace utpp::motionhost
@@ -354,6 +355,9 @@ bool g_curationOn = true;        // kill switch UTPPSetMMCuration: per-search cl
 bool g_curMovingOn = true;       // 0.3.6 kill switch UTPPSetMMCurationMoving (stop / start / transition rules)
 StanceGuard g_stanceGuard;       // 0.3.6 stance-width guard (mm/StanceGuard.hpp)
 StanceGuardConfig g_stanceCfg;
+// knee guard (body.kneeGuard; mm/KneeGuard.hpp): the feed-side stage and the leg chains of the loaded database (invalid: no guard)
+kneeguard::KneeGuard g_kneeGuard;
+bodyheight::LegRig g_kneeRig;
 bool g_stanceOn = true;          // kill switch UTPPSetMMStanceGuard (default on); off = 0.3.5 pose path
 // 0.3.7 (all default on; off = 0.3.6)
 bool g_rootWarpOn = true;        // UTPPSetMMRootWarp: animation root velocity turned towards the capsule velocity
@@ -1486,6 +1490,8 @@ bool InitMatcherLocked()
         if (!(ok && legRig.Init(g_db)))
             legRig = bodyheight::LegRig{};
         bodyheight::rt::PublishRig(legRig);
+        g_kneeRig = legRig.numBones <= integ::kMaxMMBones ? legRig : bodyheight::LegRig{};
+        g_kneeGuard.Reset();
     }
     if (ok)
         g_stanceGuard.Init(g_db, g_stanceCfg); // optional (0.3.6): failure = 0.3.5 pose path
@@ -1548,6 +1554,18 @@ bool g_firmFeetOn = true;        // firm feet in turns and stops (CET mm.firmFee
 FirmFeetConfig g_firmFeetCfg;    // its limits (SetFirmFeetParams; applied to the foot locker every feed while it is on)
 bool g_turnFootPinOn = false;    // firm pivot foot in turns in place (CET mm.turnFootPin, default off; FirmFeetConfig::turnKneeMargin)
 bool g_footYawLockOn = true;     // planted foot yaw lock (CET mm.footYawLock, default on; mm/FootLocker.hpp FootYawLockConfig)
+// Knee over the planted foot (CET mm.kneeOverFoot, default on): the knee swivel keeps the animation's knee on a planted leg
+// (StanceGuard::SetKneeOverFoot), the swivel starts at its target after a session reset (StanceGuard::ResetAndSeed), and the yaw lock drags a planted ankle at most
+// kYawStopDragExtra beyond its correction without the yaw and holds at most kYawStopMaxAngle of yaw in stop clips (idle: U28 bound)
+// (FootLocker::SetYawStopDrag). Off = the previous tail.
+bool g_kneeOverFootOn = true;
+// Knee guard (CET body.kneeGuard, default on; mm/KneeGuard.hpp): last stage of the feed-side leg tail (the animation-thread part runs
+// after the body height / ground feet stages). Off = the previous tail bit for bit.
+bool g_kneeGuardOn = true;
+uint64_t g_kneeGuardTeleports = 0; // offset-root teleports seen by the guard
+bool g_kneeGuardV2 = false;        // pose owner of its last update (v2 / v1): a change resets it
+std::array<float, integ::kMaxMMBones * 7> g_kneeSrc{}, g_kneeSwivel{}, g_kneeOut{};
+std::array<BoneTransform, integ::kMaxMMBones> g_kneePose{};
 // Body height smoothing (mm/BodyHeightRuntime.hpp; option, default on): the stage runs on the animation thread with the drawn height;
 // the feed only publishes its gate (ground locomotion of this feed) and a reset request (teleport, hand-back).
 bool g_bodyHeightOn = true; // the menu default (mm.bodyHeightSmooth)
@@ -1844,6 +1862,12 @@ void ApplyLegPipelineLocked(std::span<const BoneTransform> aPose, const LegConte
         // batch 2 knee fix bit 1: no knee swivel in crouch (off = the 0.3.9 path)
         g_stanceGuard.SetSwivelSuppressed((g_kneeFixMask & kKneeFixCrouchSwivel) != 0 && aCtx.stance == kLocoCrouch);
         g_stanceGuard.SetPlantedHold((g_kneeFixMask & kKneeFixPlantedHold) != 0); // batch 5 knee fix bit 4
+        // knee over the planted foot: a planted leg keeps the animation's knee, except in moving turn clips (reface, pivot, turn: the
+        // planted foot pivots under a turning hip and the swivel keeps undoing the hip twist there: walk reface start, 12 deg beyond the
+        // anatomy band otherwise). Turns in place keep the animation's knee too: with the swivel back the planted right knee turned up
+        // to 35 deg inward for the whole turn (standing 90 deg aim turn), with the knee kept 9 deg and no anatomy band frames.
+        g_stanceGuard.SetKneeOverFoot(g_kneeOverFootOn,
+                                      FootSlipGroup(aCtx.clipClass) == 2 && aCtx.clipClass != steer::kClassTurnInPlace ? 0.0f : 1.0f);
         if (g_stanceSwingOn) // 0.3.7: swing foot only, push held while planted
             g_stanceGuard.Apply(pose, aCtx.airborne ? 0.0f : aCtx.contact[0] * aCtx.contactScale,
                                 aCtx.airborne ? 0.0f : aCtx.contact[1] * aCtx.contactScale, aDt);
@@ -1851,6 +1875,7 @@ void ApplyLegPipelineLocked(std::span<const BoneTransform> aPose, const LegConte
             g_stanceGuard.Apply(pose);
         pose = g_stanceGuard.Output();
     }
+    const std::span<const BoneTransform> swivelPose = pose; // knee guard: the pose after the knee swivel
     // [overlay insertion point (ALS Feminine overlay, motion v2): feet and IK below act on the overlaid pose]
     // B2 strafe S2 ChestAlign (after the overlay point, which also changes the spine): only while the strafe mode is Active /
     // Exiting and UTPPSetMMChestAlign is on; otherwise nothing here runs (the S1 pose path). Only the Spine local rotation changes.
@@ -1928,6 +1953,7 @@ void ApplyLegPipelineLocked(std::span<const BoneTransform> aPose, const LegConte
         pol.aimStrafePivot = aCtx.aimStrafePivot;
         pol.aimStrafe = aCtx.aimStrafe;
         pol.yawLock = g_footYawLockOn;
+        pol.yawStopDrag = g_kneeOverFootOn;
         if (g_firmFeetOn)
             g_footLock.SetFirmFeetConfig(g_firmFeetCfg);
         ApplyFootFeedPolicy(g_footLock, pol);
@@ -1972,6 +1998,40 @@ void ApplyLegPipelineLocked(std::span<const BoneTransform> aPose, const LegConte
                           std::isfinite(aIn.velWorld[1]) ? aIn.velWorld[1] : 0.0f, aYaw, cl, cr, pose);
         g_lastFootLockUs = static_cast<double>(Qpc() - t1) * 1.0e6 / QpcFreq();
         pose = g_footLock.Output();
+    }
+    // Knee guard (mm/KneeGuard.hpp): last feed-side leg stage. Reset on an offset-root teleport and on a pose owner change (v1 / v2).
+    if (g_kneeGuardOn && g_kneeRig.Valid() && aPose.size() == g_kneeRig.numBones && swivelPose.size() == aPose.size() &&
+        pose.size() == aPose.size())
+    {
+        const uint64_t tp = g_offsetRoot.Diagnostics().teleports;
+        if (tp != g_kneeGuardTeleports || aCtx.v2 != g_kneeGuardV2)
+        {
+            g_kneeGuardTeleports = tp;
+            g_kneeGuardV2 = aCtx.v2;
+            g_kneeGuard.Reset();
+        }
+        auto pack = [](std::span<const BoneTransform> aIn, float* aOut) {
+            for (size_t b = 0; b < aIn.size(); ++b)
+            {
+                float* d = aOut + b * 7;
+                d[0] = aIn[b].p.x, d[1] = aIn[b].p.y, d[2] = aIn[b].p.z;
+                d[3] = aIn[b].q.x, d[4] = aIn[b].q.y, d[5] = aIn[b].q.z, d[6] = aIn[b].q.w;
+            }
+        };
+        pack(aPose, g_kneeSrc.data());
+        pack(swivelPose, g_kneeSwivel.data());
+        pack(pose, g_kneeOut.data());
+        g_kneeGuard.Apply(g_kneeRig, g_kneeSrc.data(), g_kneeSwivel.data(), g_kneeOut.data(), aDt);
+        const kneeguard::Diagnostics& kd = g_kneeGuard.Diag();
+        if (kd.lastCorrDeg[0] != 0.0f || kd.lastCorrDeg[1] != 0.0f)
+        {
+            for (size_t b = 0; b < pose.size(); ++b)
+            {
+                const float* v = g_kneeOut.data() + b * 7;
+                g_kneePose[b] = BoneTransform{math::Vec3{v[0], v[1], v[2]}, math::Quat{v[3], v[4], v[5], v[6]}};
+            }
+            pose = std::span<const BoneTransform>(g_kneePose.data(), pose.size());
+        }
     }
     g_legPipelineOutput = pose;
     if (g_bodyHeightOn)
@@ -2604,8 +2664,14 @@ void ResetDbPlaybackStateLocked()
     g_chestAlign.Reset();
     g_chestOut = false;
     g_chestValid = false;
-    g_stanceGuard.Reset(); // filtered knee swivel / held push of the old pose stream (StanceGuard::Init keeps them)
+    // filtered knee swivel / held push of the old pose stream (StanceGuard::Init keeps them); knee over the planted foot: the swivel
+    // starts at its target (no knee turning in over the first frames after a load)
+    if (g_kneeOverFootOn)
+        g_stanceGuard.ResetAndSeed();
+    else
+        g_stanceGuard.Reset();
     g_stanceGuard.SetOutputWeight(1.0f); // and its ground-loss fade
+    g_kneeGuard.Reset();
     {
         // RootRate::Reset (InitMatcherLocked) keeps the active-window timer / flags of the old clip: a fresh one, config kept
         const RootRateConfig rc = g_rootRate.Config();
@@ -6173,7 +6239,11 @@ bool SetStanceSmooth(float aSmoothTime)
     if (g_stanceGuard.Ready())
     {
         g_stanceGuard.SetConfig(c);
-        g_stanceGuard.Reset();
+        if (g_kneeOverFootOn)
+            g_stanceGuard.ResetAndSeed();
+        else
+            g_stanceGuard.Reset();
+        g_kneeGuard.Reset(); // its held rate starts again with the swivel
     }
     return true;
 }
@@ -6198,7 +6268,11 @@ void SetStanceSwing(bool aOn)
 {
     std::lock_guard lock(g_mutex);
     g_stanceSwingOn = aOn;
-    g_stanceGuard.Reset();
+    if (g_kneeOverFootOn)
+        g_stanceGuard.ResetAndSeed();
+    else
+        g_stanceGuard.Reset();
+    g_kneeGuard.Reset();
 }
 
 bool SetStanceGuard(bool aOn, float aMinHalfWidthCm)
@@ -6928,6 +7002,12 @@ std::string Status()
                   static_cast<unsigned long long>(g_gateDebounce.Confirmed()), g_lastPsmDetail, g_lastSoftDetail,
                   g_curCfg.crouchRules ? 1 : 0, g_lateralOk[kLocoStand] ? 1 : 0, g_lateralOk[kLocoCrouch] ? 1 : 0,
                   static_cast<unsigned long long>(g_lateralExcluded));
+    out += st;
+    std::snprintf(st, sizeof st, " kneeOverFoot=%d kneeGuard=%d kneeAfterClamps=%llu kneeRateClamps=%llu kneeStageClamps=%llu kneeMaxCorr=%.1f",
+                  g_kneeOverFootOn ? 1 : 0, g_kneeGuardOn ? 1 : 0, static_cast<unsigned long long>(g_kneeGuard.Diag().afterClamps),
+                  static_cast<unsigned long long>(g_kneeGuard.Diag().rateClamps),
+                  static_cast<unsigned long long>(kneeguard::g_stageClamps.load(std::memory_order_relaxed)),
+                  static_cast<double>(g_kneeGuard.Diag().maxCorrDeg));
     out += st;
     std::snprintf(st, sizeof st, " crouchDirTag=%d stanceOnce=%d stanceUsed=%d turnCommit=%d committed=%d commitHolds=%llu standIdle=%d "
                   "standIdleSearches=%llu startTurn=%d classSet=%d againstFeeds=%llu startRate=%d startRateFeeds=%llu",
@@ -7693,6 +7773,63 @@ void FootYawLockStats(uint64_t* aUpdates, uint64_t* aUnplants, uint64_t* aReplan
         *aReplants = d.yawLockReplants;
     if (aBounds)
         *aBounds = d.yawLockBounds;
+}
+
+bool SetKneeOverFoot(bool aOn)
+{
+    std::lock_guard lock(g_mutex);
+    g_kneeOverFootOn = aOn; // read at the next feed (the swivel keeps its filtered value: no step at the switch)
+    return true;
+}
+
+bool KneeOverFoot()
+{
+    std::lock_guard lock(g_mutex);
+    return g_kneeOverFootOn;
+}
+
+bool SetKneeGuard(bool aOn)
+{
+    std::lock_guard lock(g_mutex);
+    if (g_kneeGuardOn != aOn)
+        g_kneeGuard.Reset();
+    g_kneeGuardOn = aOn;
+    kneeguard::g_on.store(aOn, std::memory_order_relaxed); // the animation-thread part (FkHook ApplyBodyHeight)
+    return true;
+}
+
+bool KneeGuard()
+{
+    std::lock_guard lock(g_mutex);
+    return g_kneeGuardOn;
+}
+
+bool SetKneeGuardParams(float aMaxAfterSwivelDeg, float aMaxRateDegS)
+{
+    std::lock_guard lock(g_mutex);
+    kneeguard::Config c = g_kneeGuard.GetConfig();
+    if (!(aMaxAfterSwivelDeg < 0.0f))
+        c.maxAfterSwivel = aMaxAfterSwivelDeg * kneeguard::kDegToRad;
+    if (!(aMaxRateDegS < 0.0f))
+        c.maxRate = aMaxRateDegS * kneeguard::kDegToRad;
+    if (!g_kneeGuard.SetConfig(c))
+        return false;
+    kneeguard::g_stageMax.store(c.maxAfterSwivel, std::memory_order_relaxed);
+    return true;
+}
+
+void KneeGuardStats(uint64_t* aAfterClamps, uint64_t* aRateClamps, uint64_t* aStageClamps, float* aMaxCorrDeg)
+{
+    std::lock_guard lock(g_mutex);
+    const kneeguard::Diagnostics& d = g_kneeGuard.Diag();
+    if (aAfterClamps)
+        *aAfterClamps = d.afterClamps;
+    if (aRateClamps)
+        *aRateClamps = d.rateClamps;
+    if (aStageClamps)
+        *aStageClamps = kneeguard::g_stageClamps.load(std::memory_order_relaxed);
+    if (aMaxCorrDeg)
+        *aMaxCorrDeg = d.maxCorrDeg;
 }
 
 void FirmFeetStats(uint64_t* aLatches, uint64_t* aUpdates, uint64_t* aLegBounds, uint64_t* aHandBacks)

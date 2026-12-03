@@ -32,6 +32,8 @@ bool SetTurnRateParams(float aMin, float aMax);
 void SetMeleeGuardSetting(bool aOn);
 bool SetFirmFeet(bool aOn);
 bool SetFootYawLock(bool aOn);
+bool SetKneeOverFoot(bool aOn);
+bool SetKneeGuard(bool aOn);
 } // namespace utpp::motionhost
 
 namespace utpp::meleeaim
@@ -61,7 +63,7 @@ inline void LegacyDriverDefaults()
 }
 
 // Host: weapon upper body on, air steering off, climb release on, unarmed strafe off with the walk gait, turn clip max 1.1, melee guard off,
-// firm feet in turns and stops off, planted foot yaw lock off.
+// firm feet in turns and stops off, planted foot yaw lock off, knee over the planted foot off, knee guard off.
 inline void LegacyHostDefaults()
 {
     motionhost::SetWeaponUpper(true);
@@ -72,6 +74,8 @@ inline void LegacyHostDefaults()
     motionhost::SetMeleeGuardSetting(false);
     motionhost::SetFirmFeet(false);
     motionhost::SetFootYawLock(false);
+    motionhost::SetKneeOverFoot(false);
+    motionhost::SetKneeGuard(false);
 }
 
 // Melee aim tilt off (0 / 0, smoothing 10 Hz as before); only for tests that link mm/MeleeAim.cpp.

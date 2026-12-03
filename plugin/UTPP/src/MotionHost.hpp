@@ -482,6 +482,21 @@ bool FootYawLock();
 bool SetFootYawLockParams(float aTwistReduction, float aMaxCorrection = -1.0f, float aUnplantAngle = -1.0f);
 // Foot locker counters of the yaw lock since its last reset (any pointer may be null).
 void FootYawLockStats(uint64_t* aUpdates, uint64_t* aUnplants, uint64_t* aReplants, uint64_t* aBounds);
+// Knee over the planted foot (CET mm.kneeOverFoot, default on): the knee swivel fades out on a planted leg with a level foot (the leg
+// keeps the animation's knee over its foot; the swing leg and turn clips keep the swivel; at most 60 deg/s), the swivel starts at its target after a session reset, and
+// in stop / idle clips the yaw lock drags a planted ankle at most 2 cm beyond its correction without the yaw and holds at most 6 deg of
+// yaw. Off = the previous leg tail bit for bit. Always true.
+bool SetKneeOverFoot(bool aOn);
+bool KneeOverFoot();
+// Knee guard (CET body.kneeGuard, default on; mm/KneeGuard.hpp): the last leg stage holds the knee rotation the leg layers add (after
+// the knee swivel: within 12 deg; against the source pose: at most 240 deg/s). Off = the previous leg tail bit for bit. Always true.
+bool SetKneeGuard(bool aOn);
+bool KneeGuard();
+// Its limits (deg, deg/s; a negative value keeps the current one). False = invalid / NaN, previous kept. C++ API (tools, tests).
+bool SetKneeGuardParams(float aMaxAfterSwivelDeg, float aMaxRateDegS = -1.0f);
+// Counters since the DLL start: updates clamped by the after-swivel limit, by the rate limit, animation-thread stage clamps,
+// largest correction (deg). Any pointer may be null.
+void KneeGuardStats(uint64_t* aAfterClamps, uint64_t* aRateClamps, uint64_t* aStageClamps, float* aMaxCorrDeg);
 // Radii (m, 0.02..0.15: the 15 cm foot-correction guard), relock ratios (0..0.95), step speeds (m/s, 0.2..10), lift (m, 0..0.1);
 // the other replant constants keep their defaults. False = invalid / NaN, previous kept. Applies from the next step.
 bool SetFootReplantParams(float aRadius, float aStopsRadius, float aRatio, float aStopsRatio, float aStepSpeed, float aStopsStepSpeed,

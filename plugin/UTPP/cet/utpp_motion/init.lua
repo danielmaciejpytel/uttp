@@ -121,6 +121,12 @@
 --                  M.OPTIONS: it acts on every pose owner) - the local bone lengths of the spine, neck, head, legs, feet, forearms and
 --                  hands are not lengthened beyond V's own length band when a game animation pulls the joints apart; shortening
 --                  (an authored squash) is left alone (native UTPPSetRigLengthGuard).
+--   mm.kneeOverFoot bool, default true ("Knees over planted feet"; DLL default on, sent by its own apply) - the knee swivel keeps
+--                  the animation's knee direction on a planted leg (blended by contact and a level foot) and, in stop clips only
+--                  (not idle), a planted foot's held yaw is bounded to 6 deg / 2 cm extra ankle drag (native UTPPSetMMKneeOverFoot).
+--   body.kneeGuard bool, default true ("Keep V's knees natural"; DLL default on, sent by its own apply) - last leg stage: the knee
+--                  rotation the leg layers add after the knee swivel and its rate are bounded; the ankles and feet stay where the
+--                  layers put them (native UTPPSetKneeGuard).
 --   mm.footYawLock bool, default true ("Planted feet keep their direction"; DLL default on, the value is sent with the other
 --                  M.OPTIONS) - a planted foot keeps the direction it points in while the body turns over it (turned about its toe)
 --                  instead of twisting on the ground with the animation; after a large turn it follows the animation through a spring
@@ -1073,6 +1079,20 @@ function M.RegisterSettings(core)
       .. "after loading. Off = the game's animation is shown as it is.",
     -- not an M.OPTIONS entry: the guard acts on every pose owner, so it is sent whether or not the motion driver is on
     apply = function(v) pcall(function() return Game.UTPPSetRigLengthGuard(v ~= false) end) end })
+  core.Register({ key = "mm.kneeOverFoot", section = "animation", type = "bool", default = true,
+    label = "Knees over planted feet",
+    desc = "While a foot stands on the ground, V's knee stays over that foot as in the animation instead of turning inwards, so "
+      .. "the knees do not wobble when she stops or stands. When a stop animation turns a planted foot on the ground, the foot "
+      .. "follows that turn (held at most 6 degrees away) instead of dragging the ankle; in idle and other moves the foot keeps "
+      .. "its direction as set by \"Planted feet keep their direction\". On (default); off = the knee direction and stops of the "
+      .. "earlier versions.",
+    apply = function(v) pcall(function() return Game.UTPPSetMMKneeOverFoot(v ~= false) end) end })
+  core.Register({ key = "body.kneeGuard", section = "animation", type = "bool", default = true,
+    label = "Keep V's knees natural",
+    desc = "A safeguard for V's legs: whatever the foot and ground adjustments of the mod do, her knees turn only a little "
+      .. "beyond the animation and never jump from one frame to the next. Her feet stay where they are placed. On (default); "
+      .. "off = no safeguard.",
+    apply = function(v) pcall(function() return Game.UTPPSetKneeGuard(v ~= false) end) end })
   core.Register({ key = "mm.pelvisYawTrim", section = "animation", type = "float", default = 2, min = -10, max = 10, step = 0.5,
     label = "Run pelvis yaw trim (deg)",
     desc = "Turns V's hips around the vertical axis while she walks, runs or sprints forward (+ = to the left, - = to the right); her "

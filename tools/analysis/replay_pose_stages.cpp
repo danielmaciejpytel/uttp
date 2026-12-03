@@ -99,6 +99,13 @@
 //   --foot-yaw-twist R  twist reduction of the yaw lock (0..0.99), --foot-yaw-corr M its correction bound (m),
 //                       --foot-yaw-unplant DEG its unplant angle
 //                       (motionhost::SetFootYawLockParams; not passed = build default)
+//   --knee-over-foot 0|1  knee over the planted foot off / on after --settings-log (motionhost::SetKneeOverFoot, the mm.kneeOverFoot
+//                       setting; the settings log call MMKneeOverFoot is applied as well)
+//   --knee-guard 0|1    knee guard off / on after --settings-log (motionhost::SetKneeGuard, the body.kneeGuard setting; the settings
+//                       log call KneeGuard is applied as well; its animation-thread part runs after the body height / ground feet
+//                       stages as in FkHook ApplyBodyHeight); --knee-guard-after D / --knee-guard-rate R its limits (deg, deg/s;
+//                       motionhost::SetKneeGuardParams; not passed = build default). Either option adds one KNEEGUARD line (clamps).
+//                       Both are off before a settings log's calls (sessions recorded before them), so an older log replays as recorded.
 //                       With --settings-log, the driver first gets the values a game session held before its first setting call in
 //                       builds whose defaults were off (lean, head lean, slide, orientation warp, stride warping off, analog stick),
 //                       then the logged calls: an older log without one of these calls replays as recorded with any build default.
@@ -229,6 +236,7 @@
 #include "../../plugin/UTPP/src/mm/MotionBlendStack.hpp"
 #include "../../plugin/UTPP/src/mm/BodyHeightRuntime.hpp"
 #include "../../plugin/UTPP/src/mm/GroundFeetRuntime.hpp"
+#include "../../plugin/UTPP/src/mm/KneeGuard.hpp"
 
 namespace utpp::motiondriver
 {
@@ -258,6 +266,10 @@ void TestSetPelvisPlacement(bool aOn);
 void SetBodyHeightSmooth(bool aOn);
 void SetAirStepDownReach(bool aOn);
 void SetGroundFeet(bool aOn);
+bool SetKneeOverFoot(bool aOn);
+bool SetKneeGuard(bool aOn);
+bool SetKneeGuardParams(float aMaxAfterSwivelDeg, float aMaxRateDegS);
+void KneeGuardStats(uint64_t* aAfterClamps, uint64_t* aRateClamps, uint64_t* aStageClamps, float* aMaxCorrDeg);
 }
 
 namespace
@@ -398,6 +410,8 @@ void ApplyLoggedSettings(const std::string& aLog, int& aApplied, int& aUnknown)
         else if (name == "MMTraversalKeepFacing") {} // game look option (no effect on the replayed pose)
         else if (name == "MMSteadyAirPicks") motiondriver::SetSteadyAirPicks(flag(0));
         else if (name == "MMFootYawLock") motionhost::SetFootYawLock(flag(0));
+        else if (name == "MMKneeOverFoot") motionhost::SetKneeOverFoot(flag(0));
+        else if (name == "KneeGuard") motionhost::SetKneeGuard(flag(0));
         else if (name == "MMTurnFootPin") motionhost::SetTurnFootPin(flag(0));
         else if (name == "MMNeutralAimOffset") motiondriver::SetNeutralAimOffset(flag(0));
         else if (name == "MMAimWorldSmoothing") motiondriver::SetAimWorldSmoothing(flag(0), arg(1));
@@ -434,6 +448,8 @@ void ApplyLogBaseline()
     motionhost::SetFirmFeet(false);
     motionhost::SetFootYawLock(false);
     motionhost::SetTurnFootPin(false);
+    motionhost::SetKneeOverFoot(false); // knee over the planted foot / knee guard: absent before their builds
+    motionhost::SetKneeGuard(false);
     motiondriver::SetOverlayInertialSwitch(false);
     motiondriver::SetKeepStanceOnDraw(false);
 }
@@ -611,7 +627,9 @@ struct Terrain
     }
 };
 
-int main(int argc, char** argv)
+// The tool's entry point; a test that includes this file (tests/KneeTrackReplayTest.cpp) defines UTPP_REPLAY_POSE_STAGES_NO_MAIN and
+// calls it with its own arguments.
+int ReplayPoseStagesMain(int argc, char** argv)
 {
     if (argc < 5)
     {
@@ -637,6 +655,8 @@ int main(int argc, char** argv)
     int32_t firmFeet = -1;                     // -1 = not passed
     int32_t footLock = -1;                     // -1 = not passed
     int32_t footYawLock = -1;                  // -1 = not passed
+    int32_t kneeOverFoot = -1, kneeGuard = -1; // -1 = not passed
+    float kneeAfterDeg = -1.0f, kneeRateDeg = -1.0f; // < 0 = not passed (build defaults)
     int32_t turnFootPin = -1;                  // -1 = not passed
     float footYawTwist = -1.0f, footYawCorr = -1.0f, footYawUnplant = -1.0f; // < 0 = not passed (build defaults)
     uint64_t yawTotal[4] = {}, yawLast[4] = {}; // --foot-yaw-lock: YAWLOCK counters (summed over the foot locker resets)
@@ -800,6 +820,14 @@ int main(int argc, char** argv)
             footLock = std::atoi(argv[i + 1]) != 0 ? 1 : 0;
         else if (std::strcmp(argv[i], "--foot-yaw-lock") == 0)
             footYawLock = std::atoi(argv[i + 1]) != 0 ? 1 : 0;
+        else if (std::strcmp(argv[i], "--knee-over-foot") == 0)
+            kneeOverFoot = std::atoi(argv[i + 1]) != 0 ? 1 : 0;
+        else if (std::strcmp(argv[i], "--knee-guard") == 0)
+            kneeGuard = std::atoi(argv[i + 1]) != 0 ? 1 : 0;
+        else if (std::strcmp(argv[i], "--knee-guard-after") == 0)
+            kneeAfterDeg = std::stof(argv[i + 1]);
+        else if (std::strcmp(argv[i], "--knee-guard-rate") == 0)
+            kneeRateDeg = std::stof(argv[i + 1]);
         else if (std::strcmp(argv[i], "--turn-foot-pin") == 0)
             turnFootPin = std::atoi(argv[i + 1]) != 0 ? 1 : 0;
         else if (std::strcmp(argv[i], "--foot-yaw-twist") == 0)
@@ -1093,6 +1121,12 @@ int main(int argc, char** argv)
         motionhost::SetFootLock(footLock != 0);
     if (footYawLock >= 0)
         motionhost::SetFootYawLock(footYawLock != 0);
+    if (kneeOverFoot >= 0)
+        motionhost::SetKneeOverFoot(kneeOverFoot != 0);
+    if (kneeGuard >= 0)
+        motionhost::SetKneeGuard(kneeGuard != 0);
+    if ((kneeAfterDeg >= 0.0f || kneeRateDeg >= 0.0f) && !motionhost::SetKneeGuardParams(kneeAfterDeg, kneeRateDeg))
+        return 2;
     if (turnFootPin >= 0)
         motionhost::SetTurnFootPin(turnFootPin != 0);
     if ((footYawTwist >= 0.0f || footYawCorr >= 0.0f || footYawUnplant >= 0.0f) &&
@@ -1567,6 +1601,13 @@ int main(int argc, char** argv)
             ++bodyHeightRows;
             bodyHeightAllowed += (gate & 1u) != 0 ? 1 : 0;
         }
+        // knee guard, animation-thread part (FkHook ApplyBodyHeight): the knee rotation the body height / ground feet stages add
+        mm::kneeguard::LegKnee kneeBefore[2];
+        mm::bodyheight::LegRig kneeRig;
+        const bool kneeStage = published && mm::kneeguard::Enabled() && (bodyOn || mm::groundfeet::rt::Enabled()) &&
+                               mm::bodyheight::rt::g_rig.Read(kneeRig) && kneeRig.Valid() && kneeRig.numBones == g_read.numBones;
+        if (kneeStage)
+            mm::kneeguard::Measure(kneeRig, g_read.pose, kneeBefore);
         bool groundApplied = false;
         if (published && mm::groundfeet::rt::Enabled())
         {
@@ -1580,6 +1621,8 @@ int main(int argc, char** argv)
             bodyHeightAbs.push_back(std::fabs(double(bodyOff)) * 100.0);
             bodyHeightAbsMax = std::max(bodyHeightAbsMax, std::fabs(double(bodyOff)) * 100.0);
         }
+        if (kneeStage)
+            mm::kneeguard::ClampStage(kneeRig, kneeBefore, g_read.pose, mm::kneeguard::g_stageMax.load());
         if (terrain.kind != Terrain::None && gfWin && !gfWinEnd && rows[i].t > to)
         {
             for (int k = 0; k < 9; ++k)
@@ -2100,6 +2143,15 @@ int main(int argc, char** argv)
             std::printf("YAWLOCK run=%s on=%d updates=%llu unplants=%llu replants=%llu bounds=%llu\n", name.c_str(), footYawLock,
                         static_cast<unsigned long long>(yawTotal[0]), static_cast<unsigned long long>(yawTotal[1]),
                         static_cast<unsigned long long>(yawTotal[2]), static_cast<unsigned long long>(yawTotal[3]));
+        if (kneeOverFoot >= 0 || kneeGuard >= 0)
+        {
+            uint64_t ka = 0, kr = 0, ks = 0;
+            float km = 0.0f;
+            motionhost::KneeGuardStats(&ka, &kr, &ks, &km);
+            std::printf("KNEEGUARD run=%s overFoot=%d guard=%d afterClamps=%llu rateClamps=%llu stageClamps=%llu maxCorrDeg=%.1f\n", name.c_str(),
+                        kneeOverFoot, kneeGuard, static_cast<unsigned long long>(ka), static_cast<unsigned long long>(kr),
+                        static_cast<unsigned long long>(ks), static_cast<double>(km));
+        }
         if (turnRate >= 0 || turnRateMax >= 0.0f) // turn clip rate state of the legacy matcher (raised feeds, turns, cap)
             std::printf("TURNRATE run=%s %s\n", name.c_str(), motionhost::TurnRateStatus().c_str());
         if (leanPack >= 0) // loaded: the pack state of the installed bundle (1 / 0), -1 = no bundle seen
@@ -2171,3 +2223,10 @@ int main(int argc, char** argv)
                 unknown);
     return 0;
 }
+
+#ifndef UTPP_REPLAY_POSE_STAGES_NO_MAIN
+int main(int argc, char** argv)
+{
+    return ReplayPoseStagesMain(argc, argv);
+}
+#endif

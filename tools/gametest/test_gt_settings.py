@@ -415,14 +415,14 @@ class SessionSettingsTests(unittest.TestCase):
               'mm.leanHeadScale': 0.3, 'mm.leanCoverage': 'standard', 'mm.orientWarp': False, 'mm.strideWarp': False, 'mm.footReplant': 'always',
               'mm.firmFeet': False, 'mm.footYawLock': False, 'mm.turnFootPin': True, 'mm.aimRootAccumulate': True, 'mm.bodyHeightSmooth': False, 'mm.neutralAim': False, 'mm.aimWorldSmooth': False, 'bodyturn.aimJog': False,
               'bodyturn.aimJogSpeed': 3.8, 'bodyturn.aimSmooth': False, 'bodyturn.shooterMode': True, 'mm.overlayInertialSwitch': False,
-              'mm.keepStanceOnDraw': False}
+              'mm.keepStanceOnDraw': False, 'mm.kneeOverFoot': False, 'body.kneeGuard': False}
     LOCO = {'mm.walkToggleSpeed': 1.9, 'mm.minAnalogWalkSpeed': 0.82, 'mm.stickSpeed': 'fixed', 'mm.lean': True, 'mm.leanHead': True, 'mm.leanScale': 0.2,
             'mm.leanHeadScale': 0.2, 'mm.leanCoverage': 'wide', 'mm.orientWarp': True, 'mm.strideWarp': True,
             'mm.footReplant': 'crouch', 'mm.firmFeet': True, 'mm.footYawLock': True, 'mm.turnFootPin': True, 'mm.aimRootAccumulate': True, 'mm.bodyHeightSmooth': True, 'mm.neutralAim': True, 'mm.aimWorldSmooth': True,
             'bodyturn.aimJog': True, 'bodyturn.aimJogSpeed': 3.85, 'bodyturn.aimSmooth': True, 'bodyturn.shooterMode': False,
-            'mm.overlayInertialSwitch': True, 'mm.keepStanceOnDraw': True}
+            'mm.overlayInertialSwitch': True, 'mm.keepStanceOnDraw': True, 'mm.kneeOverFoot': True, 'body.kneeGuard': True}
     LOCO_TEXT = ('locomotion walkToggleSpeed=1.9 minAnalogWalkSpeed=0.82 stickSpeed=fixed lean=true leanHead=true leanScale=0.2 leanHeadScale=0.2 leanCoverage=wide orientWarp=true '
-                 'strideWarp=true footReplant=crouch firmFeet=true footYawLock=true turnFootPin=true aimRootAccumulate=true bodyHeightSmooth=true neutralAim=true aimWorldSmooth=true aimJog=true aimJogSpeed=3.85 aimSmooth=true shooterMode=false overlayInertialSwitch=true keepStanceOnDraw=true')
+                 'strideWarp=true footReplant=crouch firmFeet=true footYawLock=true turnFootPin=true aimRootAccumulate=true bodyHeightSmooth=true neutralAim=true aimWorldSmooth=true aimJog=true aimJogSpeed=3.85 aimSmooth=true shooterMode=false overlayInertialSwitch=true keepStanceOnDraw=true kneeOverFoot=true kneeGuard=true')
 
     def test_plans(self):
         self.assertEqual(dict(gs.session_plan('author')),
