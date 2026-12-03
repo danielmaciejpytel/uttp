@@ -573,6 +573,11 @@ float g_airHoldGroundReplantLeft = 0.0f;
 bool g_stanceAirBypassed = false; // current leg pipeline: StanceGuard did not run, output must not be selected
 std::span<const BoneTransform> g_legPipelineOutput{}; // exact published stage source, valid through the current feed
 bool g_motionHandbackFeed = false; // exact first v1 feed following v2 ownership, held until post-publish mask decision
+// this feed's motion step was told that the melee full-body layer owns the body (FeedInput::meleeOwnsBody): the driver yields and
+// hands the body back to the base pose. The handback feeds (g_motionHandbackFeed, the air reset after it) are not a lost owner of
+// the melee guard: without this the guard fed the full-body gate, the driver yielded, the handback turned the guard off for one
+// feed, the driver took the body back, and the guard toggled on every feed (in game 2026-12-03 with melee.guardFullBody).
+bool g_motionMeleeYield = false;
 // AIR CLIPS repair: the table is applied to the matcher (root_z subtraction + fall loop override) only while the setting can play
 // clips (mm.air auto / clips); hold / off sample the database exactly as 1cf5307. Called after Init and by SetAir.
 bool g_airTableApplied = false;
@@ -1704,6 +1709,7 @@ const MotionSetFrame* MotionStepLocked(const FeedInput& aRaw, float aDt, float c
     // The full-body decision and weight, the guard decision, the guard tail and the mask weight are the ones of the previous feed.
     const bool meleeWeaponState = g_meleeState >= kPsmMeleeWeaponIdle;
     raw.meleeOwnsBody = meleeWeaponState && (g_meleeFullGate.OnWithoutOwner() || g_meleeFullBlend.Weight() > 0.0f);
+    g_motionMeleeYield = raw.meleeOwnsBody;
     raw.meleeUpperMasked = meleeWeaponState && !raw.meleeOwnsBody &&
                            (g_meleeActive || g_meleeGuardGate.OnWithoutOwner() || g_meleeGuardTail || g_maskBlend.Weight() > 0.0f);
     raw.vehicleExitPose = g_vtExitSeedFeed != 0 && g_vtExitSeedFeed == g_feedCalls ? &g_vtExitSeedSnap : nullptr;
@@ -4168,6 +4174,7 @@ void Feed(const FeedInput& aRawIn)
     if (!aRawIn.synthetic) // running pace after climbs: the hand-back from the game's climb / vault opens the window
         g_travExit.Feed((aRawIn.psmBlock & kPsmDetailed) != 0 && PsmIsClimbDetail(PsmDetailOf(aRawIn.psmBlock)), aRawIn.dt);
     g_motionHandbackFeed = false;
+    g_motionMeleeYield = false;
     g_chestValid = false; // B2 strafe S2: set by the leg pipeline of this feed
     g_lastFeed = aRaw;
     // 0.5.3 stick filter: half-stick magnitudes count as held, short releases (180 deg flick) are bridged
@@ -5706,7 +5713,9 @@ void Feed(const FeedInput& aRawIn)
     guardIn.maskOk = g_upperMaskOn && g_upperMask.ok;
     // the guard only replaces the upper body: the base pose may be the host's or the motion driver's (the driver keeps the lower
     // body and applies the mask on its own bones), so the driver running is no reason to keep the guard off
-    guardIn.owner = (baseMaskOwner || g_legCtx.v2) && aIn.tppActive && g_releaseReasons == 0;
+    // (the driver yielding to the melee full-body layer, g_motionMeleeYield, keeps the guard through the handback feeds)
+    guardIn.owner = (baseMaskOwner || g_legCtx.v2 || g_motionMeleeYield) && aIn.tppActive && g_releaseReasons == 0;
+    g_motionMeleeYield = false; // one feed: set again by the next motion step
     guardIn.gateOpen = (g_effGate == 0 || g_holdActive) && (aIn.psmBlock & ExitReleaseMask(g_exitLeft > 0.0f, g_exitLatchedPsm)) == 0;
     guardIn.meleeState = g_meleeState;
     guardIn.upperBody = g_upperBody;
