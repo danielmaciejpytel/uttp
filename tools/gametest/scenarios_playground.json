@@ -516,7 +516,7 @@
    ]
   },
   "pg_t07_drop_run": {
-   "description": "test playground: 1 m box with a 3.5 m drop behind, jog: vault into the drop, no release tail",
+   "description": "test playground: 1 m box with a 3.5 m drop behind, jog: vault into the drop; a release tail (traversal.dropVaultFinish, when the game ends its vault before the montage end) must play to the montage end, nothing cuts it",
    "steps": [
     {
      "name": "settle",

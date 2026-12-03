@@ -712,7 +712,8 @@ int AirMut() { return UTPP_MOTION_DRIVER_AIR_MUTATION; } // a call, not a consta
 // 2 hand-less plans warp the hands (pre-fix), 3 PlanTraversal uses GameTweaks{} instead of the fed tweaks, 4 deferral not
 // gated on release / air / loading (pre-fix), 5 the montage starts one detail feed late, 6 OwnsTraversal kept on the first
 // feed after the episode, 7 no handback turn of the last montage root yaw (pre-fix snap), 8 a handback turn cut by a skip
-// resumes on the re-entry (stale turn), 9 the handback turn also starts on a re-entry feed (the handback feed itself skipped)
+// resumes on the re-entry (stale turn), 9 the handback turn also starts on a re-entry feed (the handback feed itself skipped),
+// 10 an airborne climb stopped by the wall plans with the event speed (no approach speed, kTravWallStopShare)
 #ifndef UTPP_MOTION_DRIVER_TRAV_MUTATION
 #define UTPP_MOTION_DRIVER_TRAV_MUTATION 0
 #endif
@@ -1000,6 +1001,7 @@ struct TravRun
     float verticalSpeed = 0.0f; // m/s, 0 = unknown
     bool haveTakeoff = false;
     float takeoffZ = 0.0f;
+    float flightSpeed = 0.0f;   // approach speed of a jump the wall stopped just before the event (TravWallStopSpeedLocked), m/s
     // finish traversal animations (MotionTraversal.hpp ReleaseTail / OffsetCarry): the game left its vault / climb while the
     // montage still ran -> the montage plays on as a tail; whatever visual root offset is left at a hand-back fades out.
     bool tail = false;
@@ -1031,9 +1033,28 @@ struct TravAirTrack
     bool haveGround = false;
     float groundZ = 0.0f;
     float sinceGround = 0.0f;  // s of feed time since that grounded feed
+    // horizontal approach speed of the jump: the capsule speed of the last feed, held when it drops below kTravWallStopShare of the
+    // held speed in the air (the wall stopped the capsule); stopAge = s of feed time since that drop, -1 = not stopped. A jump that
+    // reaches the wall before the game starts its air climb has the capsule stopped by the wall at the event (speed ~0)
+    float flightSpeed = 0.0f;
+    float stopAge = -1.0f;
 };
 TravAirTrack g_travAir;
 constexpr float kTravTakeoffMaxAgeS = 1.5f; // [P] a jump apex lies well inside this after the takeoff
+// [P] airborne climb of a rising jump whose capsule dropped below this share of its approach speed shortly before the event and whose
+// event speed is below the same share: the wall stopped the capsule before the game's climb started (field: a jog jump 1.4 m before a
+// 2 m wall, 4.3 m/s in the air -> event 0.0 m/s and the standing climb clip); the plan uses the approach speed. A grounded event (a walk
+// into the wall) keeps the game's speed; vaults keep it too (no checked vault case).
+constexpr float kTravWallStopShare = 0.5f;
+constexpr float kTravWallStopMinMs = 1.0f;   // [P] approach speed below this: a jump in place, the event speed stays; an event
+                                             // speed at or above it: the capsule still moves (not stopped), the event speed stays
+constexpr float kTravWallStopMaxAgeS = 0.25f; // [P] the capsule stopped at most this long before the event (contact -> air climb)
+
+// approach speed of a jump stopped by the wall just before now (0 = none)
+float TravWallStopSpeedLocked()
+{
+    return g_travAir.stopAge >= 0.0f && g_travAir.stopAge <= kTravWallStopMaxAgeS ? g_travAir.flightSpeed : 0.0f;
+}
 
 void TravAirTrackLocked(const motionhost::FeedInput& aRaw, float aDt)
 {
@@ -1043,14 +1064,31 @@ void TravAirTrackLocked(const motionhost::FeedInput& aRaw, float aDt)
         return;
     }
     g_travAir.vz = aRaw.velWorld[2];
+    const float hSpeed = std::hypot(aRaw.velWorld[0], aRaw.velWorld[1]);
     if (aRaw.onGround)
     {
         g_travAir.haveGround = true;
         g_travAir.groundZ = aRaw.capsulePos[2];
         g_travAir.sinceGround = 0.0f;
+        g_travAir.flightSpeed = std::isfinite(hSpeed) ? hSpeed : 0.0f;
+        g_travAir.stopAge = -1.0f;
     }
-    else if (std::isfinite(aDt) && aDt > 0.0f)
-        g_travAir.sinceGround += std::fmin(aDt, 0.25f);
+    else
+    {
+        const float step = std::isfinite(aDt) && aDt > 0.0f ? std::fmin(aDt, 0.25f) : 0.0f;
+        g_travAir.sinceGround += step;
+        if (!std::isfinite(hSpeed))
+            return;
+        if (hSpeed >= kTravWallStopShare * g_travAir.flightSpeed) // follows the capsule (no peak hold: a spike that eases off is not kept)
+        {
+            g_travAir.flightSpeed = hSpeed;
+            g_travAir.stopAge = -1.0f;
+        }
+        else if (g_travAir.stopAge < 0.0f) // sudden drop: stopped by the wall, the speed before it is held
+            g_travAir.stopAge = 0.0f;
+        else
+            g_travAir.stopAge += step;
+    }
 }
 #ifndef UTPP_TRAV_START_WINDOW_DEFAULT
 #define UTPP_TRAV_START_WINDOW_DEFAULT 0
@@ -4107,7 +4145,7 @@ bool OverlayArmsOf(const Bundle& b, const motionpose::FrameInfo& aInfo)
 // table's input). Fixed buffer, host logger (info level).
 uint64_t g_travInfoEvent = 0; // g_travProbe.events of the last event that wrote its line
 void TravPlanInfoLocked(const motiontrav::GameObstacle& aO, const motiontrav::CapsuleState& aC, const motiontrav::Plan& aP, bool aTravOk,
-                        bool aDrop, const float aFloorSample[2])
+                        bool aDrop, const float aFloorSample[2], double aEventSpeed)
 {
     std::snprintf(g_travProbe.reason, sizeof g_travProbe.reason, "%s", aP.reason ? aP.reason : "");
     g_travProbe.kind = aO.kind;
@@ -4121,7 +4159,7 @@ void TravPlanInfoLocked(const motiontrav::GameObstacle& aO, const motiontrav::Ca
     std::snprintf(line, sizeof line,
                   "UTPP trav: action=%d h=%.2f ext=%.2f depth=%.2f back=%.2f v=%.1f kind=%d decision=%s result=%s(%s) montage=%s%s",
                   aO.action == motiontrav::GameAction::Vault ? 9 : 8, aP.obstacleHeight, aO.topExtent, depth,
-                  aDrop ? aO.floorDepthM : aO.topPoint.z - aP.landingZ, aC.speed, aO.kind, decision, motiontrav::ToString(aP.result),
+                  aDrop ? aO.floorDepthM : aO.topPoint.z - aP.landingZ, aEventSpeed, aO.kind, decision, motiontrav::ToString(aP.result),
                   aP.reason && aP.reason[0] ? aP.reason : "-", aP.montage ? aP.montage->name.c_str() : "-",
                   aTravOk ? "" : " (no traversal data)");
     if (g_travStartWindowOn || g_travLeadFootOn) // start options on: start frame, event lead foot and the start's foot rank
@@ -4165,6 +4203,11 @@ void TravPlanInfoLocked(const motiontrav::GameObstacle& aO, const motiontrav::Ca
         std::snprintf(line + used, sizeof line - used, " alt=%s vz=%.1f rise=%.2f", aP.alternative, aC.verticalSpeed,
                       aC.haveTakeoff ? aC.pos.z - aC.takeoffZ : -1.0);
     }
+    if (aC.speed != aEventSpeed) // planned with the jump's approach speed (the wall stopped the capsule before the event)
+    {
+        const size_t used = std::strlen(line);
+        std::snprintf(line + used, sizeof line - used, " vPlan=%.1f", aC.speed);
+    }
     {
         // tdepth = depth the table and the back edge used (true = the depth along the facing, Config::trueDepthVault); face / cap = yaw
         // of -collisionNormal and of the capsule (deg, forward = (-sin, cos)), off = face - cap; end / rate = planned hand-back frame
@@ -4191,7 +4234,7 @@ struct TravPlanInputs
     motiontrav::GameTweaks tw;
 };
 void TravPlanInputsLocked(const Bundle& b, const TraversalEvent& e, uint8_t aLeadFoot, float aVerticalSpeed, bool aHaveTakeoff,
-                          float aTakeoffZ, TravPlanInputs& aOut)
+                          float aTakeoffZ, float aFlightSpeed, TravPlanInputs& aOut)
 {
     motiontrav::GameObstacle& o = aOut.o;
     o.action = e.action == 9 ? motiontrav::GameAction::Vault : motiontrav::GameAction::Climb;
@@ -4220,6 +4263,14 @@ void TravPlanInputsLocked(const Bundle& b, const TraversalEvent& e, uint8_t aLea
     c.yaw = std::atan2(-static_cast<double>(e.ownerForward[0]), static_cast<double>(e.ownerForward[1])); // forward = (-sin, cos)
     c.speed = e.speed;
     c.airborne = e.airborne;
+#if UTPP_MOTION_DRIVER_TRAV_MUTATION != 10 // mutation 10: the event speed only
+    // a rising jump stopped by the wall before the game's air climb: plan with the jump's approach speed (kTravWallStopShare;
+    // aFlightSpeed = TravWallStopSpeedLocked at the event, 0 when the capsule was not stopped)
+    if (o.action == motiontrav::GameAction::Climb && e.airborne && aHaveTakeoff && aVerticalSpeed > 0.0f &&
+        std::isfinite(aFlightSpeed) && aFlightSpeed >= kTravWallStopMinMs && e.speed < kTravWallStopShare * aFlightSpeed &&
+        e.speed < kTravWallStopMinMs) // the game's event speed stopped too (an air dash that ends at a run keeps its speed)
+        c.speed = aFlightSpeed;
+#endif
     c.climbSpeedModifier = e.climbSpeedModifier;
     c.leadFoot = aLeadFoot;
     c.verticalSpeed = aVerticalSpeed;
@@ -4281,7 +4332,7 @@ void TravPlanLocked(Bundle& b)
     ++g_travProbe.plans;
     const TraversalEvent& e = g_trav.ev;
     TravPlanInputs in;
-    TravPlanInputsLocked(b, e, g_trav.leadFoot, g_trav.verticalSpeed, g_trav.haveTakeoff, g_trav.takeoffZ, in);
+    TravPlanInputsLocked(b, e, g_trav.leadFoot, g_trav.verticalSpeed, g_trav.haveTakeoff, g_trav.takeoffZ, g_trav.flightSpeed, in);
     const motiontrav::GameObstacle& o = in.o;
     const motiontrav::CapsuleState& c = in.c;
     const motiontrav::Config& cfg = in.cfg;
@@ -4313,7 +4364,7 @@ void TravPlanLocked(Bundle& b)
     const ptrdiff_t idx = p.montage ? p.montage - b.travPlay.montages.data() : -1;
     g_trav.planned = true;
     g_trav.planOk = p.result == motiontrav::StartResult::Ok && idx >= 0 && static_cast<size_t>(idx) < b.travPlayClip.size();
-    TravPlanInfoLocked(o, c, p, b.travOk, motiontrav::IsDropBehind(o, cfg), e.floorSample);
+    TravPlanInfoLocked(o, c, p, b.travOk, motiontrav::IsDropBehind(o, cfg), e.floorSample, e.speed);
     if (!g_trav.planOk)
     {
         ++g_travProbe.yields;
@@ -8020,6 +8071,7 @@ bool FeedTraversal(const TraversalEvent& aEv)
         g_trav.verticalSpeed = g_travAir.vz; // likewise the jump state before the event
         g_trav.haveTakeoff = g_travAir.haveGround && g_travAir.sinceGround <= kTravTakeoffMaxAgeS;
         g_trav.takeoffZ = g_travAir.groundZ;
+        g_trav.flightSpeed = TravWallStopSpeedLocked();
         ++g_travProbe.events;
         // task A: plan now when the body's bundle is ready and v2 is not skipping for a global reason, so OwnsTraversal is
         // already set when the next v1 Feed runs its gate; otherwise the next Step that reaches the traversal code plans it
@@ -8104,7 +8156,8 @@ int32_t QueryTraversalVault(const TraversalEvent& aEv)
         const Bundle& b = *g_bundle;
         TravPlanInputs in;
         TravPlanInputsLocked(b, aEv, LeadFootLocked(), g_travAir.vz,
-                             g_travAir.haveGround && g_travAir.sinceGround <= kTravTakeoffMaxAgeS, g_travAir.groundZ, in);
+                             g_travAir.haveGround && g_travAir.sinceGround <= kTravTakeoffMaxAgeS, g_travAir.groundZ,
+                             TravWallStopSpeedLocked(), in);
         motiontrav::Plan p;
         const motiontrav::VaultVerdict v = motiontrav::PlanVaultVerdict(b.travTable, b.travPlay, in.o, in.c, in.tw, in.cfg, &p);
         ++g_travProbe.vaultChecks;

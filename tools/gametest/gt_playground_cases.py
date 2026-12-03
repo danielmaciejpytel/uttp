@@ -9,7 +9,7 @@ Per case night.py: teleports V to the case start facing along the course, turns 
 puts the case's item in V's hands by script (fists, pistol; a playground_video case keeps it for the next case with the same
 item), marks the start in the UTPP log ("[night] PGRUN case=<name>"), plays the pad
 scenario of scenarios_playground.json and judges the case from the UTPP log lines after the mark (judge(): every proof regex
-found at least its count, no 'absent' regex found, plus the facing check of f01 and the one-jump-clip check of t05). The proof
+found at least its count, no 'absent' regex found, plus the facing check of f01, the one-jump-clip check of t05 and the finished-tail check of t07). The proof
 lines are diagnostic log lines: without --diag night.py sets them to 'until' around each block of cases only; an explicit
 --diag other than until is refused. No clear-path walk, blocked repeat or wheel recovery for them.
 
@@ -247,9 +247,10 @@ CASES = [
          '1 m platform, sprint (held press, mantle)',
          [(r'hold start v=[678]\.', 1), (r'UTPP trav: action=8 .*Mantle_1_0_run', 1), CONTACT], presses=1),
     case('t07_drop_run', 'trav', (1580.80, 2209.55, 3.5), 0.0, moving(JOG, [1.23], 2.4),
-         '1 m box with a 3.5 m drop behind, jog: vault into the drop, no release tail',
+         '1 m box with a 3.5 m drop behind, jog: vault into the drop; a release tail (traversal.dropVaultFinish, when the '
+         'game ends its vault before the montage end) must play to the montage end, nothing cuts it',
          [(r'UTPP trav: action=9 .*decision=Vault .*drop=1', 1), (r'camera vault rise OFF .*drop (ahead|hidden)', 1)],
-         presses=1, absent=[r'UTPP trav tail: start']),
+         presses=1, absent=[r'UTPP trav tail: end reason=(?!landed\b)']),
     case('p01_pillar_sprint', 'pillar', (1582.35, 2218.00, 0.0), 182.0, moving(SPRINT, [], 2.7, sprint=True),
          'sprint south past the 4.5 m stack (x <= 1581.8, y 2206.1..2213.1) on the shoulder side: camera side relief',
          [(r'camera side relief ON', 1), (r'camera side relief OFF \(smallest shoulder offset', 1)]),
@@ -360,7 +361,7 @@ def reverse_hurdle_back():
 
 # the second climb (onto the 1.9 m stack) starts while V still runs: the game's capsule speed at the climb start is at least
 # 3 m/s (a stop on top of the first block shows as v=0.0 and the standing climb clip)
-CLIMB_ON_THE_MOVE = r'UTPP trav: action=8 h=1\.9\d .*v=(?:[3-9]|\d\d)\.\d'
+CLIMB_ON_THE_MOVE = r'UTPP trav: action=8 h=1\.9\d .*(?: v=| vPlan=)(?:[3-9]|\d\d)\.\d'  # vPlan = approach speed of a wall-stopped jump
 
 
 def _car_case(item: str, side: str, speed: str) -> dict:
@@ -683,18 +684,33 @@ def facing_verdict(cams, mask) -> tuple[bool, str]:
         f'samples with freeMove=0: {held}')
 
 
+JUMP_START_RE = re.compile(r'Jump_\S*Start')
+TAKE_OFF_PAIR_S = 0.05  # a MOTION line this close before the take-off line is of the same frame (another thread)
+
+
 def jump_clips_to_climb(lines: list) -> list:
-    """t05: the distinct jump clips from the first take-off to the first traversal action line."""
-    jumps, on = [], False
-    for ln in lines:
-        if 'MMAIR phase=TakeOff' in ln:
+    """t05: the distinct jump clips from the first take-off to the first traversal action line; lines = [(seconds, text)]
+    (timed_lines). The jump start clip playing at the take-off counts too: its MOTION line and the MMAIR take-off line come from
+    different threads in the same frame, in either order, and the next MOTION line can already be the climb montage. Only a
+    jump start clip (not a landing) logged at most TAKE_OFF_PAIR_S before the take-off line counts that way."""
+    jumps, on, last = [], False, None
+    for t, ln in lines:
+        if 'MMAIR phase=TakeOff' in ln and not on:
             on = True
+            if last and t - last[0] <= TAKE_OFF_PAIR_S and JUMP_START_RE.search(last[1]):
+                jumps.append(last[1])
         elif 'UTPP trav: action=' in ln:
             break
         clip = CLIP_RE.match(ln)
+        if clip:
+            last = (t, clip[1])
         if on and clip and 'Jump' in clip[1] and clip[1] not in jumps:
             jumps.append(clip[1])
     return jumps
+
+
+TAIL_START = 'UTPP trav tail: start'
+TAIL_LANDED_RE = re.compile(r'UTPP trav tail: end reason=landed\b')
 
 
 TRAV_START = 'UTPP trav: action='
@@ -893,9 +909,14 @@ def judge(name: str, text: str, pre: str = '') -> dict:
         ok, why = facing_verdict(tr['cams'], tr['mask']) if tr['cams'] else (False, 'no camera trace lines')
         checks.append({'check': 'facing kept while punching: ' + why, 'found': int(ok), 'need': 1, 'ok': ok})
     if c['key'] == 't05_wall_run':
-        jumps = jump_clips_to_climb(tr['lines'])
+        jumps = jump_clips_to_climb(timed_lines(text))
         checks.append({'check': f'one jump clip from the take-off to the climb: {jumps}', 'found': len(jumps), 'need': 1,
                        'ok': len(jumps) == 1})
+    if c['key'] == 't07_drop_run':
+        starts = sum(1 for ln in tr['lines'] if TAIL_START in ln)
+        landed = sum(1 for ln in tr['lines'] if TAIL_LANDED_RE.search(ln))
+        checks.append({'check': f'every release tail plays to the montage end: {starts} started, {landed} ended landed',
+                       'found': landed, 'need': starts, 'ok': landed == starts})
     if c.get('hold_yaw'):
         ok, why = yaw_hold_verdict(text, *c['hold_yaw'])
         checks.append({'check': 'facing held through the traversal: ' + why, 'found': int(ok), 'need': 1, 'ok': ok})

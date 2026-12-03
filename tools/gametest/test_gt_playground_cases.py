@@ -386,8 +386,40 @@ class Proofs(unittest.TestCase):
         self.assertEqual(pgc.judge('pg_v01_mantle_climb_jog_pistol', '')['verdict'], 'FAIL')
 
     def test_absent_line_fails(self):
-        text = self.parts['pg_t07_drop_run'] + '\n[2026-11-25 18:11:57.000] [info    ] [1] [UTPP] UTPP trav tail: start x'
+        tail = '\n[2026-11-25 18:11:57.000] [info    ] [1] [UTPP] UTPP trav tail: start pose=1.20 end=1.27'
+        text = self.parts['pg_t07_drop_run'] + tail + '\n[2026-11-25 18:11:57.050] [info    ] [1] [UTPP] UTPP trav tail: end reason=fall x'
         self.assertEqual(pgc.judge('pg_t07_drop_run', text)['verdict'], 'FAIL')
+        # a drop-vault tail that plays to the montage end (traversal.dropVaultFinish) passes
+        text = self.parts['pg_t07_drop_run'] + tail + '\n[2026-11-25 18:11:57.050] [info    ] [1] [UTPP] UTPP trav tail: end reason=landed x'
+        self.assertEqual(pgc.judge('pg_t07_drop_run', text)['verdict'], 'PASS')
+        # a tail that starts and never logs its end (the window ends while it runs, or the end line is lost) is not proven
+        text = self.parts['pg_t07_drop_run'] + tail
+        self.assertEqual(pgc.judge('pg_t07_drop_run', text)['verdict'], 'FAIL')
+
+    def test_t05_take_off_clip_logged_before_take_off(self):
+        """The take-off clip's MOTION line can come a few ms before the MMAIR take-off line (another thread, same frame)."""
+        start = [(1.0, 'UTPP MOTION t=1 db=18:PSD_Dense_Stand_Run_Starts clip=415:M_Neutral_Run_Start_F_Rfoot ct=0.5')]
+        jump = (2.000, 'UTPP MOTION t=2 db=7:PSD_Dense_Jumps_Far clip=229:M_Neutral_Jump_F_Start_Sprint_Lfoot ct=0.300')
+        air = (2.005, 'UTPP MMAIR phase=TakeOff was=Ground action=takeoff')
+        climb = [(2.25, 'UTPP trav: action=8 h=1.99 decision=Mantle montage=AM_M_Neutral_Traversal_Climb_Start_2_5_run_F_Lfoot'),
+                 (2.25, 'UTPP MOTION t=3 db=-1:- clip=-1:- ct=0.810')]
+        clip = '229:M_Neutral_Jump_F_Start_Sprint_Lfoot'
+        self.assertEqual(pgc.jump_clips_to_climb(start + [jump, air] + climb), [clip])
+        self.assertEqual(pgc.jump_clips_to_climb(start + [air, (2.006, jump[1])] + climb), [clip])
+        self.assertEqual(pgc.jump_clips_to_climb(start + [air] + climb), [])
+        two = start + [jump, air, (2.1, 'UTPP MOTION t=2.1 db=6:PSD_Dense_Jumps clip=233:M_Neutral_Jump_F_Start_Walk_Lfoot')] + climb
+        self.assertEqual(len(pgc.jump_clips_to_climb(two)), 2)
+        # a jump start logged long before the take-off is not the take-off clip
+        self.assertEqual(pgc.jump_clips_to_climb(start + [(1.5, jump[1]), air] + climb), [])
+
+    def test_t05_stale_landing_before_take_off_does_not_count(self):
+        """A landing clip of an earlier hop, still the last MOTION line before the take-off, is not the take-off jump clip."""
+        land = (2.000, 'UTPP MOTION t=2 db=8:PSD_Dense_Jumps_Land clip=240:M_Neutral_Jump_F_Land_Stand_Light_Lfoot ct=0.200')
+        air = (2.005, 'UTPP MMAIR phase=TakeOff was=Ground action=takeoff')
+        climb = [(2.25, 'UTPP trav: action=8 h=1.99 decision=Mantle montage=AM_M_Neutral_Traversal_Climb_Start_2_5_run_F_Lfoot')]
+        self.assertEqual(pgc.jump_clips_to_climb([land, air] + climb), [])
+        real = (2.02, 'UTPP MOTION t=2.02 db=7:PSD_Dense_Jumps_Far clip=229:M_Neutral_Jump_F_Start_Sprint_Lfoot ct=0.010')
+        self.assertEqual(pgc.jump_clips_to_climb([land, air, real] + climb), ['229:M_Neutral_Jump_F_Start_Sprint_Lfoot'])
 
 
 class RunOrder(unittest.TestCase):

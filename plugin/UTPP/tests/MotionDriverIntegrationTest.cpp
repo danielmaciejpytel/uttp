@@ -4633,6 +4633,124 @@ int main(int argc, char** argv)
                                   line.find(" alt=jumpStart vz=4.1 rise=0.5") != std::string::npos,
                               "8v jump start: an airborne climb of a rising capsule is an owned ground-row plan", line);
                     }
+                    {
+                        // jump stopped by the wall (field: playground mantle-climb chain, jog): a 3.85 m/s run-up, the jump takes off
+                        // 1.4 m before a wall 2.88 m above the takeoff (1.99 m above the capsule at the event) and flies at 4.3 m/s;
+                        // the capsule reaches the wall at a rise of ~0.8 m, before the game starts its air climb (~0.9 m), so the event
+                        // carries speed 0.0. The plan uses the jump's approach speed: the running climb clip, not the standing one.
+                        // The running clip's montage root goes no deeper behind the wall plane than the standing clip's (below).
+                        // Controls: a jump in place, a grounded event at 0 m/s, a capsule stopped 0.5 s before the event and a vault
+                        // event and an air dash that ends at a run keep the event speed; a speed spike early in the flight (8 m/s,
+                        // then 4.3) is not the approach speed.
+                        auto wallJump = [&](float aRunUp, float aAirSpeed, bool aJump, std::string& aLine, int aWallFeeds = 3,
+                                            bool aVault = false, int aSpikeFeeds = 0, float aEventSpeed = 0.0f,
+                                            std::vector<std::pair<float, float>>* aPath = nullptr) {
+                            capPos[0] = capPos[1] = capPos[2] = 0.0f;
+                            const float run[3] = {0.0f, aRunUp, 0.0f};
+                            for (int i = 0; i < 60; ++i)
+                                feedAt(-1, run);
+                            if (aJump)
+                            {
+                                jumpAir = true;
+                                for (int i = 0; i < 12; ++i) // rising, vz 5.5 -> 2.2
+                                {
+                                    const float air[3] = {0.0f, i < aSpikeFeeds ? 8.0f : aAirSpeed, 5.5f - 0.3f * static_cast<float>(i)};
+                                    feedAt(-1, air);
+                                }
+                            }
+                            const float wall[3] = {0.0f, 0.02f, aJump ? 2.0f : 0.0f}; // against the wall
+                            for (int i = 0; i < aWallFeeds; ++i)
+                                feedAt(-1, wall);
+                            const trv::V3 p0{capPos[0], capPos[1], capPos[2]};
+                            const double takeoffZ = 0.0;
+                            motiontrav::GameObstacle w;
+                            w.action = aVault ? motiontrav::GameAction::Vault : motiontrav::GameAction::Climb;
+                            w.topPoint = {p0.x, p0.y + 0.45, takeoffZ + 2.88};
+                            w.collisionNormal = {0, -1, 0};
+                            w.topExtent = 3.4;
+                            w.obstacleEnd = {p0.x, p0.y + 3.85, takeoffZ + 2.88};
+                            w.behindPoint = {p0.x, p0.y + 3.85, takeoffZ};
+                            w.inputDirection = {0, 1, 0};
+                            const size_t before = g_travInfoLines.size();
+                            motiondriver::TraversalEvent ev = toEvent(w, p0, aEventSpeed);
+                            ev.airborne = aJump;
+                            const bool fed = motiondriver::FeedTraversal(ev);
+                            const double wallY = w.topPoint.y, topZ = w.topPoint.z;
+                            for (int i = 0; i < 90; ++i)
+                            {
+                                feedAt(aVault ? 9 : 8, wall);
+                                const motiondriver::TraversalProbe pr = motiondriver::ProbeTraversal();
+                                if (pr.active && aPath && pr.root[2] < topZ) // root below the wall top: (height to the top, distance in front)
+                                    aPath->push_back({static_cast<float>(pr.root[2] - topZ), static_cast<float>(wallY - pr.root[1])});
+                            }
+                            jumpAir = false;
+                            const float still[3] = {0.0f, 0.0f, 0.0f};
+                            for (int i = 0; i < 20; ++i)
+                                feedAt(-1, still);
+                            aLine = g_travInfoLines.size() > before ? g_travInfoLines.back() : std::string("-");
+                            return fed;
+                        };
+                        std::string lineRun, lineInPlace, lineGround, lineOld, lineVault, lineSpike, lineDash;
+                        std::vector<std::pair<float, float>> pathRun, pathStand;
+                        const bool fedRun = wallJump(3.85f, 4.3f, true, lineRun, 3, false, 0, 0.0f, &pathRun);
+                        const bool fedInPlace = wallJump(0.0f, 0.0f, true, lineInPlace, 3, false, 0, 0.0f, &pathStand);
+                        const bool fedGround = wallJump(3.85f, 0.0f, false, lineGround);
+                        const bool fedOld = wallJump(3.85f, 4.3f, true, lineOld, 30);
+                        const bool fedVault = wallJump(3.85f, 4.3f, true, lineVault, 3, true);
+                        const bool fedSpike = wallJump(3.85f, 4.3f, true, lineSpike, 3, false, 3);
+                        // an air dash (8 m/s) that ends abruptly at a run (3.5 m/s) right before a climb event carrying 3.5 m/s
+                        const bool fedDash = wallJump(3.85f, 3.5f, true, lineDash, 0, false, 11, 3.5f);
+                        // no pass-through against the standing climb (the clip a stopped capsule had before): the montage root of
+                        // the running climb is in front of the wall plane up to the height where the standing climb's root crosses
+                        // it, and at no height below the top more than 3 cm deeper behind the plane than the standing root
+                        auto crossDz = [](const std::vector<std::pair<float, float>>& aP) { // lowest height of a root behind the plane
+                            float z = 1.0f;
+                            for (const auto& q : aP)
+                                if (q.second < 0.0f)
+                                    z = std::fmin(z, q.first);
+                            return z;
+                        };
+                        auto standDy = [&](float aDz) { // standing root's distance in front at that height (nearest sample)
+                            float best = 9.0f, dy = 9.0f;
+                            for (const auto& q : pathStand)
+                                if (std::fabs(q.first - aDz) < best)
+                                {
+                                    best = std::fabs(q.first - aDz);
+                                    dy = q.second;
+                                }
+                            return best < 0.05f ? dy : 9.0f;
+                        };
+                        float worse = -9.0f; // largest (standing - running) distance in front at the same height
+                        for (const auto& q : pathRun)
+                            if (standDy(q.first) < 8.0f)
+                                worse = std::fmax(worse, standDy(q.first) - q.second);
+                        const float crossRun = crossDz(pathRun), crossStand = crossDz(pathStand);
+                        char dc[160];
+                        std::snprintf(dc, sizeof dc, " | root behind the wall plane from %.3f m (run) / %.3f m (stand) below the top, run deeper by at most %.3f m (%zu / %zu frames)",
+                                      -crossRun, -crossStand, worse, pathRun.size(), pathStand.size());
+                        const std::string d = lineRun + " | " + lineInPlace + " | " + lineGround + dc;
+                        const std::string d2 = lineOld + " | " + lineVault + " | " + lineSpike + " | " + lineDash;
+                        Check(fedRun && lineRun.find(" result=Ok(-) montage=AM_M_Neutral_Traversal_Climb_Start_2_5_run_F") != std::string::npos &&
+                                  lineRun.find(" v=0.0 ") != std::string::npos && lineRun.find(" vPlan=4.3") != std::string::npos &&
+                                  lineRun.find(" alt=jumpStart ") != std::string::npos,
+                              "8v wall stop: a jog jump stopped by the wall before the game's air climb plans the running climb with the jump's approach speed", d);
+                        Check(fedInPlace && lineInPlace.find("_stand_F") != std::string::npos && lineInPlace.find(" vPlan=") == std::string::npos,
+                              "8v wall stop control: a jump in place at the wall keeps the standing climb (no approach speed)", d);
+                        Check(fedGround && lineGround.find(" v=0.0 ") != std::string::npos && lineGround.find(" vPlan=") == std::string::npos &&
+                                  lineGround.find("_run_F") == std::string::npos,
+                              "8v wall stop control: a grounded climb at 0 m/s after a run-up keeps the game's speed", d);
+                        Check(pathRun.size() >= 20 && pathStand.size() >= 20 && crossRun < 0.0f && crossStand < 0.0f &&
+                                  crossRun >= crossStand - 0.01f && worse > -8.0f && worse <= 0.03f,
+                              "8v wall stop: the running climb's montage root goes no deeper behind the wall plane than the standing climb's", d);
+                        Check(fedOld && lineOld.find(" vPlan=") == std::string::npos,
+                              "8v wall stop control: a capsule stopped 0.5 s before the event keeps the event speed", d2);
+                        Check(fedVault && lineVault.find(" vPlan=") == std::string::npos,
+                              "8v wall stop control: an airborne vault event keeps the event speed", d2);
+                        Check(fedSpike && lineSpike.find(" vPlan=4.3") != std::string::npos,
+                              "8v wall stop: an early speed spike in the flight is not the approach speed (the last speed before the stop is)", d2);
+                        Check(fedDash && lineDash.find(" v=3.5 ") != std::string::npos && lineDash.find(" vPlan=") == std::string::npos,
+                              "8v wall stop control: an air dash that ends at a run before a moving event keeps the event speed", d2);
+                    }
                     g_travInfoLines.resize(std::min(g_travInfoLines.size(), size_t{2})); // the line count below is the two vaults
                     motiondriver::SetLogger(nullptr);
                     char d[900];
