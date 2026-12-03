@@ -19,6 +19,8 @@
 // tail is fed back to the next search through the same host hook the game uses.
 // --turn-foot-phase 0|1 switches the turn foot-phase re-rank (MatcherConfig::turnFootPhase; default off as in the game); a TURNFOOT line
 // reports the reversal searches that received the shown pose.
+// --stop-foot-phase 0|1 switches the stop foot-phase re-rank (MatcherConfig::stopFootPhase, motiondriver::SetStopFootPhase); a STOPFOOT
+// line reports the stop searches that received the shown pose and the re-rank outcomes. Not passed: the build default.
 // Off-by-default options of the runtime path (each absent = the build default, bit for bit):
 //   --steering h,t      blend stack steering half-life / animation lookahead (s), e.g. 0.4,2.0
 //   --signals N         per-bone root-motion signals: bit 0 root on the Root weight, bit 1 contacts on the leg weights
@@ -413,6 +415,7 @@ void ApplyLoggedSettings(const std::string& aLog, int& aApplied, int& aUnknown)
         else if (name == "MMKneeOverFoot") motionhost::SetKneeOverFoot(flag(0));
         else if (name == "KneeGuard") motionhost::SetKneeGuard(flag(0));
         else if (name == "MMTurnFootPin") motionhost::SetTurnFootPin(flag(0));
+        else if (name == "MMStopFootPhase") motiondriver::SetStopFootPhase(flag(0));
         else if (name == "MMNeutralAimOffset") motiondriver::SetNeutralAimOffset(flag(0));
         else if (name == "MMAimWorldSmoothing") motiondriver::SetAimWorldSmoothing(flag(0), arg(1));
         else if (name == "MMBodyHeightSmooth") motionhost::SetBodyHeightSmooth(flag(0));
@@ -646,6 +649,7 @@ int ReplayPoseStagesMain(int argc, char** argv)
     uint64_t travHandbacksForced = 0;
     bool closedYaw = false, aheadRecorded = false, man = false, liveHistory = false, pelvis = false, pickDump = false;
     int turnFootPhase = -1; // -1 = build default
+    int stopFootPhase = -1; // -1 = build default
     int32_t capsuleQuery = -1, velocityPredicates = -1, capsuleRate = -1, capsuleRateScope = -1;
     int32_t capsuleRateGuards = -1; // -1 = not passed
     float capsuleRateBlendS = std::numeric_limits<float>::quiet_NaN();
@@ -731,6 +735,8 @@ int ReplayPoseStagesMain(int argc, char** argv)
             liveHistory = std::atoi(argv[i + 1]) != 0;
         else if (std::strcmp(argv[i], "--turn-foot-phase") == 0)
             turnFootPhase = std::atoi(argv[i + 1]);
+        else if (std::strcmp(argv[i], "--stop-foot-phase") == 0)
+            stopFootPhase = std::atoi(argv[i + 1]);
         else if (std::strcmp(argv[i], "--steering") == 0)
         {
             stackOverrides.steering = std::sscanf(argv[i + 1], "%f,%f", &stackOverrides.halfLife, &stackOverrides.targetTime) == 2;
@@ -1169,6 +1175,8 @@ int ReplayPoseStagesMain(int argc, char** argv)
     motiondriver::SetLivePoseHistory(liveHistory);
     if (turnFootPhase >= 0)
         motiondriver::SetTurnFootPhase(turnFootPhase != 0);
+    if (stopFootPhase >= 0)
+        motiondriver::SetStopFootPhase(stopFootPhase != 0);
     motiondriver::TestSetMapOverrides(capsuleQuery, velocityPredicates, tipDeg);
     if (stepDownReach >= 0)
     {
@@ -2111,6 +2119,13 @@ int ReplayPoseStagesMain(int argc, char** argv)
                     turns ? procTurnsSum / turns : 0.0, capSum > 0 ? procSum / capSum : 0.0, pct(feedUs, 0.5), pct(feedUs, 0.95),
                     static_cast<unsigned long long>(liveHistorySearches));
         std::printf("TURNFOOT run=%s searches=%llu\n", name.c_str(), static_cast<unsigned long long>(motiondriver::TestTurnFootPhaseSearches()));
+        if (stopFootPhase >= 0)
+        {
+            const motiondriver::StopFootOutcome so = motiondriver::TestStopFootPhaseOutcome();
+            std::printf("STOPFOOT run=%s on=%d searches=%llu kept=%llu changed=%llu\n", name.c_str(), stopFootPhase != 0 ? 1 : 0,
+                        static_cast<unsigned long long>(so.searches), static_cast<unsigned long long>(so.kept),
+                        static_cast<unsigned long long>(so.changed));
+        }
         if (capsuleStats)
             std::printf("CAPSTAT run=%s loggedSamples=%llu logSegments=%llu accelQueries=%llu accelModifierChanges=%llu decelQueries=%llu decelModifierChanges=%llu\n",
                         name.c_str(), static_cast<unsigned long long>(capsuleStatReplay.logged),

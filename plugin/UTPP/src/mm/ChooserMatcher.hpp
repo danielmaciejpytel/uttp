@@ -801,6 +801,14 @@ struct MatcherConfig
     // turnFootHorizonS: look-ahead of that authored-turn check (s) = the blend stack's steering target time (MotionBlendStack::
     // SteeringTargetTime, 0.5 s in the mod).
     float turnFootHorizonS = 0.5f;
+    // stopFootPhase: a jump into a stop clip (steer::kClassStop) on the stand ground is re-ranked inside the winner's database among its
+    // stop rows, with the pose channels of the query read from the shown pose (SetShownPoseHistory). The pick of a stop on a database
+    // switch (run / walk loop or transition -> stops) had no pose information either: the trajectory alone chose the stop's entry row,
+    // and a run released with the right foot in front could enter a left-foot stop after the feet had swapped (the outgoing clip faded
+    // into it over the ground blend, both legs swinging through each other while V stopped). The selection guards after the search
+    // compare the re-ranked row by its cost under the normal query. It runs only when it is on and the caller hands a shown pose (the
+    // motion driver switches both with motiondriver::SetStopFootPhase). false = off here (the matcher default); the motion driver turns it on by default.
+    bool stopFootPhase = false;
     // downshiftDeferS: for this long after any gait downshift while moving (seconds) the edge does not interrupt the playing clip (it is
     // delivered once afterwards) and a Run_to_Walk transition is not picked over the continuing clip. A stick falling through the Walk
     // band to a release showed the transition for one feed before the Stop; a release within this time picks its Stop directly. A
@@ -894,6 +902,8 @@ struct MatchResult
     // MatcherConfig::turnFootPhase on this update: 0 = not run, 1 = the re-rank kept the trajectory winner, 2 = the re-ranked row
     // replaced it, 3 = a different re-ranked row was refused (later entry / turn outside the steering look-ahead)
     uint8_t turnFootPhase = 0;
+    // MatcherConfig::stopFootPhase on this update: 0 = not run, 1 = the re-rank kept the trajectory winner, 2 = the re-ranked row replaced it
+    uint8_t stopFootPhase = 0;
     // MatcherConfig::strafePivotTravelEntry on this update: the selected jump is a committed strafe pivot moved to its travel reversal
     bool strafeEntryShift = false;
 };
@@ -2406,6 +2416,38 @@ public:
             }
         }
 #endif
+        // MatcherConfig::stopFootPhase: re-rank a stop jump by the shown pose among the stop rows of the winner's database
+        if (m_cfg.stopFootPhase && m_shownHist && m_shownHist->numSamples >= 2 && bestDb >= 0 && !bestIsCont && !aForce &&
+            aState.movementMode == 0 && aState.stance == 0 &&
+            m_clipStop[db.Entry(db.Row(db.Db(static_cast<uint32_t>(bestDb)).firstRow + static_cast<uint32_t>(bestRow)).entry).clip])
+        {
+            const uint32_t d = static_cast<uint32_t>(bestDb);
+            const DatabaseRecord& D = db.Db(d);
+            const PoseHistory* const callerHist = m_hist;
+            m_hist = m_shownHist;
+            BuildQuery(d, true, allowLastPose);
+            MarkExcluded(d, startTurnDirection);
+            for (uint32_t e = D.firstEntry; e < D.firstEntry + D.numEntries; ++e)
+            {
+                const EntryRecord& en = db.Entry(e);
+                if (en.numRows && !m_clipStop[en.clip])
+                    std::memset(m_excluded.data() + (en.firstRow - D.firstRow), 1, en.numRows);
+            }
+            const MotionSearchResult r = m_cfg.useAabb ? db.SearchAabb(d, m_query.data(), m_excluded.data())
+                                                       : db.SearchLinear(d, m_query.data(), m_excluded.data());
+            ClearExcluded(d, 1);
+            m_hist = callerHist;
+            res.rowsEvaluated += r.rowsEvaluated;
+            res.stopFootPhase = 1;
+            if (r.localRow >= 0 && r.localRow != bestRow)
+            {
+                BuildQuery(d, true, allowLastPose); // the guards below compare the row by its normal-query cost
+                const RowRecord& alt = db.Row(D.firstRow + static_cast<uint32_t>(r.localRow));
+                bestRow = r.localRow;
+                bestCost = db.RowCost(d, static_cast<uint32_t>(r.localRow), m_query.data()) + alt.costAddend;
+                res.stopFootPhase = 2;
+            }
+        }
         const auto tSelect = std::chrono::steady_clock::now();
         res.stageQueryUs = std::chrono::duration<float, std::micro>(queryTime).count();
         res.stageSearchUs = std::chrono::duration<float, std::micro>(tSelect - tSearch - queryTime).count();
@@ -2950,6 +2992,9 @@ public:
     // MatcherConfig::turnFootPhase at run time (the motion driver's SetTurnFootPhase); takes effect on the next Update.
     void SetTurnFootPhase(bool aOn) { m_cfg.turnFootPhase = aOn; }
     bool TurnFootPhase() const { return m_cfg.turnFootPhase; }
+    // MatcherConfig::stopFootPhase at run time (the motion driver's SetStopFootPhase); takes effect on the next Update.
+    void SetStopFootPhase(bool aOn) { m_cfg.stopFootPhase = aOn; }
+    bool StopFootPhase() const { return m_cfg.stopFootPhase; }
 
     // Sets the trajectory / pose history read by BuildQuery outside Update (test access; pointers must stay valid).
     void SetQueryInputs(const TrajSample* aTraj, uint32_t aNumTraj, const PoseHistory* aHist)

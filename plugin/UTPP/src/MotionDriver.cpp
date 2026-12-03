@@ -969,6 +969,9 @@ uint64_t g_liveHistSearches = 0; // searches that read the live history
 bool g_turnFootPhaseOn = false;    // SetTurnFootPhase: the ring is kept for the turn foot-phase re-rank (MatcherConfig::turnFootPhase)
 uint64_t g_turnFootSearches = 0;  // reversal searches that received the shown pose
 uint64_t g_turnFootOutcome[4] = {}; // updates by MatchResult::turnFootPhase (0 not run, 1 kept, 2 re-ranked row, 3 refused)
+bool g_stopFootPhaseOn = true;     // SetStopFootPhase (default on): the ring is kept for the stop foot-phase re-rank (MatcherConfig::stopFootPhase)
+uint64_t g_stopFootSearches = 0;  // stop searches that received the shown pose
+uint64_t g_stopFootOutcome[3] = {}; // updates by MatchResult::stopFootPhase (0 not run, 1 kept, 2 re-ranked row)
 bool g_liveHistPushed = false;    // a published pose arrived since the last search (else the ring is not contiguous: reset)
 
 // UTPP-MOTION SEAM trav: one traversal at a time (MotionDriver.hpp TraversalEvent). plan.montage points into the installed
@@ -2292,10 +2295,24 @@ void SetTurnFootPhase(bool aOn)
     g_liveHist.Reset();
 }
 
+void SetStopFootPhase(bool aOn)
+{
+    std::lock_guard lock(g_m);
+    if (g_stopFootPhaseOn != aOn)
+        g_liveHist.Reset();
+    g_stopFootPhaseOn = aOn;
+}
+
+bool StopFootPhase()
+{
+    std::lock_guard lock(g_m);
+    return g_stopFootPhaseOn;
+}
+
 void RecordPublishedPose(const mm::BoneTransform* aPose, uint32_t aNumBones, float aDt, float aOffX, float aOffY, float aOffYaw)
 {
     std::lock_guard lock(g_m);
-    if (!g_liveHistOn && !g_turnFootPhaseOn)
+    if (!g_liveHistOn && !g_turnFootPhaseOn && !g_stopFootPhaseOn)
         return;
     if (!g_bundle || !g_enabled)
     {
@@ -2944,6 +2961,12 @@ TurnFootOutcome TestTurnFootPhaseOutcome()
 {
     std::lock_guard lock(g_m);
     return {g_turnFootOutcome[1], g_turnFootOutcome[2], g_turnFootOutcome[3]};
+}
+
+StopFootOutcome TestStopFootPhaseOutcome()
+{
+    std::lock_guard lock(g_m);
+    return {g_stopFootSearches, g_stopFootOutcome[1], g_stopFootOutcome[2]};
 }
 
 DodgeProbe TestDodgeProbe()
@@ -6779,9 +6802,21 @@ bool StepLocked(const motionhost::FeedInput& aRaw, uint32_t aEffGate, float aDt)
         else if (!history && !reentry && !travHandback && !travDetail && g_liveHist.Build(dt, g_traj.data(), nt, liveHistory))
             turnShown = &liveHistory;
     }
-    if (turnShown)
+    // Stop foot-phase re-rank (MatcherConfig::stopFootPhase, SetStopFootPhase only): with the stick released while V still moves on the
+    // stand ground (a stop pick is possible) the shown pose of the same ring.
+    if (!turnShown && g_stopFootPhaseOn && cs.movementState == 0 && cs.movementMode == 0 && cs.stance == 0 && cs.speed2dCmS > 1.0f)
+    {
+        if (history == &liveHistory)
+            turnShown = history;
+        else if (!history && !reentry && !travHandback && !travDetail && g_liveHist.Build(dt, g_traj.data(), nt, liveHistory))
+            turnShown = &liveHistory;
+        if (turnShown)
+            ++g_stopFootSearches;
+    }
+    else if (turnShown)
         ++g_turnFootSearches;
     b.matcher.SetTurnFootPhase(g_turnFootPhaseOn);
+    b.matcher.SetStopFootPhase(g_stopFootPhaseOn);
 #if defined(UTPP_MOTION_DRIVER_TEST_TRAV)
     if (g_testDodgeFacingHoldS >= 0.0f)
         b.matcher.TestSetDodgeFacingHoldS(g_testDodgeFacingHoldS);
@@ -6808,6 +6843,7 @@ bool StepLocked(const motionhost::FeedInput& aRaw, uint32_t aEffGate, float aDt)
     g_strafeProbe.strafeEntryShifts = b.matcher.StrafeEntryShifts();
 #endif
     ++g_turnFootOutcome[r.turnFootPhase & 3];
+    ++g_stopFootOutcome[r.stopFootPhase < 3 ? r.stopFootPhase : 0];
     BudgetStageRecordLocked(r);
     b.startTurn.Selected(r.clip, b.matcher.StartTurnDirection(r.clip));
     g_travProbe.justTraversed = travHandback; // UTPP-MOTION SEAM trav

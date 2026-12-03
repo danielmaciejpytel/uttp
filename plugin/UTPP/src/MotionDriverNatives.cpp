@@ -988,6 +988,18 @@ void Native_SetMMSteadyAirPicks(RED4ext::IScriptable*, RED4ext::CStackFrame* aFr
     if (aOut)
         *aOut = ok;
 }
+// stop foot-phase re-rank (DLL default on, no menu option): a stop picked with the stick released reads the shown
+// pose, so it starts on the foot V is on. Logged in the setting-call form the offline replay applies.
+void Native_SetMMStopFootPhase(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, bool* aOut, int64_t)
+{
+    bool on = false;
+    RED4ext::GetParameter(aFrame, &on);
+    aFrame->code++;
+    motiondriver::SetStopFootPhase(on);
+    pluginlog::LogInfo("UTPPSetMMStopFootPhase(%d) -> 1", on ? 1 : 0);
+    if (aOut)
+        *aOut = true;
+}
 // firm pivot foot in turns in place (CET utpp_motion mm.turnFootPin; DLL default off). Logged in the setting-call form the offline
 // replay applies.
 void Native_SetMMTurnFootPin(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, bool* aOut, int64_t)
@@ -1504,6 +1516,8 @@ void RegisterNatives()
     okg->flags = flags; okg->AddParam("Bool", "on"); okg->SetReturnType("Bool"); rtti->RegisterFunction(okg);
     auto* o13 = RED4ext::CGlobalFunction::Create("UTPPSetMMTurnFootPin", "UTPPSetMMTurnFootPin", &Native_SetMMTurnFootPin);
     o13->flags = flags; o13->AddParam("Bool", "on"); o13->SetReturnType("Bool"); rtti->RegisterFunction(o13);
+    auto* osf = RED4ext::CGlobalFunction::Create("UTPPSetMMStopFootPhase", "UTPPSetMMStopFootPhase", &Native_SetMMStopFootPhase);
+    osf->flags = flags; osf->AddParam("Bool", "on"); osf->SetReturnType("Bool"); rtti->RegisterFunction(osf);
     // feet on uneven ground + ground recorder
     auto* gf1 = RED4ext::CGlobalFunction::Create("UTPPSetMMGroundFeet", "UTPPSetMMGroundFeet", &Native_SetMMGroundFeet);
     gf1->flags = flags; gf1->AddParam("Bool", "on"); rtti->RegisterFunction(gf1);

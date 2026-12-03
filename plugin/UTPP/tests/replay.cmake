@@ -44,6 +44,28 @@ if(EXISTS "${UTPP_KNEE_TRACK_FIXTURE_DIR}/knee_track_feed_woman.txt" AND EXISTS 
            "${_utpp_kt_log}" "${_utpp_kt_out}" woman off)
   set_tests_properties(utpp_mm_loco_knee_track_mut_off PROPERTIES PASS_REGULAR_EXPRESSION "KNEETRACK FAIL right knee stopClip: added rotation")
 endif()
+# Run stop foot phase on a recorded session (tests/RunStopFootReplayTest.cpp: the stage replay above with the stop foot-phase re-rank on,
+# then the legs around a stop picked on a database switch; fixture derived from a local recording, not shipped, in
+# Build/test-data/run_stop_foot; the tests exist only where it does). The _mut_off entry replays with the re-rank off and must FAIL.
+set(UTPP_RUN_STOP_FOOT_FIXTURE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../../Build/test-data/run_stop_foot" CACHE PATH "Run stop feed + settings log")
+if(EXISTS "${UTPP_RUN_STOP_FOOT_FIXTURE_DIR}/run_stop_feed_woman.txt" AND EXISTS "${_utpp_knee_track_data}/utpp_base.utppmm")
+  add_executable(utpp_mm_loco_run_stop_foot_test tests/RunStopFootReplayTest.cpp src/MotionHost.cpp src/MotionDriver.cpp)
+  target_link_libraries(utpp_mm_loco_run_stop_foot_test PRIVATE bcrypt)
+  target_compile_options(utpp_mm_loco_run_stop_foot_test PRIVATE ${UTPP_WARNINGS} /EHsc)
+  target_compile_definitions(utpp_mm_loco_run_stop_foot_test PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE UTPP_MOTION_DRIVER_TEST_TRAV
+                             UTPP_MOTION_DRIVER_TEST_FAULTS)
+  target_compile_features(utpp_mm_loco_run_stop_foot_test PRIVATE cxx_std_20)
+  file(TO_NATIVE_PATH "${_utpp_knee_track_data}" _utpp_rs_data)
+  file(TO_NATIVE_PATH "${_utpp_knee_track_data}/utpp_base.utppmm" _utpp_rs_db)
+  file(TO_NATIVE_PATH "${UTPP_RUN_STOP_FOOT_FIXTURE_DIR}/run_stop_feed_woman.txt" _utpp_rs_feed)
+  file(TO_NATIVE_PATH "${UTPP_RUN_STOP_FOOT_FIXTURE_DIR}/run_stop_settings.log" _utpp_rs_log)
+  file(TO_NATIVE_PATH "${CMAKE_CURRENT_BINARY_DIR}" _utpp_rs_out)
+  add_test(NAME utpp_mm_loco_run_stop_foot_test COMMAND utpp_mm_loco_run_stop_foot_test "${_utpp_rs_data}" "${_utpp_rs_db}" "${_utpp_rs_feed}"
+           "${_utpp_rs_log}" "${_utpp_rs_out}" on)
+  add_test(NAME utpp_mm_loco_run_stop_foot_mut_off COMMAND utpp_mm_loco_run_stop_foot_test "${_utpp_rs_data}" "${_utpp_rs_db}" "${_utpp_rs_feed}"
+           "${_utpp_rs_log}" "${_utpp_rs_out}" off)
+  set_tests_properties(utpp_mm_loco_run_stop_foot_mut_off PROPERTIES PASS_REGULAR_EXPRESSION "RUNSTOP FAIL foot moved backwards")
+endif()
 # Reload contact stage of the pose hook replayed on recorded text pose recordings (tools/analysis/replay_reload_contacts.cpp; scored by
 # tools/analysis/reload_contacts_proof.py). Tool only, no ctest entry.
 add_executable(utpp_replay_reload_contacts EXCLUDE_FROM_ALL ../../tools/analysis/replay_reload_contacts.cpp)
