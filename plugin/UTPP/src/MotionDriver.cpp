@@ -59,6 +59,7 @@
 #include "mm/MotionTraversal.hpp" // UTPP-MOTION SEAM trav
 #include "mm/TraversalContact.hpp"
 #include "mm/Dodge.hpp"           // ground dodge clips (sectors, clip clock, loader checks)
+#include "mm/IdleBreakFeed.hpp"   // idle breaks (table-driven controller, database clips, blend-stack feed)
 #include "mm/RefaceStart.hpp"
 
 #include <optional>
@@ -320,6 +321,40 @@ struct DodgeState
     dodge::Frame pushPick{};
 };
 DodgeState g_dodgeSt;
+// Idle breaks (mm/IdleBreaks.hpp, mm/IdleBreakFeed.hpp; SetIdleBreaks / SetIdleBreaksWeapon): the one controller, owned by StepLocked.
+// It is rebuilt (clips looked up by name, new seed) when the bundle, the table or the weapon mode changes; `feed` follows the clip the
+// blend stack's head shows from the idle-break side so every change of it is a blended new timeline.
+struct IdleBreakState
+{
+    idlebreak::Controller ctl;
+    idlebreak::ClipIds ids{};
+    idlebreak::FeedState feed;
+    idlebreak::Output out;
+    const void* bundle = nullptr; // the bundle the controller was built for (nullptr = rebuild)
+    int32_t table = -1, weapon = -1;
+    uint64_t seed = 0;
+    int32_t lastStance = -1;
+    bool hold = false, forced = false;
+    int32_t matcherClip = -1;
+    motion::MatchResult evalMatch{}; // what the evaluator played (diagnostics / tests)
+    uint32_t breaks = 0, holsterRequests = 0;
+    // s left without foot contacts after a stance-changing blend of the Relaxed table (its loop shown or handed back on the spot): the
+    // feet follow the blend between the two stances and lock again where it ends, instead of staying locked at the old stance
+    float noContactLeft = 0.0f;
+    uint64_t bundleGen = 0;      // g_bundleGen the controller was built for (a new bundle may reuse a freed bundle's address)
+    bool seeded = false;         // the RNG got its seed; later rebuilds continue its sequence (one logged seed replays a session)
+    bool reseed = false;         // SetIdleBreakSeed: seed the RNG again on the next build
+    bool warnedNoRows = false;   // the "no break clips" warning was logged for this bundle
+    bool holsterTake = false;    // WeaponMode::Holster: a request the script has not taken yet
+    uint64_t holsterSerial = 0;  // g_stepSerial of that request
+    idlebreak::Inputs lastIn{};  // the controller inputs of the last Step (diagnostics / tests)
+};
+IdleBreakState g_ib;
+uint64_t g_bundleGen = 0;          // + 1 on every bundle install / release (the idle-break clip ids belong to one bundle)
+int32_t g_idleBreaksTable = 0;     // 0 off (driver default), 1 Neutral, 2 Relaxed
+int32_t g_idleBreaksWeapon = 1;    // 0 Always, 1 Unarmed, 2 Holster
+uint64_t g_idleBreakSeedFixed = 0; // 0 = a clock seed at the first controller build (logged), kept by later builds
+float g_idleBreakDisableAo = 0.0f; // Disable_AO of the shown break, applied to the neutral aim offset (FrameInputsLocked)
 inline constexpr float kPushWindowS = 0.30f;
 // teleport test during a dodge: the dodge impulse peak with margin (m/s; a larger capsule step in one feed is a teleport), applied on
 // the dodge detail and this long after it (its speed decay); elsewhere a teleport is any capsule step above 0.5 m per feed
@@ -1442,6 +1477,12 @@ void TravResetLocked(bool aDropPending)
     g_dodgeSt.held = false;
     g_dodgeSt.releaseClip = -1;
     g_dodgeSt.noContactLeft = 0.0f;
+    // nor does an idle break: the controller restarts its timer, keeps its clips (rebuilt only for a new bundle) and its RNG sequence
+    g_ib.ctl.Reset();
+    g_ib.holsterTake = false;
+    g_ib.feed = {};
+    g_ib.noContactLeft = 0.0f;
+    g_idleBreakDisableAo = 0.0f;
     g_trav.player.reset();
     g_trav.plan = motiontrav::Plan{};
     g_trav.clip = -1;
@@ -2077,6 +2118,7 @@ void WorkerMain(Body aBody, Paths aPaths) noexcept
             ProbeEndLocked("bundle-change"); // the probe's clip index belongs to the old bundle
             GetUpEndLocked("bundle-change", true);
             g_bundle = std::move(b);
+            ++g_bundleGen;
             // a new evaluator starts at the constant: carry the setting over here, under g_m, so a change made while the bundle was loading is not lost
             if (g_bundle->evalOk)
                 g_bundle->eval.SetFeminineShoulders(g_femShoulderM);
@@ -2619,6 +2661,42 @@ bool SetLeanCoverage(int32_t aCoverage)
     return true;
 }
 
+bool SetIdleBreaks(int32_t aTable)
+{
+    if (aTable < 0 || aTable > 2)
+        return false;
+    std::lock_guard lock(g_m);
+    g_idleBreaksTable = aTable; // a running break hands back to the matcher (off) or the controller is rebuilt on the next Step
+    return true;
+}
+
+bool SetIdleBreaksWeapon(int32_t aMode)
+{
+    if (aMode < 0 || aMode > 2)
+        return false;
+    std::lock_guard lock(g_m);
+    g_idleBreaksWeapon = aMode;
+    return true;
+}
+
+void SetIdleBreakSeed(uint64_t aSeed)
+{
+    std::lock_guard lock(g_m);
+    g_idleBreakSeedFixed = aSeed;
+    g_ib.reseed = true; // the next Step builds the controller and seeds its RNG again (0 = from the clock)
+}
+
+bool TakeIdleBreakHolster()
+{
+    std::lock_guard lock(g_m);
+    // only a fresh request whose idle stretch still stands: no movement, aim, reload or other block since, the weapon still drawn
+    constexpr uint64_t kFreshSteps = 30; // about 0.5 s of feeds at 60 Hz
+    const bool ok = g_ib.holsterTake && g_ib.out.holsterPending && g_idleBreaksTable != 0 && g_idleBreaksWeapon == 2 &&
+                    g_stepSerial - g_ib.holsterSerial <= kFreshSteps;
+    g_ib.holsterTake = false;
+    return ok;
+}
+
 void SetHandBackBlend(bool aOn)
 {
     std::lock_guard lock(g_m);
@@ -2954,6 +3032,38 @@ DodgeProbe TestDodgeProbe()
     p.clips = g_dodgeSt.clips;
     p.owWeight = g_ow.Weight();
     p.owRootDeg = g_ow.RootDeg();
+    return p;
+}
+
+IdleBreakProbe TestIdleBreakProbe()
+{
+    std::lock_guard lock(g_m);
+    IdleBreakProbe p;
+    p.table = g_idleBreaksTable;
+    p.weapon = g_idleBreaksWeapon;
+    p.seed = g_ib.seed;
+    p.rows = g_ib.ids.rows;
+    p.loops = g_ib.ids.loops;
+    p.phase = static_cast<int32_t>(g_ib.out.phase);
+    p.event = static_cast<int32_t>(g_ib.out.event);
+    p.row = g_ib.out.row;
+    p.hold = g_ib.hold;
+    p.forced = g_ib.forced;
+    p.matcherClip = g_ib.matcherClip;
+    p.evalClip = g_ib.evalMatch.clip;
+    p.evalTime = g_ib.evalMatch.clipTime;
+    p.evalJumped = g_ib.evalMatch.jumped;
+    p.evalBlendValid = g_ib.evalMatch.blend.valid;
+    p.evalQuadratic = g_ib.evalMatch.blend.quadraticInOut;
+    p.evalBlendTime = g_ib.evalMatch.blend.blendTime;
+    p.disableAo = g_idleBreakDisableAo;
+    p.breaks = g_ib.breaks;
+    p.holsterRequests = g_ib.holsterRequests;
+    p.holsterPending = g_ib.out.holsterPending;
+    p.weaponDrawn = g_ib.lastIn.weaponDrawn;
+    p.aoYawDeg = g_ib.lastIn.aoYawDeg;
+    p.turnInPlace = g_ib.lastIn.turnInPlace;
+    p.noContact = g_ib.noContactLeft > 0.0f;
     return p;
 }
 #endif
@@ -3835,7 +3945,7 @@ motionpose::OverlayFrameInputs FrameInputsLocked(const Bundle& b, const motion::
         n.aoYawDeg = angles ? ny : std::numeric_limits<float>::quiet_NaN();
         n.prevAoYawDeg = g_neutralAoPrevValid ? g_neutralAoPrevYawDeg : n.aoYawDeg;
         n.slotWeight = handback ? 1.0f : std::clamp(g_reloadUpperWeight, 0.0f, 1.0f);
-        n.disableAo = 0.0f; // no Disable_AO curve in the database
+        n.disableAo = g_idleBreakDisableAo; // the shown idle break's Disable_AO (0 outside breaks: no such curve on the matched clips)
         const bool playerYaw = std::isfinite(f.playerYawDeg);
         if (playerYaw && g_neutralAoPrevPlayerValid && dt > 0.0f)
             n.bodyYawRateDegPerSec = motionpose::WrapDeg180(f.playerYawDeg - g_neutralAoPrevPlayerYawDeg) / dt;
@@ -6030,6 +6140,134 @@ float DodgeFacingYawDeg(const Bundle& b, const motionhost::FeedInput& aRaw, bool
 #endif
 }
 
+// Idle breaks, inputs known before the matcher runs (Inputs::idleLoopActive is set after it). aBusy = a traversal / re-entry of this
+// feed. Reference rules: moving, in air / slide, stance change, turn in place. Kept differences (no reference state): aiming, a reload,
+// melee, the game's own upper body (carry, throw), a dodge, a traversal - `busy`; the weapon mode reads a drawn weapon or fists.
+idlebreak::Inputs IdleBreakInputsLocked(const Bundle& b, const motion::ChooserState& aCs, const adapter::MotionFeed& aF,
+                                        const motionhost::FeedInput& aRaw, bool aBusy)
+{
+    idlebreak::Inputs in;
+    in.stance = aCs.stance == 1 ? idlebreak::Stance::Crouch : idlebreak::Stance::Stand;
+    in.moving = aCs.movementState == 1;
+    in.inAir = aCs.movementMode != 0 || b.map.slideActive;
+    in.turnInPlace = aCs.shouldTurnInPlace || aCs.stationaryAimTurn || aCs.stationaryShotTurn || aCs.restTurn;
+    in.busy = aBusy || aCs.dodge || g_aimingNow || g_reloadUpperWeight > 0.0f || g_release || aRaw.meleeOwnsBody || aRaw.meleeUpperMasked ||
+              aRaw.meleeGuardFacing || g_dodgeSt.noContactLeft > 0.0f;
+    // OverlayLocked() shows a drawn melee weapon (fists, arm cyberware) as Default between strikes: read the script's Game overlay instead
+    const ov::PoseOverlay o = OverlayLocked();
+    in.weaponDrawn = o == ov::PoseOverlay::Rifle || o == ov::PoseOverlay::Pistol1H || o == ov::PoseOverlay::Pistol2H || g_gameOverlay;
+    in.strafe = (b.map.shooterModeActive || b.map.h2Active) && !g_aimingNow;
+    // aim yaw relative to the character in the reference convention (+ = right); the camera yaw stands in for the aim target
+    in.aoYawDeg = std::isfinite(aF.cameraYawDeg) && std::isfinite(aF.playerYawDeg) ? -motionpose::WrapDeg180(aF.cameraYawDeg - aF.playerYawDeg)
+                                                                                   : 0.0f;
+    in.interruptBlendTime = idlebreak::kDefaultInterruptBlendTime;
+    return in;
+}
+
+// The matcher keeps its idle loop without a search while a break or the forced loop is shown and nothing on this feed interrupts it.
+bool IdleBreakHoldLocked(const Bundle& b, const idlebreak::Inputs& aIn)
+{
+    if (g_ib.bundle != &b || !(g_ib.ctl.GetPhase() == idlebreak::Phase::Break || g_ib.ctl.LoopShown()))
+        return false;
+    const bool weaponBlocks = aIn.weaponDrawn && g_idleBreaksWeapon != 0;
+    return !aIn.moving && !aIn.inAir && !aIn.turnInPlace && !aIn.busy && !weaponBlocks && static_cast<int32_t>(aIn.stance) == g_ib.lastStance;
+}
+
+// One idle-break update after the matcher: the controller (rebuilt when the bundle / table / weapon mode changed) and the match result
+// the evaluator plays (the matcher's, a break or the forced loop; hand-backs blended). Off with nothing shown: aOut = aMatcher.
+void IdleBreakStepLocked(const Bundle& b, const motion::MatchResult& aMatcher, idlebreak::Inputs aIn, bool aOn, bool aGround, float aDt,
+                         motion::MatchResult& aOut)
+{
+    if (aOn && (g_ib.bundle != &b || g_ib.bundleGen != g_bundleGen || g_ib.table != g_idleBreaksTable || g_ib.weapon != g_idleBreaksWeapon ||
+                g_ib.reseed))
+    {
+        // the RNG is seeded once (a clock seed, or the fixed test / replay seed) and its sequence continues over later builds (bundle,
+        // table or weapon mode change), so the one logged seed reproduces the session's picks
+        const bool reseed = !g_ib.seeded || g_ib.reseed;
+        const uint64_t rngState = g_ib.ctl.RngState();
+        if (reseed)
+        {
+            g_ib.seed = g_idleBreakSeedFixed ? g_idleBreakSeedFixed : (static_cast<uint64_t>(SteadyNs()) | 1ull);
+            g_ib.seeded = true;
+            g_ib.reseed = false;
+        }
+        if (g_ib.bundleGen != g_bundleGen || g_ib.bundle != &b)
+            g_ib.warnedNoRows = false;
+        g_ib.table = g_idleBreaksTable;
+        g_ib.weapon = g_idleBreaksWeapon;
+        g_ib.ctl = idlebreak::Controller(g_ib.seed, g_ib.table == 2 ? idlebreak::Table::Relaxed : idlebreak::Table::Neutral,
+                                         static_cast<idlebreak::WeaponMode>(g_ib.weapon));
+        if (!reseed)
+            g_ib.ctl.SetRngState(rngState);
+        g_ib.ids = idlebreak::ResolveClips(b.db, g_ib.ctl);
+        g_ib.bundle = &b;
+        g_ib.bundleGen = g_bundleGen;
+        g_ib.breaks = g_ib.holsterRequests = 0;
+        g_ib.holsterTake = false;
+        g_ib.lastStance = -1;
+        if (g_log)
+        {
+            char line[200];
+            std::snprintf(line, sizeof line, "UTPP MOTION idle breaks: table=%s weapon=%s seed=%llu%s rows=%d loops=%d",
+                          g_ib.table == 2 ? "relaxed" : "neutral", g_ib.weapon == 0 ? "always" : g_ib.weapon == 2 ? "holster" : "unarmed",
+                          static_cast<unsigned long long>(g_ib.seed), reseed ? "" : " (continued)", g_ib.ids.rows, g_ib.ids.loops);
+            g_log(line);
+            if (g_ib.ids.rows == 0 && !g_ib.warnedNoRows)
+                g_log("UTPP MOTION WARNING idle breaks: the motion database has no idle break clips - idle animations stay off");
+        }
+        g_ib.warnedNoRows = g_ib.warnedNoRows || g_ib.ids.rows == 0;
+    }
+    idlebreak::Output out{};
+    if (aOn)
+    {
+        const int s = static_cast<int>(aIn.stance) & 1;
+        aIn.idleLoopActive = aMatcher.clip >= 0 && aMatcher.clip == g_ib.ids.dbLoop[s];
+        aIn.dt = aDt;
+        g_ib.lastIn = aIn;
+        out = g_ib.ctl.Update(aIn);
+        g_ib.lastStance = s;
+        g_ib.breaks += out.event == idlebreak::Event::StartBreak ? 1u : 0u;
+        g_ib.holsterRequests += out.event == idlebreak::Event::HolsterRequest ? 1u : 0u;
+        if (out.event == idlebreak::Event::HolsterRequest)
+        {
+            g_ib.holsterTake = true; // TakeIdleBreakHolster hands it to the script once
+            g_ib.holsterSerial = g_stepSerial;
+        }
+        if (g_trace && g_log && out.event != idlebreak::Event::None)
+        {
+            static const char* const kEv[] = {"none", "start", "end", "interrupt", "novalid", "loopstart", "loopend", "holster"};
+            char line[200];
+            std::snprintf(line, sizeof line, "UTPP MOTIONIDLE %s t=%.3f row=%d clip=%.*s blend=%.2f seed=%llu",
+                          kEv[static_cast<int>(out.event) & 7], static_cast<double>(g_traceClock + aDt), out.row,
+                          static_cast<int>(out.clip.size()), out.clip.data(), static_cast<double>(out.blendTime),
+                          static_cast<unsigned long long>(g_ib.seed));
+            g_log(line);
+        }
+    }
+    else
+    {
+        g_ib.ctl.Reset();
+        g_ib.bundle = nullptr;
+        g_ib.holsterTake = false;
+    }
+    // Relaxed table: its loop stands in another stance than the matcher's idle loop. Every database frame of these clips reports both
+    // feet planted, so without a release the locker keeps the feet where the previous stance had them (3-7 cm off) for as long as the
+    // loop plays. Release them for the blend when the Relaxed loop starts or is handed back on the spot (not on a start: the start
+    // clip's own contacts keep its planted foot). The Neutral table keeps its stance and is unchanged.
+    g_ib.noContactLeft = (std::isfinite(aDt) && aDt > 0.0f) ? std::fmax(0.0f, g_ib.noContactLeft - std::fmin(aDt, 0.25f)) : g_ib.noContactLeft;
+    if (aOn && g_ib.table == 2 &&
+        (out.event == idlebreak::Event::LoopStart ||
+         ((out.event == idlebreak::Event::LoopEnd || out.event == idlebreak::Event::Interrupt) && !aIn.moving && !aIn.inAir)))
+        g_ib.noContactLeft = std::fmax(g_ib.noContactLeft, out.blendTime);
+    if (!aOn)
+        g_ib.noContactLeft = 0.0f;
+    g_ib.out = out;
+    g_idleBreakDisableAo = out.disableAO;
+    g_ib.matcherClip = aMatcher.clip;
+    aOut = idlebreak::FeedMatch(aMatcher, out, g_ib.ids, aGround, g_ib.feed, g_ib.forced);
+    g_ib.evalMatch = aOut;
+}
+
 bool StepLocked(const motionhost::FeedInput& aRaw, uint32_t aEffGate, float aDt)
 {
     ++g_stepSerial;
@@ -6794,6 +7032,18 @@ bool StepLocked(const motionhost::FeedInput& aRaw, uint32_t aEffGate, float aDt)
     if (g_testStrafePivotBlendS >= 0.0f)
         b.matcher.TestSetStrafePivotBlendS(g_testStrafePivotBlendS);
 #endif
+    // Idle breaks: while a break or the table's own loop is shown and nothing on this feed interrupts it, the matcher keeps its idle loop
+    // without a search (off: no inputs, no hold, bit-identical)
+    const bool ibOn = g_idleBreaksTable != 0;
+    idlebreak::Inputs ibIn{};
+    if (ibOn || g_ib.feed.shown >= 0)
+    {
+        ibIn = IdleBreakInputsLocked(b, cs, f, aRaw, reentry || travHandback || travDetail || g_trav.active);
+        g_ib.hold = ibOn && IdleBreakHoldLocked(b, ibIn);
+        cs.idleBreakHold = g_ib.hold;
+    }
+    if (reentry)
+        g_ib.ctl.Reset(); // the 3 s timer and a break never resume over a gap in v2 ownership
     b.matcher.SetShownPoseHistory(turnShown);
     motion::MatchResult r = b.matcher.Update(dt, g_traj.data(), nt, cs, history); // UTPP-MOTION SEAM trav: copy (handback blend)
     b.matcher.SetShownPoseHistory(nullptr);
@@ -6968,6 +7218,18 @@ bool StepLocked(const motionhost::FeedInput& aRaw, uint32_t aEffGate, float aDt)
     g_dodgeProbe.alignValid = dodgeFr.active && dodgeFr.alignValid;
     g_dodgeProbe.alignYawDeg = dodgeFr.alignYawDeg;
 #endif
+    // Idle breaks: the clip the evaluator plays (r stays the matcher's pick for everything else: diagnostics, contacts, lean, warp)
+    motion::MatchResult ibMatch;
+    const bool ibFeed = ibOn || g_ib.feed.shown >= 0;
+    if (ibFeed)
+        IdleBreakStepLocked(b, r, ibIn, ibOn, cs.movementMode == 0 && !b.map.slideActive, dt, ibMatch);
+    else
+    {
+        // nothing of a break left on screen: a contact release or Disable_AO still running out (switched off during a hand-back) ends
+        g_ib.noContactLeft = 0.0f;
+        g_idleBreakDisableAo = 0.0f;
+    }
+    const motion::MatchResult& evalMatch = ibFeed ? ibMatch : r;
     g_last = r;
     g_selDiag.gait = cs.gait;
     g_selDiag.movementState = cs.movementState;
@@ -7249,7 +7511,7 @@ bool StepLocked(const motionhost::FeedInput& aRaw, uint32_t aEffGate, float aDt)
     }
     else
 #endif
-        ok = b.eval.Evaluate(dt, r, in, b.pose.data(), static_cast<uint32_t>(b.pose.size()), &info);
+        ok = b.eval.Evaluate(dt, evalMatch, in, b.pose.data(), static_cast<uint32_t>(b.pose.size()), &info);
     g_poseGridHead = info.aoApplied && info.aoGridShare > 0.0f && info.aoAppliedWeight > 0.0f;
     g_ovArmsNow = ok && OverlayArmsOf(b, info);
     RecordGripInfoLocked(info);
@@ -7327,7 +7589,7 @@ bool StepLocked(const motionhost::FeedInput& aRaw, uint32_t aEffGate, float aDt)
         b.locomotion.Reset(); // no second snapshot blend after the live stack
     }
     const bool noContact = (g_airDiag.movementMode == 1 && AirMut() != 4) || g_trav.noContactLeft > 0.0f || g_dodgeSt.frame ||
-                           g_dodgeSt.noContactLeft > 0.0f;
+                           g_dodgeSt.noContactLeft > 0.0f || g_ib.noContactLeft > 0.0f;
     if (noContact)
     {
         b.locomotion.ClearContacts();
@@ -9196,6 +9458,7 @@ void Shutdown()
         ProbeEndLocked("shutdown");
         GetUpEndLocked("shutdown", true);
         old = std::move(g_bundle);
+        ++g_bundleGen;
         RefreshTravActiveLocked(); // disabled, no bundle: false
         g_map = integ::BoneMapResult{};
     }

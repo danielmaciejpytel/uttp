@@ -317,7 +317,45 @@ struct DodgeProbe
     float extraDeg = 0.0f, presentDeg = 0.0f;
 };
 DodgeProbe TestDodgeProbe();
+// test targets only: the idle-break player of the last v2 Step (mm/IdleBreaks.hpp, mm/IdleBreakFeed.hpp).
+struct IdleBreakProbe
+{
+    int32_t table = 0, weapon = 0; // settings in force (SetIdleBreaks / SetIdleBreaksWeapon)
+    uint64_t seed = 0;             // seed of the running controller
+    int rows = 0, loops = 0;       // break rows / forced loops found in the database
+    int32_t phase = 0;             // mm::idlebreak::Phase
+    int32_t event = 0;             // mm::idlebreak::Event of the Step
+    int32_t row = -1;              // table row of the shown / ending break
+    bool hold = false;             // the matcher hold was asked for on this Step
+    bool forced = false;           // a break or the forced loop was evaluated
+    int32_t matcherClip = -1;      // the matcher's pick
+    int32_t evalClip = -1;         // the clip handed to the evaluator
+    float evalTime = 0.0f;
+    bool evalJumped = false, evalBlendValid = false, evalQuadratic = false;
+    float evalBlendTime = 0.0f;
+    float disableAo = 0.0f;        // Disable_AO of the shown break (to the neutral aim offset)
+    uint32_t breaks = 0, holsterRequests = 0; // since the controller was built
+    bool holsterPending = false;   // weapon mode 2: a holster was asked for in this idle stretch
+    bool weaponDrawn = false;      // the controller's weapon input of the Step
+    float aoYawDeg = 0.0f;         // the controller's aim yaw input of the Step (+ = right)
+    bool turnInPlace = false;      // the controller's turn-in-place input of the Step
+    bool noContact = false;        // the Step released the foot contacts for an idle-break stance blend
+};
+IdleBreakProbe TestIdleBreakProbe();
 #endif
+// Idle breaks (CET mm.idleBreaks / mm.idleBreaksWeapon; mm/IdleBreaks.hpp): while V stands idle (the database idle loop plays, on foot,
+// not moving / turning / aiming / reloading / in melee / traversal) a random idle break plays after 3 s, by the rules of the reference
+// state machine. Table 0 = off (driver default, bit-identical), 1 = Neutral (state machine table over the database idle loop), 2 =
+// Relaxed (default character table: relaxed stand breaks over the relaxed stand loop, neutral crouch breaks). Weapon mode 0 = breaks also
+// with a weapon / fists drawn, 1 = only without (default), 2 = holster first (after 3 s idle with a weapon drawn the driver asks the
+// script once per idle stretch, TakeIdleBreakHolster; the breaks then play as without a weapon). Seed: 0 = from the clock at the first
+// controller build (logged), else fixed (tests, replays); later builds continue the RNG sequence. Out-of-range values return false.
+bool SetIdleBreaks(int32_t aTable);
+bool SetIdleBreaksWeapon(int32_t aMode);
+void SetIdleBreakSeed(uint64_t aSeed);
+// Weapon mode 2: true once per holster request, only while it is fresh (about 0.5 s) and its idle stretch still stands (V still,
+// not aiming / reloading / busy, the weapon still drawn). The script then holsters through the game's own unequip request.
+bool TakeIdleBreakHolster();
 // Orientation warp (CET mm.orientWarp, default ON; mm/OrientWarp.hpp): while V runs a circle the pelvis (extra visual root yaw on
 // the provided root frame of the leg tail) and the torso (twist over Spine .. Spine3) are brought onto the path of motion instead of
 // the outside of the turn; loop clips on the ground only, no aim / weapon / air / crouch / slide / traversal, weight 0 (bit-identical)

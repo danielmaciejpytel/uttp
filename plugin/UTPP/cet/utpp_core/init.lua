@@ -106,7 +106,7 @@ for _, k in ipairs({ "mm.pelvisYawTrim", "mm.walkToggleSpeed", "mm.minAnalogWalk
   "camera.followHoldOnFlip", "vehicle.approachWalk", "mm.headLead", "mm.neutralAim", "traversal.jumpStartGround",
   "traversal.rejectedFallback", "traversal.finishClip", "traversal.obstacleContact", "traversal.obstacleReach", "traversal.dropVault",
   "traversal.trueDepthVault", "traversal.dropVaultFinish", "traversal.keepFacing", "traversal.exitKeepPace",
-  "traversal.slideSide", "traversal.noClipVault", "traversal.hoodSlide", "mm.steadyAirPicks", "mm.keepStanceOnDraw", "body.rigLengthGuard", "mm.loadPose", "mm.kneeOverFoot", "body.kneeGuard" }) do
+  "traversal.slideSide", "traversal.noClipVault", "traversal.hoodSlide", "mm.steadyAirPicks", "mm.keepStanceOnDraw", "body.rigLengthGuard", "mm.loadPose", "mm.kneeOverFoot", "body.kneeGuard", "mm.idleBreaks", "mm.idleBreaksWeapon" }) do
   M.PACK_DEPENDENT[k] = true
 end
 -- applied: pack in force; requested: value of the setting; pending: a change waits for a safe moment; sent: what the game
@@ -616,11 +616,14 @@ local LAYOUT = {
   -- and "Keep V posed while loading" (mm.loadPose, utpp_motion: a standing idle after a save load until the game moves V, and no
   -- pose drop when the game adds parts to V's body right after loading, default on)
   -- then "Knees over planted feet" and "Keep V's knees natural" (mm.kneeOverFoot / body.kneeGuard, utpp_motion, both default on)
+  -- then "Idle animations" and "Idle animations with a weapon" (mm.idleBreaks, default Neutral / mm.idleBreaksWeapon: only with empty hands (default), also with a weapon, or put the weapon away first;
+  -- utpp_motion)
   { "player", "frame", { "camera.sens", "camera.invertX", "camera.invertY", "camera.zoomUnarmed.enabled", "mm.pelvisYawTrim",
                          "mm.headLead", "mm.walkToggleSpeed", "mm.minAnalogWalkSpeed",
                          "mm.strideWarp", "mm.firmFeet", "mm.groundFeet", "mm.stairSteps", "mm.footYawLock", "mm.turnFootPin", "mm.aimRootAccumulate", "mm.leanScale", "mm.leanHeadScale",
                          "mm.fastTurnExit", "mm.steadyAirPicks", "mm.keepStanceOnDraw", "mm.shoulderWidth", "mm.feminineFigure",
-                         "body.rigLengthGuard", "mm.loadPose", "mm.kneeOverFoot", "body.kneeGuard" } },
+                         "body.rigLengthGuard", "mm.loadPose", "mm.kneeOverFoot", "body.kneeGuard", "mm.idleBreaks",
+                         "mm.idleBreaksWeapon" } },
   { "advanced", "frame", { "camera.idleOrbit", "camera.followHoldOnFlip", "camera.vaultRise", "camera.collision", "camera.sideRelief",
                            "perspective.animate",
                            "perspective.blend", "camera.body", "camera.audio" } },

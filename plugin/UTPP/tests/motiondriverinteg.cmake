@@ -517,3 +517,19 @@ foreach(_m 24 25 26 27 28 29 30 31 32 33 36 44 45 46 47 50 51)
     endif()
     set_tests_properties(utpp_mm_loco_churn_mut${_m} PROPERTIES PASS_REGULAR_EXPRESSION "${_utpp_churn_fail}" ENVIRONMENT "UTPP_MUTATION_JUMPPICK=${_m}")
 endforeach()
+# Idle breaks through the real host + driver (tests/IdleBreakDriverTest.cpp): the Female database with entry-less stand-in break clips
+# (loader, bit-identical when off), the Neutral and Relaxed tables at 30 / 60 / 144 Hz, matcher hold, QuadraticInOut blends, hand-backs.
+# UTPP_IDLEBREAKS_DB / UTPP_IDLEBREAKS_DB_MAN (optional) = the Female / Male database with the baked break clips: the same checks run on them.
+set(UTPP_IDLEBREAKS_DB "" CACHE FILEPATH "Female .utppmm with the idle-break clips appended (utpp_mm_idlebreaks_driver_test, optional)")
+set(UTPP_IDLEBREAKS_DB_MAN "" CACHE FILEPATH "Male .utppmm with the idle-break clips appended (utpp_mm_idlebreaks_driver_test, optional)")
+add_executable(utpp_mm_idlebreaks_driver_test tests/IdleBreakDriverTest.cpp src/MotionHost.cpp src/MotionDriver.cpp)
+target_compile_features(utpp_mm_idlebreaks_driver_test PRIVATE cxx_std_20)
+target_compile_options(utpp_mm_idlebreaks_driver_test PRIVATE ${UTPP_WARNINGS} /EHsc)
+target_compile_definitions(utpp_mm_idlebreaks_driver_test PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE UTPP_MOTION_DRIVER_TEST_TRAV)
+target_link_libraries(utpp_mm_idlebreaks_driver_test PRIVATE bcrypt)
+if(UTPP_IDLEBREAKS_DB)
+  add_test(NAME utpp_mm_idlebreaks_driver_test COMMAND utpp_mm_idlebreaks_driver_test "${_utpp_mdmotion_data_native}" "${UTPP_MMDB_TEST_FILE}"
+           "${UTPP_IDLEBREAKS_DB}" "${UTPP_IDLEBREAKS_DB_MAN}")
+else()
+  add_test(NAME utpp_mm_idlebreaks_driver_test COMMAND utpp_mm_idlebreaks_driver_test "${_utpp_mdmotion_data_native}" "${UTPP_MMDB_TEST_FILE}")
+endif()

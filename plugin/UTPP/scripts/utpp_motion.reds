@@ -117,6 +117,12 @@ public native func UTPPSetMMAimRotation(on: Bool) -> Void
 // While aiming on the move the lower body keeps its heading and turns with its steps; the aim offset covers up to 60 deg (off by default).
 public native func UTPPSetMMAimRootAccumulate(on: Bool) -> Void
 public native func UTPPSetMotionLeanCoverage(coverage: Int32) -> Bool
+// Idle breaks (DLL default 0 = off / 1 = unarmed; CET settings mm.idleBreaks / mm.idleBreaksWeapon): table 0 off, 1 neutral, 2 relaxed;
+// weapon mode 0 always, 1 only without a weapon, 2 holster first. Keep in sync with MotionDriverNatives.cpp RegisterNatives.
+public native func UTPPSetMMIdleBreaks(table: Int32) -> Bool
+public native func UTPPSetMMIdleBreaksWeapon(mode: Int32) -> Bool
+// Weapon mode 2: true once per fresh holster request (V stood still 3 s with a weapon drawn); CET then queues the game's unequip request.
+public native func UTPPTakeMMIdleHolster() -> Bool
 // Aim offset on a filtered world direction of the target (hz = smoothing rate, 0 = exact tracking with the catch-up limit).
 public native func UTPPSetMMAimWorldSmoothing(on: Bool, hz: Float) -> Bool
 // In a strafe / shooter facing without aiming the spine follows the camera through the aim offset (off by default).

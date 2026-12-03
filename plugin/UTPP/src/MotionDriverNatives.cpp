@@ -34,6 +34,9 @@ namespace utpp::motiondriver
 {
 // MotionDriver.cpp: optional behaviours (default off)
 bool SetLeanCoverage(int32_t aCoverage);
+bool SetIdleBreaks(int32_t aTable);
+bool SetIdleBreaksWeapon(int32_t aMode);
+bool TakeIdleBreakHolster();
 bool SetAimWorldSmoothing(bool aOn, float aHz);
 bool SetNeutralAimOffset(bool aOn);
 void SetHandBackBlend(bool aOn);
@@ -905,6 +908,39 @@ void Native_SetMotionLeanCoverage(RED4ext::IScriptable*, RED4ext::CStackFrame* a
     if (aOut)
         *aOut = ok;
 }
+// idle breaks (CET utpp_motion mm.idleBreaks: 0 off / 1 neutral / 2 relaxed; mm.idleBreaksWeapon: 0 always / 1 unarmed / 2 holster;
+// the DLL default is off / unarmed, CET sends its values). Logged in the setting-call form the offline replay applies.
+void Native_SetMMIdleBreaks(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, bool* aOut, int64_t)
+{
+    int32_t v = 0;
+    RED4ext::GetParameter(aFrame, &v);
+    aFrame->code++;
+    const bool ok = SetIdleBreaks(v);
+    pluginlog::LogInfo("UTPPSetMMIdleBreaks(%d) -> %d", v, ok ? 1 : 0);
+    if (aOut)
+        *aOut = ok;
+}
+void Native_SetMMIdleBreaksWeapon(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, bool* aOut, int64_t)
+{
+    int32_t v = 0;
+    RED4ext::GetParameter(aFrame, &v);
+    aFrame->code++;
+    const bool ok = SetIdleBreaksWeapon(v);
+    pluginlog::LogInfo("UTPPSetMMIdleBreaksWeapon(%d) -> %d", v, ok ? 1 : 0);
+    if (aOut)
+        *aOut = ok;
+}
+// weapon mode 2 (holster first): true once per fresh holster request of the idle-break controller; the script then queues the game's
+// own unequip request (utpp_motion OnUpdate). Polled every frame, so it does not log.
+void Native_TakeMMIdleHolster(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, bool* aOut, int64_t)
+{
+    aFrame->code++;
+    const bool take = TakeIdleBreakHolster();
+    if (take)
+        pluginlog::LogInfo("UTPPTakeMMIdleHolster() -> 1");
+    if (aOut)
+        *aOut = take;
+}
 // stride warping (CET utpp_motion mm.strideWarp; the DLL default is off, CET sends its value). Logged in the setting-call form the
 // offline replay applies ("UTPPSet<Name>(<args>) -> <result>").
 void Native_SetMMStrideWarp(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, bool* aOut, int64_t)
@@ -1476,6 +1512,12 @@ void RegisterNatives()
     o4->flags = flags; o4->AddParam("Bool", "on"); rtti->RegisterFunction(o4);
     auto* o5 = RED4ext::CGlobalFunction::Create("UTPPSetMotionLeanCoverage", "UTPPSetMotionLeanCoverage", &Native_SetMotionLeanCoverage);
     o5->flags = flags; o5->AddParam("Int32", "coverage"); o5->SetReturnType("Bool"); rtti->RegisterFunction(o5);
+    auto* o5i = RED4ext::CGlobalFunction::Create("UTPPSetMMIdleBreaks", "UTPPSetMMIdleBreaks", &Native_SetMMIdleBreaks);
+    o5i->flags = flags; o5i->AddParam("Int32", "table"); o5i->SetReturnType("Bool"); rtti->RegisterFunction(o5i);
+    auto* o5w = RED4ext::CGlobalFunction::Create("UTPPSetMMIdleBreaksWeapon", "UTPPSetMMIdleBreaksWeapon", &Native_SetMMIdleBreaksWeapon);
+    o5w->flags = flags; o5w->AddParam("Int32", "mode"); o5w->SetReturnType("Bool"); rtti->RegisterFunction(o5w);
+    auto* o5h = RED4ext::CGlobalFunction::Create("UTPPTakeMMIdleHolster", "UTPPTakeMMIdleHolster", &Native_TakeMMIdleHolster);
+    o5h->flags = flags; o5h->SetReturnType("Bool"); rtti->RegisterFunction(o5h);
     auto* o6 = RED4ext::CGlobalFunction::Create("UTPPSetMMAimWorldSmoothing", "UTPPSetMMAimWorldSmoothing", &Native_SetMMAimWorldSmoothing);
     o6->flags = flags; o6->AddParam("Bool", "on"); o6->AddParam("Float", "hz"); o6->SetReturnType("Bool"); rtti->RegisterFunction(o6);
     auto* o7 = RED4ext::CGlobalFunction::Create("UTPPSetMMNeutralAimOffset", "UTPPSetMMNeutralAimOffset", &Native_SetMMNeutralAimOffset);

@@ -56,6 +56,9 @@ SETS = {
     'states': STATE_SCENARIOS + ['weapon_fire_reload'],
     # curb / step crossings around a known spot (--home-at, --repeat 8, --home-radius 1); pad only, not scored; not in 'all'
     'curb': ['curb_spoke'],
+    # idle animations (not in 'all'; the harness pins mm.idleBreaks=off): run with --option mm.idleBreaks=neutral | relaxed, and
+    # idle_breaks_pistol once with --option mm.idleBreaksWeapon=always and once with =unarmed
+    'idle_breaks': ['idle_breaks_stand', 'idle_breaks_crouch', 'idle_breaks_pistol'],
 }
 # The car scenario runs FIRST: both test saves start at (or in) the car, so V is next to it. At the end of the set
 # the walking scenarios had taken V 50-80 m away and the summoned car parked wherever the game chose (2026-11-12

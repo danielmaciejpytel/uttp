@@ -52,13 +52,18 @@ LOCO_VALUES = (('mm.walkToggleSpeed', 1.9), ('mm.minAnalogWalkSpeed', 0.82), ('m
                ('bodyturn.aimJogSpeed', 3.85), ('bodyturn.aimSmooth', True), ('bodyturn.shooterMode', False),
                ('mm.overlayInertialSwitch', True), ('mm.keepStanceOnDraw', True), ('mm.kneeOverFoot', True), ('body.kneeGuard', True))
 LOCO_KEYS = tuple(k for k, _ in LOCO_VALUES)
+# Baseline pins: options that change what the scenario baselines recorded before them measured are set to these values in both modes
+# (not their registered defaults); the run record names them. The idle animations (mm.idleBreaks, registered default neutral) change
+# every standing or crouching stretch longer than 3 s. The idle scenarios switch them on with --option mm.idleBreaks=neutral | relaxed.
+BASELINE_PINS = (('mm.idleBreaks', 'off'),)
 AUTHOR_VALUES = (('mm.pelvisYawTrim', 2), ('camera.side', 1), ('mm.shinobiBonusReload', True),
                  ('perspective.scene', False), ('perspective.blend', 0.6)) + LOCO_VALUES
 # registered defaults (the `default =` of each Register call; camera.side = the shoulder offset of the camera's fixed profile);
 # a key without an entry, or with None, is not known to the harness (nothing is applied for it in 'shipped' mode and a
 # difference cannot be named)
 SHIPPED_DEFAULTS = {'mm.pelvisYawTrim': 2, 'camera.side': 1, 'mm.shinobiBonusReload': True,
-                    'perspective.scene': False, 'perspective.blend': 0.8, **dict(LOCO_VALUES)}
+                    'perspective.scene': False, 'perspective.blend': 0.8, **dict(LOCO_VALUES), 'mm.idleBreaks': 'neutral',
+                    'mm.idleBreaksWeapon': 'unarmed'}
 
 
 def session_plan(mode: str, overrides: dict | None = None) -> list[tuple[str, object]]:
@@ -68,6 +73,7 @@ def session_plan(mode: str, overrides: dict | None = None) -> list[tuple[str, ob
         plan = [(k, SHIPPED_DEFAULTS[k]) for k, _ in AUTHOR_VALUES if SHIPPED_DEFAULTS.get(k) is not None]
     else:
         plan = list(AUTHOR_VALUES)
+    plan += list(BASELINE_PINS)
     if overrides:
         unknown = [k for k in overrides if k not in dict(plan)]
         if unknown:
@@ -89,7 +95,10 @@ def differs_from_shipped(values: dict) -> list[dict]:
     """The session values (key -> value in force) that are not the shipped default: [{'key', 'value', 'shipped'}]; 'shipped' is None
     for a key whose default the harness does not know (listed, because it cannot be called equal)."""
     out = []
+    pins = dict(BASELINE_PINS)
     for key, value in values.items():
+        if key in pins and _same(value, pins[key]):
+            continue  # a baseline pin is named on its own (settings_line)
         shipped = SHIPPED_DEFAULTS.get(key)
         if shipped is None or not _same(value, shipped):
             out.append({'key': key, 'value': value, 'shipped': shipped})
@@ -115,6 +124,9 @@ def settings_line(mode: str, values: dict, not_applied=()) -> str:
     loco = loco_text(values)
     if loco:
         line += f'; {loco}'
+    pinned = [f'{k}={values[k]}' for k, v in BASELINE_PINS if k in values and _same(values[k], v)]
+    if pinned:
+        line += '; baseline pins ' + ' '.join(pinned)
     if not_applied:
         line += f'; NOT applied: {", ".join(not_applied)}'
     return line
