@@ -490,6 +490,7 @@ class Night:
         self.cycle_dir = None
         self.last_own_input = None
         self.utpp_log = None
+        self.early_window_seen = False
         self.early_rec = None      # --record-from-launch: the recording started while the game loads its save
         self.deadline = time.monotonic() + args.max_wall_hours * 3600.0
         self.signal_reason = None
@@ -1291,9 +1292,11 @@ class Night:
                 if not info['process_at'] and self.pids():
                     info['process_at'] = datetime.now()
                     self.launched_pids |= set(self.pids())
-                if info['process_at'] and getattr(self.args, 'record_from_launch', False) and not self.early_rec                         and early_tries < 5:                 # a window that delivers no frames is not retried forever
-                    early_tries += 1
+                if (info['process_at'] and getattr(self.args, 'record_from_launch', False) and not self.early_rec
+                        and early_tries < 5):          # a window that delivers no frames is not retried forever
                     self.early_rec = self.record_early()
+                    if self.early_rec is None and self.early_window_seen:
+                        early_tries += 1        # only failed starts on an existing window count (no window yet = wait)
                     if self.early_rec:
                         info['recording_at'] = datetime.now()
                 if info['process_at'] and not info['log']:
@@ -1330,9 +1333,11 @@ class Night:
         of V after a load are on the film). None while there is no window yet (tried again on the next poll of the launch)."""
         g = self.guard()
         try:
+            self.early_window_seen = False
             g.refresh_game()
         except Exception:  # noqa: BLE001 - no window yet
             return None
+        self.early_window_seen = bool(g.game_hwnd)
         if not g.game_hwnd:
             return None
         try:
@@ -1351,6 +1356,7 @@ class Night:
         for k in range(1, count + 1):
             st = self.step(f'reload#{k}')
             g = self.guard()
+            g.refresh_game()   # a new guard knows no game process until it looks for one
             if not getattr(self.args, 'background', False):
                 g.ensure_focus()
                 self.ensure_overlay(g, 'closed', f'before reload {k}')

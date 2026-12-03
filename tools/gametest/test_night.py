@@ -898,6 +898,9 @@ class _G:
     def check(self):
         pass
 
+    def refresh_game(self):
+        return True
+
 
 class _Pad:
     def release(self):
