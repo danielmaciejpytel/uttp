@@ -631,6 +631,7 @@ inline constexpr float kStepLiftShare = 0.25f;   // step height = this share of 
 inline constexpr float kStepLiftMin = 0.045f, kStepLiftMax = 0.07f; // ... clamped (m; above kLiftHeight: a step never moves on the ground)
 inline constexpr float kStepUpSeconds = 0.06f;   // a step rises to its height in place and sets down in place in this time
 inline constexpr float kReleaseSeconds = 0.1f;   // a released foot reaches the written ankle in this time
+inline constexpr float kClipKneeRate = 3.1416f;  // rad/s (180 deg/s), the return hands the knee plane back no faster than this
 inline constexpr float kTailSeconds = 0.6f;      // after the last write: the borders end at the latest after this time
 inline constexpr float kCapsuleMoveSpeed = 0.3f; // m/s, planar capsule speed above which no foot is held (the plants are in the character frame)
 inline constexpr float kLegMaxExtension = 0.995f, kLegSoftExtension = 0.97f;
@@ -657,6 +658,7 @@ struct FootState
     Vec3 clipKnee{};
     Quat clipFoot{0.0f, 0.0f, 0.0f, 1.0f};
     float clipK = 0.0f;
+    float clipTh = 0.0f;   // angle between the incoming and the clip's knee plane plus foot on the last write (rad; limits the fall of clipK)
     float stepDist = 0.0f; // Stepping: largest horizontal distance of the step so far (the return hands the knee over by its progress)
 };
 
@@ -840,7 +842,8 @@ inline bool SolveHingeLeg(const mm::BoneTransform& gp, const mm::BoneTransform& 
 // aFootOff = the Leg / Foot record translations) about its hip-ankle axis by aK of the angle that puts the knee into the plane of the
 // clip's knee (aClipKnee, in the frame of the foot rotation), with the foot at aK of the way from its incoming model rotation to aClipFoot.
 // The ankle stays where the solve put it.
-inline void ClipLegPlane(const LowerModel& aM, int aSide, Vec3 aLegOff, Vec3 aFootOff, Vec3 aClipKnee, Quat aClipFoot, float aK, Quat aLocal[3])
+inline void ClipLegPlane(const LowerModel& aM, int aSide, Vec3 aLegOff, Vec3 aFootOff, Vec3 aClipKnee, Quat aClipFoot, float aK, Quat aLocal[3],
+                         float* aTh = nullptr)
 {
     const Quat foot = math::QuatNlerpShortest(math::QuatNormalize(aM.leg[aSide][2].q), math::QuatNormalize(aClipFoot), aK);
     const Quat qa = math::QuatNormalize(math::QuatMul(aM.hips.q, aLocal[0]));
@@ -861,7 +864,11 @@ inline void ClipLegPlane(const LowerModel& aM, int aSide, Vec3 aLegOff, Vec3 aFo
         {
             const float th = std::atan2(math::Dot(math::Cross(kp, wp), n), math::Dot(kp, wp));
             if (std::isfinite(th))
+            {
                 r = legik::AxisAngle(n, th * aK);
+                if (aTh) // the knee plane's turn and the foot's turn toward the clip (both move the knee against the toe line)
+                    *aTh = std::fabs(th) + math::QuatAngleBetween(math::QuatNormalize(aM.leg[aSide][2].q), math::QuatNormalize(aClipFoot));
+            }
         }
     }
     const Quat na = math::QuatNormalize(math::QuatMul(r, qa));
@@ -954,6 +961,7 @@ inline bool BorderStep(BorderState& aS, uint8_t* aBones, uint32_t aCount, const 
             f.clipKnee = math::QuatRotate(math::QuatInv(in.leg[s][2].q), k);
             f.clipFoot = in.leg[s][2].q;
             f.clipK = 1.0f;
+            f.clipTh = 0.0f;
         }
         aS.sawFull = true;
     }
@@ -1153,6 +1161,10 @@ inline bool BorderStep(BorderState& aS, uint8_t* aBones, uint32_t aCount, const 
             }
             else if (f.release < 1.0f)
                 k = 1.0f - Smooth01(f.release);
+            // the share falls no faster than the knee plane may turn (kClipKneeRate over the last angle between the two planes): a
+            // release fades the foot in kReleaseSeconds, which turned a 20 deg knee plane at ~350 deg/s on a recorded hand-back
+            if (f.clipTh > 1e-3f && dt > 0.0f)
+                k = std::fmax(k, f.clipK - kClipKneeRate * dt / f.clipTh);
             f.clipK = std::fmin(f.clipK, k);
         }
         // IK whenever the shown ankle is not on the target (also a free foot under a Hips height offset) or the return keeps the clip's leg
@@ -1198,7 +1210,7 @@ inline bool BorderStep(BorderState& aS, uint8_t* aBones, uint32_t aCount, const 
                 }
                 if (clipLeg && f.clipK > 0.0f)
                     ClipLegPlane(cur, s, aim::ReadLocal(aBones, uint32_t(aRig.bone[3 + 3 * s])).p, aim::ReadLocal(aBones, uint32_t(aRig.bone[4 + 3 * s])).p,
-                                 f.clipKnee, f.clipFoot, f.clipK, local);
+                                 f.clipKnee, f.clipFoot, f.clipK, local, &f.clipTh);
                 for (int j = 0; j < 3; ++j)
                     aim::WriteLocalRot(aBones, uint32_t(aRig.bone[2 + j + 3 * s]), local[j]);
                 anyCorrection = true;
