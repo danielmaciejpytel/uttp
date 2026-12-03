@@ -1008,6 +1008,18 @@ inline bool BorderStep(BorderState& aS, uint8_t* aBones, uint32_t aCount, const 
             f.from = f.lock;
             f.release = 0.0f;
         }
+        // leaving into locomotion (the capsule moves, the layer no longer at full weight: the fade out of a guard stance or a strike
+        // under a run start): a border step would chase the incoming foot at kStepSpeed, far slower than a start's own steps, and the
+        // tail would end it with a jump (in game 2026-12-03: the rear foot of the guard kicked and crossed behind the body). The foot is
+        // released from where it is shown and joins the incoming pose over kReleaseSeconds, lifted on the way (the step's height, phase 3)
+        // so the catch-up is not a slide on the ground.
+        // The fade, not the layer weight: a short gate dip mid-strike must not release a step (see aFade above).
+        if (aCapsuleMoving && !(aWriting && (aFade >= 0.0f ? aFade : aWeight) >= 0.999f) && f.mode == FootMode::Stepping)
+        {
+            f.mode = FootMode::Free;
+            f.phase = 3;
+            f.release = 0.0f;
+        }
         Vec3 target = w;
         switch (f.mode)
         {
@@ -1111,7 +1123,18 @@ inline bool BorderStep(BorderState& aS, uint8_t* aBones, uint32_t aCount, const 
         else if (f.mode == FootMode::Free && f.release < 1.0f)
         {
             f.release = std::fmin(1.0f, f.release + (dt > 0.0f ? dt / kReleaseSeconds : 1.0f));
-            target = f.from + (w - f.from) * Smooth01(f.release);
+            const float s = Smooth01(f.release);
+            target = f.from + (w - f.from) * s;
+            if (f.phase == 3)
+            {
+                // a released step: from its current height, over an arc of its lift, down on the incoming ankle
+                target.z += std::fmax(f.h * (1.0f - s), f.lift * std::sin(3.14159265f * f.release));
+                if (f.release >= 1.0f)
+                {
+                    f.phase = 0;
+                    f.h = 0.0f;
+                }
+            }
         }
         // return: the share of the clip's leg only falls, along the step (its progress) or the release (its fade)
         const bool clipLeg = aS.returning && f.haveClip;

@@ -1719,6 +1719,185 @@ GuardStanceMetrics RunGuardStance(const PoseTables& aT, const meleepose::Weapon&
     return r;
 }
 
+// Run start out of the standing guard stance (in game 2026-12-03, 25 % film: the rear foot of the bladed stance kicked up and crossed
+// behind the body for a few frames before the run cycle settled). Modelled sequence: the idle, the fade into the guard stance, the guard,
+// then the stick goes forward: the full-body fade closes over 0.2 s (why=speed) while the incoming legs play a start (a synthetic run
+// cycle on the idle legs whose amplitude rises over 0.3 s, the capsule moving from 0.1 s on). The guard stays wanted (the moving guard),
+// so the borders keep the guard hold. Judged from the first exit frame on, per foot, against the incoming pose (the game's blend of the
+// guard stance over the start at the fade, what V shows without the borders): the largest horizontal distance of the shown ankle from
+// it, the fastest shown ankle against the fastest incoming one, the frames whose feet cross sideways where the incoming ones do not,
+// and the frames until both ankles are back within 1 cm.
+struct GuardStartMetrics
+{
+    float dev[2] = {0.0f, 0.0f};   // m
+    float speedShown = 0.0f, speedIn = 0.0f; // m/s, fastest ankle
+    int crossed = 0;
+    int settle = -1;               // frames from the exit start until the ankles stay within 1 cm (-1: never)
+    float slideExtra = 0.0f;       // m/s, largest shown ankle speed above the incoming one on frames the shown ankle is low (ground slide)
+    int steps = 0;
+    int frames = 0;
+};
+
+GuardStartMetrics RunGuardStartExit(const PoseTables& aT, const meleepose::Weapon& aW, const std::vector<int16_t>& aPar, const meleebase::Rig& aKeyRig,
+                                    const meleepose::LowerRig& aLower, const std::vector<std::vector<uint8_t>>& aS0,
+                                    const std::vector<std::vector<uint8_t>>& aS1, const std::vector<uint8_t>& aPhase, bool aHold, float aCadenceHz)
+{
+    GuardStartMetrics r;
+    const uint32_t nb = uint32_t(aPar.size());
+    LowerPose guard{};
+    bool haveGuard = false;
+    int guardSrc = -1;
+    {
+        layermodel::LayerState ls;
+        for (size_t f = 0; f < aS1.size(); ++f)
+        {
+            std::vector<uint8_t> b = aS0[f];
+            math::Quat key[meleebase::kKeyBones];
+            const bool haveKeys = meleebase::ReadKeys(b.data(), nb, aKeyRig, key);
+            layermodel::LayerCallInfo li;
+            layermodel::LayerCall(ls, aT, &aW, haveKeys ? key : nullptr, 1.0f, 1.0f / 60.0f, aHold, false, b.data(), nb, aLower, &li);
+            if (li.weight > 0.0f && aPhase[f] >= 1 && aPhase[f] <= 3)
+            {
+                guard = li.pose;
+                haveGuard = true;
+                guardSrc = int(f);
+            }
+        }
+    }
+    if (!haveGuard)
+        return r;
+    const std::vector<uint8_t>& idle = aS1[0];
+    meleepose::LowerModel i0;
+    if (!meleepose::ComputeLowerModel(idle.data(), nb, aLower, i0))
+        return r;
+    // directions in the model frame: the knee flex (the Leg local about -z) moves the ankle back
+    auto ankleAfter = [&](int aSide, int aJoint, math::Vec3 aAxis, float aRad) {
+        std::vector<uint8_t> b = idle;
+        const uint32_t bone = uint32_t(aLower.bone[2 + aJoint + 3 * aSide]);
+        const math::Quat l = aim::ReadLocal(b.data(), bone).q;
+        aim::WriteLocalRot(b.data(), bone, math::QuatNormalize(math::QuatMul(l, aim::AxisAngle(aAxis, aRad))));
+        meleepose::LowerModel m;
+        meleepose::ComputeLowerModel(b.data(), nb, aLower, m);
+        return m.leg[aSide][2].p;
+    };
+    math::Vec3 back = ankleAfter(0, 1, math::Vec3{0.0f, 0.0f, 1.0f}, -0.6f) - i0.leg[0][2].p;
+    back.z = 0.0f;
+    const float bl = std::sqrt(math::Dot(back, back));
+    if (!(bl > 1e-3f))
+        return r;
+    const math::Vec3 fwd = back * (-1.0f / bl);
+    const math::Vec3 lat{fwd.y, -fwd.x, 0.0f};
+    // the thigh axis (per side) whose positive turn moves the ankle forward the most
+    math::Vec3 thighAxis[2];
+    for (int s = 0; s < 2; ++s)
+    {
+        float best = 0.0f;
+        for (int a = 0; a < 3; ++a)
+        {
+            math::Vec3 e{a == 0 ? 1.0f : 0.0f, a == 1 ? 1.0f : 0.0f, a == 2 ? 1.0f : 0.0f};
+            const float d = math::Dot(ankleAfter(s, 0, e, 0.3f) - i0.leg[s][2].p, fwd);
+            if (std::fabs(d) > std::fabs(best))
+            {
+                best = d;
+                thighAxis[s] = d > 0.0f ? e : e * -1.0f;
+            }
+        }
+    }
+    const float kPi = 3.14159265f;
+    auto startPose = [&](float aT) {
+        std::vector<uint8_t> b = idle;
+        const float amp = meleepose::Smooth01(aT / 0.3f);
+        for (int s = 0; s < 2; ++s)
+        {
+            const float ph = 2.0f * kPi * aCadenceHz * aT + (s == 0 ? 0.0f : kPi); // the left leg swings forward first
+            const float thigh = amp * 30.0f / 57.29578f * std::sin(ph);
+            const float knee = amp * 60.0f / 57.29578f * std::fmax(0.0f, std::cos(ph)); // the knee folds while the leg swings forward
+            const uint32_t up = uint32_t(aLower.bone[2 + 3 * s]), leg = uint32_t(aLower.bone[3 + 3 * s]);
+            aim::WriteLocalRot(b.data(), up, math::QuatNormalize(math::QuatMul(aim::ReadLocal(b.data(), up).q, aim::AxisAngle(thighAxis[s], thigh))));
+            aim::WriteLocalRot(b.data(), leg, math::QuatNormalize(math::QuatMul(aim::ReadLocal(b.data(), leg).q, aim::AxisAngle(math::Vec3{0.0f, 0.0f, 1.0f}, -knee))));
+        }
+        return b;
+    };
+    const int kRamp = 12;
+    struct Frame
+    {
+        int stage; // 0 idle, 1 entry, 2 guard, 5 exit (the start)
+        float fade;
+        int k;     // exit frame
+    };
+    std::vector<Frame> seq;
+    for (int i = 0; i < 10; ++i)
+        seq.push_back({0, 0.0f, -1});
+    for (int i = 1; i <= kRamp; ++i)
+        seq.push_back({1, meleepose::Smooth01(float(i) / float(kRamp)), -1});
+    for (int i = 0; i < 30; ++i)
+        seq.push_back({2, 1.0f, -1});
+    for (int i = 0; i < 60; ++i)
+        seq.push_back({5, i < kRamp ? 1.0f - meleepose::Smooth01(float(i + 1) / float(kRamp)) : 0.0f, i});
+    layermodel::LayerState ls;
+    layermodel::LayerOptions opt;
+    opt.guardHold = true;
+    math::Vec3 prevShown[2], prevIn[2];
+    bool havePrev = false;
+    const float sideRef = math::Dot(i0.leg[1][2].p - i0.leg[0][2].p, lat);
+    int lastBad = -1;
+    for (const Frame& fr : seq)
+    {
+        std::vector<uint8_t> b = idle;
+        {
+            std::vector<uint8_t> lower = fr.stage == 5 ? startPose(float(fr.k) / 60.0f) : idle;
+            if (fr.fade > 0.0f)
+                meleepose::WriteLower(lower.data(), nb, aLower, guard, fr.fade);
+            for (int k = 0; k < meleepose::kLowerBones; ++k)
+                std::memcpy(b.data() + size_t(aLower.bone[k]) * integ::kGameBoneStride, lower.data() + size_t(aLower.bone[k]) * integ::kGameBoneStride,
+                            integ::kGameBoneStride);
+        }
+        meleepose::LowerModel in;
+        meleepose::ComputeLowerModel(b.data(), nb, aLower, in);
+        math::Quat key[meleebase::kKeyBones];
+        const bool haveKeys = meleebase::ReadKeys(aS0[size_t(guardSrc)].data(), nb, aKeyRig, key);
+        layermodel::LayerCallInfo li;
+        layermodel::LayerCall(ls, aT, &aW, haveKeys ? key : nullptr, fr.fade, 1.0f / 60.0f, aHold, fr.stage == 5 && fr.k >= 6, b.data(), nb, aLower, &li,
+                              &opt);
+        meleepose::LowerModel m;
+        meleepose::ComputeLowerModel(b.data(), nb, aLower, m);
+        if (fr.stage != 5)
+            continue;
+        ++r.frames;
+        r.steps += li.border.stepStarted ? 1 : 0;
+        bool bad = false;
+        for (int s = 0; s < 2; ++s)
+        {
+            const float d = meleepose::Horizontal(m.leg[s][2].p, in.leg[s][2].p);
+            r.dev[s] = std::fmax(r.dev[s], d);
+            bad = bad || d > 0.01f;
+            if (havePrev)
+            {
+                const float vs = meleepose::Horizontal(m.leg[s][2].p, prevShown[s]) * 60.0f, vi = meleepose::Horizontal(in.leg[s][2].p, prevIn[s]) * 60.0f;
+                r.speedShown = std::fmax(r.speedShown, vs);
+                r.speedIn = std::fmax(r.speedIn, vi);
+                if (m.leg[s][2].p.z <= i0.leg[s][2].p.z + meleepose::kLiftHeight && prevShown[s].z <= i0.leg[s][2].p.z + meleepose::kLiftHeight)
+                    r.slideExtra = std::fmax(r.slideExtra, vs - vi);
+            }
+            prevShown[s] = m.leg[s][2].p;
+            prevIn[s] = in.leg[s][2].p;
+        }
+        havePrev = true;
+        const float sideShown = math::Dot(m.leg[1][2].p - m.leg[0][2].p, lat), sideIn = math::Dot(in.leg[1][2].p - in.leg[0][2].p, lat);
+        if ((sideShown > 0.0f) != (sideRef > 0.0f) && (sideIn > 0.0f) == (sideRef > 0.0f))
+            ++r.crossed;
+        if (bad)
+            lastBad = fr.k;
+        if (std::getenv("UTPP_GUARDSTART_TRACE"))
+            std::printf("    k=%2d fade=%.2f L dev %5.1f R dev %5.1f cm | side shown %6.1f in %6.1f | steps %d modes %d %d clipK %.2f %.2f hips %.1f cm\n", fr.k,
+                        fr.fade, meleepose::Horizontal(m.leg[0][2].p, in.leg[0][2].p) * 100.0f, meleepose::Horizontal(m.leg[1][2].p, in.leg[1][2].p) * 100.0f,
+                        sideShown * 100.0f, sideIn * 100.0f, li.border.stepStarted ? 1 : 0, int(ls.border.foot[0].mode), int(ls.border.foot[1].mode),
+                        ls.border.foot[0].clipK, ls.border.foot[1].clipK, ls.border.hipsOffset * 100.0f);
+    }
+    r.settle = lastBad + 1 < r.frames ? lastBad + 1 : -1;
+    return r;
+}
+
 void RunGuardStanceWindow(const char* aLabel, const PoseTables& aT, const meleepose::Weapon& aW, const std::vector<int16_t>& aPar,
                           const meleebase::Rig& aKeyRig, const meleepose::LowerRig& aLower, const std::vector<std::vector<uint8_t>>& aS0,
                           const std::vector<std::vector<uint8_t>>& aS1, const std::vector<float>& aWeight, const std::vector<uint8_t>& aPhase, bool aHold)
@@ -1734,6 +1913,22 @@ void RunGuardStanceWindow(const char* aLabel, const PoseTables& aT, const meleep
     Check(on.stepsStrike == 0, "guard stance: a strike from the standing guard starts and ends without a border step", on.stepsStrike);
     Check(on.slide <= 0.02f, "guard stance: entering and leaving the guard stance slides no foot above 2 cm (m)", on.slide);
     Check(on.feetEndErr <= 0.005f, "guard stance: the feet back on the idle after the guard (m)", on.feetEndErr);
+    for (const float hz : {1.2f, 1.6f})
+    {
+        const GuardStartMetrics g = RunGuardStartExit(aT, aW, aPar, aKeyRig, aLower, aS0, aS1, aPhase, aHold, hz);
+        std::printf("  %-16s guard stance -> run start (%.1f Hz): shown ankle off the incoming L %.1f R %.1f cm, fastest ankle shown %.2f / incoming %.2f m/s, "
+                    "low ankle faster than the incoming by %.2f m/s, feet crossed %d frames, settled after %d frames, border steps %d (%d frames)\n",
+                    aLabel, hz, g.dev[0] * 100.0f, g.dev[1] * 100.0f, g.speedShown, g.speedIn, g.slideExtra, g.crossed, g.settle, g.steps, g.frames);
+        // before the fix (border steps chasing the start at kStepSpeed, ended by the tail): 57 cm off, a 26.7 m/s jump, settled after 47 frames
+        Check(g.frames > 0, "guard stance -> run start: the window gives a guard pose", g.frames);
+        Check(g.speedShown <= g.speedIn * 1.1f + 0.1f, "guard stance -> run start: no ankle faster than the incoming start's (no kick) (m/s)", g.speedShown);
+        Check(g.settle >= 0 && g.settle <= 15, "guard stance -> run start: the feet on the start's own steps within 0.25 s (frames)", double(g.settle));
+        Check(g.dev[0] <= 0.2f && g.dev[1] <= 0.2f, "guard stance -> run start: no ankle held more than 20 cm off the start (m)", std::fmax(g.dev[0], g.dev[1]));
+        Check(g.crossed == 0, "guard stance -> run start: the feet do not cross where the start's do not (frames)", double(g.crossed));
+        // (the planted foot's release when the capsule starts moving, unchanged by the fix, gives up to 0.32 m/s; a released border step
+        // that caught up on the ground gave 1.24)
+        Check(g.slideExtra <= 0.4f, "guard stance -> run start: no low ankle faster than the start's by more than 0.4 m/s (ground slide)", g.slideExtra);
+    }
 }
 
 // Knee return on a recorded standing strike ("kneeret..." windows):
