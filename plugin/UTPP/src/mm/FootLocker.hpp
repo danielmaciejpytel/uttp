@@ -185,8 +185,11 @@ struct FootPlantReferenceConfig
 // standing stop (SetStandingStopSupport) on a standing capsule, a foot whose contact has passed onThreshold locks only once the contact is
 // firm (>= kStopFirmContact) or after kStopFirmMaxDelay of contact without it; until then it shows the animated foot. A lock taken at the
 // first contact crossing holds the toe where the clip's foot is still landing, and since a standing stop does not settle, that offset
-// would stay as the stance correction. A partial crossfade contact that never gets firm does not plant at all. Every other path (moving
-// capsule, no stop episode, already firm contact) is unchanged.
+// would stay as the stance correction. A partial crossfade contact that never gets firm does not plant at all. Landing toe: a fresh stop
+// lock whose animated toe still moves faster than kStopFirmToeSpeed carries its lock point along with that toe (the shown foot follows
+// its animation, no correction builds up) until the toe slows below it, at most kStopFirmMaxDelay after the lock; the lock, its
+// blend-in and the swing-contact check keep their timing. Every other path (moving capsule, no stop episode, already firm contact) is
+// unchanged.
 #if defined(UTPP_FLRELOCK_MUTATION) && UTPP_FLRELOCK_MUTATION == 1 // mutation 1: no relock guard
 #define UTPP_FOOT_RELOCK_GUARD 0
 #else
@@ -380,6 +383,7 @@ struct FootLockDiagnostics
     float maxLift = 0.0f;                       // m, highest step lift since Init / Reset
     uint64_t blendOutLifts = 0;                 // foot updates where the blend-out sink bound lifted the ankle (loco-fix 2026-11-09)
     uint64_t stopSwingReleases = 0;             // standing-stop locks released as a swing contact (loco-stop-knees 2026-11-09)
+    uint64_t stopLandFollows = 0;               // standing-stop lock point updates moved with a landing toe (FootLocker::kStopFirmToeSpeed)
     uint64_t stopFirmWaits = 0;                 // standing-stop firm plant: foot updates whose lock waited for a firm contact
     // firm feet (SetFirmFeet; zero while it is off)
     uint64_t firmLatches = 0;                   // locks latched
@@ -413,6 +417,8 @@ public:
     // standing-stop firm plant (SetStopFirmPlant): contact a stop lock waits for, and the longest wait (s of contact above onThreshold)
     static constexpr float kStopFirmContact = 0.90f;
     static constexpr float kStopFirmMaxDelay = 0.10f;
+    // m/s, standing-stop firm plant: a fresh stop lock follows its animated toe while that toe still moves faster than this (landing)
+    static constexpr float kStopFirmToeSpeed = 0.10f;
     // firm feet hand-back: the latch ends when the foot is within this of the slip start, at the latest this long after its hold got there
     static constexpr float kFirmHandOverExcess = 0.0005f; // m
     static constexpr float kFirmHandOverTime = 0.25f;     // s
@@ -767,6 +773,7 @@ private:
         bool locked = false;
         bool suppressed = false;  // drift unlock: no relock until the contact ends
         float firmWait = 0.0f;    // s, standing-stop firm plant: contact above onThreshold without a lock yet
+        float landFollow = -1.0f; // s since a standing-stop lock whose lock point follows its landing toe; < 0 = not following
         float s = 0.0f;           // linear blend parameter
         float releaseWeight = 1.0f; // weight already baked into delta by the last positional solve
         math::Quat delta[3];      // last IK local rotation deltas (UpLeg, Leg, Foot): local = delta * animated
@@ -1395,7 +1402,7 @@ private:
         const float wPrev = Smoothstep(f.s);
         f.targetScale = 1.0f; // set below by the soft-slip bound only
         // standing-stop firm plant: a new lock waits for a firm contact (bounded by kStopFirmMaxDelay)
-        bool firmWait = false;
+        bool firmWait = false, justLocked = false;
         if (!f.contact || f.locked)
             f.firmWait = 0.0f;
 #if !(defined(UTPP_FLFIRM_MUTATION) && UTPP_FLFIRM_MUTATION == 1) // mutation 1: the firm plant never waits
@@ -1458,9 +1465,32 @@ private:
             f.firm = false; // firm feet: latched in the locked update below
             f.firmTurn = false;
             f.firmHold = f.firmShown = f.releaseTime = 0.0f;
+            // standing-stop firm plant, landing toe: a fresh lock (not a relock during a blend-out) follows a toe still moving
+            f.landFollow = m_stopFirmPlant && m_standingStopSupport && m_capsuleSpeed < m_cfg.settleCapsuleSpeed && !(wPrev > 0.0f) &&
+                    Len(m_animToeVel[aSide]) > kStopFirmToeSpeed
+                ? 0.0f
+                : -1.0f;
+            justLocked = true;
         }
         f.ylApply = 0.0f; // yaw lock: set by the soft-slip path below
         bool ylOn = false;
+        if (f.locked && !justLocked && !(f.landFollow < 0.0f))
+        {
+            // landing toe: the lock point moves with the animated toe this update (its world displacement); ends once the toe is slow,
+            // the stop episode or the standing capsule ends, or kStopFirmMaxDelay after the lock
+            f.landFollow += aDt;
+            if (f.contact && m_standingStopSupport && m_capsuleSpeed < m_cfg.settleCapsuleSpeed && f.landFollow <= kStopFirmMaxDelay &&
+                Len(m_animToeVel[aSide]) > kStopFirmToeSpeed)
+            {
+                f.lockX += m_animToeVel[aSide].x * aDt;
+                f.lockY += m_animToeVel[aSide].y * aDt;
+                ++m_diag.stopLandFollows;
+            }
+            else
+                f.landFollow = -1.0f;
+        }
+        else if (!f.locked)
+            f.landFollow = -1.0f;
         if (f.locked)
         {
             if (!f.contact)
