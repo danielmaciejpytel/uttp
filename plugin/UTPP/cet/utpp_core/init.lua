@@ -102,7 +102,7 @@ M.PACK_FORCED = {
 M.PACK_NOTE = " No effect with the Game Animations pack."
 M.PACK_DEPENDENT = {}
 for _, k in ipairs({ "mm.pelvisYawTrim", "mm.walkToggleSpeed", "mm.minAnalogWalkSpeed",
-  "mm.strideWarp", "mm.firmFeet", "mm.groundFeet", "mm.stairSteps", "mm.footYawLock", "mm.turnFootPin", "mm.aimRootAccumulate", "mm.leanScale", "mm.leanHeadScale", "mm.fastTurnExit", "mm.shoulderWidth", "mm.feminineFigure", "mm.shinobiBonusReload", "mm.aimAtCrosshair", "melee.fullBody", "melee.aimTilt", "bodyturn.shooterMode", "camera.idleOrbit",
+  "mm.strideWarp", "mm.firmFeet", "mm.groundFeet", "mm.stairSteps", "mm.footYawLock", "mm.turnFootPin", "mm.aimRootAccumulate", "mm.leanScale", "mm.leanHeadScale", "mm.fastTurnExit", "mm.shoulderWidth", "mm.feminineFigure", "mm.shinobiBonusReload", "mm.aimAtCrosshair", "melee.fullBody", "melee.guardFullBody", "melee.aimTilt", "bodyturn.shooterMode", "camera.idleOrbit",
   "camera.followHoldOnFlip", "vehicle.approachWalk", "mm.headLead", "mm.neutralAim", "traversal.jumpStartGround",
   "traversal.rejectedFallback", "traversal.finishClip", "traversal.obstacleContact", "traversal.obstacleReach", "traversal.dropVault",
   "traversal.trueDepthVault", "traversal.dropVaultFinish", "traversal.keepFacing", "traversal.exitKeepPace",
@@ -346,7 +346,7 @@ M.MIGRATED_KEYS = MIGRATED_KEYS
 -- default (it cannot be told from a value nobody chose); any other stored value is a choice and stays. Save writes the
 -- current revision, so the replacement happens once.
 M.DEFAULTS_REVISION_KEY = "core.defaultsRevision"
-M.DEFAULTS_REVISION = 9
+M.DEFAULTS_REVISION = 10
 M.DEFAULT_CHANGES = {
   { rev = 1, key = "melee.guard", from = false, to = true },
   { rev = 2, key = "body.shadowProxy", from = true, to = false },
@@ -364,6 +364,7 @@ M.DEFAULT_CHANGES = {
   { rev = 7, key = "mm.aimRotation", from = false, to = true },
   { rev = 8, key = "mm.groundFeet", from = false, to = true },
   { rev = 9, key = "camera.worldCamera", from = true, to = false },
+  { rev = 10, key = "melee.guardFullBody", from = false, to = true },
 }
 S.fileRevision = nil
 
@@ -633,14 +634,15 @@ local LAYOUT = {
   -- melee clips cover, scripts\utpp_melee.reds)
   { "player", "combat", { "perspective.aiming", "perspective.aimingScoped", "perspective.combat", "perspective.weaponDrawn",
                           "mm.shinobiBonusReload", "crosshair.impl", "crosshair.color", "mm.aimAtCrosshair",
-                          "melee.fullBody", "melee.aimTilt", "bodyturn.meleeFreeStrike" } },
+                          "melee.fullBody", "melee.guardFullBody", "melee.aimTilt", "bodyturn.meleeFreeStrike" } },
   { "advanced", "combat", { "perspective.shortScopeFpp", "camera.aim.enabled", "camera.aim.distance", "camera.aim.side",
                             "camera.aim.zoomFov", "camera.aim.fov", "camera.aim.autoSwap", "camera.aimReturn",
                             "camera.aimReturnBlend", "perspective.combatCut", "perspective.combatExit",
                             "perspective.meleeBlockTpp", "perspective.takedown" } },
   --   Melee guard (fists only; the shipped third-person melee_idlepose is the guard pose every fist clip starts and ends in):
-  -- developer level switches (default on for the guard, off for its aim tilt and the legs), no release menu option yet
-  { "developer", "combat", { "bodyturn.aimJog", "melee.guard", "melee.guardFullBody", "melee.guardAimTilt",
+  -- developer level switches (default on for the guard, off for its aim tilt); its standing legs (melee.guardFullBody) are a
+  -- player option after melee.fullBody
+  { "developer", "combat", { "bodyturn.aimJog", "melee.guard", "melee.guardAimTilt",
                               "melee.fullPose", "bodyturn.meleeStrikeTurn", "melee.switchBlend" } },
   -- Interactions
   { "player", "world", { "perspective.scene", "lootView.impl", "interactRange.impl", "headLook.impl",
@@ -2750,9 +2752,10 @@ end
 -- melee guard (DLL mm/MeleeFullBody.hpp GuardGate): with fists drawn (Gorilla Arms: from the first melee action since the draw,
 -- scripts/utpp_melee.reds UTPPMeleeGuardActionNext) the upper body keeps
 -- the game's guard pose (the shipped third-person melee_idlepose = the start / end pose of every fist clip) between strikes;
--- guardFullBody = the legs too while standing in the guard (default off: the guard stance is 67 cm between the ankles, the feet
--- would slide on entering and leaving it); guardAimTilt = the melee aim tilt also through the guard, so it does not fade in and
--- out at every strike. Default: guard on, aim tilt and legs off (the game's melee target also picks neutral bystanders within 5 m, so
+-- guardFullBody = the legs too while standing in the guard (default on: the melee pose borders plant the feet and step them into
+-- the guard stance and back out of it, so they do not slide; strikes from the standing guard keep the legs on the game pose
+-- throughout); guardAimTilt = the melee aim tilt also through the guard, so it does not fade in and
+-- out at every strike. Default: guard and legs on, aim tilt off (the game's melee target also picks neutral bystanders within 5 m, so
 -- a standing lean toward them is unverified).
 local function applyMeleeGuardBool(key, field, fn, label)
   return function(v)
@@ -3003,10 +3006,11 @@ function M.SetupMMSettings(setEnabled, setTrace, api)
       .. "after every hit (with Gorilla Arms from the first strike on). Off: the arms return to the walking pose about 1 second after "
       .. "the last strike.",
     apply = applyMeleeGuard })
-  M.Register({ key = "melee.guardFullBody", section = "animation", type = "bool", default = false,
-    label = "Melee guard: legs (experimental)",
-    desc = "With Melee guard and Melee full body on: standing in the guard, the legs play the guard animation too. Off: the legs "
-      .. "keep the locomotion while guarding.",
+  M.Register({ key = "melee.guardFullBody", section = "animation", type = "bool", default = true,
+    label = "Melee guard stance",
+    desc = "Fists and Gorilla Arms, with Melee full body on: standing in the guard, the legs take the fighting stance too, and "
+      .. "standing strikes start and end in it without extra steps. V steps into the stance when the guard begins and back out "
+      .. "of it when walking off. Moving keeps the locomotion legs. Off: the legs keep the standing pose while guarding.",
     apply = applyMeleeGuardFullBody })
   M.Register({ key = "melee.guardAimTilt", section = "animation", type = "bool", default = false,
     label = "Melee guard: aim tilt",

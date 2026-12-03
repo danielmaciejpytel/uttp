@@ -43,14 +43,16 @@ SETTINGS_MODES = (SETTINGS_AUTHOR, SETTINGS_SHIPPED)
 # neutral aim grid and the world aim smoothing change foot placement, the drawn body height and the head / upper body of every walk:
 # pinned for the same reason (--shooter-mode on is the override that lets the neutral aim grid act). Keeping the leg stance when a gun is
 # drawn changes the feet of every standing draw / holster: pinned too. The knee over the planted foot and the knee guard change the knee
-# direction of every planted leg: pinned too.
+# direction of every planted leg: pinned too. The standing guard stance (melee.guardFullBody) sets the legs of every standing fists
+# guard and strike: pinned too.
 LOCO_VALUES = (('mm.walkToggleSpeed', 1.9), ('mm.minAnalogWalkSpeed', 0.82), ('mm.stickSpeed', 'fixed'), ('mm.lean', True), ('mm.leanHead', True), ('mm.leanScale', 0.2),
                ('mm.leanHeadScale', 0.2), ('mm.leanCoverage', 'wide'), ('mm.orientWarp', True), ('mm.strideWarp', True),
                ('mm.footReplant', 'crouch'), ('mm.firmFeet', True), ('mm.footYawLock', True), ('mm.turnFootPin', True), ('mm.aimRootAccumulate', True),
                ('mm.bodyHeightSmooth', True),
                ('mm.neutralAim', True), ('mm.aimWorldSmooth', True), ('bodyturn.aimJog', True),
                ('bodyturn.aimJogSpeed', 3.85), ('bodyturn.aimSmooth', True), ('bodyturn.shooterMode', False),
-               ('mm.overlayInertialSwitch', True), ('mm.keepStanceOnDraw', True), ('mm.kneeOverFoot', True), ('body.kneeGuard', True))
+               ('mm.overlayInertialSwitch', True), ('mm.keepStanceOnDraw', True), ('mm.kneeOverFoot', True), ('body.kneeGuard', True),
+               ('melee.guardFullBody', True))
 LOCO_KEYS = tuple(k for k, _ in LOCO_VALUES)
 AUTHOR_VALUES = (('mm.pelvisYawTrim', 2), ('camera.side', 1), ('mm.shinobiBonusReload', True),
                  ('perspective.scene', False), ('perspective.blend', 0.6)) + LOCO_VALUES

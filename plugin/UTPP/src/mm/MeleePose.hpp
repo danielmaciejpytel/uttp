@@ -32,6 +32,7 @@
 #include <vector>
 
 #include "GameIntegration.hpp"
+#include "KneeGuard.hpp"
 #include "LegIk.hpp"
 #include "MeleeBase.hpp"
 
@@ -614,6 +615,12 @@ inline bool WriteLower(uint8_t* aBones, uint32_t aCount, const LowerRig& aRig, c
 //     writing, a planted foot more than kSlideTolerance from the incoming pose steps there; a closer one is released over
 //     kReleaseSeconds. The plants live in the character frame: while the capsule moves (an attack that carries V forward) no foot is
 //     held, the written pose is shown as it is (a release fades over kReleaseSeconds) and the feet are planted again when it stands.
+//   * Return (aClipLegs): once the layer has written at full weight, the full-body fade falling again (the hand-back) or the end of
+//     the writes hands the legs back. A held foot then keeps the knee plane and the foot rotation of the last full-weight write (the knee stays
+//     over the toes of the planted foot while the Hips turn back), and it steps toward the incoming pose as soon as the written ankle
+//     moves more than kSlideTolerance from its plant (with the fade, not after it). The knee plane and the foot rotation are handed to
+//     the incoming pose along the step (by its progress) or the release (by its fade). Without it (false) the leg solve takes the
+//     knee plane of the incoming pose (the locomotion knee swings the leg around the held foot).
 
 inline constexpr float kHipsSpeed = 0.35f;       // m/s, vertical speed of the Hips height offset in the fades
 inline constexpr float kLiftHeight = 0.03f;      // m, written ankle above its plant height = the foot is lifted
@@ -644,6 +651,13 @@ struct FootState
     float release = 1.0f;  // Free: progress of the release from 'from' (1 = done)
     Vec3 prevIn{};         // written ankle of the previous call
     bool havePrev = false;
+    // the leg of the last full-weight write (aClipLegs): the knee's offset from the hip-ankle line in the frame of the foot's model
+    // rotation and that rotation; clipK = its share in the return (1 = the clip's knee plane and foot, 0 = the incoming pose)
+    bool haveClip = false;
+    Vec3 clipKnee{};
+    Quat clipFoot{0.0f, 0.0f, 0.0f, 1.0f};
+    float clipK = 0.0f;
+    float stepDist = 0.0f; // Stepping: largest horizontal distance of the step so far (the return hands the knee over by its progress)
 };
 
 struct BorderState
@@ -654,6 +668,8 @@ struct BorderState
     float hipsOut = 0.0f;   // Hips height (local z) shown on the previous call
     float hipsOffset = 0.0f; // shown - written
     float floorZ = 0.0f;    // lowest plant height (the ground in the parent frame of Hips)
+    bool sawFull = false;   // the layer wrote at full weight since the borders started (aClipLegs)
+    bool returning = false; // this call hands the legs back (aClipLegs: after a full-weight write, the weight below full or no write)
     FootState foot[2];
 };
 
@@ -820,9 +836,49 @@ inline bool SolveHingeLeg(const mm::BoneTransform& gp, const mm::BoneTransform& 
     return AimThigh(gp, a, upIn, leg, legOff, footOff, aTarget, gc.q, aLocal);
 }
 
+// Return of a held leg: turns thigh and shin of a solved leg (aLocal: UpLeg, Leg, Foot locals on the model transforms aM; aLegOff /
+// aFootOff = the Leg / Foot record translations) about its hip-ankle axis by aK of the angle that puts the knee into the plane of the
+// clip's knee (aClipKnee, in the frame of the foot rotation), with the foot at aK of the way from its incoming model rotation to aClipFoot.
+// The ankle stays where the solve put it.
+inline void ClipLegPlane(const LowerModel& aM, int aSide, Vec3 aLegOff, Vec3 aFootOff, Vec3 aClipKnee, Quat aClipFoot, float aK, Quat aLocal[3])
+{
+    const Quat foot = math::QuatNlerpShortest(math::QuatNormalize(aM.leg[aSide][2].q), math::QuatNormalize(aClipFoot), aK);
+    const Quat qa = math::QuatNormalize(math::QuatMul(aM.hips.q, aLocal[0]));
+    const Quat qb = math::QuatNormalize(math::QuatMul(qa, aLocal[1]));
+    const Vec3 hip = aM.leg[aSide][0].p;
+    const Vec3 knee = hip + math::QuatRotate(qa, aLegOff);
+    const Vec3 ankle = knee + math::QuatRotate(qb, aFootOff);
+    const Vec3 ax = ankle - hip;
+    const float al = legik::Len(ax);
+    Quat r{0.0f, 0.0f, 0.0f, 1.0f};
+    if (al > 1e-3f)
+    {
+        const Vec3 n = ax * (1.0f / al);
+        const Vec3 kp = (knee - hip) - n * math::Dot(knee - hip, n);
+        const Vec3 want = math::QuatRotate(foot, aClipKnee);
+        const Vec3 wp = want - n * math::Dot(want, n);
+        if (legik::Len(kp) > 1e-4f && legik::Len(wp) > 1e-4f)
+        {
+            const float th = std::atan2(math::Dot(math::Cross(kp, wp), n), math::Dot(kp, wp));
+            if (std::isfinite(th))
+                r = legik::AxisAngle(n, th * aK);
+        }
+    }
+    const Quat na = math::QuatNormalize(math::QuatMul(r, qa));
+    const Quat nb = math::QuatNormalize(math::QuatMul(r, qb));
+    const Quat l0 = math::QuatNormalize(math::QuatMul(math::QuatInv(aM.hips.q), na));
+    const Quat l2 = math::QuatNormalize(math::QuatMul(math::QuatInv(nb), foot));
+    if (math::IsFinite(l0) && math::IsFinite(l2))
+    {
+        aLocal[0] = l0;
+        aLocal[2] = l2;
+    }
+}
+
 inline void StartStep(FootState& aF, Vec3 aFrom, Vec3 aTo)
 {
     const float d = Horizontal(aFrom, aTo);
+    aF.stepDist = d;
     aF.mode = FootMode::Stepping;
     aF.from = aFrom;
     aF.lift = aim::Clampf(d * kStepLiftShare, kStepLiftMin, kStepLiftMax);
@@ -834,9 +890,16 @@ inline void StartStep(FootState& aF, Vec3 aFrom, Vec3 aTo)
 // (used when the borders start). Returns true while the borders are active (records possibly changed). The records keep their bone
 // translations except the Hips height; only UpLeg / Leg / Foot rotations change for the feet.
 // aKneeHinge = the knee hinge of the leg solve (SolveHingeLeg; false: the two-bone solve as it is, for comparisons).
+// aClipLegs = the return of the held legs (see the header of this section; false: the incoming knee plane, for comparisons).
+// aFade = the full-body fade of the call (the game handing the lower body over; < 0: aWeight stands for it): the return starts when it
+// falls below full, not on a dip of the layer's own match gate in the middle of a strike.
 inline bool BorderStep(BorderState& aS, uint8_t* aBones, uint32_t aCount, const LowerRig& aRig, const LowerModel* aPre, bool aWriting,
-                       float aWeight, float aDt, BorderInfo* aInfo = nullptr, bool aCapsuleMoving = false, bool aKneeHinge = true)
+                       float aWeight, float aDt, BorderInfo* aInfo = nullptr, bool aCapsuleMoving = false, bool aKneeHinge = true,
+                       bool aClipLegs = true, float aFade = -1.0f, bool aSettle = false)
 {
+#if defined(UTPP_MELEE_LEGS_MUTATION) && UTPP_MELEE_LEGS_MUTATION == 3
+    aClipLegs = false; // mutation: the incoming knee plane in the return
+#endif
     BorderInfo info;
     const float dt = (std::isfinite(aDt) && aDt > 0.0f) ? (aDt > kMaxDt ? kMaxDt : aDt) : 0.0f;
     LowerModel in;
@@ -870,6 +933,31 @@ inline bool BorderStep(BorderState& aS, uint8_t* aBones, uint32_t aCount, const 
         aS.tail += dt;
     else
         aS.tail = 0.0f;
+    // return: the leg of a full-weight write is kept (the written pose is the clip's own there)
+    const bool full = aWriting && aWeight >= 0.999f;
+    if (aClipLegs && full)
+    {
+        for (int s = 0; s < 2; ++s)
+        {
+            FootState& f = aS.foot[s];
+            const Vec3 hip = in.leg[s][0].p, knee = in.leg[s][1].p, ankle = in.leg[s][2].p;
+            const Vec3 ax = ankle - hip;
+            const float al = legik::Len(ax);
+            if (!(al > 1e-3f))
+            {
+                f.haveClip = false;
+                continue;
+            }
+            const Vec3 n = ax * (1.0f / al);
+            const Vec3 k = (knee - hip) - n * math::Dot(knee - hip, n);
+            f.haveClip = legik::Len(k) > 1e-4f;
+            f.clipKnee = math::QuatRotate(math::QuatInv(in.leg[s][2].q), k);
+            f.clipFoot = in.leg[s][2].q;
+            f.clipK = 1.0f;
+        }
+        aS.sawFull = true;
+    }
+    aS.returning = aClipLegs && aS.sawFull && (!aWriting || !((aFade >= 0.0f ? aFade : aWeight) >= 0.999f));
     // Hips height
     const bool fading = !aWriting || !(aWeight >= 0.999f);
     float outZ;
@@ -939,8 +1027,10 @@ inline bool BorderStep(BorderState& aS, uint8_t* aBones, uint32_t aCount, const 
                     f.release = 0.0f;
                 }
             }
-            else if (Horizontal(w, f.lock) > kStepDistance)
+            else if (Horizontal(w, f.lock) > ((aS.returning || aSettle) ? kSlideTolerance : kStepDistance))
             {
+                // (in the return the step goes with the fade: the written ankle leaves the plant toward the incoming pose; aSettle = the
+                // written pose is a standing stance at full weight, the standing guard: the feet settle on it before the next strike)
                 StartStep(f, f.lock, w);
                 info.stepStarted = true;
             }
@@ -1023,10 +1113,29 @@ inline bool BorderStep(BorderState& aS, uint8_t* aBones, uint32_t aCount, const 
             f.release = std::fmin(1.0f, f.release + (dt > 0.0f ? dt / kReleaseSeconds : 1.0f));
             target = f.from + (w - f.from) * Smooth01(f.release);
         }
-        // IK whenever the shown ankle is not on the target (also a free foot under a Hips height offset)
+        // return: the share of the clip's leg only falls, along the step (its progress) or the release (its fade)
+        const bool clipLeg = aS.returning && f.haveClip;
+        if (clipLeg)
+        {
+            float k = 0.0f;
+            if (f.mode == FootMode::Planted)
+                k = 1.0f;
+            else if (f.mode == FootMode::Stepping)
+            {
+                // progress along the step: the remaining distance against the largest one of the step (the written ankle may move on
+                // during the fade, the step then follows it)
+                const float rem = Horizontal(w, f.from);
+                f.stepDist = std::fmax(f.stepDist, rem);
+                k = f.phase == 2 ? 0.0f : 1.0f - Smooth01(f.stepDist > 1e-3f ? 1.0f - rem / f.stepDist : 1.0f);
+            }
+            else if (f.release < 1.0f)
+                k = 1.0f - Smooth01(f.release);
+            f.clipK = std::fmin(f.clipK, k);
+        }
+        // IK whenever the shown ankle is not on the target (also a free foot under a Hips height offset) or the return keeps the clip's leg
         const Vec3 c = cur.leg[s][2].p;
         const Vec3 d = target - c;
-        if (math::Dot(d, d) > 1e-8f)
+        if (math::Dot(d, d) > 1e-8f || (clipLeg && f.clipK > 0.0f))
         {
             const legik::TwoBoneSolution sol = legik::SolveTwoBone(cur.hips, cur.leg[s][0], cur.leg[s][1], cur.leg[s][2], target,
                                                                     cur.leg[s][2].p + math::QuatRotate(cur.leg[s][2].q, Vec3{0.0f, 0.1f, 0.0f}),
@@ -1064,6 +1173,9 @@ inline bool BorderStep(BorderState& aS, uint8_t* aBones, uint32_t aCount, const 
                     }
                     ++info.hingeLegs;
                 }
+                if (clipLeg && f.clipK > 0.0f)
+                    ClipLegPlane(cur, s, aim::ReadLocal(aBones, uint32_t(aRig.bone[3 + 3 * s])).p, aim::ReadLocal(aBones, uint32_t(aRig.bone[4 + 3 * s])).p,
+                                 f.clipKnee, f.clipFoot, f.clipK, local);
                 for (int j = 0; j < 3; ++j)
                     aim::WriteLocalRot(aBones, uint32_t(aRig.bone[2 + j + 3 * s]), local[j]);
                 anyCorrection = true;
@@ -1079,6 +1191,112 @@ inline bool BorderStep(BorderState& aS, uint8_t* aBones, uint32_t aCount, const 
     if (aInfo)
         *aInfo = info;
     return true;
+}
+
+// ------------------------------------------------------------------------------------------------ knee guard of the borders
+//
+// After BorderStep (setting body.kneeGuard, the same limits as the knee guard of the locomotion legs, mm/KneeGuard.hpp): the knee
+// rotation the border leg solve adds about the hip-ankle axis against the written pose of the call (measured against the pelvis forward
+// of each pose, kneeguard::MeasureLeg) is held within aMax, and the change of that added rotation within aMaxRate per second. The
+// correction turns thigh and shin about the hip-ankle axis: the ankle and the foot rotation stay where the borders put them. A leg the
+// return hands back (BorderState::returning with the clip's leg kept) is left to the return, whose knee plane is the clip's, not the
+// written one. Trusted only where kneeguard trusts the measure of both poses. State per leg: the added rotation shown last; reset
+// while the borders are inactive.
+
+struct BorderKneeGuardState
+{
+    bool have[2] = {false, false};
+    float added[2] = {0.0f, 0.0f}; // rad
+};
+
+struct BorderKneeGuardInfo
+{
+    int clamped = 0;   // legs turned back by the limit this call
+    int rateLimited = 0; // legs held by the rate limit this call
+    float corrDeg = 0.0f; // largest correction this call (deg)
+};
+
+// Turns UpLeg and Leg of one leg of the records about its hip-ankle axis by aAngle (rad); the foot keeps its model rotation.
+inline bool RotateLegRecords(uint8_t* aBones, const LowerRig& aRig, const LowerModel& aM, int aSide, float aAngle)
+{
+    const Vec3 ax = aM.leg[aSide][2].p - aM.leg[aSide][0].p;
+    const float al = legik::Len(ax);
+    if (!(al > 1e-3f) || !std::isfinite(aAngle))
+        return false;
+    const Quat r = legik::AxisAngle(ax * (1.0f / al), aAngle);
+    const Quat qa = math::QuatNormalize(math::QuatMul(r, aM.leg[aSide][0].q));
+    const Quat qb = math::QuatNormalize(math::QuatMul(r, aM.leg[aSide][1].q));
+    const Quat la = math::QuatNormalize(math::QuatMul(math::QuatInv(aM.hips.q), qa));
+    const Quat lc = math::QuatNormalize(math::QuatMul(math::QuatInv(qb), aM.leg[aSide][2].q));
+    if (!math::IsFinite(la) || !math::IsFinite(lc))
+        return false;
+    aim::WriteLocalRot(aBones, uint32_t(aRig.bone[2 + 3 * aSide]), la);
+    aim::WriteLocalRot(aBones, uint32_t(aRig.bone[4 + 3 * aSide]), lc);
+    return true;
+}
+
+// One call after BorderStep. aRef = the lower body before BorderStep of this call (ComputeLowerModel after the write); aBorder = the
+// state BorderStep left. Returns true when a leg was turned.
+inline bool BorderKneeGuard(BorderKneeGuardState& aG, const BorderState& aBorder, uint8_t* aBones, uint32_t aCount, const LowerRig& aRig,
+                            const LowerModel& aRef, float aDt, float aMax, float aMaxRate, BorderKneeGuardInfo* aInfo = nullptr)
+{
+    BorderKneeGuardInfo info;
+    LowerModel cur;
+    Vec3 fwdRef{}, fwdCur{};
+    if (!aBorder.active || !ComputeLowerModel(aBones, aCount, aRig, cur) ||
+        !kneeguard::PelvisForward(aRef.leg[0][0].p, aRef.leg[1][0].p, fwdRef) || !kneeguard::PelvisForward(cur.leg[0][0].p, cur.leg[1][0].p, fwdCur))
+    {
+        aG = BorderKneeGuardState{};
+        if (aInfo)
+            *aInfo = info;
+        return false;
+    }
+    const float dt = (std::isfinite(aDt) && aDt > 0.0f) ? (aDt > kMaxDt ? kMaxDt : aDt) : 0.0f;
+    bool any = false;
+    for (int s = 0; s < 2; ++s)
+    {
+        const kneeguard::LegKnee before = kneeguard::MeasureLeg(fwdRef, aRef.leg[s][0].p, aRef.leg[s][1].p, aRef.leg[s][2].p);
+        const kneeguard::LegKnee after = kneeguard::MeasureLeg(fwdCur, cur.leg[s][0].p, cur.leg[s][1].p, cur.leg[s][2].p);
+        // a leg the return hands back (the clip's knee plane toward the incoming one) is owned by the return
+        const bool own = aBorder.returning && aBorder.foot[s].haveClip;
+        const float w = (before.ok && after.ok && !own) ? std::fmin(before.trust, after.trust) : 0.0f;
+        if (!(w > 0.0f))
+        {
+            aG.have[s] = false;
+            continue;
+        }
+        float corr = 0.0f;
+        const float d = kneeguard::detail::Wrap(after.angle - before.angle);
+        if (std::fabs(d) > aMax)
+        {
+            corr = (std::copysign(aMax, d) - d) * w;
+            ++info.clamped;
+        }
+        const float added = kneeguard::detail::Wrap(d + corr);
+        float shown = added;
+        if (aG.have[s] && dt > 0.0f && aMaxRate > 0.0f)
+        {
+            const float step = aMaxRate * dt;
+            const float dv = kneeguard::detail::Wrap(added - aG.added[s]);
+            if (std::fabs(dv) > step)
+            {
+                const float lim = (std::copysign(step, dv) - dv) * w;
+                corr += lim;
+                shown = kneeguard::detail::Wrap(added + lim);
+                ++info.rateLimited;
+            }
+        }
+        aG.added[s] = shown;
+        aG.have[s] = true;
+        if (corr != 0.0f && RotateLegRecords(aBones, aRig, cur, s, corr))
+        {
+            any = true;
+            info.corrDeg = std::fmax(info.corrDeg, std::fabs(corr) / kneeguard::kDegToRad);
+        }
+    }
+    if (aInfo)
+        *aInfo = info;
+    return any;
 }
 
 // ------------------------------------------------------------------------------------------------ switch blend (option, default off)

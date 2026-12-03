@@ -44,6 +44,7 @@ std::atomic<bool> g_loaded[2] = {{false}, {false}};
 std::atomic<uint64_t> g_weapon{0};
 std::atomic<bool> g_enabled{true};
 std::atomic<bool> g_switchBlend{false}; // developer setting melee.switchBlend (default off)
+std::atomic<bool> g_guardLegs{false};   // the full-body gate holds the legs for the standing guard (feed, see SetGuardLegs)
 const uint64_t kFistsHash = integ::CNameHash("w_melee_fists");
 
 // detour-side state (single entrant via g_busy)
@@ -74,6 +75,9 @@ int64_t g_borderTicks = 0;
 std::atomic<bool> g_borderActive{false};
 std::atomic<uint64_t> g_borderCalls{0}, g_planted{0}, g_steps{0}, g_hipsLimited{0}, g_tailCalls{0};
 std::atomic<uint64_t> g_kneeHinge{0};
+// knee guard of the borders (setting body.kneeGuard, mm/KneeGuard.hpp limits): detour side, owned through g_busy
+core::BorderKneeGuardState g_borderKnee;
+std::atomic<uint64_t> g_kneeClamps{0}, g_kneeRate{0};
 uint64_t g_loggedCalls = 0, g_loggedGuardCalls = 0, g_loggedBorderCalls = 0; // game thread (FormatLogLine)
 std::atomic<int64_t> g_costTicks{0}, g_costMax{0};
 std::atomic<int32_t> g_lastClip{-1};
@@ -130,6 +134,7 @@ float Age(int64_t aNow, int64_t aThen)
 // held melee weapon states: hold, charged hold, block, targeting, deflect (a held block reports deflect from its start); the clip clock
 // stands there while the upper body is still
 bool HoldState(int32_t aState) { return aState >= 6 && aState <= 10; }
+constexpr int32_t kMeleeIdle = 2; // PSM melee weapon Idle (the guard between strikes)
 
 void HardReset()
 {
@@ -141,6 +146,7 @@ void HardReset()
     g_stateBody = -1;
     g_lastTicks = 0;
     g_border = core::BorderState{};
+    g_borderKnee = core::BorderKneeGuardState{};
     g_borderTicks = 0;
     g_borderActive.store(false, std::memory_order_relaxed);
     g_last.Publish(LastWrite{});
@@ -258,6 +264,23 @@ void SetMeleeState(int32_t aState, float aPlanarSpeed)
 
 namespace
 {
+// Knee guard after BorderStep (aRef = the lower body before it); off or inactive borders reset its state.
+void BorderKnee(uint8_t* aBones, uint32_t aCount, const core::LowerRig& aRig, const core::LowerModel* aRef, float aDt)
+{
+    if (!aRef || !g_border.active || !mm::kneeguard::Enabled())
+    {
+        g_borderKnee = core::BorderKneeGuardState{};
+        return;
+    }
+    core::BorderKneeGuardInfo ki;
+    core::BorderKneeGuard(g_borderKnee, g_border, aBones, aCount, aRig, *aRef, aDt, mm::kneeguard::g_stageMax.load(std::memory_order_relaxed),
+                          mm::kneeguard::g_stageRate.load(std::memory_order_relaxed), &ki);
+    if (ki.clamped > 0)
+        g_kneeClamps.fetch_add(1, std::memory_order_relaxed);
+    if (ki.rateLimited > 0)
+        g_kneeRate.fetch_add(1, std::memory_order_relaxed);
+}
+
 // Borders after the layer stopped writing (the incoming pose of the following calls): a planted foot steps to it or is released, the
 // Hips height offset decays. Ends by itself (BorderState::active = false).
 void BorderTail(uint8_t* aBones, uint32_t aCount, void* aRig, int64_t aNowTicks)
@@ -270,6 +293,7 @@ void BorderTail(uint8_t* aBones, uint32_t aCount, void* aRig, int64_t aNowTicks)
     if (!g_rig.Read(rm) || rm.rigPtr != reinterpret_cast<uint64_t>(aRig) || !(Age(aNowTicks, g_borderTicks) <= mm::meleebase::kMaxGapSeconds))
     {
         g_border = core::BorderState{};
+        g_borderKnee = core::BorderKneeGuardState{};
         g_borderActive.store(false, std::memory_order_relaxed);
         g_busy.clear(std::memory_order_release);
         return;
@@ -277,8 +301,11 @@ void BorderTail(uint8_t* aBones, uint32_t aCount, void* aRig, int64_t aNowTicks)
     const float dt = g_borderTicks != 0 ? Age(aNowTicks, g_borderTicks) : 0.0f;
     g_borderTicks = aNowTicks;
     core::BorderInfo bi;
+    core::LowerModel ref;
+    const bool haveRef = core::ComputeLowerModel(aBones, aCount, rm.lower, ref);
     core::BorderStep(g_border, aBones, aCount, rm.lower, nullptr, false, 0.0f, dt, &bi,
                      g_capsuleSpeed.load(std::memory_order_relaxed) > core::kCapsuleMoveSpeed);
+    BorderKnee(aBones, aCount, rm.lower, haveRef ? &ref : nullptr, dt);
     g_tailCalls.fetch_add(1, std::memory_order_relaxed);
     if (bi.planted > 0)
         g_planted.fetch_add(1, std::memory_order_relaxed);
@@ -294,6 +321,7 @@ void BorderTail(uint8_t* aBones, uint32_t aCount, void* aRig, int64_t aNowTicks)
 } // namespace
 void SetEnabled(bool aOn) { g_enabled.store(aOn, std::memory_order_relaxed); }
 void SetSwitchBlend(bool aOn) { g_switchBlend.store(aOn, std::memory_order_relaxed); }
+void SetGuardLegs(bool aOn) { g_guardLegs.store(aOn, std::memory_order_relaxed); }
 
 void Apply(uint8_t* aBones, uint32_t aCount, void* aRig, float aLowerScale, int64_t aNowTicks)
 {
@@ -351,6 +379,7 @@ void Apply(uint8_t* aBones, uint32_t aCount, void* aRig, float aLowerScale, int6
     if (g_borderTicks != 0 && !(Age(aNowTicks, g_borderTicks) <= mm::meleebase::kMaxGapSeconds))
     {
         g_border = core::BorderState{}; // a gap (no FK calls): the plants are stale
+        g_borderKnee = core::BorderKneeGuardState{};
         g_borderTicks = 0;
     }
     const float dt = g_lastTicks != 0 ? Age(aNowTicks, g_lastTicks) : 0.0f;
@@ -370,7 +399,10 @@ void Apply(uint8_t* aBones, uint32_t aCount, void* aRig, float aLowerScale, int6
     // the full-body fade multiplies the write (the state keeps easing on its own timeline)
     const float wEff = w * fade;
     core::LowerModel pre;
-    const bool havePre = wEff > 0.0f && !g_border.active && core::ComputeLowerModel(aBones, aCount, rm.lower, pre);
+    // standing guard legs: the full-body fade blends the guard stance of the game pose in Idle; the borders take it as a write of
+    // the fade's weight, so the feet are planted at its start and step into the stance (and back out of it with the return)
+    const bool guardHold = g_guardLegs.load(std::memory_order_relaxed) && g_meleeState.load(std::memory_order_relaxed) == kMeleeIdle;
+    const bool havePre = (wEff > 0.0f || guardHold) && !g_border.active && core::ComputeLowerModel(aBones, aCount, rm.lower, pre);
     bool wrote = false;
     if (wEff > 0.0f && core::WriteLower(aBones, aCount, rm.lower, pose, wEff))
     {
@@ -383,9 +415,17 @@ void Apply(uint8_t* aBones, uint32_t aCount, void* aRig, float aLowerScale, int6
     {
         const float bdt = g_borderTicks != 0 ? Age(aNowTicks, g_borderTicks) : 0.0f;
         g_borderTicks = aNowTicks;
+        // in the standing guard the whole lower body is shown at the fade (the game's stance with what the layer wrote of the clip's
+        // guard ends over it): the borders take the fade as the weight
+        const bool hold = guardHold;
+        const float bw = hold ? std::fmax(fade, wEff) : wEff;
         core::BorderInfo bi;
-        const bool border = core::BorderStep(g_border, aBones, aCount, rm.lower, havePre ? &pre : nullptr, wrote, wEff, bdt, &bi,
-                                             g_capsuleSpeed.load(std::memory_order_relaxed) > core::kCapsuleMoveSpeed);
+        core::LowerModel ref;
+        const bool haveRef = (wrote || hold || g_border.active) && core::ComputeLowerModel(aBones, aCount, rm.lower, ref);
+        const bool border = core::BorderStep(g_border, aBones, aCount, rm.lower, havePre ? &pre : nullptr, wrote || hold, bw, bdt, &bi,
+                                             g_capsuleSpeed.load(std::memory_order_relaxed) > core::kCapsuleMoveSpeed, true, true, fade,
+                                             hold && fade >= 0.999f);
+        BorderKnee(aBones, aCount, rm.lower, haveRef ? &ref : nullptr, bdt);
         g_lastHipsOffset.store(bi.hipsOffset, std::memory_order_relaxed);
         if (border)
         {
@@ -449,6 +489,8 @@ Counters GetCounters()
     c.steps = g_steps.load();
     c.hipsLimited = g_hipsLimited.load();
     c.kneeHinge = g_kneeHinge.load();
+    c.kneeClamps = g_kneeClamps.load();
+    c.kneeRate = g_kneeRate.load();
     c.girdleHeld = g_girdleHeld.load();
     c.girdlePassed = g_girdlePassed.load();
     const double us = 1e6 / Freq();
@@ -488,7 +530,7 @@ bool FormatLogLine(char* aBuf, size_t aLen)
         aBuf, aLen,
         "UTPP MELEEPOSE calls=%llu written=%llu held=%llu relocks=%llu frozen=%llu toBase=%llu busy=%llu noTable=%llu noWeapon=%llu "
         "border=%llu tail=%llu planted=%llu steps=%llu hipsLimited=%llu guardCalls=%llu guardReplaced=%llu guardPassed=%llu "
-        "guardBusy=%llu w=%.2f state=%d kneeHinge=%llu girdleHeld=%llu girdlePassed=%llu",
+        "guardBusy=%llu w=%.2f state=%d kneeHinge=%llu girdleHeld=%llu girdlePassed=%llu kneeClamp=%llu kneeRate=%llu",
         static_cast<unsigned long long>(c.calls), static_cast<unsigned long long>(c.written), static_cast<unsigned long long>(c.held),
         static_cast<unsigned long long>(c.relocks), static_cast<unsigned long long>(c.frozen), static_cast<unsigned long long>(c.toBase),
         static_cast<unsigned long long>(c.busy), static_cast<unsigned long long>(c.noTable), static_cast<unsigned long long>(c.noWeapon),
@@ -498,7 +540,8 @@ bool FormatLogLine(char* aBuf, size_t aLen)
         static_cast<unsigned long long>(c.guardHeld), static_cast<unsigned long long>(c.guardPassed),
         static_cast<unsigned long long>(c.guardBusy), static_cast<double>(g_lastWeight.load()), g_meleeState.load(),
         static_cast<unsigned long long>(c.kneeHinge), static_cast<unsigned long long>(c.girdleHeld),
-        static_cast<unsigned long long>(c.girdlePassed));
+        static_cast<unsigned long long>(c.girdlePassed), static_cast<unsigned long long>(c.kneeClamps),
+        static_cast<unsigned long long>(c.kneeRate));
     return n > 0 && size_t(n) < aLen;
 }
 

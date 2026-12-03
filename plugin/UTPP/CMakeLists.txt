@@ -1025,7 +1025,9 @@ add_test(NAME utpp_melee_pose_test COMMAND utpp_melee_pose_test "${CMAKE_CURRENT
          "${CMAKE_CURRENT_SOURCE_DIR}/../../../Build/test-data/melee_pose/melee_pose_guard_female_helpers.bin"
          "${CMAKE_CURRENT_SOURCE_DIR}/../../../Build/test-data/melee_pose/melee_pose_border_female.bin"
          "${CMAKE_CURRENT_SOURCE_DIR}/../../../Build/test-data/melee_pose/melee_pose_border_female_run.bin"
-         "${CMAKE_CURRENT_SOURCE_DIR}/../../../Build/test-data/melee_pose/melee_pose_border_male.bin")
+         "${CMAKE_CURRENT_SOURCE_DIR}/../../../Build/test-data/melee_pose/melee_pose_border_male.bin"
+         "${CMAKE_CURRENT_SOURCE_DIR}/../../../Build/test-data/melee_pose/melee_pose_knee_return_female.bin"
+         "${CMAKE_CURRENT_SOURCE_DIR}/../../../Build/test-data/melee_pose/melee_pose_knee_return_female_plain.bin")
 # recorded fists sequences through the production glue (MeleeBaseReplay.hpp with the full pose step)
 add_executable(utpp_melee_pose_replay_test tests/MeleePoseReplayTest.cpp tests/MeleeBaseReplay.hpp src/mm/MeleePose.cpp src/mm/MeleeBase.cpp
                src/mm/MeleeBaseData.cpp src/mm/MeleePose.hpp src/mm/MeleePoseRuntime.hpp src/mm/MeleeBase.hpp src/mm/MeleeBaseData.hpp

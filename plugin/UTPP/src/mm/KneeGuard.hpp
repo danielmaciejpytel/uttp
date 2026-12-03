@@ -114,6 +114,45 @@ inline Chain Fk(const LegRig& aRig, const float* aPose)
 }
 } // namespace detail
 
+// Pelvis forward of a pose from its two hip joints (horizontal, perpendicular to the hip joint line). False for a degenerate line.
+inline bool PelvisForward(const math::Vec3& aHipL, const math::Vec3& aHipR, math::Vec3& aFwd)
+{
+    const math::Vec3 hl = aHipR - aHipL;
+    math::Vec3 fwd{-hl.y, hl.x, 0.0f};
+    const float fl = std::sqrt(fwd.x * fwd.x + fwd.y * fwd.y);
+    if (!(fl > 1e-4f))
+        return false;
+    aFwd = fwd * (1.0f / fl);
+    return true;
+}
+
+// One leg on model positions (hip, knee, ankle) against the pelvis forward aFwd of the same pose.
+inline LegKnee MeasureLeg(const math::Vec3& aFwd, const math::Vec3& aHip, const math::Vec3& aKnee, const math::Vec3& aAnkle)
+{
+    LegKnee k;
+    const math::Vec3 ax = aAnkle - aHip;
+    const float al = std::sqrt(math::Dot(ax, ax));
+    if (!(al > 1e-3f))
+        return k;
+    const math::Vec3 axis = ax * (1.0f / al);
+    const math::Vec3 a = aKnee - aHip, b = aAnkle - aKnee;
+    const math::Vec3 perp = a - axis * math::Dot(a, axis);
+    const math::Vec3 ref = aFwd - axis * math::Dot(aFwd, axis);
+    const float pl = std::sqrt(math::Dot(perp, perp)), rl = std::sqrt(math::Dot(ref, ref));
+    if (!(rl > 1e-3f))
+        return k; // leg along the pelvis forward: no reference
+    k.ok = true;
+    k.angle = std::atan2(math::Dot(axis, math::Cross(ref, perp)), math::Dot(ref, perp));
+    const float la = std::sqrt(math::Dot(a, a)), lb = std::sqrt(math::Dot(b, b));
+    const float cb = la > 1e-4f && lb > 1e-4f ? std::fmax(-1.0f, std::fmin(1.0f, math::Dot(a, b) / (la * lb))) : 1.0f;
+    const float bendDeg = std::acos(cb) / kDegToRad;
+    k.trust = detail::Smooth((pl - kMinKneeOffset) / (kFullKneeOffset - kMinKneeOffset)) *
+              detail::Smooth((kMaxBendDeg - bendDeg) / kBendFadeDeg);
+    if (!std::isfinite(k.angle) || !std::isfinite(k.trust))
+        k = LegKnee{};
+    return k;
+}
+
 // Both legs of aPose (numBones x 7 floats, database local space).
 inline void Measure(const LegRig& aRig, const float* aPose, LegKnee (&aOut)[2])
 {
@@ -123,36 +162,11 @@ inline void Measure(const LegRig& aRig, const float* aPose, LegKnee (&aOut)[2])
     const detail::Chain c = detail::Fk(aRig, aPose);
     if (!c.ok)
         return;
-    const math::Vec3 hl = c.hip[1].p - c.hip[0].p;
-    math::Vec3 fwd{-hl.y, hl.x, 0.0f};
-    const float fl = std::sqrt(fwd.x * fwd.x + fwd.y * fwd.y);
-    if (!(fl > 1e-4f))
+    math::Vec3 fwd{};
+    if (!PelvisForward(c.hip[0].p, c.hip[1].p, fwd))
         return;
-    fwd = fwd * (1.0f / fl);
     for (int s = 0; s < 2; ++s)
-    {
-        const math::Vec3 ax = c.ankle[s].p - c.hip[s].p;
-        const float al = std::sqrt(math::Dot(ax, ax));
-        if (!(al > 1e-3f))
-            continue;
-        const math::Vec3 axis = ax * (1.0f / al);
-        const math::Vec3 a = c.knee[s].p - c.hip[s].p, b = c.ankle[s].p - c.knee[s].p;
-        const math::Vec3 perp = a - axis * math::Dot(a, axis);
-        const math::Vec3 ref = fwd - axis * math::Dot(fwd, axis);
-        const float pl = std::sqrt(math::Dot(perp, perp)), rl = std::sqrt(math::Dot(ref, ref));
-        if (!(rl > 1e-3f))
-            continue; // leg along the pelvis forward: no reference
-        LegKnee& k = aOut[s];
-        k.ok = true;
-        k.angle = std::atan2(math::Dot(axis, math::Cross(ref, perp)), math::Dot(ref, perp));
-        const float la = std::sqrt(math::Dot(a, a)), lb = std::sqrt(math::Dot(b, b));
-        const float cb = la > 1e-4f && lb > 1e-4f ? std::fmax(-1.0f, std::fmin(1.0f, math::Dot(a, b) / (la * lb))) : 1.0f;
-        const float bendDeg = std::acos(cb) / kDegToRad;
-        k.trust = detail::Smooth((pl - kMinKneeOffset) / (kFullKneeOffset - kMinKneeOffset)) *
-                  detail::Smooth((kMaxBendDeg - bendDeg) / kBendFadeDeg);
-        if (!std::isfinite(k.angle) || !std::isfinite(k.trust))
-            k = LegKnee{};
-    }
+        aOut[s] = MeasureLeg(fwd, c.hip[s].p, c.knee[s].p, c.ankle[s].p);
 }
 
 // Turns thigh and shin of one leg of aPose about its hip-ankle axis by aAngle (rad); the foot keeps its model rotation. False (pose
@@ -186,6 +200,7 @@ inline bool RotateLeg(const LegRig& aRig, float* aPose, int aSide, float aAngle)
 inline std::atomic<uint64_t> g_stageClamps{0};
 inline std::atomic<bool> g_on{true}; // setting body.kneeGuard (the host mirrors it; DLL default on)
 inline std::atomic<float> g_stageMax{Config{}.maxAfterSwivel}; // rad, limit of ClampStage (the host mirrors Config::maxAfterSwivel)
+inline std::atomic<float> g_stageRate{Config{}.maxRate};       // rad/s, rate limit of the stateful stages on the animation thread (Config::maxRate)
 inline bool Enabled() { return g_on.load(std::memory_order_relaxed); }
 
 // Animation thread, stateless: aBefore = Measure of the pose before the stages that ran on it, aPose = the pose after them. The knee

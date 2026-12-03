@@ -718,6 +718,7 @@ bool (*g_meleeAimLogSource)(char*, size_t) = nullptr; // Main.cpp: meleeaim::For
 int64_t g_meleePoseLogTicks = 0;        // last 'UTPP MELEEPOSE' line (trace, 1 Hz)
 bool (*g_meleePoseLogSource)(char*, size_t) = nullptr; // Main.cpp: meleepose::FormatLogLine (null in the offline builds)
 void (*g_meleePoseStateSink)(int32_t, float) = nullptr; // Main.cpp: meleepose::SetMeleeState (null in the offline builds)
+void (*g_meleePoseGuardSink)(bool) = nullptr;           // Main.cpp: meleepose::SetGuardLegs (null in the offline builds)
 // melee round 3 (2026-11-09 review, mm/MeleeFullBody.hpp): full-body allowed PSM.MeleeWeapon states + the melee guard
 uint32_t g_meleeFullStates = mm::melee::kFullBodyDefaultStates; // UTPPSetMeleeFullBodyStates (a setting: kept by resets)
 bool g_meleeGuardFlag = false;          // UTPPSetMeleeGuard (script: guard-capable melee weapon drawn, UTPP third person on foot)
@@ -5767,6 +5768,8 @@ void Feed(const FeedInput& aRawIn)
         fi.flag = g_meleeFullFlag && g_meleeFullSetting;
         fi.meleeMask = terms.fullMelee;        // the melee mask reason with the upper body from the game (unchanged term)
         fi.guard = terms.fullGuard;            // stage 2 of the guard (melee.guardFullBody): adds Idle 2 only
+        if (g_meleePoseGuardSink) // the melee pose borders step the feet into and out of the standing guard stance
+            g_meleePoseGuardSink(terms.fullGuard && g_meleeState == mm::melee::kMwIdle);
         fi.meleeState = g_meleeState;          // review finding 1: only states whose third-person clips exist ...
         fi.allowedStates = g_meleeFullStates;  // ... (default: the attacks without ThrowAttack)
         fi.owner = baseMaskOwner && aIn.tppActive && g_releaseReasons == 0;
@@ -8320,6 +8323,7 @@ bool SetKneeGuardParams(float aMaxAfterSwivelDeg, float aMaxRateDegS)
     if (!g_kneeGuard.SetConfig(c))
         return false;
     kneeguard::g_stageMax.store(c.maxAfterSwivel, std::memory_order_relaxed);
+    kneeguard::g_stageRate.store(c.maxRate, std::memory_order_relaxed);
     return true;
 }
 
@@ -8833,6 +8837,11 @@ void SetMeleePoseStateSink(void (*aSink)(int32_t, float))
 {
     std::lock_guard lock(g_mutex);
     g_meleePoseStateSink = aSink;
+}
+void SetMeleePoseGuardSink(void (*aSink)(bool))
+{
+    std::lock_guard lock(g_mutex);
+    g_meleePoseGuardSink = aSink;
 }
 
 std::string MeleeFullBodyStatus()

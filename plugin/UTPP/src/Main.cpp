@@ -4668,6 +4668,7 @@ void OnLoad()
         motionhost::SetMeleeAimLogSource(&utpp::meleeaim::FormatLogLine); // 'UTPP MELEEAIM' (trace only, 4 Hz)
         motionhost::SetMeleePoseLogSource(&utpp::meleepose::FormatLogLine); // 'UTPP MELEEPOSE' (trace only, 1 Hz)
         motionhost::SetMeleePoseStateSink(&utpp::meleepose::SetMeleeState); // melee full pose: PSM melee weapon state
+        motionhost::SetMeleePoseGuardSink(&utpp::meleepose::SetGuardLegs);  // melee full pose: the standing guard stance
         const bool dbOk = !path.empty() && motionhost::LoadDatabase(path);
         const std::string st = motionhost::Status();
         if (dbOk)

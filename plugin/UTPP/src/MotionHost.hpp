@@ -289,6 +289,9 @@ void SetMeleePoseLogSource(bool (*aSource)(char*, size_t));
 // Melee full pose: receives the PSM melee weapon state and the planar capsule speed (m/s) of every feed (Main.cpp:
 // meleepose::SetMeleeState; null = none).
 void SetMeleePoseStateSink(void (*aSink)(int32_t, float));
+// Melee full pose: receives every feed whether the full-body gate holds the legs for the standing guard (melee.guardFullBody:
+// the guard is wanted, its legs setting is on and PSM.MeleeWeapon is Idle) (Main.cpp: meleepose::SetGuardLegs; null = none).
+void SetMeleePoseGuardSink(void (*aSink)(bool));
 std::string MeleeFullBodyStatus();
 // Hold last pose (default on; off = 0.6.1). In TPP the game's own full-body pose is a T-pose outside the states
 // it animates, so a closure keeps the MM body (no fade-out, no reopen hold; without feeds Tick republishes the last pose):
