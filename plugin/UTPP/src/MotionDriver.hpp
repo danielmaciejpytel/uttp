@@ -104,6 +104,10 @@ void SetLivePoseHistory(bool aOn);
 // it even with the live pose history off, and a reversal jump into a moving turn reads it. Off: no re-rank, also with the live pose
 // history on (offline A/B).
 void SetTurnFootPhase(bool aOn);
+// Shown pose for the stop foot-phase re-rank (motion::MatcherConfig::stopFootPhase): the published pose
+// ring is kept for it, and a stop picked with the stick released on the stand ground reads it. On by default in the DLL; off: no re-rank (the earlier pick).
+void SetStopFootPhase(bool aOn);
+bool StopFootPhase();
 void RecordPublishedPose(const mm::BoneTransform* aPose, uint32_t aNumBones, float aDt, float aOffX, float aOffY, float aOffYaw);
 bool Enabled();
 bool SetRigBody(int32_t aBody);                                             // false = invalid value (ignored)
@@ -300,6 +304,12 @@ struct TurnFootOutcome
     uint64_t kept = 0, changed = 0, refused = 0;
 };
 TurnFootOutcome TestTurnFootPhaseOutcome();
+// test targets only: stop foot-phase re-rank: searches that received the shown pose, trajectory winner kept, re-ranked row picked.
+struct StopFootOutcome
+{
+    uint64_t searches = 0, kept = 0, changed = 0;
+};
+StopFootOutcome TestStopFootPhaseOutcome();
 // test targets only: the ground dodge clip of the last v2 Step (mm/Dodge.hpp).
 struct DodgeProbe
 {

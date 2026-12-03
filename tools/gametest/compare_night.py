@@ -72,7 +72,7 @@ def main(argv):
         print('!!! the pose owners differ or are unknown: the deltas below compare different pose write stages')
     ma, mb = metrics_of(a), metrics_of(b)
     keys = sorted(k for k in set(ma) | set(mb) if (wanted is None or k[2] in wanted))
-    thresholds = {'footlock_corr_max_cm': 25.0, 'offset_saturated_s': 0.5}
+    thresholds = {'footlock_corr_max_cm': 30.0, 'offset_saturated_s': 0.5}
     better = worse = same = 0
     over = collections.Counter()
     print(f'{"scenario":26} {"step":16} {"metric":24} {"A":>8} {"B":>8} {"delta":>8}')

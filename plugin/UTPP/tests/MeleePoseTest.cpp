@@ -2015,8 +2015,8 @@ void RunKneeReturnWindow(const char* aLabel, const PoseTables& aT, const meleepo
             incoming[s] = k[0][s]; // the last frame: the locomotion pose after the hand-back
         }
         if (trace && std::strcmp(trace, aLabel) == 0)
-            std::printf("    rec f%3zu ph%d w %.2f wr%d | kvt L %6.1f %6.1f %6.1f  R %6.1f %6.1f %6.1f (recorded / without / with) feet %d%d k %.2f %.2f\n", f,
-                        aPhase[f], aWeight[f], aWriting[f], k[0][0], k[1][0], k[2][0], k[0][1], k[1][1], k[2][1], int(fix.foot[0].mode),
+            std::printf("    rec f%3zu dt %.4f ph%d w %.2f wr%d | kvt L %6.1f %6.1f %6.1f  R %6.1f %6.1f %6.1f (recorded / without / with) feet %d%d k %.2f %.2f\n", f,
+                        aDt[f], aPhase[f], aWeight[f], aWriting[f], k[0][0], k[1][0], k[2][0], k[0][1], k[1][1], k[2][1], int(fix.foot[0].mode),
                         int(fix.foot[1].mode), fix.foot[0].clipK, fix.foot[1].clipK);
     }
     std::printf("  %-16s knee return on the recorded frames, knee vs toe L/R (deg) in the fade, largest: recorded %5.1f %5.1f -> without the fix "
@@ -2036,6 +2036,11 @@ void RunKneeReturnWindow(const char* aLabel, const PoseTables& aT, const meleepo
         fadeOver = std::fmax(fadeOver, heldMax[2][s] - std::fmax(15.0f, std::fabs(clip[s]) + 1.0f));
     Check(fadeOver <= 0.0f, "knee return (recorded): knees within 15 deg of the toe line in the fade (or the clip's own)", fadeOver);
     Check(fadeMax[0][1] > 20.0f, "knee return (recorded): the recording shows the right knee swing of the hand-back", fadeMax[0][1]);
+    // the hand-back turns no knee faster than the recording / the borders without the fix, or the knee guard's rate (+15 deg/s)
+    float rateOver = -1e9f;
+    for (int s = 0; s < 2; ++s)
+        rateOver = std::fmax(rateOver, rate[2][s] - std::fmax(std::fmax(rate[0][s], rate[1][s]), kneeguard::Config{}.maxRate / kneeguard::kDegToRad) - 15.0f);
+    Check(rateOver <= 0.0f, "knee return (recorded): knee speed within the recording or the knee guard rate", rateOver);
     // (2) modelled incoming pose
     layermodel::LayerOptions offOpt, onOpt;
     offOpt.returnFix = offOpt.kneeGuard = false;

@@ -314,7 +314,8 @@ local RETIRED_KEYS = { ["perspective.enforceWithRef"] = true,
   ["bind.camera_zoom_out"] = true, ["bind.loothead_kill"] = true,
   ["mm.turnSteering"] = true, ["mm.steerActiveOnly"] = true,
   ["mm.bodyYawOffset"] = true, ["mm.bodyYawOffsetFemale"] = true, ["mm.bodyYawOffsetMale"] = true,
-  ["camera.predictBodyTurn"] = true }
+  ["camera.predictBodyTurn"] = true,
+  ["mm.stopFootPhase"] = true }
 
 -- keys replaced by a new key with a converted value. Load converts the stored value (when the file has no value of
 -- the new key; a stored new key wins) and drops the old key like a retired one (the next Save no longer writes it; the Mod
