@@ -990,6 +990,48 @@ class MacroTests(unittest.TestCase):
     def cet(self, text):
         self.append('[2026-10-07 23:00:00.000] [info] [1] [UTPP] UTPP CET ' + text)
 
+    def _reload_stub(self, later):
+        """reload_in_session with the console echo stubbed; `later` = log lines that come after the load request (on the first
+        wait of the guard)."""
+        self.n.args.background = True
+        self.n.args.reload_in_session = 1
+        self.n.args.reload_settle = 1.0
+        self.n.args.launch_timeout = 5.0
+        self.n.step = lambda name: {'name': name}
+        self.n.done = lambda st, *a, **k: None
+
+        def cv(pad, g, cmd, echo, label, timeout=3.0):
+            self.cet('[night] RELOAD sent ok=true nil')
+            return '[night] RELOAD sent ok=true nil'
+        self.n.console_verified = cv
+        test = self
+
+        class G(_G):
+            fed = False
+
+            def wait(self, s):
+                if not G.fed:
+                    G.fed = True
+                    for line in later:
+                        test.append(line)
+                night.time.sleep(s)
+        self.n.guard = lambda: G()
+
+    def test_reload_waits_for_the_rearm_not_any_gameplay_line(self):
+        self._reload_stub(['[2026-10-07 23:00:01.000] [info] [1] [UTPP] MMGATE open w=1'])     # the old session still running
+        with self.assertRaises(night.CycleError):
+            self.n.reload_in_session(None)
+
+    def test_reload_records_the_load_lines(self):
+        self._reload_stub(['[2026-10-07 23:00:01.000] [info] [1] [UTPP] MMGATE open w=1',
+                           '[2026-10-07 23:00:02.000] [info] [1] [UTPP] UTPP: player animated object/tracks changed, re-arming',
+                           '[2026-10-07 23:00:02.100] [info] [1] [UTPP] UTPP boot pose: on (stand idle M_Neutral_Stand_Idle_Loop) '
+                           '0.05 s after the arm, rig 619 bones'])
+        self.n.reload_in_session(None)
+        lines = self.n.cycle['reloads'][0]['lines']
+        self.assertEqual(len(lines), 2)
+        self.assertIn('UTPP boot pose: on', lines[1])
+
     def test_weapon_pass_and_fail(self):
         polls = iter([{'weapon': True}, {'weapon': False}])          # confirmed at the first poll
         self.n.poll_pos = lambda g, pad=None, timeout=None: next(polls)

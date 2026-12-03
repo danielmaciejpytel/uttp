@@ -571,6 +571,8 @@ void Uninstall();
 
 // ---- MMDriver seam (game thread, under the v1 g_mutex)
 void OnArmed(uint64_t aRig, const std::vector<uint64_t>& aGameHashes, const std::vector<int16_t>& aGameParents);
+// v1 re-arm keep (MotionHooks::armedKeep): new rig and bone map, running state kept.
+void OnArmedKeep(uint64_t aRig, const std::vector<uint64_t>& aGameHashes, const std::vector<int16_t>& aGameParents);
 void OnDisarmed();
 // aRaw = Feed's unconditioned input (6.10: raw locoState / psmBlock). True = a v2 pose is ready for this feed.
 bool Step(const motionhost::FeedInput& aRaw, uint32_t aEffGate, float aDt);

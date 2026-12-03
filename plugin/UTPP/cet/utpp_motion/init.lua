@@ -121,6 +121,10 @@
 --                  M.OPTIONS: it acts on every pose owner) - the local bone lengths of the spine, neck, head, legs, feet, forearms and
 --                  hands are not lengthened beyond V's own length band when a game animation pulls the joints apart; shortening
 --                  (an authored squash) is left alone (native UTPPSetRigLengthGuard).
+--   mm.loadPose bool, default true ("Keep V posed while loading"; DLL default on, sent by its own apply, not with M.OPTIONS) -
+--                  after every arm (save load) the DLL shows a standing idle until the first locomotion feed while the camera
+--                  writes the third-person view and reports V on foot (utpp_camera's UTPPSetBootPose heartbeat), and a re-arm to
+--                  a rig that only grew keeps the published weight (native UTPPSetMMLoadPose).
 --   mm.footYawLock bool, default true ("Planted feet keep their direction"; DLL default on, the value is sent with the other
 --                  M.OPTIONS) - a planted foot keeps the direction it points in while the body turns over it (turned about its toe)
 --                  instead of twisting on the ground with the animation; after a large turn it follows the animation through a spring
@@ -1073,6 +1077,13 @@ function M.RegisterSettings(core)
       .. "after loading. Off = the game's animation is shown as it is.",
     -- not an M.OPTIONS entry: the guard acts on every pose owner, so it is sent whether or not the motion driver is on
     apply = function(v) pcall(function() return Game.UTPPSetRigLengthGuard(v ~= false) end) end })
+  core.Register({ key = "mm.loadPose", section = "animation", type = "bool", default = true,
+    label = "Keep V posed while loading",
+    desc = "Right after a save loads, V stands in a relaxed idle pose until the game starts moving her, instead of the empty pose "
+      .. "with spread arms the game shows there. When the game adds parts to V's body just after loading, her pose continues "
+      .. "without a short drop (default). Off = as in earlier versions.",
+    -- not an M.OPTIONS entry: the load pose is v1 host state (it also covers the time before the motion driver runs)
+    apply = function(v) pcall(function() return Game.UTPPSetMMLoadPose(v ~= false) end) end })
   core.Register({ key = "mm.pelvisYawTrim", section = "animation", type = "float", default = 2, min = -10, max = 10, step = 0.5,
     label = "Run pelvis yaw trim (deg)",
     desc = "Turns V's hips around the vertical axis while she walks, runs or sprints forward (+ = to the left, - = to the right); her "

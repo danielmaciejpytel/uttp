@@ -170,6 +170,14 @@ add_executable(utpp_mm_speedcal_test tests/MMSpeedCalibrationTest.cpp src/mm/Spe
 target_compile_options(utpp_mm_speedcal_test PRIVATE ${UTPP_WARNINGS} /EHsc)
 add_test(NAME utpp_mm_speedcal_test COMMAND utpp_mm_speedcal_test "${UTPP_MMDB_TEST_FILE}" "${UTPP_MMDB_FULL_TEST_FILE}")
 
+# ---- Offline load pose test (boot pose after an arm, re-arm keep for a grown rig, T-pose watchdog; real MMDriver; not shipped) ----
+add_executable(utpp_mm_loco_load_pose_test tests/MMLoadPoseTest.cpp src/MotionHost.cpp src/MotionHost.hpp src/BaseDatabase.hpp
+  src/State.hpp)
+target_link_libraries(utpp_mm_loco_load_pose_test PRIVATE bcrypt)
+target_compile_definitions(utpp_mm_loco_load_pose_test PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE)
+target_compile_options(utpp_mm_loco_load_pose_test PRIVATE ${UTPP_WARNINGS} /EHsc)
+add_test(NAME utpp_mm_loco_load_pose_test COMMAND utpp_mm_loco_load_pose_test "${UTPP_MMDB_TEST_FILE}" "${UTPP_MMDB_FULL_TEST_FILE}")
+
 # ---- Offline 0.5.2 stance-change transition curation test (real MMDriver; not shipped) ----
 add_executable(utpp_mm_stance_test tests/MMStanceTransitionTest.cpp src/MotionHost.cpp src/MotionHost.hpp src/mm/Steering.hpp)
 target_link_libraries(utpp_mm_stance_test PRIVATE bcrypt)
@@ -798,6 +806,14 @@ if(DEFINED _utpp_mdmotion_data_native)
     target_compile_definitions(utpp_motion_driver_slide_host_test PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE UTPP_MOTION_DRIVER_TEST_TRAV)
     target_link_libraries(utpp_motion_driver_slide_host_test PRIVATE bcrypt)
     add_test(NAME utpp_motion_driver_slide_host_test COMMAND utpp_motion_driver_slide_host_test "${_utpp_mdmotion_data_native}" "${UTPP_MMDB_TEST_FILE}")
+    # load pose through the real host + driver: boot pose -> first driver feeds, grown-rig re-arm keep while the driver runs / hands in
+    add_executable(utpp_mm_loco_load_pose_driver_test tests/MMLoadPoseDriverTest.cpp src/MotionHost.cpp src/MotionDriver.cpp)
+    target_compile_features(utpp_mm_loco_load_pose_driver_test PRIVATE cxx_std_20)
+    target_compile_options(utpp_mm_loco_load_pose_driver_test PRIVATE ${UTPP_WARNINGS} /EHsc)
+    target_compile_definitions(utpp_mm_loco_load_pose_driver_test PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE UTPP_MOTION_DRIVER_TEST_TRAV)
+    target_link_libraries(utpp_mm_loco_load_pose_driver_test PRIVATE bcrypt)
+    add_test(NAME utpp_mm_loco_load_pose_driver_test COMMAND utpp_mm_loco_load_pose_driver_test "${_utpp_mdmotion_data_native}" "${UTPP_MMDB_TEST_FILE}"
+             "${UTPP_MMDB_FULL_TEST_FILE}")
 endif()
 
 # ---- vehicle exit guard of the player's TPP representation (world/TppRepGuard.cpp; self-contained block appended for a trivial merge) ----

@@ -825,6 +825,7 @@ int32_t ArmLocked(bool aLogAlways)
         if (g_armInfo.metaRig != info.metaRig || g_armInfo.trackA != info.trackA || g_armInfo.trackB != info.trackB)
             BodyTraceFlushLocked();
         // Publish: disarm while switching tracks so a half-updated pair is never matched.
+        const int64_t permissionStamp = g_hot.perspectiveWrite.Stamp(); // restored below when the pose is kept (grown rig)
         g_hot.armed.store(false, std::memory_order_release);
         g_hot.perspectiveWrite.Reset();
         earlyruntime::Disarm();
@@ -906,6 +907,11 @@ int32_t ArmLocked(bool aLogAlways)
         utpp::mm::vaultshoulder::rt::OnArmed(info.metaRig, hashes, parents); // vault shoulder limiter: Spine3, shoulders, upper arms (fail closed)
         utpp::mm::riglength::rt::OnArmed(info.metaRig, hashes); // rig length guard: rigid bones by name (fail closed), lengths learned again
         g_hot.armed.store(true, std::memory_order_release);
+        // load pose re-arm keep (the rig only grew, the published pose continues on the new map): the camera's third-person permission of
+        // the moment before the re-arm stays (it still expires on its own), so the writers do not show the game pose until the camera's next
+        // heartbeat
+        if (permissionStamp != 0 && motionhost::LastArmKeptPose())
+            g_hot.perspectiveWrite.Publish(true, permissionStamp);
         PublishBodyTraceContinuousLocked(info, hashes, parents); // continuous capture follows the rig (no-op unless on)
     }
 
@@ -981,7 +987,7 @@ void LogFkCountersIfDue()
         LogInfo("UTPP FK counters (tpp): totalCalls=%llu (+%llu) matchedCalls=%llu (+%llu) appliedCalls=%llu "
             "mmAppliedCalls=%llu (+%llu) badIndexCalls=%llu fault=%d faultCode=0x%08X armed=%d matchMode=%d "
             "matchTag=%llu matchRig=%llu sameCountCalls=%llu lastDescCount=%u rigBones=%u mmBonesWritten=%llu "
-            "mmRigMismatch=%llu mmStaleSkips=%llu mmTornReads=%llu mmActive=%d earlyOwner=%u earlyApplied=%llu",
+            "mmRigMismatch=%llu mmStaleSkips=%llu mmTornReads=%llu mmActive=%d earlyOwner=%u earlyApplied=%llu tposeRisk=%llu",
             static_cast<unsigned long long>(total), static_cast<unsigned long long>(total - s_lastTotal),
             static_cast<unsigned long long>(matched), static_cast<unsigned long long>(matched - s_lastMatched),
             static_cast<unsigned long long>(g_hot.appliedCalls.value.load(std::memory_order_relaxed)),
@@ -998,7 +1004,8 @@ void LogFkCountersIfDue()
             static_cast<unsigned long long>(g_hot.mmStaleSkips.value.load(std::memory_order_relaxed)),
             static_cast<unsigned long long>(g_hot.mmTornReads.value.load(std::memory_order_relaxed)),
             g_hot.mmActive.load(std::memory_order_acquire) ? 1 : 0,
-            static_cast<uint32_t>(earlyruntime::CurrentOwner()), static_cast<unsigned long long>(early.applied));
+            static_cast<uint32_t>(earlyruntime::CurrentOwner()), static_cast<unsigned long long>(early.applied),
+            static_cast<unsigned long long>(motionhost::TposeRiskEpisodes()));
     // Helper recompute counters (first TPP samples only, like the line above): applied > 0 proves that helper records were written;
     // rej[...] counts the hot-gate rejections by reason: 1 ragdoll, 2 gate (disabled/fault/owner/armed/MM off), 3 identity,
     // 4 perspective write window, 5 mapping-cycle receipt, 6 body.
@@ -2520,6 +2527,29 @@ void Native_SetRigLengthGuard(RED4ext::IScriptable*, RED4ext::CStackFrame* aFram
     aFrame->code++;
     utpp::mm::riglength::rt::SetEnabled(on);
     LogInfo("UTPPSetRigLengthGuard(%d)", on ? 1 : 0);
+    if (aOut)
+        *aOut = true;
+}
+
+// ---- load pose (MotionHost.hpp SetLoadPose; CET setting mm.loadPose, default on; DLL default on)
+void Native_SetMMLoadPose(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, bool* aOut, int64_t)
+{
+    bool on = false;
+    RED4ext::GetParameter(aFrame, &on);
+    aFrame->code++;
+    motionhost::SetLoadPose(on);
+    LogInfo("UTPPSetMMLoadPose(%d) -> 1", on ? 1 : 0);
+    if (aOut)
+        *aOut = true;
+}
+// Camera heartbeat for the boot pose (utpp_camera, every 0.2 s while it writes the third-person view): 0 = V not on foot (vehicle,
+// workspot, scene, swimming), 1 = standing, 2 = crouching. Not logged (heartbeat).
+void Native_SetBootPose(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, bool* aOut, int64_t)
+{
+    int32_t mode = 0;
+    RED4ext::GetParameter(aFrame, &mode);
+    aFrame->code++;
+    motionhost::SetBootPose(mode);
     if (aOut)
         *aOut = true;
 }
@@ -4164,6 +4194,19 @@ void PostRegisterTypes()
         rl->AddParam("Bool", "on");
         rl->SetReturnType("Bool");
         rtti->RegisterFunction(rl);
+    }
+    // load pose: setting + camera boot heartbeat
+    {
+        auto* lp = RED4ext::CGlobalFunction::Create("UTPPSetMMLoadPose", "UTPPSetMMLoadPose", &Native_SetMMLoadPose);
+        lp->flags = flags;
+        lp->AddParam("Bool", "on");
+        lp->SetReturnType("Bool");
+        rtti->RegisterFunction(lp);
+        auto* bp = RED4ext::CGlobalFunction::Create("UTPPSetBootPose", "UTPPSetBootPose", &Native_SetBootPose);
+        bp->flags = flags;
+        bp->AddParam("Int32", "mode");
+        bp->SetReturnType("Bool");
+        rtti->RegisterFunction(bp);
     }
 
     // melee full pose: switch blend at a clip switch

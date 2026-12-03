@@ -139,6 +139,7 @@ return {
     ["mm.leanHead"] = "true",
     ["mm.leanHeadScale"] = "0.20000000000000001",
     ["mm.leanScale"] = "0.20000000000000001",
+    ["mm.loadPose"] = "true",
     ["mm.minAnalogWalkSpeed"] = "0.81999999999999995",
     ["mm.motionDriver"] = "true",
     ["mm.neutralAim"] = "true",
@@ -305,6 +306,8 @@ return {
     "apply mm.feminineFigure(true,\"ok\")",
     "native UTPPSetRigLengthGuard(true)",
     "apply body.rigLengthGuard(true,\"ok\")",
+    "native UTPPSetMMLoadPose(true)",
+    "apply mm.loadPose(true,\"ok\")",
     "native UTPPSetMotionPelvisYawTrim(2)",
     "apply mm.pelvisYawTrim(2,\"ok\")",
     "native UTPPSetMotionWalkSpeed(1.8999999999999999)",
@@ -576,6 +579,8 @@ return {
     "apply mm.feminineFigure(true,\"ok\")",
     "native UTPPSetRigLengthGuard(true)",
     "apply body.rigLengthGuard(true,\"ok\")",
+    "native UTPPSetMMLoadPose(true)",
+    "apply mm.loadPose(true,\"ok\")",
     "apply mm.pelvisYawTrim(2,\"ok\")",
     "apply mm.walkToggleSpeed(1.8999999999999999,\"ok\")",
     "apply mm.minAnalogWalkSpeed(0.81999999999999995,\"ok\")",
@@ -1939,6 +1944,14 @@ return {
       ["step"] = 0.050000000000000003,
       ["type"] = "float"
     },
+    ["mm.loadPose"] = {
+      ["default"] = "true",
+      ["hasApply"] = true,
+      ["hold"] = false,
+      ["onOff"] = false,
+      ["section"] = "animation",
+      ["type"] = "bool"
+    },
     ["mm.minAnalogWalkSpeed"] = {
       ["default"] = "0.81999999999999995",
       ["hasApply"] = true,
@@ -2728,6 +2741,7 @@ return {
     ["mm.leanHead"] = "true",
     ["mm.leanHeadScale"] = "0.20000000000000001",
     ["mm.leanScale"] = "0.20000000000000001",
+    ["mm.loadPose"] = "true",
     ["mm.minAnalogWalkSpeed"] = "0.81999999999999995",
     ["mm.motionDriver"] = "true",
     ["mm.neutralAim"] = "true",
@@ -2914,6 +2928,7 @@ return {
     "mm.shoulderWidth",
     "mm.feminineFigure",
     "body.rigLengthGuard",
+    "mm.loadPose",
     "mm.pelvisYawTrim",
     "mm.walkToggleSpeed",
     "mm.minAnalogWalkSpeed",
@@ -3129,6 +3144,7 @@ return {
     "mm.shoulderWidth",
     "mm.feminineFigure",
     "body.rigLengthGuard",
+    "mm.loadPose",
     "mm.pelvisYawTrim",
     "mm.walkToggleSpeed",
     "mm.minAnalogWalkSpeed",
@@ -3334,6 +3350,7 @@ return {
     "apply mm.shoulderWidth(0,\"ok\")",
     "apply mm.feminineFigure(true,\"ok\")",
     "apply body.rigLengthGuard(true,\"ok\")",
+    "apply mm.loadPose(true,\"ok\")",
     "apply mm.pelvisYawTrim(2,\"ok\")",
     "apply mm.walkToggleSpeed(1.8999999999999999,\"ok\")",
     "apply mm.minAnalogWalkSpeed(0.81999999999999995,\"ok\")",
@@ -3549,6 +3566,7 @@ mm.orientWarp=true\r\
 mm.shoulderWidth=0\r\
 mm.feminineFigure=true\r\
 body.rigLengthGuard=true\r\
+mm.loadPose=true\r\
 mm.pelvisYawTrim=2\r\
 mm.walkToggleSpeed=1.9\r\
 mm.minAnalogWalkSpeed=0.82\r\
@@ -3720,6 +3738,7 @@ vehicle.jumpOutSidePush=true\r\
       "mm.shoulderWidth",
       "mm.feminineFigure",
       "body.rigLengthGuard",
+      "mm.loadPose",
       "mm.pelvisYawTrim",
       "mm.walkToggleSpeed",
       "mm.minAnalogWalkSpeed",
@@ -4087,6 +4106,7 @@ vehicle.jumpOutSidePush=true\r\
     ["mm.leanHead"] = "true",
     ["mm.leanHeadScale"] = "0.20000000000000001",
     ["mm.leanScale"] = "1.1000000000000001",
+    ["mm.loadPose"] = "true",
     ["mm.minAnalogWalkSpeed"] = "0.81999999999999995",
     ["mm.motionDriver"] = "false",
     ["mm.neutralAim"] = "true",
@@ -4242,6 +4262,7 @@ mm.orientWarp=true\r\
 mm.shoulderWidth=0\r\
 mm.feminineFigure=true\r\
 body.rigLengthGuard=true\r\
+mm.loadPose=true\r\
 mm.pelvisYawTrim=2\r\
 mm.walkToggleSpeed=1.9\r\
 mm.minAnalogWalkSpeed=0.82\r\
@@ -4430,6 +4451,7 @@ other.module=42\r\
     "/utpp/animation|float|mm.shoulderWidth",
     "/utpp/animation|switch|mm.feminineFigure",
     "/utpp/animation|switch|body.rigLengthGuard",
+    "/utpp/animation|switch|mm.loadPose",
     "/utpp/animation|float|mm.walkToggleSpeed",
     "/utpp/animation|switch|mm.strideWarp",
     "/utpp/animation|switch|mm.firmFeet",

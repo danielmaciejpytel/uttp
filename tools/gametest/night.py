@@ -490,6 +490,7 @@ class Night:
         self.cycle_dir = None
         self.last_own_input = None
         self.utpp_log = None
+        self.early_rec = None      # --record-from-launch: the recording started while the game loads its save
         self.deadline = time.monotonic() + args.max_wall_hours * 3600.0
         self.signal_reason = None
         self.stop_reason = None
@@ -1285,10 +1286,16 @@ class Night:
                             capture_output=True, text=True)
             end = time.monotonic() + self.args.launch_timeout
             info = {'process_at': None, 'log': None, 'gameplay_at': None, 'gameplay_by': None}
+            early_tries = 0
             while time.monotonic() < end:
                 if not info['process_at'] and self.pids():
                     info['process_at'] = datetime.now()
                     self.launched_pids |= set(self.pids())
+                if info['process_at'] and getattr(self.args, 'record_from_launch', False) and not self.early_rec                         and early_tries < 5:                 # a window that delivers no frames is not retried forever
+                    early_tries += 1
+                    self.early_rec = self.record_early()
+                    if self.early_rec:
+                        info['recording_at'] = datetime.now()
                 if info['process_at'] and not info['log']:
                     n = gt_log.newest_log(self.args.log_dir)
                     if n and n != prev and os.path.getmtime(n) >= t_launch.timestamp() - 2:
@@ -1312,8 +1319,63 @@ class Night:
                 return info['log']
             self.done(st, 'failed', **info)
             self.log(f'[launch] attempt {attempt} timed out after {self.args.launch_timeout:.0f} s: {info}')
+            if self.early_rec:            # the recording of a failed launch ends with it (the next attempt starts its own)
+                self.stop_recording(self.early_rec, check=False)
+                self.early_rec = None
             self.ensure_closed(f'quit_after_failed_launch#{attempt}')
         raise CycleError('game did not reach gameplay after 2 launches')
+
+    def record_early(self) -> dict | None:
+        """--record-from-launch: the recording starts once the game window exists, before the save is loaded (the first frames
+        of V after a load are on the film). None while there is no window yet (tried again on the next poll of the launch)."""
+        g = self.guard()
+        try:
+            g.refresh_game()
+        except Exception:  # noqa: BLE001 - no window yet
+            return None
+        if not g.game_hwnd:
+            return None
+        try:
+            rec = self.start_recording()
+        except CycleError as e:
+            self.log(f'[record] early start not possible yet: {e}')
+            return None
+        self.log('[record] started before the save load (--record-from-launch)')
+        return rec
+
+    def reload_in_session(self, rec: dict | None) -> None:
+        """--reload-in-session N: the newest save of the playthrough is loaded again N times inside the running game (the quick
+        load of the death menu), each time waiting for gameplay and --reload-settle seconds; the load lines of the mod (re-arm,
+        load pose, T-pose watchdog) go into the cycle record. Markers 'reload-<k>' on the recording."""
+        count = int(getattr(self.args, 'reload_in_session', 0) or 0)
+        for k in range(1, count + 1):
+            st = self.step(f'reload#{k}')
+            g = self.guard()
+            if not getattr(self.args, 'background', False):
+                g.ensure_focus()
+                self.ensure_overlay(g, 'closed', f'before reload {k}')
+            log = self.utpp_log or gt_log.newest_log(self.args.log_dir)
+            off = file_size(log)
+            if rec:
+                self.marker(rec, f'reload-{k}')
+            txt = self.console_verified(None, g, gn.RELOAD_CMD, lambda t: '[night] RELOAD sent' in t, 'reload')
+            if txt is None or '[night] RELOAD sent ok=true' not in txt:
+                self.done(st, 'failed', echo=(txt or '')[-200:])
+                raise CycleError(f'in-session reload {k}: the load request did not run ({(txt or "LOST")[-120:]})')
+            sent = file_size(log)
+            # the rig re-arm of the new session (not any gameplay line: MMGATE / 'TPP <- user' of the old session can still
+            # come in the frames before the load screen)
+            seen = wait_for_log(log, sent, lambda t: gn.RELOAD_REARM in t, self.args.launch_timeout,
+                                sleep=g.wait, clock=time.monotonic)
+            if not seen:
+                self.done(st, 'failed')
+                raise CycleError(f'in-session reload {k}: no rig re-arm within {self.args.launch_timeout:.0f} s')
+            g.wait(float(getattr(self.args, 'reload_settle', 20.0)))
+            lines = [ln for ln in read_since(log, off).splitlines() if any(p in ln for p in gn.RELOAD_LINES)]
+            self.cycle.setdefault('reloads', []).append({'index': k, 'lines': lines[:40]})
+            self.log(f'[reload] {k}/{count}: gameplay again, {len(lines)} load lines'
+                     + ''.join(f'\n    {ln[:200]}' for ln in lines if 'boot pose' in ln or 'TPOSE' in ln or 'kept' in ln))
+            self.done(st, lines=len(lines))
 
     # -- 4: arm --
     def trace_flowing(self, guard, seconds: float = 3.0) -> bool:
@@ -5578,6 +5640,7 @@ class Night:
         self.freeze_info = None
         self.launched_pids = set()
         self.current_scenario = None
+        self.early_rec = None
         rec = None
         plan = {'runs': [], 'created': start}
         quit_game = True
@@ -5592,8 +5655,9 @@ class Night:
             self.start_idler()
             log = self.launch()
             self.arm(log)
-            rec = self.start_recording()
+            rec = self.early_rec or self.start_recording()
             self.marker(rec, f'{name}-start')
+            self.reload_in_session(rec)
             early = None
             try:
                 self.run_scenarios(plan)
@@ -5605,6 +5669,7 @@ class Night:
             self.cycle['result'] = 'ok' if early is None else f'failed: {early}'
             self.apply_macro_verdicts()
         except StopNight as e:
+            rec = rec or self.early_rec
             self.cycle['result'] = f'stopped: {e}'
             self.secure_session_files('stop', final=True)
             self.bg_input(False, 'stop')
@@ -5650,6 +5715,7 @@ class Night:
                 self.log(f'[night] cycle failed on an unexpected error: {e!r} -> quitting the game, collecting, then raising it')
                 self.secure_session_files('unexpected error', final=True)
         finally:
+            rec = rec or self.early_rec      # a recording started in the launch ends with the cycle also when arming failed
             if self.bg_input_active and self.cycle['result'] is None:   # any other exception leaves run_cycle here
                 self.bg_input(False, 'error')
             if self.cycle['result'] is None:                              # an unexpected exception: copy and restore what we can
@@ -6437,6 +6503,17 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument('--keep-stance', default='', choices=['', 'on', 'off'],
                    help='leg stance on gun draw (mm.keepStanceOnDraw) of the session for an A/B run: on | off replaces the pinned '
                         'value; empty (default) = the pinned value')
+    p.add_argument('--record-from-launch', action='store_true',
+                   help='start the recording as soon as the game window exists, before the save is loaded (V right after the '
+                        'load is on the film: load pose, T-pose); default: after arming')
+    p.add_argument('--reload-in-session', type=int, default=0, metavar='N',
+                   help='after arming (and the start marker) load the newest save of the playthrough again N times inside the '
+                        'running game (the quick load of the death menu), each time waiting for gameplay and --reload-settle '
+                        'seconds; the load lines of the mod go into the cycle record; 0 (default) = no reload. With '
+                        '--option mm.loadPose=off the reloads run without the load pose (the first load of the launch always '
+                        'runs with the stored value)')
+    p.add_argument('--reload-settle', type=float, default=20.0, metavar='S',
+                   help='seconds after gameplay is back from an in-session reload before the next step (default 20)')
     p.add_argument('--option', action='append', default=[], metavar='KEY=on|off|VALUE',
                    help='a boolean mod setting of the session for an A/B run (repeatable), e.g. --option traversal.keepFacing=on; set '
                         'through the ledger like the pinned values and put back before ExitGame')

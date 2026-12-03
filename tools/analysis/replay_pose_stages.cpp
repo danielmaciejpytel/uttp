@@ -407,6 +407,7 @@ void ApplyLoggedSettings(const std::string& aLog, int& aApplied, int& aUnknown)
         else if (name == "MMCapsuleForecast") motiondriver::SetCapsuleForecast(flag(0));
         else if (name == "MMAimRotation") motiondriver::SetAimRotation(flag(0));
         else if (name == "MMAimRootAccumulate") motiondriver::SetAimRootAccumulate(flag(0));
+        else if (name == "MMLoadPose") motionhost::SetLoadPose(flag(0));
         else known = false;
         (known ? aApplied : aUnknown) += 1;
     }

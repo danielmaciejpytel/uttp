@@ -17,6 +17,8 @@ public:
         m_stamp.store(tpp && ticks > 0 ? ticks : 0, std::memory_order_release);
     }
     void Reset() { m_stamp.store(0, std::memory_order_release); }
+    // the last publish (0 = revoked / never): a re-arm that keeps V's pose restores it (Main.cpp ArmLocked)
+    int64_t Stamp() const { return m_stamp.load(std::memory_order_acquire); }
     bool Allows(int64_t now, int64_t maxAge) const
     {
         const int64_t stamp = m_stamp.load(std::memory_order_acquire);

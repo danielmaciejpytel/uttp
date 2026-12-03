@@ -765,6 +765,7 @@ bool g_simPrevValid = false;              // g_simPrev is a continuous sample (t
 float g_simSilence = 0.0f;                // sim s since the last real feed (accumulated from sim deltas, reset when a real feed ran)
 int64_t g_simSeenFeedTicks = 0;           // g_lastRealFeedTicks the silence was last reset for
 bool g_simClockUsable = false;            // every sample since the last real feed succeeded: the sim silence is the criterion (never mixed with wall time in one episode)
+std::atomic<bool> g_bootSimWatch{false};  // Tick() samples the sim clock for the load pose (boot pose shown: BootTimeStepLocked)
 std::atomic<bool> g_simWatch{false};      // Tick() samples the sim clock (only while a jump-out landing could be pending: g_jumpOutExit / g_landDropout)
 std::atomic<SimClockFn> g_simClockHook{nullptr}; // SetSimClock(): test hook, nullptr = the native clock of the plugin build
 int64_t g_synthGuardTicks = 0;            // g_lastRealFeedTicks at the moment Tick() decided to feed the landing (valid while g_synthGuardOn)
@@ -837,6 +838,32 @@ bool g_poseValid = false;               // a pose was computed since the last ma
 bool g_holdSwap = false;                // TrySwapLocked under hold: keep the last published (held) pose, no weight-0 publish
 int g_lastDetail = -1;                  // last feed: PSM.LocomotionDetailed (diagnostic field, -1 = not reported)
 uint64_t g_holdFrames = 0, g_holdEpisodes = 0, g_holdSwaps = 0, g_holdTicks = 0;
+// Load pose (setting mm.loadPose, DLL default on; MotionHost.hpp SetLoadPose): boot pose after an arm + re-arm keep for a grown rig
+bool g_loadPoseOn = true;               // UTPPSetMMLoadPose
+bool g_bootPending = false;             // a non-kept arm happened and no real feed arrived since (cleared by the end of the boot window)
+bool g_bootSeeded = false;              // the matcher was re-seeded with the idle of this arm
+bool g_bootShown = false;               // the boot pose was published (weight 1) since the arm
+int64_t g_bootArmTicks = 0;             // Qpc of the arm that opened the boot window (log: arm -> end of the window)
+int64_t g_bootShowTicks = 0;            // Qpc of the first boot publish
+// Boot window clocks in game time (BootTimeStepLocked: the sim clock delta, the wall delta when no sim sample; at most 0.05 s per
+// tick): a pause menu / photo mode (sim frozen) or a stalled frame never runs them out
+float g_bootShownS = 0.0f;              // game seconds the boot pose was published (the cap)
+float g_bootDeniedS = 0.0f;             // game seconds the shown boot pose is paused without permission / heartbeat, 0 = not paused
+double g_bootSimPrev = 0.0;             // last sim clock sample of the boot window (separate from the landing's g_simPrev)
+bool g_bootSimPrevValid = false;
+uint64_t g_bootTicks = 0;               // boot publishes of this arm
+int32_t g_bootSeedMode = 0;             // 1 stand / 2 crouch: the idle the matcher was seeded with
+int32_t g_bootAllowMode = 0;            // SetBootPose heartbeat: 0 denied, 1 stand, 2 crouch
+int64_t g_bootAllowTicks = 0;           // Qpc of the last SetBootPose call (0 = never)
+int32_t g_initFrameOverride = -1;       // InitMatcherLocked: matcher start frame (-1 = the matcher's own choice)
+uint64_t g_bootEpisodes = 0, g_bootFirstFeeds = 0, g_bootStops = 0, g_rearmGrowKept = 0;
+uint64_t g_realFeedsSinceArm = 0;       // real (non-synthetic) feeds since the last non-kept arm
+bool g_lastArmKeptPose = false;         // the last OnArmed was a grown-rig keep
+// T-pose watchdog (diagnostic): third person, armed, no MM pose published, outside release states
+int64_t g_tposeSince = 0;               // Qpc since which the condition holds (0 = not now)
+bool g_tposeLogged = false;             // the episode was logged
+uint64_t g_tposeEpisodes = 0;
+std::atomic<uint64_t> g_tposeEpisodesOut{0}; // the counter for other threads (FK counters line)
 // CLIMB RELEASE stage: Climb 8 / Vault 9 -> game animation unless v2 owns the traversal (UTPPSetMMClimbRelease; driver default
 // on, the CET menu default is off and is pushed at load). TRAV-1: with v2 traversal active the setting is not consulted.
 bool g_climbReleaseOn = false; // UTPPSetMMClimbRelease (CET mm.climbRelease, default off like the setting)
@@ -1413,6 +1440,7 @@ bool InitMatcherLocked()
     g_poseValid = false; // 0.6.2: foot lock / offset root outputs are reset - nothing to republish until the next matcher update
     g_air.RequestReset(); // AIR HOLD stage: database load / swap / matcher re-init ends an air episode (Reset on the next feed)
     g_cfg = MatcherConfig{};
+    g_cfg.initialFrame = g_initFrameOverride; // load pose seed: the idle to start from (-1 = the matcher's first idle)
     g_cfg.allowedTagMask = g_tagMask;
     g_cfg.transitionCost = g_transitionCost;
     g_cfg.stopHalflife = g_stopSyncOn ? g_stopHalflife : 0.0f;
@@ -2035,6 +2063,8 @@ std::span<const BoneTransform> BlendAirLandToGroundLocked(std::span<const BoneTr
 // The pose PublishLocked writes: the output of the last leg-pipeline stage that runs (the only selector of the published pose).
 std::span<const BoneTransform> PipelineOutputLocked()
 {
+    if (g_bootPending && g_bootShown) // load pose before the first feed: the seed reset the leg stages (identity outputs) - the matcher's own pose
+        return std::span<const BoneTransform>(g_matcher.Output().bones);
     if (!g_legPipelineOutput.empty())
         return g_legPipelineOutput;
     return g_footLock.Ready()                         ? g_footLock.Output()
@@ -2643,6 +2673,16 @@ void ResetSessionStateLocked()
 {
     ResetRuntimeLocked(); // body controller, latch, foot lock, offset root, weight, mask blend, vehicle exit window
     ResetDbPlaybackStateLocked();
+    // load pose / T-pose watchdog (the setting and the boot heartbeat are settings / camera state: kept)
+    g_bootPending = g_bootShown = g_bootSeeded = false;
+    g_bootShowTicks = g_bootArmTicks = 0;
+    g_bootShownS = g_bootDeniedS = 0.0f;
+    g_bootSimPrevValid = false;
+    g_bootTicks = 0;
+    g_bootSeedMode = 0;
+    g_realFeedsSinceArm = 0;
+    g_tposeSince = 0;
+    g_tposeLogged = false;
     g_matcher.ResetCapHold(); // b5 testorder repair: moved here from BaseMatcher::Init (other re-inits keep it as in 0.7.0)
     // gate / feed
     g_psmBlock = 0;
@@ -2808,6 +2848,7 @@ void ResetSessionStateLocked()
     g_simSeenFeedTicks = 0;
     g_simClockUsable = false;
     g_simWatch.store(false, std::memory_order_relaxed);
+    g_bootSimWatch.store(false, std::memory_order_relaxed);
     g_synthGuardOn = false;
     g_ttlAtFeed = -1.0f;
     g_landDropoutEpisodes = g_landDropoutFeeds = 0;
@@ -3030,6 +3071,72 @@ void ResetSessionState()
     PublishLocked(0.0f); // weight 0 (ResetRuntimeLocked reset the fader): nothing of the previous session stays published
 }
 
+namespace
+{
+// Re-arm keep (mm.loadPose): the new rig only grew - more bones, every bone of the old rig still there - and every mapped database
+// bone resolves to the same name and the same parent name in both rigs. aOldMap / aNewMap: v1 maps (firstBodyBone on) of both rigs.
+bool RigOnlyGrewLocked(const std::vector<uint64_t>& aOldHashes, const std::vector<int16_t>& aOldParents, const BoneMapResult& aOldMap,
+                       const std::vector<uint64_t>& aNewHashes, const std::vector<int16_t>& aNewParents, const BoneMapResult& aNewMap)
+{
+    if (!aOldMap.ok || !aNewMap.ok || aNewHashes.size() <= aOldHashes.size())
+        return false;
+    std::vector<uint64_t> sorted = aNewHashes; // arm time (game thread, the arm path allocates anyway)
+    std::sort(sorted.begin(), sorted.end());
+    for (uint64_t h : aOldHashes)
+        if (!std::binary_search(sorted.begin(), sorted.end(), h))
+            return false;
+    const auto parentHash = [](const std::vector<uint64_t>& aHashes, const std::vector<int16_t>& aParents, int32_t aIndex) -> uint64_t {
+        if (aIndex < 0 || size_t(aIndex) >= aParents.size())
+            return 0;
+        const int16_t p = aParents[size_t(aIndex)];
+        return (p >= 0 && size_t(p) < aHashes.size()) ? aHashes[size_t(p)] : 0;
+    };
+    for (uint32_t b = g_cfg.firstBodyBone; b < kMaxMMBones; ++b)
+    {
+        const int32_t o = aOldMap.gameIndex[b], n = aNewMap.gameIndex[b];
+        if ((o < 0) != (n < 0))
+            return false;
+        if (o < 0)
+            continue;
+        if (size_t(o) >= aOldHashes.size() || size_t(n) >= aNewHashes.size() || aOldHashes[size_t(o)] != aNewHashes[size_t(n)])
+            return false;
+        if (!aOldParents.empty() && !aNewParents.empty() &&
+            parentHash(aOldHashes, aOldParents, o) != parentHash(aNewHashes, aNewParents, n))
+            return false;
+    }
+    return true;
+}
+
+// Load pose: the boot window of this arm ends (first feed, stop, disarm, cap). Logs one line when the boot pose was shown.
+void BootEndLocked(const char* aWhy, bool aDropWeight)
+{
+    if (!g_bootPending)
+        return;
+    const bool shown = g_bootShown;
+    g_bootPending = false;
+    g_bootShown = false;
+    g_bootDeniedS = 0.0f;
+    if (shown && aDropWeight)
+    {
+        ++g_bootStops;
+        g_weight.Reset();
+        PublishLocked(0.0f);
+    }
+    if (shown && g_log)
+    {
+        // arm -> end (wall, the measured time to the first locomotion feed when aWhy is the first feed) and the game time the cap counted
+        char line[260];
+        const int64_t now = Qpc();
+        std::snprintf(line, sizeof line, "UTPP boot pose: held %llu ticks / %.2f s (%s idle, %.2f s of game time counted), %.2f s after the arm, %s",
+                      static_cast<unsigned long long>(g_bootTicks),
+                      g_bootShowTicks ? static_cast<double>(now - g_bootShowTicks) / QpcFreq() : 0.0,
+                      g_bootSeedMode == 2 ? "crouch" : "stand", static_cast<double>(g_bootShownS),
+                      g_bootArmTicks ? static_cast<double>(now - g_bootArmTicks) / QpcFreq() : 0.0, aWhy);
+        g_log(line);
+    }
+}
+} // namespace
+
 void OnArmed(void* aRig, const std::vector<uint64_t>& aGameHashes, const std::vector<int16_t>& aGameParents)
 {
     std::lock_guard lock(g_mutex);
@@ -3042,6 +3149,25 @@ void OnArmed(void* aRig, const std::vector<uint64_t>& aGameHashes, const std::ve
                            g_gameParents == aGameParents;
     // mutation 8: every re-arm aborts the hand-in and resets the weight (pre-fix)
     const bool vtKeep = UTPP_AND_NOT(VEHEXIT, 8) vtSameRig && (g_vtRide || g_vtExitPending || vehtrans::HandInActive() || g_exitLeft > 0.0f);
+    // Load pose: the vehicle flow of the previous rig (ride, exit window / hand-in, jump-out) while the player stayed armed - a re-arm
+    // there never opens a boot window (the exit keeps its own capture / hand-in rules); after a disarm (a load) it always opens one
+    const bool vehicleFlow = g_haveGameRig && (g_vtRide || g_vtExitPending || vehtrans::HandInActive() || g_exitLeft > 0.0f || g_jumpOutExit);
+    // Load pose re-arm keep candidate (mm.loadPose): on foot - no ride, no vehicle exit window / hand-in / jump-out - with a visible
+    // MM pose; the rig check needs the new map (below). The vehicle-exit cases keep their own rule (vtKeep) untouched.
+    const bool growCandidate = g_loadPoseOn && !vtKeep && g_haveGameRig && g_dbLoaded && g_map.ok && g_poseValid &&
+                               g_weight.Weight() > 0.0f && !g_vtRide && !g_vtExitPending && !vehtrans::HandInActive() &&
+                               g_exitLeft <= 0.0f && !g_jumpOutExit && aGameHashes.size() > g_gameHashes.size();
+    static BoneMapResult s_oldMap; // game thread, g_mutex held (large: not on the stack)
+    static std::vector<uint64_t> s_oldHashes;
+    static std::vector<int16_t> s_oldParents;
+    if (growCandidate)
+    {
+        s_oldMap = g_map;
+        s_oldHashes = g_gameHashes;
+        s_oldParents = g_gameParents;
+    }
+    const uint32_t oldBones = g_rigBones;
+    g_lastArmKeptPose = false;
     g_rig = reinterpret_cast<uint64_t>(aRig);
     g_rigBones = static_cast<uint32_t>(aGameHashes.size());
     g_gameHashes = aGameHashes; // 0.5.1: re-mapping after a database switch
@@ -3069,6 +3195,27 @@ void OnArmed(void* aRig, const std::vector<uint64_t>& aGameHashes, const std::ve
                           g_map.firstParentMismatch >= 0 ? g_db.BoneName(uint32_t(g_map.firstParentMismatch)).data() : "",
                           g_rigBones);
         g_mapReason = buf;
+    }
+    const bool growKeep = growCandidate && RigOnlyGrewLocked(s_oldHashes, s_oldParents, s_oldMap, aGameHashes, aGameParents, g_map);
+    if (growKeep)
+    {
+        // the published weight and the running state stay (boot window included); the next publish carries the new rig and map
+        if (g_motion && g_motion->armedKeep) // UTPP-MOTION SEAM
+            g_motion->armedKeep(g_rig, aGameHashes, aGameParents); // UTPP-MOTION SEAM
+        else if (g_motion && g_motion->armed) // UTPP-MOTION SEAM
+            g_motion->armed(g_rig, aGameHashes, aGameParents); // UTPP-MOTION SEAM
+        ++g_rearmGrowKept;
+        g_lastArmKeptPose = true;
+        if (g_log)
+        {
+            char line[200];
+            std::snprintf(line, sizeof line, "UTPP re-arm kept: the rig grew %u -> %u bones, the %u mapped bones are unchanged (w %.2f%s), kept %llu",
+                          oldBones, g_rigBones, g_map.mapped, static_cast<double>(g_weight.Weight()),
+                          g_bootPending ? ", boot pose window" : "", static_cast<unsigned long long>(g_rearmGrowKept));
+            g_log(line);
+        }
+        PublishLocked(g_weight.Weight());
+        return;
     }
     if (g_motion && g_motion->armed) // UTPP-MOTION SEAM
         g_motion->armed(g_rig, aGameHashes, aGameParents); // UTPP-MOTION SEAM
@@ -3099,6 +3246,17 @@ void OnArmed(void* aRig, const std::vector<uint64_t>& aGameHashes, const std::ve
     VtAbortLocked(); // vehicle batch W1 P2: rig change
     // A new map must not be combined with a weight from the old rig: restart the fade-in.
     g_weight.Reset();
+    // Load pose: every non-kept arm opens a new boot window; the matcher is seeded again when the pose is first shown (an in-session
+    // load never republishes the pose from before the load). A boot pose of the previous rig ends here without a log line.
+    g_bootPending = g_loadPoseOn && !vehicleFlow;
+    g_bootShown = false;
+    g_bootSeeded = false;
+    g_bootDeniedS = g_bootShownS = 0.0f;
+    g_bootSimPrevValid = false;
+    g_bootTicks = 0;
+    g_bootArmTicks = Qpc();
+    g_bootShowTicks = 0;
+    g_realFeedsSinceArm = 0;
     PublishLocked(0.0f);
 }
 
@@ -3116,6 +3274,8 @@ void OnDisarmed()
     g_mapReason = "not armed";
     if (g_motion && g_motion->disarmed) // UTPP-MOTION SEAM
         g_motion->disarmed(); // UTPP-MOTION SEAM
+    BootEndLocked("stopped by the disarm", false); // load pose: no player, no boot pose until the next arm
+    g_realFeedsSinceArm = 0;
     g_weight.Reset();
     mm::vaulttorso::rt::OnDisarmed(); // vault torso limiter: forgets the rig and the episode (under g_mutex, like its Feed)
     mm::vaultshoulder::rt::OnDisarmed(); // vault shoulder limiter: the same
@@ -3920,6 +4080,20 @@ void Feed(const FeedInput& aRawIn)
         if (g_lastRealFeedTicks != g_synthGuardTicks)
             return; // a real locomotion update arrived between Tick()'s decision and this lock: the stale synthetic sample must not follow it
     }
+    // Load pose: the first REAL feed after an arm ends the boot window (synthetic feeds never do). The body continues from the seeded
+    // idle at its weight; a release state or TPP off on this feed hands V to the game at once (below, after the hold decision), as
+    // without the boot pose.
+    const bool bootHandover = !aRawIn.synthetic && g_bootPending && g_bootShown;
+    if (!aRawIn.synthetic)
+    {
+        ++g_realFeedsSinceArm;
+        if (g_bootPending)
+        {
+            if (bootHandover)
+                ++g_bootFirstFeeds;
+            BootEndLocked("until the first feed", false);
+        }
+    }
     const FeedDumpScope dumpScope(aRaw); // batch 1b
     ++g_feedCalls;
     if (!aRawIn.synthetic)
@@ -4345,7 +4519,9 @@ void Feed(const FeedInput& aRawIn)
         mi.meleeActive = g_meleeActive;
         mi.upperBody = g_upperBody;
         mi.exitWindow = g_exitLeft > 0.0f;
-        mi.states = g_maskStates;
+        // empty hands (weapon state known, nothing drawn): no aim mask - the game graph has no third-person arm animation without a
+        // weapon, so the masked upper body would be a T-pose (right-click without a weapon; also stale mask states right after a load)
+        mi.states = (g_weaponKnown && !g_weaponHeld) ? (g_maskStates & ~uint32_t(kMaskStateAim)) : g_maskStates;
         mi.maxVertical = g_gateDebounceCfg.maxVertical;
         mi.tpp = aIn.tppActive; // CAR-1 / MOTO-6: the TPP exit window keeps the upper body on MM unless a weapon is in hand
         mi.weaponAction = g_weaponUpperOn && g_weaponKnown && g_weaponHeld;
@@ -4517,6 +4693,22 @@ void Feed(const FeedInput& aRawIn)
         hi.exitWindow = g_exitLeft > 0.0f; // CAR-1: the latched exit workspot is held inside the window
         hi.exitLatchedPsm = g_exitLatchedPsm;
         g_holdWhy = HoldBlocker(hi);
+        // ("tpp": only when the camera does not write the third-person view either - a stale script TPP flag on the first feed
+        // must not cut the pose; the TPP gate itself still fades as it always did)
+        if (bootHandover && g_holdWhy != nullptr &&
+            (std::strncmp(g_holdWhy, "release", 7) == 0 ||
+             (std::strcmp(g_holdWhy, "tpp") == 0 &&
+              !g_hot.perspectiveWrite.Allows(now, g_hot.perspectiveWriteMaxAge.load(std::memory_order_acquire)))))
+        {
+            // load pose: the first feed is a vehicle / scene / workspot / ... (or not third person): no stand pose fading out over it
+            g_weight.Reset();
+            if (g_log)
+            {
+                char line[120];
+                std::snprintf(line, sizeof line, "UTPP boot pose: released by %s on the first feed", g_holdWhy);
+                g_log(line);
+            }
+        }
         const bool eligible = g_holdWhy == nullptr; // == HoldEligible(hi)
         if (g_feedDumpOn)
             g_dumpRec.holdEligible = eligible; // batch 1b
@@ -6543,15 +6735,309 @@ void PublishGetUpGap()
 #endif
 }
 
+namespace
+{
+// ---- load pose (mm.loadPose): boot pose between an arm and the first real feed ----
+bool BootHeartbeatFreshLocked(int64_t aNow)
+{
+    if (g_bootAllowTicks == 0)
+        return false;
+    const double age = static_cast<double>(aNow - g_bootAllowTicks) / QpcFreq();
+    return age >= -kBootHeartbeatSeconds && age <= kBootHeartbeatSeconds;
+}
+
+MatcherInput BootQueryLocked(int32_t aMode)
+{
+    MatcherInput in; // zero velocity, facing forward: a standing (crouching) still query
+    in.gait = aMode == 2 ? kLocoCrouch : kLocoStand;
+    return in;
+}
+
+// First frame of the idle the seed starts from: an allowed clip named "...Stand_Idle..." ("...Crouch_Idle..." when crouched), the
+// neutral idle loop preferred, turns last. -1 = none (the matcher's own first idle).
+int32_t BootIdleFrameLocked(bool aCrouch, uint64_t aTagMask)
+{
+    const std::string_view key = aCrouch ? "Crouch_Idle" : "Stand_Idle";
+    const auto clips = g_db.Clips();
+    int32_t best = -1;
+    int bestScore = -1000;
+    for (uint32_t c = 0; c < clips.size(); ++c)
+    {
+        const std::string_view name = g_db.ClipName(c);
+        if (name.find(key) == std::string_view::npos || clips[c].numFrames == 0)
+            continue;
+        if (aTagMask != ~0ull && (clips[c].tagMask & aTagMask) == 0)
+            continue;
+        int score = 0;
+        score += name.find("Neutral") != std::string_view::npos ? 4 : 0;
+        score += name.find("Loop") != std::string_view::npos ? 2 : 0;
+        score -= name.find("Turn") != std::string_view::npos ? 8 : 0;
+        if (score > bestScore)
+        {
+            bestScore = score;
+            best = static_cast<int32_t>(clips[c].firstFrame);
+        }
+    }
+    return best;
+}
+
+// A fresh matcher on the idle of aMode and one still query: nothing of the previous session (pose, leg stages, mask, melee, exit
+// state) is carried into the boot pose.
+bool BootSeedLocked(int32_t aMode)
+{
+    // the stance clip set the first feed of this stance selects (Feed: stance-dependent clip set), so the seed starts in it
+    const int32_t loco = aMode == 2 ? kLocoCrouch : kLocoStand;
+    const uint64_t stanceMask = g_tagFilter.empty() ? g_stateTagMask[loco] : 0ull;
+    const int32_t frame = BootIdleFrameLocked(aMode == 2, stanceMask != 0 ? stanceMask : g_tagMask);
+    ResetRuntimeLocked();
+    ResetDbPlaybackStateLocked();
+    g_initFrameOverride = frame;
+    bool ok = InitMatcherLocked();
+    g_initFrameOverride = -1;
+    if (!ok && frame >= 0)
+        ok = InitMatcherLocked();
+    if (!ok)
+        return false;
+    if (stanceMask != 0 && stanceMask != g_appliedTagMask && g_matcher.SetAllowedTagMask(stanceMask))
+        g_appliedTagMask = stanceMask;
+    g_matcher.Update(1.0f / 60.0f, BootQueryLocked(aMode));
+    g_poseValid = true;
+    g_bodyHeightReset = g_bodyHeightOn; // the stages on the animation thread start fresh with the first feed
+    g_groundFeetReset = g_groundFeetOn;
+    return true;
+}
+
+// Game-time step of the boot window clocks for this tick: the sim clock delta when Tick sampled it (0 in a pause menu / photo mode;
+// never more than the wall delta), else the wall delta; at most 0.05 s, so one stalled frame never runs a clock out.
+float BootTimeStepLocked(float aWallDt, bool aSimSampled, double aSimNow)
+{
+    float step = aWallDt;
+    if (aSimSampled)
+    {
+        step = g_bootSimPrevValid ? static_cast<float>(std::fmin(std::fmax(aSimNow - g_bootSimPrev, 0.0), static_cast<double>(aWallDt))) : 0.0f;
+        g_bootSimPrev = aSimNow;
+        g_bootSimPrevValid = true;
+    }
+    else
+        g_bootSimPrevValid = false;
+    return std::isfinite(step) ? std::fmin(std::fmax(step, 0.0f), 0.05f) : 0.0f;
+}
+
+// Tick part of the boot window. True = this tick is handled (Tick returns): the boot pose was published, or it is paused (shown,
+// the camera permission / heartbeat missing for a moment - a re-arm resets the permission for a frame, a pause menu revokes it)
+// and nothing may republish. aGameDt = BootTimeStepLocked: the cap and the pause end count game time, not wall time.
+bool BootTickLocked(int64_t aNow, float aGameDt, bool aStale)
+{
+    if (!g_bootPending)
+        return false;
+    if (!g_loadPoseOn || !g_enabled)
+    {
+        BootEndLocked(!g_loadPoseOn ? "stopped: setting off" : "stopped: motion matching off", true);
+        return false;
+    }
+    if (g_bootShown && g_bootShownS > kBootPoseMaxSeconds)
+    {
+        BootEndLocked("stopped by the cap (no locomotion feed)", true);
+        return false;
+    }
+    const bool ready = g_dbLoaded && g_matcher.Ready() && g_map.ok && g_rig != 0 && g_hot.armed.load(std::memory_order_acquire) &&
+                       !g_hot.fault.load(std::memory_order_acquire);
+    if (!ready)
+    {
+        if (g_bootShown)
+            BootEndLocked("stopped: no usable pose (database / map / fault)", true);
+        return false;
+    }
+    const int64_t maxAge = g_hot.perspectiveWriteMaxAge.load(std::memory_order_acquire);
+    const bool tpp = maxAge > 0 && g_hot.perspectiveWrite.Allows(aNow, maxAge);
+    const bool beat = BootHeartbeatFreshLocked(aNow);
+    if (beat && g_bootAllowMode == 0)
+    {
+        if (g_bootShown)
+            BootEndLocked("stopped: not on foot (vehicle / workspot / scene / swimming)", true);
+        return false; // the window stays open until the first feed: no pose is shown while the camera reports V off foot
+    }
+    if (!aStale)
+        return false;
+    if (!tpp || !beat)
+    {
+        if (!g_bootShown)
+            return false; // waiting for third person and the camera heartbeat
+        g_bootDeniedS += aGameDt;
+        if (g_bootDeniedS > 1.0f)
+        {
+            BootEndLocked(!tpp ? "stopped: third person off" : "stopped: no camera heartbeat", true);
+            return false;
+        }
+        return true;
+    }
+    g_bootDeniedS = 0.0f;
+    if (CandidateReadyLocked())
+    {
+        // a database switch waiting for weight 0 (body switch at a load): swapped now, the new database is seeded below
+        g_holdSwap = true;
+        TrySwapLocked();
+        g_holdSwap = false;
+        g_bootSeeded = false;
+        if (!(g_dbLoaded && g_matcher.Ready() && g_map.ok))
+            return false;
+    }
+    const int32_t mode = g_bootAllowMode == 2 ? 2 : 1;
+    // !g_poseValid: the matcher was re-initialised since the seed (SetEnabled / SetTransitionCost / SetTagFilter at a settings apply):
+    // its own start state (a crouch idle on the shipped database), nothing to republish - seeded again on the standing idle
+    if (!g_bootSeeded || !g_poseValid)
+    {
+        if (!BootSeedLocked(mode))
+        {
+            BootEndLocked("stopped: the matcher could not be seeded", true);
+            g_bootPending = false;
+            return false;
+        }
+        g_bootSeeded = true;
+        g_bootSeedMode = mode;
+    }
+    else
+        g_matcher.Update(aGameDt, BootQueryLocked(g_bootSeedMode)); // the idle keeps playing (stands still in a frozen game)
+    if (!g_bootShown)
+    {
+        g_bootShown = true;
+        g_bootShowTicks = aNow;
+        ++g_bootEpisodes;
+        if (g_log)
+        {
+            const MatcherDiagnostics& d = g_matcher.Diagnostics();
+            const std::string_view clip = d.clip >= 0 ? g_db.ClipName(static_cast<uint32_t>(d.clip)) : std::string_view{};
+            char line[240];
+            std::snprintf(line, sizeof line, "UTPP boot pose: on (%s idle %.*s) %.2f s after the arm, rig %u bones",
+                          g_bootSeedMode == 2 ? "crouch" : "stand", static_cast<int>(clip.size()), clip.data(),
+                          g_bootArmTicks ? static_cast<double>(aNow - g_bootArmTicks) / QpcFreq() : 0.0, g_rigBones);
+            g_log(line);
+        }
+    }
+    ++g_bootTicks;
+    g_bootShownS += aGameDt; // the cap: game time shown
+    g_holdActive = false;
+    g_weight.Fill();
+    g_bodyHeightAllowed = false;
+    g_groundFeetAllowed = false;
+    PublishLocked(1.0f);
+    return true;
+}
+
+// T-pose watchdog (diagnostic): the camera writes the third-person view, V is armed and MM is on, yet no MM pose is published (weight
+// 0, MM inactive, or a snapshot the writers reject as stale: why=stale), and
+// the last feed is not a release state (HoldBlocker with the TPP / pose / gate clauses taken as met: only its release clauses decide;
+// before the first feed of an arm the camera's boot heartbeat reporting V off foot counts as a release). One line per episode.
+void TposeWatchLocked(int64_t aNow)
+{
+    const int64_t maxAge = g_hot.perspectiveWriteMaxAge.load(std::memory_order_acquire);
+    const bool tpp = maxAge > 0 && g_hot.perspectiveWrite.Allows(aNow, maxAge);
+    const char* why = nullptr;
+    // a snapshot older than the writers accept (kDetourStaleSeconds) shows the game pose as well, whatever weight it carries
+    const bool fresh = g_snap.publishTicks != 0 && static_cast<double>(aNow - g_snap.publishTicks) / QpcFreq() <= kDetourStaleSeconds;
+    if (tpp && g_hot.armed.load(std::memory_order_acquire) && !g_hot.fault.load(std::memory_order_acquire) && g_enabled && g_dbLoaded &&
+        !(g_snap.weight > 0.0f && g_hot.mmActive.load(std::memory_order_relaxed) && fresh))
+    {
+        bool release = false;
+        if (g_realFeedsSinceArm > 0)
+        {
+            HoldInput hi;
+            hi.on = true;
+            hi.tpp = true;
+            hi.poseOk = true;
+            hi.gate = 0;
+            hi.psm = g_psmBlock;
+            hi.psmDetail = g_lastDetail;
+            hi.release = g_releaseReasons;
+            hi.exitWindow = g_exitLeft > 0.0f;
+            hi.exitLatchedPsm = g_exitLatchedPsm;
+            release = HoldBlocker(hi) != nullptr;
+        }
+        else
+            release = BootHeartbeatFreshLocked(aNow) && g_bootAllowMode == 0;
+        if (!release)
+            why = !g_map.ok                                                            ? "map"
+                  : !g_poseValid                                                       ? "pose"
+                  : g_snap.weight > 0.0f && g_hot.mmActive.load(std::memory_order_relaxed) ? "stale"
+                  : g_realFeedsSinceArm == 0                                           ? "feed"
+                  : g_snap.rig != g_rig                                                ? "rig"
+                                                                                       : "weight";
+    }
+    if (why == nullptr)
+    {
+        g_tposeSince = 0;
+        g_tposeLogged = false;
+        return;
+    }
+    if (g_tposeSince == 0)
+        g_tposeSince = aNow;
+    const double forS = static_cast<double>(aNow - g_tposeSince) / QpcFreq();
+    if (g_tposeLogged || forS <= kTposeRiskSeconds)
+        return;
+    g_tposeLogged = true;
+    ++g_tposeEpisodes;
+    g_tposeEpisodesOut.store(g_tposeEpisodes, std::memory_order_relaxed);
+    if (g_log)
+    {
+        char line[260];
+        std::snprintf(line, sizeof line,
+                      "UTPP TPOSE-RISK no MM pose in third person: why=%s for=%.2fs feedsSinceArm=%llu psm=0x%X detail=%d rig=%u boot=%s w=%.2f episodes=%llu",
+                      why, forS, static_cast<unsigned long long>(g_realFeedsSinceArm), g_psmBlock, g_lastDetail, g_rigBones,
+                      !g_bootPending ? "off" : (g_bootShown ? "shown" : "waiting"), static_cast<double>(g_weight.Weight()),
+                      static_cast<unsigned long long>(g_tposeEpisodes));
+        g_log(line);
+    }
+}
+} // namespace
+
+void SetLoadPose(bool aOn)
+{
+    std::lock_guard lock(g_mutex);
+    g_loadPoseOn = aOn;
+    if (!aOn)
+        BootEndLocked("stopped: setting off", true);
+}
+
+bool LoadPose()
+{
+    std::lock_guard lock(g_mutex);
+    return g_loadPoseOn;
+}
+
+void SetBootPose(int32_t aMode)
+{
+    std::lock_guard lock(g_mutex);
+    g_bootAllowMode = (aMode == 1 || aMode == 2) ? aMode : 0;
+    g_bootAllowTicks = Qpc();
+}
+
+uint64_t TposeRiskEpisodes()
+{
+    return g_tposeEpisodesOut.load(std::memory_order_relaxed);
+}
+
+bool LastArmKeptPose()
+{
+    std::lock_guard lock(g_mutex);
+    return g_lastArmKeptPose;
+}
+
 void Tick()
 {
     // r4 landing: the sim clock is sampled before the driver lock (a script call must not run under g_mutex), only while a jump-out landing could be pending
+    // Load pose: also while the boot pose is shown (its cap and pause clocks count game time); the landing state below uses the
+    // sample only when it asked for it, so a boot window never changes the landing clocks
     double simNow = 0.0;
     bool simSampled = false, simFailed = false;
-    if (g_simWatch.load(std::memory_order_relaxed))
+    const bool landWatch = g_simWatch.load(std::memory_order_relaxed);
+    const bool bootWatch = g_bootSimWatch.load(std::memory_order_relaxed);
+    bool bootSampled = false;
+    if (landWatch || bootWatch)
     {
-        simSampled = ReadSimClock(simNow);
-        simFailed = !simSampled;
+        const bool ok = ReadSimClock(simNow);
+        simSampled = landWatch && ok;
+        simFailed = landWatch && !ok;
+        bootSampled = bootWatch && ok;
     }
     std::unique_lock lock(g_mutex, std::try_to_lock);
     if (!lock.owns_lock())
@@ -6643,8 +7129,16 @@ void Tick()
         if (silence > cap)
             g_landDropout = false;
     }
+    g_bootSimWatch.store(g_bootPending && g_bootShown, std::memory_order_relaxed); // the next Tick samples the sim clock for the boot window
+    const float bootDt = g_bootPending && g_bootShown ? BootTimeStepLocked(dt, bootSampled, simNow) : 0.0f;
+    if (BootTickLocked(now, bootDt, stale)) // load pose: the boot window publishes (or pauses) the seeded idle
+    {
+        TposeWatchLocked(now);
+        return;
+    }
     if (g_weight.Weight() <= 0.0f && CandidateReadyLocked())
         TrySwapLocked(); // 0.5.1: switch while MM is idle / disabled / not fed
+    TposeWatchLocked(now); // diagnostic only (every tick that reaches here; the early returns above are the landing feed)
     if (!stale && !off)
         return; // Feed() drives the weight
     // 0.6.2 hold last pose: no feed (MM disabled, locomotion PSM not ticking: menu, pause, load) in TPP outside the release states
@@ -7226,6 +7720,17 @@ std::string Status()
         std::snprintf(sr, sizeof sr, " swapReset=%d swapResets=%llu swapCarry=0x%X swapPost=0x%X", g_swapResetOn ? 1 : 0,
                       static_cast<unsigned long long>(g_swapResets), g_swapCarry, g_swapPost);
         out += sr;
+    }
+    {
+        // load pose (appended): setting, boot window state, boot episodes / first-feed hand-overs / stops, grown-rig re-arms kept,
+        // T-pose watchdog episodes
+        char lp[200];
+        std::snprintf(lp, sizeof lp, " loadPose=%d boot=%s bootEpisodes=%llu bootFirstFeeds=%llu bootStops=%llu rearmGrowKept=%llu tposeRisk=%llu",
+                      g_loadPoseOn ? 1 : 0, !g_bootPending ? "off" : (g_bootShown ? "shown" : "waiting"),
+                      static_cast<unsigned long long>(g_bootEpisodes), static_cast<unsigned long long>(g_bootFirstFeeds),
+                      static_cast<unsigned long long>(g_bootStops), static_cast<unsigned long long>(g_rearmGrowKept),
+                      static_cast<unsigned long long>(g_tposeEpisodes));
+        out += lp;
     }
     return out;
 }
