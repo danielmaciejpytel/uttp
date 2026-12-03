@@ -487,3 +487,13 @@ Files without these features are unchanged and load unchanged (the reader derive
   offset to the nearest multiple of 1/60 s (ties away from zero; -0.125 -> -8/60 = -0.1333, 0.33 -> 20/60 = 0.3333; error
   <= 1/120 s) and stores that float32 value in SCHC, so rows and queries use the same offset; without quantize the baker refuses
   off-grid offsets as before.
+
+ENTRY-LESS CLIPS (format version stays 2; append_unindexed_clips.py)
+A clip may have no database entry: db_mask 0, num_selectable 0, no DENT entry, no DROW row, FFLG without SELECTABLE /
+INDEXED / BLOCK_TRANSITION. The matcher never searches it; the runtime plays it only by clip index (forced playback). Such clips
+are appended after every baked clip (they break the ascending-name order of the clip list; MotionDatabase.hpp does not check it), so the
+indices, frames, features, normalization and databases of the baked clips do not change: every existing section is a byte
+prefix of the same section in the appended file (STRS, CLIP, CLP2, FFLG, CURV, EVNT, RTZ_, POSE, ROOT, CONT) or byte-identical
+(all others), and the header changes only in file_size, num_frames, num_clips, num_events and both CRCs. Per-clip records follow
+the baker's rules for a source pack clip; CURV holds only the clip's alpha curves (unit 0) whose name matches CRVN, events come
+from the clip notifies through events.class_rules. Databases with a SCAL section are not supported by the tool.
