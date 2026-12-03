@@ -361,7 +361,7 @@ def reverse_hurdle_back():
 
 # the second climb (onto the 1.9 m stack) starts while V still runs: the game's capsule speed at the climb start is at least
 # 3 m/s (a stop on top of the first block shows as v=0.0 and the standing climb clip)
-CLIMB_ON_THE_MOVE = r'UTPP trav: action=8 h=1\.9\d .*(?: v=| vPlan=)(?:[3-9]|\d\d)\.\d'  # vPlan = approach speed of a wall-stopped jump
+CLIMB_ON_THE_MOVE = r'UTPP trav: action=8 h=1\.9\d .*montage=\S*Climb_Start_2_5_(?:run|sprint)_'  # the 2 m climb starts on the move (not the standing clip)
 
 
 def _car_case(item: str, side: str, speed: str) -> dict:

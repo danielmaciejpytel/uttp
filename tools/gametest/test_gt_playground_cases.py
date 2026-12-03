@@ -339,10 +339,10 @@ class Proofs(unittest.TestCase):
         trav = (2.0, 'UTPP trav: action=8 h=1.42 ext=2.60 depth=2.60 back=1.42 v=3.8 kind=0 decision=Mantle result=Ok(-) '
                      'montage=AM_M_Neutral_Traversal_Mantle_1_0_run_F_Lfoot start=10')
         climb = (2.5, 'UTPP CET [night] POS p=1,2,3 cf=0,1 v=- src=tag w=0 m=0 freeMove=0/0x20000 psmW=0 ub=4 wi=none n=2')
-        drawn = self.log(self.pos(1.5, 'Items.Preset_Kenshin_Default'), trav, climb, (3.0, 'UTPP trav: action=8 h=1.99 ext=3.40 depth=3.40 back=1.99 v=4.9 kind=0 decision=Mantle result=Ok(-) montage=x start=24'))
+        drawn = self.log(self.pos(1.5, 'Items.Preset_Kenshin_Default'), trav, climb, (3.0, 'UTPP trav: action=8 h=1.99 ext=3.40 depth=3.40 back=1.99 v=4.9 kind=0 decision=Mantle result=Ok(-) montage=AM_M_Neutral_Traversal_Climb_Start_2_5_run_F_Lfoot start=24'))
         self.assertEqual(pgc.held_before_traversal(drawn)[0], 'pistol')
         self.assertEqual(pgc.judge('pg_v01_mantle_climb_jog_pistol', drawn)['verdict'], 'PASS')
-        lost = self.log(self.pos(1.5), trav, (3.0, 'UTPP trav: action=8 h=1.99 ext=3.40 depth=3.40 back=1.99 v=4.9 kind=0 decision=Mantle result=Ok(-) montage=x start=24'))
+        lost = self.log(self.pos(1.5), trav, (3.0, 'UTPP trav: action=8 h=1.99 ext=3.40 depth=3.40 back=1.99 v=4.9 kind=0 decision=Mantle result=Ok(-) montage=AM_M_Neutral_Traversal_Climb_Start_2_5_run_F_Lfoot start=24'))
         j = pgc.judge('pg_v01_mantle_climb_jog_pistol', lost)
         self.assertEqual(j['verdict'], 'INVALID')
         self.assertIn('pistol in hands (last POS line before the first traversal line: empty)', j['fails'][0])
@@ -350,12 +350,12 @@ class Proofs(unittest.TestCase):
         self.assertIsNone(pgc.held_of_pos('UTPP trav: action=9'))
 
     def test_second_climb_from_standing_fails(self):
-        """The mantle-climb chain must not stop on top of the first block: a second climb started at v=0.0 is a FAIL."""
+        """The mantle-climb chain must not stop on top of the first block: a second climb on the standing clip is a FAIL; the running clip passes whatever the logged speed (a jump the wall stopped logs v=0.0 with vPlan)."""
         first = (2.0, 'UTPP trav: action=8 h=1.42 ext=2.60 depth=2.60 back=1.42 v=7.3 kind=0 decision=Mantle result=Ok(-) '
                       'montage=x start=10')
-        moving = (3.0, 'UTPP trav: action=8 h=1.99 ext=3.40 depth=3.40 back=1.99 v=6.1 kind=0 decision=Mantle result=Ok(-) '
-                       'montage=x start=24')
-        stopped = (3.0, moving[1].replace('v=6.1', 'v=0.0'))
+        moving = (3.0, 'UTPP trav: action=8 h=1.99 ext=3.40 depth=3.40 back=1.99 v=0.0 kind=0 decision=Mantle result=Ok(-) '
+                       'montage=AM_M_Neutral_Traversal_Climb_Start_2_5_run_F_Lfoot start=24 vPlan=2.8')
+        stopped = (3.0, moving[1].replace('_run_F_', '_stand_F_').replace(' vPlan=2.8', ''))
         self.assertEqual(pgc.judge('pg_v02_mantle_climb_sprint_empty', self.log(self.pos(1.5), first, moving))['verdict'], 'PASS')
         self.assertEqual(pgc.judge('pg_v02_mantle_climb_sprint_empty', self.log(self.pos(1.5), first, stopped))['verdict'], 'FAIL')
 
@@ -376,7 +376,7 @@ class Proofs(unittest.TestCase):
         no POS line anywhere and no failure of the mod = INVALID (the item is not proven); with a failure = FAIL."""
         trav = (2.0, 'UTPP trav: action=8 h=1.42 ext=2.60 depth=2.60 back=1.42 v=3.8 kind=0 decision=Mantle result=Ok(-) '
                      'montage=AM_M_Neutral_Traversal_Mantle_1_0_run_F_Lfoot start=10')
-        text = self.log(trav, (3.0, 'UTPP trav: action=8 h=1.99 ext=3.40 depth=3.40 back=1.99 v=4.9 kind=0 decision=Mantle result=Ok(-) montage=x start=24'))
+        text = self.log(trav, (3.0, 'UTPP trav: action=8 h=1.99 ext=3.40 depth=3.40 back=1.99 v=4.9 kind=0 decision=Mantle result=Ok(-) montage=AM_M_Neutral_Traversal_Climb_Start_2_5_run_F_Lfoot start=24'))
         pre = self.log(self.pos(0.5, 'Items.Preset_Kenshin_Default'))
         self.assertEqual(pgc.held_before_traversal(text, pre), ('pistol', 'last POS line before the mark'))
         self.assertEqual(pgc.judge('pg_v01_mantle_climb_jog_pistol', text, pre)['verdict'], 'PASS')
