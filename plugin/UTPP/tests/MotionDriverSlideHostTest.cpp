@@ -267,6 +267,10 @@ struct MeleeRun
     std::string guardOff, guardOn, fullStrike;
     std::string hostAfterHold, hostFull; // host melee status (diagnostics)
     int fullBackFeeds = -1; // feeds after the full-body strike's bits clear until rel=0
+    // guard stance (melee.guardFullBody on): standing still in the fists guard, then a strike from it and back to the guard
+    int stanceGuardOn = 0, stanceGuardOff = 0, stanceFullOn = 0, stanceFullOff = 0, stanceFeeds = 0;
+    int strikeGuardOn = 0, strikeGuardOff = 0;
+    std::string stanceEnd, stanceHostEnd, strikeHostEnd;
 };
 
 MeleeRun MeleeScenario()
@@ -323,6 +327,49 @@ MeleeRun MeleeScenario()
     r.hostFull = motionhost::MeleeFullBodyStatus();
     for (int i = 0; i < 180 && r.fullBackFeeds < 0; ++i)
         if (feed(idle) == "0") r.fullBackFeeds = i + 1;
+    // guard stance: fists guard + its standing legs (melee.guardFullBody). The guard decision feeds the full-body gate, whose
+    // release makes the driver yield and hand the body back to the base pose; that handover must not read as a lost owner of the
+    // guard (in game 2026-12-03 the guard and the full body toggled on every feed and the legs never took the stance).
+    {
+        motionhost::SetMeleeGuard(true);
+        motionhost::SetMeleeGuardSetting(true);
+        motionhost::SetMeleeGuardFullSetting(true);
+        const auto want = [](const char* aKey) { return StatusField(motionhost::MeleeFullBodyStatus(), aKey) == "1"; };
+        bool g = want("guardWant="), fw = want("want=");
+        const auto count = [&](int& aOn, int& aOff, bool aNow, bool& aPrev) {
+            if (aNow && !aPrev) ++aOn;
+            if (!aNow && aPrev) ++aOff;
+            aPrev = aNow;
+        };
+        int dummyOn = 0, dummyOff = 0;
+        for (int i = 0; i < 120; ++i)
+        {
+            feed(idle);
+            ++r.stanceFeeds;
+            count(r.stanceGuardOn, r.stanceGuardOff, want("guardWant="), g);
+            count(r.stanceFullOn, r.stanceFullOff, want("want="), fw);
+        }
+        r.stanceEnd = motiondriver::Status();
+        r.stanceHostEnd = motionhost::MeleeFullBodyStatus();
+        // a strike from the standing guard and back to it: one clean change each way at most, no per-feed toggling
+        for (int i = 0; i < 20; ++i)
+        {
+            feed(comboAttack);
+            count(r.strikeGuardOn, r.strikeGuardOff, want("guardWant="), g);
+            count(dummyOn, dummyOff, want("want="), fw);
+        }
+        for (int i = 0; i < 120; ++i)
+        {
+            feed(idle);
+            count(r.strikeGuardOn, r.strikeGuardOff, want("guardWant="), g);
+            count(dummyOn, dummyOff, want("want="), fw);
+        }
+        r.strikeHostEnd = motionhost::MeleeFullBodyStatus();
+        motionhost::SetMeleeGuardFullSetting(false);
+        motionhost::SetMeleeGuardSetting(false);
+        motionhost::SetMeleeGuard(false);
+        for (int i = 0; i < 60; ++i) feed(notReady);
+    }
     motionhost::SetMeleeFullBody(false);
     for (int i = 0; i < 10; ++i) feed(0u);
     motiondriver::SetOverlayInputs(0, 0, false, false);
@@ -635,6 +682,18 @@ int main(int argc, char** argv)
         Check(StatusField(m.fullStrike, "rel=") == "1" && StatusField(m.fullStrike, "meleeMask=") == "0",
               "melee: covered weapon, standing attack -> the full-body layer owns the body (release)", status(m.fullStrike));
         Check(m.fullBackFeeds >= 1, "melee: the full-body release ends after the strike", md);
+        char gd[256];
+        std::snprintf(gd, sizeof gd, "stance %d feeds: guard on %d off %d, full on %d off %d; strike and back: guard on %d off %d",
+                      m.stanceFeeds, m.stanceGuardOn, m.stanceGuardOff, m.stanceFullOn, m.stanceFullOff, m.strikeGuardOn, m.strikeGuardOff);
+        std::printf("INFO melee guard stance: %s\nINFO melee guard stance host: %s\nINFO melee guard after strike host: %s\n", gd,
+                    m.stanceHostEnd.c_str(), m.strikeHostEnd.c_str());
+        Check(m.stanceGuardOn <= 1 && m.stanceGuardOff == 0 && StatusField(m.stanceHostEnd, "guardWant=") == "1",
+              "melee guard stance: standing in the fists guard the guard turns on once and stays on (no per-feed toggling)", gd);
+        Check(m.stanceFullOn <= 1 && m.stanceFullOff == 0 && StatusField(m.stanceHostEnd, "want=") == "1" &&
+                  StatusField(m.stanceEnd, "rel=") == "1",
+              "melee guard stance: the legs take the guard stance (full body on once, the driver yields for good)", gd);
+        Check(m.strikeGuardOn <= 1 && m.strikeGuardOff <= 1 && StatusField(m.strikeHostEnd, "guardWant=") == "1",
+              "melee guard stance: a strike from the guard and back changes the guard at most once each way", gd);
     }
 
     // review (A): a jump into a climb hands the weight over like a landing, without a reset on the first montage frame

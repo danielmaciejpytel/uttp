@@ -317,7 +317,9 @@ CASES = [
     case('u07_stand_strikes', 'fists', (1537.96, 2176.50, 0.0), 0.0, stand_strikes(),
          'fists: stand in the guard stance, three standing strikes, then walk off forward (melee.guardFullBody: the legs keep '
          'the guard stance through the strikes, a step into it and out of it, no foot slide)',
-         [(r'MMMELEEFULL on why=on .* state=2 ', 1)], rt_taps=4, travel=[(1537.96, 2179.5)], group='feedback',
+         # the guard stance engages: the guard (once, not toggling every feed) and the full-body legs in PSM melee Idle (state 2)
+         [(r'MMMELEEFULL on why=on .* state=2 .* guard=1\b', 1), (r'MMGUARD on why=on state=2 ', 1)], rt_taps=4,
+         travel=[(1537.96, 2179.5)], group='feedback',
          requires={'melee.guardFullBody': True}),
 ]
 
