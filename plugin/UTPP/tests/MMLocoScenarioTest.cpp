@@ -918,6 +918,8 @@ void ConfigureMode(int aMode)
     SetHoldPose(false);
     SetFirmFeet(false); // firm feet in turns and stops (on by default since 0.2.0): the sections were measured without it
     SetFootYawLock(false); // planted foot yaw lock (on by default): likewise
+    SetKneeOverFoot(false); // knee over the planted foot (on by default since 2026-12): likewise (SectionKnee: the shipped mask has it)
+    SetKneeGuard(false);    // knee guard (on by default since 2026-12): likewise
     // 0.6.3: likewise (compared in Section063); diagnostic UTPP_LOCO_TURNRATE_ALL=1 keeps it on in modes 1 and 2
     char e63[4] = {};
     const bool tr63 = GetEnvironmentVariableA("UTPP_LOCO_TURNRATE_ALL", e63, sizeof e63) > 0 && e63[0] == '1';
@@ -6408,6 +6410,11 @@ Run RunOne(const C1bSetup& aSu, const std::vector<Step>& aSteps, float aBodyYaw,
     SetFootReplant(2);
     SetIdleHold(true);
     SetKneeFix(aMask);
+    // the shipped mask runs with the shipped leg tail (knee over the planted foot and knee guard, on by default since 2026-12); the
+    // reference masks keep the earlier tail they were measured against (with it, the reference runs lose most of their added breaks
+    // too and the comparisons would no longer measure the knee fix)
+    SetKneeOverFoot(aMask == 7);
+    SetKneeGuard(aMask == 7);
     // batch 5 attribution diagnostics (UTPP_KNEE_ATTR, default none): nofl = foot lock off, nosg = stance guard off
     {
         char ea[8] = {};

@@ -7,6 +7,7 @@ return {
     ["body.headGuard"] = "true",
     ["body.hideFpp"] = "true",
     ["body.impl"] = "true",
+    ["body.kneeGuard"] = "true",
     ["body.retry"] = "true",
     ["body.rigLengthGuard"] = "true",
     ["body.shadowProxy"] = "false",
@@ -134,6 +135,7 @@ return {
     ["mm.keepStanceOnDraw"] = "true",
     ["mm.kneeFix"] = "true",
     ["mm.kneeHold"] = "true",
+    ["mm.kneeOverFoot"] = "true",
     ["mm.lean"] = "true",
     ["mm.leanCoverage"] = "\"wide\"",
     ["mm.leanHead"] = "true",
@@ -308,6 +310,10 @@ return {
     "apply body.rigLengthGuard(true,\"ok\")",
     "native UTPPSetMMLoadPose(true)",
     "apply mm.loadPose(true,\"ok\")",
+    "native UTPPSetMMKneeOverFoot(true)",
+    "apply mm.kneeOverFoot(true,\"ok\")",
+    "native UTPPSetKneeGuard(true)",
+    "apply body.kneeGuard(true,\"ok\")",
     "native UTPPSetMotionPelvisYawTrim(2)",
     "apply mm.pelvisYawTrim(2,\"ok\")",
     "native UTPPSetMotionWalkSpeed(1.8999999999999999)",
@@ -581,6 +587,10 @@ return {
     "apply body.rigLengthGuard(true,\"ok\")",
     "native UTPPSetMMLoadPose(true)",
     "apply mm.loadPose(true,\"ok\")",
+    "native UTPPSetMMKneeOverFoot(true)",
+    "apply mm.kneeOverFoot(true,\"ok\")",
+    "native UTPPSetKneeGuard(true)",
+    "apply body.kneeGuard(true,\"ok\")",
     "apply mm.pelvisYawTrim(2,\"ok\")",
     "apply mm.walkToggleSpeed(1.8999999999999999,\"ok\")",
     "apply mm.minAnalogWalkSpeed(0.81999999999999995,\"ok\")",
@@ -774,6 +784,14 @@ return {
       ["hold"] = false,
       ["onOff"] = false,
       ["section"] = "body",
+      ["type"] = "bool"
+    },
+    ["body.kneeGuard"] = {
+      ["default"] = "true",
+      ["hasApply"] = true,
+      ["hold"] = false,
+      ["onOff"] = false,
+      ["section"] = "animation",
       ["type"] = "bool"
     },
     ["body.retry"] = {
@@ -1897,6 +1915,14 @@ return {
       ["section"] = "animation",
       ["type"] = "bool"
     },
+    ["mm.kneeOverFoot"] = {
+      ["default"] = "true",
+      ["hasApply"] = true,
+      ["hold"] = false,
+      ["onOff"] = false,
+      ["section"] = "animation",
+      ["type"] = "bool"
+    },
     ["mm.lean"] = {
       ["default"] = "true",
       ["hasApply"] = true,
@@ -2609,6 +2635,7 @@ return {
     ["body.headGuard"] = "true",
     ["body.hideFpp"] = "true",
     ["body.impl"] = "true",
+    ["body.kneeGuard"] = "true",
     ["body.retry"] = "true",
     ["body.rigLengthGuard"] = "true",
     ["body.shadowProxy"] = "false",
@@ -2736,6 +2763,7 @@ return {
     ["mm.keepStanceOnDraw"] = "true",
     ["mm.kneeFix"] = "true",
     ["mm.kneeHold"] = "true",
+    ["mm.kneeOverFoot"] = "true",
     ["mm.lean"] = "true",
     ["mm.leanCoverage"] = "\"wide\"",
     ["mm.leanHead"] = "true",
@@ -2929,6 +2957,8 @@ return {
     "mm.feminineFigure",
     "body.rigLengthGuard",
     "mm.loadPose",
+    "mm.kneeOverFoot",
+    "body.kneeGuard",
     "mm.pelvisYawTrim",
     "mm.walkToggleSpeed",
     "mm.minAnalogWalkSpeed",
@@ -3145,6 +3175,8 @@ return {
     "mm.feminineFigure",
     "body.rigLengthGuard",
     "mm.loadPose",
+    "mm.kneeOverFoot",
+    "body.kneeGuard",
     "mm.pelvisYawTrim",
     "mm.walkToggleSpeed",
     "mm.minAnalogWalkSpeed",
@@ -3351,6 +3383,8 @@ return {
     "apply mm.feminineFigure(true,\"ok\")",
     "apply body.rigLengthGuard(true,\"ok\")",
     "apply mm.loadPose(true,\"ok\")",
+    "apply mm.kneeOverFoot(true,\"ok\")",
+    "apply body.kneeGuard(true,\"ok\")",
     "apply mm.pelvisYawTrim(2,\"ok\")",
     "apply mm.walkToggleSpeed(1.8999999999999999,\"ok\")",
     "apply mm.minAnalogWalkSpeed(0.81999999999999995,\"ok\")",
@@ -3567,6 +3601,8 @@ mm.shoulderWidth=0\r\
 mm.feminineFigure=true\r\
 body.rigLengthGuard=true\r\
 mm.loadPose=true\r\
+mm.kneeOverFoot=true\r\
+body.kneeGuard=true\r\
 mm.pelvisYawTrim=2\r\
 mm.walkToggleSpeed=1.9\r\
 mm.minAnalogWalkSpeed=0.82\r\
@@ -3739,6 +3775,8 @@ vehicle.jumpOutSidePush=true\r\
       "mm.feminineFigure",
       "body.rigLengthGuard",
       "mm.loadPose",
+      "mm.kneeOverFoot",
+      "body.kneeGuard",
       "mm.pelvisYawTrim",
       "mm.walkToggleSpeed",
       "mm.minAnalogWalkSpeed",
@@ -3974,6 +4012,7 @@ vehicle.jumpOutSidePush=true\r\
     ["body.headGuard"] = "true",
     ["body.hideFpp"] = "true",
     ["body.impl"] = "true",
+    ["body.kneeGuard"] = "true",
     ["body.retry"] = "false",
     ["body.rigLengthGuard"] = "true",
     ["body.shadowProxy"] = "false",
@@ -4101,6 +4140,7 @@ vehicle.jumpOutSidePush=true\r\
     ["mm.keepStanceOnDraw"] = "true",
     ["mm.kneeFix"] = "true",
     ["mm.kneeHold"] = "true",
+    ["mm.kneeOverFoot"] = "true",
     ["mm.lean"] = "true",
     ["mm.leanCoverage"] = "\"wide\"",
     ["mm.leanHead"] = "true",
@@ -4263,6 +4303,8 @@ mm.shoulderWidth=0\r\
 mm.feminineFigure=true\r\
 body.rigLengthGuard=true\r\
 mm.loadPose=true\r\
+mm.kneeOverFoot=true\r\
+body.kneeGuard=true\r\
 mm.pelvisYawTrim=2\r\
 mm.walkToggleSpeed=1.9\r\
 mm.minAnalogWalkSpeed=0.82\r\
@@ -4452,6 +4494,8 @@ other.module=42\r\
     "/utpp/animation|switch|mm.feminineFigure",
     "/utpp/animation|switch|body.rigLengthGuard",
     "/utpp/animation|switch|mm.loadPose",
+    "/utpp/animation|switch|mm.kneeOverFoot",
+    "/utpp/animation|switch|body.kneeGuard",
     "/utpp/animation|float|mm.walkToggleSpeed",
     "/utpp/animation|switch|mm.strideWarp",
     "/utpp/animation|switch|mm.firmFeet",

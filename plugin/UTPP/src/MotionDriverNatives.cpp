@@ -1011,6 +1011,28 @@ void Native_SetMMFootYawLock(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame
     if (aOut)
         *aOut = ok;
 }
+// knee over the planted foot (CET utpp_motion mm.kneeOverFoot; DLL default on). Logged in the setting-call form the offline replay applies.
+void Native_SetMMKneeOverFoot(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, bool* aOut, int64_t)
+{
+    bool on = false;
+    RED4ext::GetParameter(aFrame, &on);
+    aFrame->code++;
+    const bool ok = motionhost::SetKneeOverFoot(on);
+    pluginlog::LogInfo("UTPPSetMMKneeOverFoot(%d) -> %d", on ? 1 : 0, ok ? 1 : 0);
+    if (aOut)
+        *aOut = ok;
+}
+// knee guard (CET utpp_motion body.kneeGuard; DLL default on; mm/KneeGuard.hpp). Logged in the setting-call form the offline replay applies.
+void Native_SetKneeGuard(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, bool* aOut, int64_t)
+{
+    bool on = false;
+    RED4ext::GetParameter(aFrame, &on);
+    aFrame->code++;
+    const bool ok = motionhost::SetKneeGuard(on);
+    pluginlog::LogInfo("UTPPSetKneeGuard(%d) -> %d", on ? 1 : 0, ok ? 1 : 0);
+    if (aOut)
+        *aOut = ok;
+}
 // ---- feet on uneven ground (mm/GroundFeetRuntime.hpp; CET utpp_motion mm.groundFeet, default on) and the ground recorder
 // (mm.trace: traces under the published feet, logged as UTPP GRT lines, no pose change). Script side: scripts/utpp.reds
 // UTPPFeedGroundFromLocomotion, right before the locomotion feed. Yaw: the feed's player yaw (deg, forward = (-sin, cos)).
@@ -1476,6 +1498,10 @@ void RegisterNatives()
     o11->flags = flags; o11->AddParam("Bool", "on"); o11->SetReturnType("Bool"); rtti->RegisterFunction(o11);
     auto* o12 = RED4ext::CGlobalFunction::Create("UTPPSetMMFootYawLock", "UTPPSetMMFootYawLock", &Native_SetMMFootYawLock);
     o12->flags = flags; o12->AddParam("Bool", "on"); o12->SetReturnType("Bool"); rtti->RegisterFunction(o12);
+    auto* okf = RED4ext::CGlobalFunction::Create("UTPPSetMMKneeOverFoot", "UTPPSetMMKneeOverFoot", &Native_SetMMKneeOverFoot);
+    okf->flags = flags; okf->AddParam("Bool", "on"); okf->SetReturnType("Bool"); rtti->RegisterFunction(okf);
+    auto* okg = RED4ext::CGlobalFunction::Create("UTPPSetKneeGuard", "UTPPSetKneeGuard", &Native_SetKneeGuard);
+    okg->flags = flags; okg->AddParam("Bool", "on"); okg->SetReturnType("Bool"); rtti->RegisterFunction(okg);
     auto* o13 = RED4ext::CGlobalFunction::Create("UTPPSetMMTurnFootPin", "UTPPSetMMTurnFootPin", &Native_SetMMTurnFootPin);
     o13->flags = flags; o13->AddParam("Bool", "on"); o13->SetReturnType("Bool"); rtti->RegisterFunction(o13);
     // feet on uneven ground + ground recorder

@@ -278,6 +278,11 @@ struct FootYawLockConfig
     }
 };
 
+// Planted yaw bounds in stop clips with the knee-over-foot option (FootLocker::SetYawStopDrag): the extra ankle correction (m)
+// the yaw may add and the largest held yaw (rad).
+inline constexpr float kYawStopDragExtra = 0.02f;
+inline constexpr float kYawStopMaxAngle = 0.10471976f; // 6 deg
+
 // Critically damped spring towards 0, exact for any step (x: value, v: its rate, w = sqrt(stiffness)).
 inline void SpringCritical(float& aX, float& aV, float aOmega, float aDt)
 {
@@ -608,6 +613,21 @@ public:
         return true;
     }
     const FootYawLockConfig& YawLockConfig() const { return m_ycfg; }
+    // Yaw lock drag bound in stops (host option mm.kneeOverFoot; FootFeedPolicy::yawStopDrag): while it is >= 0 the planted yaw may
+    // move the ankle at most this far (m) beyond the correction without the yaw (the shown toe offset); a held yaw beyond it slides
+    // with the bound, so a foot the stop clip pivots on the ground follows the pivot instead of dragging the ankle about the
+    // toe (measured on the female run stop: 27 deg held, the ankle dragged 6.3 cm against 1.2 cm without the yaw). The bound tightens
+    // from FootYawLockConfig::maxCorrection at kYawDragTightenRate (no snap of a yaw already held when a stop clip starts) and returns at
+    // once. < 0 (default) = FootYawLockConfig::maxCorrection only, bit for bit.
+    // aMaxAngle: the held yaw itself is bounded the same way (rad; tightens at kYawAngleTightenRate).
+    void SetYawStopDrag(float aExtra, float aMaxAngle = 1.0e9f)
+    {
+        m_yawStopDrag = std::isfinite(aExtra) ? aExtra : -1.0f;
+        m_yawStopAngle = std::isfinite(aMaxAngle) && aMaxAngle >= 0.0f ? aMaxAngle : 1.0e9f;
+    }
+    float YawStopDrag() const { return m_yawStopDrag; }
+    static constexpr float kYawDragTightenRate = 0.25f; // m/s
+    static constexpr float kYawAngleTightenRate = 1.0471976f; // rad/s (60 deg/s)
 
     void SetPlantReference(bool aOn) { m_plantRef = aOn; }
     bool PlantReferenceOn() const { return m_plantRef; }
@@ -792,6 +812,8 @@ private:
         float ylX = 0.0f, ylV = 0.0f; // rad, rad/s: shown - animated world yaw while following, and its rate
         float ylApply = 0.0f;     // rad, yaw applied to the foot this update (before the IK weight)
         float ylShown = 0.0f;     // rad, applied yaw x IK weight of the last locked update (relock during the blend-out)
+        float ylDrag = -1.0f;     // m, SetYawStopDrag: extra ankle correction the yaw may add now (< 0: not tracked yet)
+        float ylAngle = -1.0f;    // rad, SetYawStopDrag: largest held yaw now (< 0: not tracked yet)
         // animated toe world position / foot world yaw of the previous update (unplant start velocity)
         float prevToeX = 0.0f, prevToeY = 0.0f, prevYaw = 0.0f;
         bool prevValid = false;
@@ -1057,13 +1079,54 @@ private:
         const float animTw = m_animHeadingW[aSide];
         // bound: the ankle correction with the yaw (shown toe offset + the ankle turned about the toe) stays within maxCorrection, or within
         // the correction without the yaw where that is larger; a yaw beyond it is scaled down (bisection, the correction is 0-yaw bounded)
-        const float limit = std::fmax(c.maxCorrection, std::sqrt(aOx * aOx + aOy * aOy));
+        const float noYaw = std::sqrt(aOx * aOx + aOy * aOy);
+        float limit = std::fmax(c.maxCorrection, noYaw);
+        float angMax = 1.0e9f; // rad, held yaw bound (SetYawStopDrag)
+        if (m_yawStopDrag >= 0.0f)
+        {
+            // stop bound of the extra drag beyond the no-yaw correction, reached from the current extra at the tighten rate; never looser
+            // than the bound above (outside stops: exactly that bound, tracked)
+            const float loose = limit - noYaw;
+            float& cur = f.ylDrag;
+            if (m_yawStopDrag >= loose)
+                cur = loose;
+            else
+            {
+                if (!(cur >= 0.0f) || m_yawStopDrag >= cur)
+                    cur = m_yawStopDrag;
+                else
+                    cur = std::fmax(m_yawStopDrag, cur - kYawDragTightenRate * std::fmax(0.0f, aDt));
+                cur = std::fmin(cur, loose);
+                limit = noYaw + cur;
+            }
+            // the held yaw itself, bounded the same way (outside stops: no bound beyond the unplant angle)
+            float& ca = f.ylAngle;
+            if (m_yawStopAngle >= c.unplantAngle && !(ca >= 0.0f && ca < c.unplantAngle))
+                ca = c.unplantAngle;
+            else
+            {
+                const float wantA = std::fmin(m_yawStopAngle, c.unplantAngle);
+                if (!(ca >= 0.0f) || wantA >= ca)
+                    ca = wantA;
+                else
+                    ca = std::fmax(wantA, ca - kYawAngleTightenRate * std::fmax(0.0f, aDt));
+                if (ca < c.unplantAngle)
+                    angMax = ca;
+            }
+        }
+        else
+            f.ylDrag = f.ylAngle = -1.0f;
         auto corr = [&](float aYaw) {
             const float cs = std::cos(aYaw), sn = std::sin(aYaw);
             const float x = aOx + cs * aFx - sn * aFy - aFx, y = aOy + sn * aFx + cs * aFy - aFy;
             return std::sqrt(x * x + y * y);
         };
         auto bound = [&](float aYaw) {
+            if (std::fabs(aYaw) > angMax)
+            {
+                aYaw = std::copysign(angMax, aYaw);
+                ++m_diag.yawLockBounds;
+            }
             if (!(corr(aYaw) > limit + 1e-5f))
                 return aYaw;
             float lo = 0.0f, hi = 1.0f;
@@ -1878,6 +1941,8 @@ private:
     bool m_plantRef = false;                           // reference plant model for new locks (SetPlantReference)
     FootPlantReferenceConfig m_pcfg{};
     bool m_yawLockOn = false; // planted foot yaw lock (SetYawLock)
+    float m_yawStopDrag = -1.0f; // SetYawStopDrag (< 0 = off)
+    float m_yawStopAngle = 1.0e9f; // SetYawStopDrag: held yaw bound (rad)
     FootYawLockConfig m_ycfg{};
     int m_supportHoldSide = -1;
     bool m_supportHoldEligible = false;
@@ -1941,6 +2006,7 @@ struct FootFeedPolicy
     bool aimStrafePivot = false;     // a pivot clip plays in aimed strafing (MotionSetFrame::aimStrafePivot)
     bool aimStrafe = false;          // aimed strafing (MotionSetFrame::aimStrafe)
     bool yawLock = false;            // planted foot yaw lock option (FootLocker::SetYawLock)
+    bool yawStopDrag = false;        // its drag bound in stop clips (FootLocker::SetYawStopDrag, host option mm.kneeOverFoot)
     bool referencePlant = UTPP_FOOT_PLANT_REFERENCE != 0; // reference plant model for stand / sprint (FootPlantReferenceConfig)
     int32_t referencePlantStopsOnly = UTPP_FOOT_PLANT_STOPS_ONLY; // ... only while 1: `stops` (idle / stop databases), 2: classStop / classIdle
 };
@@ -2000,6 +2066,12 @@ inline void ApplyFootFeedPolicy(FootLocker& aLocker, const FootFeedPolicy& p)
     // firm feet: stand / sprint on the ground in a turn or stop clip (crouch keeps its replant / contact policy)
     aLocker.SetFirmFeet(p.firmFeet);
     aLocker.SetYawLock(p.yawLock);
+    // knee over the planted foot: the 2 cm extra drag bound in stop clips (the clip pivots the planted foot on the ground); elsewhere,
+    // idle clips included, the U28 bound (maxCorrection, tracked so the bound tightens smoothly when a stop starts). The bound slides
+    // the stored planted yaw, so a foot bounded in the stop keeps that yaw into the idle (no snap back at the clip change); a body
+    // turn over the planted foot in the idle is held as before.
+    const bool stopClip = p.classStop;
+    aLocker.SetYawStopDrag(!p.yawStopDrag ? -1.0f : (stopClip ? kYawStopDragExtra : 1.0e9f), stopClip ? kYawStopMaxAngle : 1.0e9f);
     const bool firmHold = p.firmFeet && p.firmGate && !p.airborne && k == 1.f && (p.stance == 1 || p.stance == 3) &&
                           (p.classTurn || p.classStop);
     aLocker.SetFirmHold(firmHold);
