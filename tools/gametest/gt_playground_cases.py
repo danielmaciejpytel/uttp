@@ -56,7 +56,7 @@ EXPECTED = {
     'traversal.obstacleReach': True, 'traversal.dropVault': True, 'traversal.jumpStartGround': True,
     'traversal.rejectedFallback': True, 'mm.steadyAirPicks': True, 'mm.fastTurnExit': True, 'traversal.noClipVault': True,
     'camera.vaultRise': 0.6, 'camera.collision': True,
-    'melee.fullBody': True, 'melee.guard': True, 'melee.guardFullBody': False, 'melee.aimTilt': True,
+    'melee.fullBody': True, 'melee.guard': True, 'melee.guardFullBody': True, 'melee.aimTilt': True,
     'bodyturn.shooterMode': False, 'camera.side': 1, 'animation.pack': 'utpp',
 }
 
@@ -138,6 +138,17 @@ def run_then_strike(run_s=3.8, strikes=(3.0,)):
             {'name': 'run', 'duration': run_s, 'interp': 'linear', 'ls': [[0, 0, 0], [0.4, 0, 1]], 'lt': [[0, 0]],
              'rt': taps(*strikes), 'metrics': False},
             {'name': 'release', 'duration': 2.5, 'interp': 'linear', 'ls': [[0, 0, 1], [0.15, 0, 0]], 'rt': [[0, 0]],
+             'metrics': False}]
+
+
+def stand_strikes(strikes=(0.5, 1.6, 2.7)):
+    """Fists drawn (the draw tap is a strike of its own), standing in the guard, three standing strikes with the guard between them,
+    then a walk off forward out of the guard stance."""
+    return [still('settle', 1.0), draw_step(), still('guard', 2.0),
+            dict(still('strikes', 3.6), rt=taps(*strikes)), still('guard_after', 1.5),
+            {'name': 'walk_off', 'duration': 2.5, 'interp': 'linear', 'ls': [[0, 0, 0], [0.3, 0, 0.5]], 'rs': [[0, 0, 0]],
+             'lt': [[0, 0]], 'rt': [[0, 0]], 'metrics': False},
+            {'name': 'release', 'duration': 1.5, 'interp': 'linear', 'ls': [[0, 0, 0.5], [0.15, 0, 0]], 'rt': [[0, 0]],
              'metrics': False}]
 
 
@@ -303,6 +314,11 @@ CASES = [
     case('u06_run_strike', 'fists', (1537.96, 2176.50, 0.0), 0.0, run_then_strike(),
          'fists: jog with the guard stance up and strike while running (the draw tap is a strike too, hence 2)',
          [(r'MMMASK on reasons=0x[13] ', 2)], rt_taps=2, travel=[(1537.96, 2190.0)], group='feedback'),
+    case('u07_stand_strikes', 'fists', (1537.96, 2176.50, 0.0), 0.0, stand_strikes(),
+         'fists: stand in the guard stance, three standing strikes, then walk off forward (melee.guardFullBody: the legs keep '
+         'the guard stance through the strikes, a step into it and out of it, no foot slide)',
+         [(r'MMMELEEFULL on why=on .* state=2 ', 1)], rt_taps=4, travel=[(1537.96, 2179.5)], group='feedback',
+         requires={'melee.guardFullBody': True}),
 ]
 
 

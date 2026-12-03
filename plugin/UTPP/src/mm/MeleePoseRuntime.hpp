@@ -28,6 +28,10 @@ void SetEnabled(bool aOn);
 // Developer setting melee.switchBlend (default off): at a clip switch the arms and the spine above the layer blend from the pose of
 // the previous call into the new clip over 0.1 s instead of the game's hard cut. Off: the upper body is left as the game plays it.
 void SetSwitchBlend(bool aOn);
+// Feed: the full-body gate holds the legs for the standing guard (melee.guardFullBody on, the guard wanted, PSM melee weapon Idle).
+// While it does (and the full-body fade is open) the borders hold and step the feet into and out of the guard stance as they do for a
+// strike (no sliding blend). False: the borders run only with the layer's own writes, as before.
+void SetGuardLegs(bool aOn);
 std::string Status();
 
 // FK detour, right after the MM blend (before the gun aim offset and the chest correction). aLowerScale = PoseSnapshot::lowerScale
@@ -49,6 +53,7 @@ struct Counters
     uint64_t guardCalls = 0, guardHeld = 0, guardPassed = 0, guardBusy = 0;
     uint64_t frozen = 0, toBase = 0, borderCalls = 0, tailCalls = 0, planted = 0, steps = 0, hipsLimited = 0;
     uint64_t kneeHinge = 0; // border calls that solved a leg with the knee hinge (meleepose::BorderInfo::hingeLegs > 0)
+    uint64_t kneeClamps = 0, kneeRate = 0; // border calls whose knee guard limited a knee (meleepose::BorderKneeGuard: limit / rate)
     uint64_t girdleHeld = 0, girdlePassed = 0; // first-person girdle hold (MeleePoseGuard.hpp GirdleStep): replaced / passed frames
     double meanMicros = 0.0, maxMicros = 0.0;
 };

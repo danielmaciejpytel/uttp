@@ -3,13 +3,14 @@ capsule stands) and of the layer's clip choice in held states, from a pose recor
 Test: plugin/UTPP/tests/MeleePoseTest.cpp (extra arguments; dispatched by the "MPB1" magic).
 
   python -I melee_pose_border_fixture.py --pose SEG [SEG ...] --log utpp-....log --body F|M --out FILE
-         --window LABEL WEAPON HH:MM:SS.fff HH:MM:SS.fff [--window ...] [--hold LABEL ...]
+         --window LABEL WEAPON HH:MM:SS.fff HH:MM:SS.fff [--window ...] [--hold LABEL ...] [--extra BONE ...]
 
 --pose    pose recording segments (utpp-pose*.utpppose) of one session, in time order (both stages are used)
 --log     the mod log of the same session: 'MMMELEEFULL on / off' lines give the layer's timing, 'POS p=' lines the capsule
 --window  a time span (local clock) and the melee weapon anim variable of the drawn weapon (w_melee_fists, w_melee_knife, ...); every
           full-body episode whose start lies in the span becomes one fixture window, from 0.1 s before its start to 0.7 s after its end
 --hold    labels whose windows are held states (block): the test passes the held state to the layer
+--extra   further bones to include with their ancestors (e.g. LeftToeBase RightToeBase for the knee against the toe line)
 Layer timing model (the game's full-body fade): the fade rises over 0.2 s after an 'on' line and falls over 0.35 s after an 'off' line
 with why=state (0.15 s otherwise), smoothstep; the layer writes while the fade is above 0; the log line is 16 ms ahead of the recording.
 Output "MPB1" (little endian):
@@ -119,11 +120,11 @@ def load(segs):
     return nm, par, data['sec'][o], data['q'][o], data['t'][o]
 
 
-def subset(names, par):
+def subset(names, par, extra=()):
     """the needed bones and every ancestor, parents before children"""
     idx = {n: i for i, n in enumerate(names)}
     want = set()
-    for n in KEY_NAMES + LOWER_NAMES:
+    for n in KEY_NAMES + LOWER_NAMES + list(extra):
         if n not in idx:
             raise SystemExit('bone missing in the recording: ' + n)
         b = idx[n]
@@ -152,9 +153,10 @@ def main(argv=None):
     ap.add_argument('--out', required=True)
     ap.add_argument('--window', nargs=4, action='append', required=True, metavar=('LABEL', 'WEAPON', 'FROM', 'TO'))
     ap.add_argument('--hold', nargs='*', default=[])
+    ap.add_argument('--extra', nargs='*', default=[])
     a = ap.parse_args(argv)
     names, par, sec, q, t = load(a.pose)
-    keep = subset(names, par)
+    keep = subset(names, par, a.extra)
     newi = {b: k for k, b in enumerate(keep)}
     full, pos = parse_log(a.log)
     eps = episodes(full)

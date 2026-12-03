@@ -887,6 +887,100 @@ void TestKneeHingeSynthetic()
     Check(sOn.hingeFrames == 0 && changed == 0, "KH-3 standing correction bit for bit the two-bone solve", changed);
 }
 
+// ------------------------------------------------------------------------------------------------ knee guard of the borders (synthetic)
+//
+// BorderKneeGuard on the two-leg rig of the knee hinge tests: the right leg of the written pose turned about its hip-ankle axis (what a
+// border leg solve may add). KG-1 the added turn is held at the limit, the ankle and the foot rotation stay; KG-2 a turn within the limit
+// passes bit for bit; KG-3 the rate limit; KG-4 a leg the return owns is left alone; KG-5 inactive borders change nothing.
+void TestBorderKneeGuardSynthetic()
+{
+    using namespace kneehinge;
+    std::vector<uint64_t> hashes(kBones);
+    for (int i = 0; i < kBones; ++i)
+        hashes[size_t(i)] = integ::CNameHash(kNames[i]);
+    const meleepose::LowerRig rig = meleepose::ResolveLowerRig(hashes, std::span<const int16_t>(kParents, kBones));
+    Check(rig.ok == 1, "KG-0 rig");
+    if (!rig.ok)
+        return;
+    const std::vector<uint8_t> ref = MakePose(LegPose{0.85f, 20.0f, 40.0f, 0.0f});
+    meleepose::LowerModel refM;
+    meleepose::ComputeLowerModel(ref.data(), uint32_t(kBones), rig, refM);
+    auto turned = [&](float aDeg) {
+        std::vector<uint8_t> b = ref;
+        meleepose::RotateLegRecords(b.data(), rig, refM, 1, aDeg / 57.2957795f);
+        return b;
+    };
+    auto added = [&](const std::vector<uint8_t>& aB) {
+        meleepose::LowerModel m;
+        meleepose::ComputeLowerModel(aB.data(), uint32_t(kBones), rig, m);
+        math::Vec3 f0{}, f1{};
+        kneeguard::PelvisForward(refM.leg[0][0].p, refM.leg[1][0].p, f0);
+        kneeguard::PelvisForward(m.leg[0][0].p, m.leg[1][0].p, f1);
+        const kneeguard::LegKnee a = kneeguard::MeasureLeg(f0, refM.leg[1][0].p, refM.leg[1][1].p, refM.leg[1][2].p);
+        const kneeguard::LegKnee b = kneeguard::MeasureLeg(f1, m.leg[1][0].p, m.leg[1][1].p, m.leg[1][2].p);
+        return kneeguard::detail::Wrap(b.angle - a.angle) * 57.2957795f;
+    };
+    const float maxA = 12.0f / 57.2957795f, maxR = 240.0f / 57.2957795f, dt = 1.0f / 60.0f;
+    meleepose::BorderState border;
+    border.active = true;
+    {
+        // KG-1
+        meleepose::BorderKneeGuardState g;
+        std::vector<uint8_t> b = turned(30.0f);
+        meleepose::LowerModel before;
+        meleepose::ComputeLowerModel(b.data(), uint32_t(kBones), rig, before);
+        const bool did = meleepose::BorderKneeGuard(g, border, b.data(), uint32_t(kBones), rig, refM, dt, maxA, maxR);
+        meleepose::LowerModel after;
+        meleepose::ComputeLowerModel(b.data(), uint32_t(kBones), rig, after);
+        const math::Vec3 d = after.leg[1][2].p - before.leg[1][2].p;
+        const float footDeg = AngleDeg(after.leg[1][2].q, before.leg[1][2].q);
+        std::printf("border knee guard: 30 deg added -> %.2f deg, ankle moved %.3f mm, foot turned %.3f deg\n", added(b), std::sqrt(math::Dot(d, d)) * 1000.0f,
+                    footDeg);
+        Check(did && std::fabs(added(b) - 12.0f) <= 0.5f, "KG-1 border knee guard: the added knee turn held at the limit (deg)", added(b));
+        Check(std::sqrt(math::Dot(d, d)) <= 1e-4f && footDeg <= 0.05f, "KG-1b border knee guard: ankle and foot rotation unchanged", footDeg);
+        Check(aim::ReadLocal(b.data(), 3).q.w == aim::ReadLocal(ref.data(), 3).q.w, "KG-1c border knee guard: the other leg unchanged");
+    }
+    {
+        // KG-2
+        meleepose::BorderKneeGuardState g;
+        std::vector<uint8_t> b = turned(8.0f);
+        const std::vector<uint8_t> in = b;
+        meleepose::BorderKneeGuard(g, border, b.data(), uint32_t(kBones), rig, refM, dt, maxA, maxR);
+        Check(b == in, "KG-2 border knee guard: a turn within the limit passes bit for bit");
+    }
+    {
+        // KG-3: the guard holds the added turn at 0, then the solve adds 10 deg in one frame: at most 240 deg/s x dt = 4 deg
+        meleepose::BorderKneeGuardState g;
+        std::vector<uint8_t> b0 = ref;
+        meleepose::BorderKneeGuard(g, border, b0.data(), uint32_t(kBones), rig, refM, dt, maxA, maxR);
+        std::vector<uint8_t> b = turned(10.0f);
+        meleepose::BorderKneeGuard(g, border, b.data(), uint32_t(kBones), rig, refM, dt, maxA, maxR);
+        std::printf("border knee guard: 10 deg added in one frame -> %.2f deg\n", added(b));
+        Check(std::fabs(added(b) - 4.0f) <= 0.3f, "KG-3 border knee guard: rate of the added turn limited (deg per frame)", added(b));
+    }
+    {
+        // KG-4
+        meleepose::BorderState ret = border;
+        ret.returning = true;
+        ret.foot[1].haveClip = true;
+        meleepose::BorderKneeGuardState g;
+        std::vector<uint8_t> b = turned(30.0f);
+        const std::vector<uint8_t> in = b;
+        meleepose::BorderKneeGuard(g, ret, b.data(), uint32_t(kBones), rig, refM, dt, maxA, maxR);
+        Check(b == in, "KG-4 border knee guard: a leg the return hands back is left to it");
+    }
+    {
+        // KG-5
+        meleepose::BorderState idle;
+        meleepose::BorderKneeGuardState g;
+        g.have[0] = g.have[1] = true;
+        std::vector<uint8_t> b = turned(30.0f);
+        const std::vector<uint8_t> in = b;
+        const bool did = meleepose::BorderKneeGuard(g, idle, b.data(), uint32_t(kBones), rig, refM, dt, maxA, maxR);
+        Check(!did && b == in && !g.have[0] && !g.have[1], "KG-5 border knee guard: inactive borders change nothing and reset the state");
+    }
+}
+
 // ------------------------------------------------------------------------------------------------ borders and clip choice on recorded frames
 //
 // "MPB1" (tools/melee/melee_pose_border_fixture.py): full-body episodes of a melee run, both recorded stages (stage 0 = the engine pose,
@@ -911,13 +1005,23 @@ struct LayerState
 {
     State step;
     BorderState border;
+    BorderKneeGuardState knee;
     bool live = false; // the clip clock ran on the previous call (false: the next call is the first of an episode, dt = 0)
+};
+
+// switches of the border fixes (all on = the runtime)
+struct LayerOptions
+{
+    bool returnFix = true; // BorderStep aClipLegs: the held leg keeps the clip's knee plane and foot, released with the fade
+    bool kneeGuard = true; // KneeGuardStep after the borders
+    bool guardHold = false; // standing guard legs (melee.guardFullBody) and the melee state Idle this call: the borders take the fade
 };
 
 struct LayerCallInfo
 {
     StepInfo step;
     BorderInfo border;
+    BorderKneeGuardInfo knee;
     LowerPose pose{};
     float weight = 0.0f;    // Step's weight (before the fade)
     float written = 0.0f;   // weight written into the records (0 = nothing written)
@@ -926,8 +1030,10 @@ struct LayerCallInfo
 
 // aFade = 1 - lowerScale (0 = the standing gate is closed); aDt = seconds since the previous call; aKey may be null (no key bones).
 inline void LayerCall(LayerState& aS, const PoseTables& aT, const Weapon* aWeapon, const Quat* aKey, float aFade, float aDt, bool aHoldState,
-                      bool aCapsuleMoving, uint8_t* aBones, uint32_t aCount, const LowerRig& aRig, LayerCallInfo* aInfo = nullptr)
+                      bool aCapsuleMoving, uint8_t* aBones, uint32_t aCount, const LowerRig& aRig, LayerCallInfo* aInfo = nullptr,
+                      const LayerOptions* aOpt = nullptr)
 {
+    const LayerOptions opt = aOpt ? *aOpt : LayerOptions{};
     LayerCallInfo info;
     const float fade = std::isfinite(aFade) ? aim::Clampf(aFade, 0.0f, 1.0f) : 0.0f;
     if (!(fade > 0.0f))
@@ -935,7 +1041,16 @@ inline void LayerCall(LayerState& aS, const PoseTables& aT, const Weapon* aWeapo
         aS.step = State{};
         aS.live = false;
         if (aS.border.active)
-            info.border0 = BorderStep(aS.border, aBones, aCount, aRig, nullptr, false, 0.0f, aDt, &info.border, aCapsuleMoving);
+        {
+            LowerModel ref;
+            const bool haveRef = ComputeLowerModel(aBones, aCount, aRig, ref);
+            info.border0 = BorderStep(aS.border, aBones, aCount, aRig, nullptr, false, 0.0f, aDt, &info.border, aCapsuleMoving, true, opt.returnFix);
+            if (opt.kneeGuard && haveRef)
+                BorderKneeGuard(aS.knee, aS.border, aBones, aCount, aRig, ref, aDt, kneeguard::Config{}.maxAfterSwivel, kneeguard::Config{}.maxRate,
+                                &info.knee);
+        }
+        if (!aS.border.active)
+            aS.knee = BorderKneeGuardState{};
         if (aInfo)
             *aInfo = info;
         return;
@@ -945,14 +1060,23 @@ inline void LayerCall(LayerState& aS, const PoseTables& aT, const Weapon* aWeapo
     info.weight = Step(aS.step, aT, aWeapon, aKey, 1.0f, dt, info.pose, &info.step, aHoldState);
     const float wEff = info.weight * fade;
     LowerModel pre;
-    const bool havePre = wEff > 0.0f && !aS.border.active && ComputeLowerModel(aBones, aCount, aRig, pre);
+    const bool havePre = (wEff > 0.0f || opt.guardHold) && !aS.border.active && ComputeLowerModel(aBones, aCount, aRig, pre);
     bool wrote = false;
     if (wEff > 0.0f && WriteLower(aBones, aCount, aRig, info.pose, wEff))
     {
         wrote = true;
         info.written = wEff;
     }
-    info.border0 = BorderStep(aS.border, aBones, aCount, aRig, havePre ? &pre : nullptr, wrote, wEff, aDt, &info.border, aCapsuleMoving);
+    const bool hold = opt.guardHold;
+    LowerModel ref;
+    const bool haveRef = (wrote || hold || aS.border.active) && ComputeLowerModel(aBones, aCount, aRig, ref);
+    info.border0 = BorderStep(aS.border, aBones, aCount, aRig, havePre ? &pre : nullptr, wrote || hold, hold ? std::fmax(fade, wEff) : wEff, aDt, &info.border,
+                              aCapsuleMoving, true, opt.returnFix, fade, hold && fade >= 0.999f);
+    if (opt.kneeGuard && haveRef && aS.border.active)
+        BorderKneeGuard(aS.knee, aS.border, aBones, aCount, aRig, ref, aDt, kneeguard::Config{}.maxAfterSwivel, kneeguard::Config{}.maxRate,
+                        &info.knee);
+    else
+        aS.knee = BorderKneeGuardState{};
     if (aInfo)
         *aInfo = info;
 }
@@ -1298,6 +1422,448 @@ struct ChoiceMetrics
     float footTravel = 0.0f;
 };
 
+// ------------------------------------------------------------------------------------------------ knee return on a recorded strike
+//
+// Windows labelled "kneeret..." (a standing strike cut with the toe bones, melee_pose_border_fixture.py --extra LeftToeBase
+// RightToeBase): the incoming pose of every frame is the standing locomotion pose of the window's first frame (the layer not writing yet;
+// the lower body of a standing idle barely moves) with the recorded upper body of that frame, and the layer runs on it as in the game
+// (LayerCall: match, write, borders) with the window's fade. Measured per leg on the output: the knee against the toe line (the angle
+// of the knee about the hip-ankle axis from the toe direction, both perpendicular to that axis), the ground travel of the ankles (slides)
+// and the border steps.
+
+struct KneeReturnMetrics
+{
+    float kvtRef[2] = {0.0f, 0.0f};    // knee against the toe line on the incoming pose (deg)
+    float kvtMax[2] = {0.0f, 0.0f};    // largest |knee against the toe line| over the hand-back (deg)
+    float kvtClip[2] = {0.0f, 0.0f};   // ... on the last full-weight frame (the clip's own leg)
+    float kvtHi[2] = {-1e9f, -1e9f}, kvtLo[2] = {1e9f, 1e9f}; // range over the hand-back (deg)
+    float kvtEntry[2] = {0.0f, 0.0f};  // ... over the entry
+    float kvtRate[2] = {0.0f, 0.0f};   // fastest change of the knee against the toe line (deg/s), whole window
+    float slide = 0.0f;                // largest ground travel of an ankle (entry, full, hand-back; m)
+    float lastSlide = 0.0f;            // largest horizontal ankle move in one frame while low (m)
+    int steps = 0;                     // border steps started
+    int frames = 0;
+    float feetEndErr = 0.0f;           // ankles on the last frame against the incoming pose (m)
+};
+
+// knee against the toe line (deg) of one leg on model positions
+float KneeVsToeDeg(math::Vec3 aHip, math::Vec3 aKnee, math::Vec3 aAnkle, math::Vec3 aToe)
+{
+    const math::Vec3 ax = aAnkle - aHip;
+    const float al = std::sqrt(math::Dot(ax, ax));
+    if (!(al > 1e-4f))
+        return 0.0f;
+    const math::Vec3 n = ax * (1.0f / al);
+    const math::Vec3 k = (aKnee - aHip) - n * math::Dot(aKnee - aHip, n);
+    const math::Vec3 f = (aToe - aAnkle) - n * math::Dot(aToe - aAnkle, n);
+    return std::atan2(math::Dot(math::Cross(f, k), n), math::Dot(f, k)) * 57.2957795f;
+}
+
+std::vector<math::Vec3> ModelPositions(const std::vector<uint8_t>& aB, const std::vector<int16_t>& aPar)
+{
+    std::vector<aim::Xf> m(aPar.size());
+    std::vector<math::Vec3> p(aPar.size());
+    for (size_t i = 0; i < aPar.size(); ++i)
+    {
+        const aim::Xf l = aim::ReadLocal(aB.data(), uint32_t(i));
+        m[i] = aPar[i] >= 0 ? aim::Mul(m[size_t(aPar[i])], l) : l;
+        p[i] = m[i].p;
+    }
+    return p;
+}
+
+KneeReturnMetrics RunKneeReturn(const char* aLabel, const PoseTables& aT, const meleepose::Weapon& aW, const std::vector<uint64_t>& aHashes,
+                                const std::vector<int16_t>& aPar, const meleebase::Rig& aKeyRig, const meleepose::LowerRig& aLower,
+                                const std::vector<std::vector<uint8_t>>& aS1, const std::vector<std::vector<uint8_t>>& aS0,
+                                const std::vector<float>& aDt, const std::vector<float>& aWeight, const std::vector<uint8_t>& aPhase, bool aHold,
+                                const layermodel::LayerOptions& aOpt, std::vector<std::vector<uint8_t>>* aOut = nullptr)
+{
+    KneeReturnMetrics r;
+    auto find = [&](const char* aName) {
+        const uint64_t h = integ::CNameHash(aName);
+        for (size_t i = 0; i < aHashes.size(); ++i)
+            if (aHashes[i] == h)
+                return int32_t(i);
+        return int32_t(-1);
+    };
+    const int32_t toe[2] = {find("LeftToeBase"), find("RightToeBase")};
+    if (toe[0] < 0 || toe[1] < 0 || aS1.empty())
+        return r;
+    // the bones of the incoming lower body: Hips, its ancestors, the legs and the toes (everything that is not above Spine)
+    std::vector<uint8_t> lowerMask(aPar.size(), 0);
+    for (int32_t b = aLower.bone[0]; b >= 0; b = aPar[size_t(b)])
+        lowerMask[size_t(b)] = 1;
+    for (int k = 1; k < meleepose::kLowerBones; ++k)
+        lowerMask[size_t(aLower.bone[k])] = 1;
+    lowerMask[size_t(toe[0])] = lowerMask[size_t(toe[1])] = 1;
+    const std::vector<uint8_t>& base = aS1[0];
+    layermodel::LayerState ls;
+    std::vector<math::Vec3> la, ra;
+    std::vector<float> hz;
+    std::vector<uint8_t> fade(aS1.size(), 0);
+    float prev[2] = {0.0f, 0.0f};
+    const char* trace = std::getenv("UTPP_KNEERET_TRACE");
+    const meleepose::LowerModel in0 = [&] {
+        meleepose::LowerModel m;
+        meleepose::ComputeLowerModel(base.data(), uint32_t(aPar.size()), aLower, m);
+        return m;
+    }();
+    float lowest[2] = {in0.leg[0][2].p.z, in0.leg[1][2].p.z};
+    std::vector<math::Vec3> prevAnkle(2);
+    LowerPose engine{};
+    bool haveEngine = false;
+    for (size_t f = 0; f < aS1.size(); ++f)
+    {
+        std::vector<uint8_t> b = aS0[f];
+        for (size_t i = 0; i < aPar.size(); ++i)
+            if (lowerMask[i])
+                std::memcpy(b.data() + i * integ::kGameBoneStride, base.data() + i * integ::kGameBoneStride, integ::kGameBoneStride);
+        // the game's own lower body under the full-body fade (the blend writes MM with lowerScale = 1 - fade over it): the graph plays
+        // the same melee clip, so the clip pose the layer played last stands in for it
+        if (haveEngine && aWeight[f] > 0.0f)
+            meleepose::WriteLower(b.data(), uint32_t(aPar.size()), aLower, engine, aWeight[f]);
+        math::Quat key[meleebase::kKeyBones];
+        const bool haveKeys = meleebase::ReadKeys(b.data(), uint32_t(aPar.size()), aKeyRig, key);
+        layermodel::LayerCallInfo li;
+        layermodel::LayerCall(ls, aT, &aW, haveKeys ? key : nullptr, aWeight[f], aDt[f], aHold, false, b.data(), uint32_t(aPar.size()), aLower, &li,
+                              &aOpt);
+        r.steps += li.border.stepStarted ? 1 : 0;
+        if (li.weight > 0.0f)
+        {
+            engine = li.pose;
+            haveEngine = true;
+        }
+        const std::vector<math::Vec3> p = ModelPositions(b, aPar);
+        for (int s = 0; s < 2; ++s)
+        {
+            const float k = KneeVsToeDeg(p[size_t(aLower.bone[2 + 3 * s])], p[size_t(aLower.bone[3 + 3 * s])], p[size_t(aLower.bone[4 + 3 * s])],
+                                         p[size_t(toe[s])]);
+            if (f == 0)
+                r.kvtRef[s] = k;
+            if (aPhase[f] == 2)
+                r.kvtClip[s] = k;
+            if (aPhase[f] == 3)
+            {
+                r.kvtMax[s] = std::fmax(r.kvtMax[s], std::fabs(k));
+                r.kvtHi[s] = std::fmax(r.kvtHi[s], k);
+                r.kvtLo[s] = std::fmin(r.kvtLo[s], k);
+            }
+            if (aPhase[f] == 1)
+                r.kvtEntry[s] = std::fmax(r.kvtEntry[s], std::fabs(k));
+            if (f > 0 && aDt[f] > 0.0f)
+                r.kvtRate[s] = std::fmax(r.kvtRate[s], std::fabs(k - prev[s]) / aDt[f]);
+            prev[s] = k;
+            const math::Vec3 a = p[size_t(aLower.bone[4 + 3 * s])];
+            if (f > 0 && a.z <= lowest[s] + meleepose::kLiftHeight && prevAnkle[size_t(s)].z <= lowest[s] + meleepose::kLiftHeight)
+                r.lastSlide = std::fmax(r.lastSlide, meleepose::Horizontal(a, prevAnkle[size_t(s)]));
+            prevAnkle[size_t(s)] = a;
+        }
+        if (trace && std::strcmp(trace, aLabel) == 0)
+        {
+            const math::Vec3 L = p[size_t(aLower.bone[4])], R = p[size_t(aLower.bone[7])];
+            std::printf("    f%3zu ph%d fade %.2f w %.2f st%d feet %d%d hipsOff %5.1f fold %5.1f k %.2f %.2f | kvt L %6.1f R %6.1f | L %6.3f %6.3f %6.3f "
+                        "R %6.3f %6.3f %6.3f\n",
+                        f, aPhase[f], aWeight[f], li.written, li.border.stepStarted ? 1 : 0, int(ls.border.foot[0].mode), int(ls.border.foot[1].mode),
+                        li.border.hipsOffset * 100.0f, li.border.foldM * 100.0f, ls.border.foot[0].clipK, ls.border.foot[1].clipK,
+                        KneeVsToeDeg(p[size_t(aLower.bone[2])], p[size_t(aLower.bone[3])], L, p[size_t(toe[0])]),
+                        KneeVsToeDeg(p[size_t(aLower.bone[5])], p[size_t(aLower.bone[6])], R, p[size_t(toe[1])]), L.x, L.y, L.z, R.x, R.y, R.z);
+        }
+        meleepose::LowerModel m;
+        meleepose::ComputeLowerModel(b.data(), uint32_t(aPar.size()), aLower, m);
+        la.push_back(m.leg[0][2].p);
+        ra.push_back(m.leg[1][2].p);
+        hz.push_back(m.hipsLocalZ);
+        fade[f] = (aPhase[f] == 1 || aPhase[f] == 3) && li.written < 0.999f ? 1 : 0;
+        if (f + 1 == aS1.size())
+            for (int s = 0; s < 2; ++s)
+            {
+                const math::Vec3 d = m.leg[s][2].p - in0.leg[s][2].p;
+                r.feetEndErr = std::fmax(r.feetEndErr, std::sqrt(math::Dot(d, d)));
+            }
+        if (aOut)
+            aOut->push_back(std::move(b));
+        ++r.frames;
+    }
+    const TravelMetrics tmx = MeasureTravel(la, ra, hz, aDt, aPhase, fade);
+    r.slide = std::fmax(tmx.entry, std::fmax(tmx.full, tmx.handback));
+    return r;
+}
+
+// Standing guard stance (melee.guardFullBody) on a recorded standing strike: a modelled sequence of the locomotion idle (the window's
+// first frame), the full-body fade into the guard stance (the clip's own end pose: every fists clip ends in the guard), the guard,
+// the recorded strike at full fade, the guard again and the fade back to the idle. Per frame the input is the idle lower body with
+// the guard stance written over it at the fade (the game's blend); the layer runs on it with and without the option.
+struct GuardStanceMetrics
+{
+    int stepsEntry = 0, stepsStrike = 0, stepsExit = 0;
+    float slide = 0.0f;      // largest ground travel of an ankle between two frames while low (m)
+    float feetEndErr = 0.0f; // feet against the idle at the end (m)
+    int frames = 0;
+    int guardWrites = 0;     // frames outside the strike where the layer wrote a clip pose (Step locked on the guard keys)
+};
+
+GuardStanceMetrics RunGuardStance(const PoseTables& aT, const meleepose::Weapon& aW, const std::vector<int16_t>& aPar, const meleebase::Rig& aKeyRig,
+                                  const meleepose::LowerRig& aLower, const std::vector<std::vector<uint8_t>>& aS0,
+                                  const std::vector<std::vector<uint8_t>>& aS1, const std::vector<float>& aWeight, const std::vector<uint8_t>& aPhase,
+                                  bool aHold, bool aOption, bool aCapsuleMovingExit, std::vector<std::vector<uint8_t>>* aOut = nullptr)
+{
+    GuardStanceMetrics r;
+    const uint32_t nb = uint32_t(aPar.size());
+    // the guard stance: the clip pose the layer plays on the last written frame of the window
+    LowerPose guard{};
+    bool haveGuard = false;
+    int guardSrc = -1; // the window frame of that pose: its key bones (the guard of the upper body) drive the clock in the guard stages
+    {
+        layermodel::LayerState ls;
+        for (size_t f = 0; f < aS1.size(); ++f)
+        {
+            std::vector<uint8_t> b = aS0[f];
+            math::Quat key[meleebase::kKeyBones];
+            const bool haveKeys = meleebase::ReadKeys(b.data(), nb, aKeyRig, key);
+            layermodel::LayerCallInfo li;
+            layermodel::LayerCall(ls, aT, &aW, haveKeys ? key : nullptr, 1.0f, 1.0f / 60.0f, aHold, false, b.data(), nb, aLower, &li);
+            if (li.weight > 0.0f && aPhase[f] >= 1 && aPhase[f] <= 3)
+            {
+                guard = li.pose;
+                haveGuard = true;
+                guardSrc = int(f);
+            }
+        }
+    }
+    if (!haveGuard)
+        return r;
+    const std::vector<uint8_t>& idle = aS1[0];
+    struct Frame
+    {
+        int stage;   // 0 idle, 1 entry, 2 guard, 3 strike, 4 guard, 5 exit, 6 idle
+        float fade;
+        int src;     // strike: the window frame whose key bones drive the clip clock
+    };
+    std::vector<Frame> seq;
+    const int kRamp = 12; // 0.2 s at 60 Hz, the full-body fade
+    for (int i = 0; i < 10; ++i)
+        seq.push_back({0, 0.0f, -1});
+    for (int i = 1; i <= kRamp; ++i)
+        seq.push_back({1, meleepose::Smooth01(float(i) / float(kRamp)), -1});
+    for (int i = 0; i < 20; ++i)
+        seq.push_back({2, 1.0f, -1});
+    for (size_t f = 0; f < aS1.size(); ++f)
+        if (aWeight[f] > 0.0f)
+            seq.push_back({3, 1.0f, int(f)});
+    for (int i = 0; i < 20; ++i)
+        seq.push_back({4, 1.0f, -1});
+    for (int i = 1; i <= kRamp; ++i)
+        seq.push_back({5, 1.0f - meleepose::Smooth01(float(i) / float(kRamp)), -1});
+    for (int i = 0; i < 40; ++i)
+        seq.push_back({6, 0.0f, -1});
+    layermodel::LayerState ls;
+    layermodel::LayerOptions opt;
+    std::vector<math::Vec3> ank[2];
+    int inStrike = 0, afterStrike = 0;
+    for (const Frame& fr : seq)
+    {
+        // the option off: the full-body fade opens with the strike and closes after it (0.2 s each way; the guard keeps the locomotion
+        // legs)
+        const bool guardStage = fr.stage >= 1 && fr.stage <= 5;
+        inStrike = fr.stage == 3 ? inStrike + 1 : inStrike;
+        afterStrike = fr.stage > 3 ? afterStrike + 1 : 0;
+        const float fade = aOption ? fr.fade
+                         : fr.stage == 3 ? meleepose::Smooth01(float(inStrike) / float(kRamp))
+                         : fr.stage > 3  ? 1.0f - meleepose::Smooth01(float(afterStrike) / float(kRamp))
+                                         : 0.0f;
+        std::vector<uint8_t> b = fr.src >= 0 ? aS0[size_t(fr.src)] : idle;
+        // incoming lower body: the idle legs with the guard stance blended in by the game at the fade
+        {
+            std::vector<uint8_t> lower = idle;
+            if (fade > 0.0f)
+                meleepose::WriteLower(lower.data(), nb, aLower, guard, fade);
+            for (int k = 0; k < meleepose::kLowerBones; ++k)
+                std::memcpy(b.data() + size_t(aLower.bone[k]) * integ::kGameBoneStride, lower.data() + size_t(aLower.bone[k]) * integ::kGameBoneStride,
+                            integ::kGameBoneStride);
+        }
+        // the key bones: the strike's own, elsewhere the guard frame's (the upper body holds the guard while the legs fade)
+        math::Quat key[meleebase::kKeyBones];
+        const bool haveKeys = meleebase::ReadKeys(aS0[size_t(fr.src >= 0 ? fr.src : guardSrc)].data(), nb, aKeyRig, key);
+        opt.guardHold = aOption && guardStage && fr.stage != 3;
+        layermodel::LayerCallInfo li;
+        layermodel::LayerCall(ls, aT, &aW, haveKeys ? key : nullptr, fade, 1.0f / 60.0f, aHold, aCapsuleMovingExit && fr.stage >= 5, b.data(), nb,
+                              aLower, &li, &opt);
+        if (li.border.stepStarted)
+            (fr.stage <= 2 ? r.stepsEntry : fr.stage == 3 ? r.stepsStrike : r.stepsExit) += 1;
+        if (fr.stage != 3 && li.written > 0.0f)
+            ++r.guardWrites;
+        meleepose::LowerModel m;
+        meleepose::ComputeLowerModel(b.data(), nb, aLower, m);
+        for (int s = 0; s < 2; ++s)
+            ank[s].push_back(m.leg[s][2].p);
+        if (aOut)
+            aOut->push_back(b);
+        ++r.frames;
+    }
+    for (int s = 0; s < 2; ++s)
+    {
+        float lowest = 1e9f;
+        for (const math::Vec3& a : ank[s])
+            lowest = std::fmin(lowest, a.z);
+        for (size_t f = 1; f < ank[s].size(); ++f)
+            if (ank[s][f].z <= lowest + meleepose::kLiftHeight && ank[s][f - 1].z <= lowest + meleepose::kLiftHeight)
+                r.slide = std::fmax(r.slide, meleepose::Horizontal(ank[s][f], ank[s][f - 1]));
+    }
+    meleepose::LowerModel i0;
+    if (meleepose::ComputeLowerModel(idle.data(), nb, aLower, i0))
+        for (int s = 0; s < 2; ++s)
+        {
+            const math::Vec3 d = ank[s].back() - i0.leg[s][2].p;
+            r.feetEndErr = std::fmax(r.feetEndErr, std::sqrt(math::Dot(d, d)));
+        }
+    return r;
+}
+
+void RunGuardStanceWindow(const char* aLabel, const PoseTables& aT, const meleepose::Weapon& aW, const std::vector<int16_t>& aPar,
+                          const meleebase::Rig& aKeyRig, const meleepose::LowerRig& aLower, const std::vector<std::vector<uint8_t>>& aS0,
+                          const std::vector<std::vector<uint8_t>>& aS1, const std::vector<float>& aWeight, const std::vector<uint8_t>& aPhase, bool aHold)
+{
+    const GuardStanceMetrics off = RunGuardStance(aT, aW, aPar, aKeyRig, aLower, aS0, aS1, aWeight, aPhase, aHold, false, false);
+    const GuardStanceMetrics on = RunGuardStance(aT, aW, aPar, aKeyRig, aLower, aS0, aS1, aWeight, aPhase, aHold, true, false);
+    const GuardStanceMetrics walk = RunGuardStance(aT, aW, aPar, aKeyRig, aLower, aS0, aS1, aWeight, aPhase, aHold, true, true);
+    for (const auto& [name, m] : {std::pair<const char*, const GuardStanceMetrics&>{"off", off}, {"on", on}, {"on, walk-off", walk}})
+        std::printf("  %-16s guard stance %-12s border steps entry %d / strike %d / exit %d, largest ground slide %.1f cm, feet at the end %.1f cm, "
+                    "clip writes outside the strike %d (%d frames)\n",
+                    aLabel, name, m.stepsEntry, m.stepsStrike, m.stepsExit, m.slide * 100.0f, m.feetEndErr * 100.0f, m.guardWrites, m.frames);
+    Check(on.frames > 0, "guard stance: the window gives a guard pose and a strike", on.frames);
+    Check(on.stepsStrike == 0, "guard stance: a strike from the standing guard starts and ends without a border step", on.stepsStrike);
+    Check(on.slide <= 0.02f, "guard stance: entering and leaving the guard stance slides no foot above 2 cm (m)", on.slide);
+    Check(on.feetEndErr <= 0.005f, "guard stance: the feet back on the idle after the guard (m)", on.feetEndErr);
+}
+
+// Knee return on a recorded standing strike ("kneeret..." windows):
+//   (1) the borders on the recorded shown pose (stage 1) as the written pose, without and with the return fix and the knee guard: per
+//       leg the knee against the toe line in the hand-back, recorded -> without -> with. The in-game swing (a held foot whose knee turns
+//       with the incoming pose) is in the recording itself; the full-weight frames are the clip's own leg.
+//   (2) the layer on a modelled incoming pose (RunKneeReturn): frames before the layer writes unchanged, the steps with the fade, no
+//       slide, the feet back on the incoming pose, no fast knee motion.
+void RunKneeReturnWindow(const char* aLabel, const PoseTables& aT, const meleepose::Weapon& aW, const std::vector<uint64_t>& aHashes,
+                         const std::vector<int16_t>& aPar, const meleebase::Rig& aKeyRig, const meleepose::LowerRig& aLower,
+                         const std::vector<std::vector<uint8_t>>& aS0, const std::vector<std::vector<uint8_t>>& aS1, const std::vector<float>& aDt,
+                         const std::vector<float>& aWeight, const std::vector<int32_t>& aWriting, const std::vector<uint8_t>& aPhase, bool aHold)
+{
+    auto find = [&](const char* aName) {
+        const uint64_t h = integ::CNameHash(aName);
+        for (size_t i = 0; i < aHashes.size(); ++i)
+            if (aHashes[i] == h)
+                return int32_t(i);
+        return int32_t(-1);
+    };
+    const int32_t toe[2] = {find("LeftToeBase"), find("RightToeBase")};
+    Check(toe[0] >= 0 && toe[1] >= 0 && !aS1.empty(), "knee return: the window carries the toe bones");
+    if (toe[0] < 0 || toe[1] < 0 || aS1.empty())
+        return;
+    const uint32_t nb = uint32_t(aPar.size());
+    auto kvt = [&](const std::vector<uint8_t>& aB, float aOut[2]) {
+        const std::vector<math::Vec3> p = ModelPositions(aB, aPar);
+        for (int s = 0; s < 2; ++s)
+            aOut[s] = KneeVsToeDeg(p[size_t(aLower.bone[2 + 3 * s])], p[size_t(aLower.bone[3 + 3 * s])], p[size_t(aLower.bone[4 + 3 * s])],
+                                   p[size_t(toe[s])]);
+    };
+    // (1) recorded frames
+    meleepose::BorderState off, fix;
+    meleepose::BorderKneeGuardState kg;
+    // judged in the fade (the layer still writes): after it the replay's incoming pose is the recorded one, whose knee the recorded
+    // session's borders already turned. heldMax: the frames the borders hold the leg without the fix (planted); lo / hi: the frames the
+    // fix holds it
+    float fadeMax[3][2] = {}, heldMax[3][2] = {}, rate[3][2] = {}, prev[3][2] = {}, lo[2] = {1e9f, 1e9f}, hi[2] = {-1e9f, -1e9f}, clip[2] = {},
+          incoming[2] = {};
+    int steps[2] = {0, 0};
+    const char* trace = std::getenv("UTPP_KNEERET_TRACE");
+    for (size_t f = 0; f < aS1.size(); ++f)
+    {
+        meleepose::LowerModel pre;
+        const bool havePre = f > 0 && meleepose::ComputeLowerModel(aS1[f - 1].data(), nb, aLower, pre);
+        std::vector<uint8_t> bOff = aS1[f], bFix = aS1[f];
+        meleepose::BorderInfo bi;
+        meleepose::BorderStep(off, bOff.data(), nb, aLower, havePre ? &pre : nullptr, aWriting[f] != 0, aWeight[f], aDt[f], &bi, false, true, false);
+        steps[0] += bi.stepStarted ? 1 : 0;
+        meleepose::LowerModel ref;
+        const bool haveRef = meleepose::ComputeLowerModel(bFix.data(), nb, aLower, ref);
+        meleepose::BorderStep(fix, bFix.data(), nb, aLower, havePre ? &pre : nullptr, aWriting[f] != 0, aWeight[f], aDt[f], &bi, false, true, true);
+        steps[1] += bi.stepStarted ? 1 : 0;
+        if (fix.active && haveRef)
+            meleepose::BorderKneeGuard(kg, fix, bFix.data(), nb, aLower, ref, aDt[f], kneeguard::Config{}.maxAfterSwivel, kneeguard::Config{}.maxRate);
+        else
+            kg = meleepose::BorderKneeGuardState{};
+        float k[3][2];
+        kvt(aS1[f], k[0]);
+        kvt(bOff, k[1]);
+        kvt(bFix, k[2]);
+        const bool inFade = aPhase[f] == 3 && aWriting[f] != 0;
+        for (int s = 0; s < 2; ++s)
+        {
+            const bool held = inFade && fix.returning && fix.foot[s].mode == meleepose::FootMode::Planted;
+            const bool heldOff = inFade && off.foot[s].mode == meleepose::FootMode::Planted; // held by the borders without the fix
+            for (int v = 0; v < 3; ++v)
+            {
+                if (inFade)
+                    fadeMax[v][s] = std::fmax(fadeMax[v][s], std::fabs(k[v][s]));
+                if (heldOff)
+                    heldMax[v][s] = std::fmax(heldMax[v][s], std::fabs(k[v][s]));
+                if (f > 0 && aDt[f] > 0.0f && aWriting[f] != 0)
+                    rate[v][s] = std::fmax(rate[v][s], std::fabs(k[v][s] - prev[v][s]) / aDt[f]);
+                prev[v][s] = k[v][s];
+            }
+            if (aPhase[f] == 2)
+                clip[s] = k[0][s];
+            if (held)
+            {
+                lo[s] = std::fmin(lo[s], k[2][s]);
+                hi[s] = std::fmax(hi[s], k[2][s]);
+            }
+            incoming[s] = k[0][s]; // the last frame: the locomotion pose after the hand-back
+        }
+        if (trace && std::strcmp(trace, aLabel) == 0)
+            std::printf("    rec f%3zu ph%d w %.2f wr%d | kvt L %6.1f %6.1f %6.1f  R %6.1f %6.1f %6.1f (recorded / without / with) feet %d%d k %.2f %.2f\n", f,
+                        aPhase[f], aWeight[f], aWriting[f], k[0][0], k[1][0], k[2][0], k[0][1], k[1][1], k[2][1], int(fix.foot[0].mode),
+                        int(fix.foot[1].mode), fix.foot[0].clipK, fix.foot[1].clipK);
+    }
+    std::printf("  %-16s knee return on the recorded frames, knee vs toe L/R (deg) in the fade, largest: recorded %5.1f %5.1f -> without the fix "
+                "%5.1f %5.1f -> with %5.1f %5.1f; held legs %5.1f %5.1f -> %5.1f %5.1f -> %5.1f %5.1f (clip %5.1f %5.1f, incoming %5.1f %5.1f); "
+                "fastest in the writes deg/s %4.0f %4.0f -> %4.0f %4.0f -> %4.0f %4.0f; border steps %d -> %d\n",
+                aLabel, fadeMax[0][0], fadeMax[0][1], fadeMax[1][0], fadeMax[1][1], fadeMax[2][0], fadeMax[2][1], heldMax[0][0], heldMax[0][1],
+                heldMax[1][0], heldMax[1][1], heldMax[2][0], heldMax[2][1], clip[0], clip[1], incoming[0], incoming[1], rate[0][0], rate[0][1],
+                rate[1][0], rate[1][1], rate[2][0], rate[2][1], steps[0], steps[1]);
+    float over = -1e9f;
+    for (int s = 0; s < 2; ++s)
+        if (hi[s] >= lo[s])
+            over = std::fmax(over, std::fmax(std::fmin(clip[s], incoming[s]) - 3.0f - lo[s], hi[s] - std::fmax(clip[s], incoming[s]) - 3.0f));
+    Check(over <= 0.0f, "knee return (recorded): held knees between the clip's and the incoming knee against the toe line (+3 deg)", over);
+    // a leg the borders hold in the fade (planted without the fix): within 15 deg of the toe line, or no further than the clip's own knee (+1 deg)
+    float fadeOver = -1e9f;
+    for (int s = 0; s < 2; ++s)
+        fadeOver = std::fmax(fadeOver, heldMax[2][s] - std::fmax(15.0f, std::fabs(clip[s]) + 1.0f));
+    Check(fadeOver <= 0.0f, "knee return (recorded): knees within 15 deg of the toe line in the fade (or the clip's own)", fadeOver);
+    Check(fadeMax[0][1] > 20.0f, "knee return (recorded): the recording shows the right knee swing of the hand-back", fadeMax[0][1]);
+    // (2) modelled incoming pose
+    layermodel::LayerOptions offOpt, onOpt;
+    offOpt.returnFix = offOpt.kneeGuard = false;
+    std::vector<std::vector<uint8_t>> outOff, outOn;
+    const KneeReturnMetrics a = RunKneeReturn(aLabel, aT, aW, aHashes, aPar, aKeyRig, aLower, aS1, aS0, aDt, aWeight, aPhase, aHold, offOpt, &outOff);
+    const KneeReturnMetrics b = RunKneeReturn(aLabel, aT, aW, aHashes, aPar, aKeyRig, aLower, aS1, aS0, aDt, aWeight, aPhase, aHold, onOpt, &outOn);
+    for (const auto& [name, m] : {std::pair<const char*, const KneeReturnMetrics&>{"without", a}, {"with", b}})
+        std::printf("  %-16s knee return on the modelled incoming pose, %-7s the fix: knee vs toe L/R incoming %5.1f %5.1f, clip %5.1f %5.1f, hand-back "
+                    "%5.1f..%5.1f %5.1f..%5.1f deg, fastest %4.0f %4.0f deg/s | ground travel %.1f cm, steps %d, feet at the end %.1f cm\n",
+                    aLabel, name, m.kvtRef[0], m.kvtRef[1], m.kvtClip[0], m.kvtClip[1], m.kvtLo[0], m.kvtHi[0], m.kvtLo[1], m.kvtHi[1], m.kvtRate[0],
+                    m.kvtRate[1], m.slide * 100.0f, m.steps, m.feetEndErr * 100.0f);
+    int diffIdle = 0;
+    for (size_t f = 0; f < outOff.size() && f < outOn.size(); ++f)
+        if (aWeight[f] <= 0.0f && aPhase[f] == 0 && outOff[f] != outOn[f])
+            ++diffIdle;
+    Check(diffIdle == 0, "knee return (modelled): frames before the layer writes unchanged by the return fix and the guard", diffIdle);
+    Check(b.slide <= 0.02f, "knee return (modelled): no ground travel of a foot above 2 cm (m)", b.slide);
+    Check(b.feetEndErr <= 0.005f, "knee return (modelled): the feet back on the incoming pose at the end of the window (m)", b.feetEndErr);
+    Check(b.kvtRate[0] <= std::fmax(a.kvtRate[0], 360.0f) && b.kvtRate[1] <= std::fmax(a.kvtRate[1], 360.0f),
+          "knee return (modelled): knee against the toe line no faster than without the fix (or 360 deg/s)", std::fmax(b.kvtRate[0], b.kvtRate[1]));
+    RunGuardStanceWindow(aLabel, aT, aW, aPar, aKeyRig, aLower, aS0, aS1, aWeight, aPhase, aHold);
+}
+
 void RunBorderFixture(const std::string& aPath, const PoseTables* aTables)
 {
     const std::vector<uint8_t> in = ReadFile(aPath);
@@ -1474,6 +2040,8 @@ void RunBorderFixture(const std::string& aPath, const PoseTables* aTables)
                     }
                 }
             }
+            if (wp && std::strncmp(label, "kneeret", 7) == 0)
+                RunKneeReturnWindow(label, t, *wp, hashes, par, keyRig, lower, s0, s1, dt, weight, writing, phase, hold != 0);
             if (wp)
             {
                 const SwitchBlendReplay a = ReplaySwitchBlend(label, t, *wp, hashes, par, keyRig, lower, s0, dt, weight, hold != 0,
@@ -1623,6 +2191,7 @@ int main(int aArgc, char** aArgv)
     TestGirdleHold();
     TestSwitchBlendSynthetic();
     TestKneeHingeSynthetic();
+    TestBorderKneeGuardSynthetic();
     TestGuardRecorded(dir + "/melee_pose_guard_female.bin");
     // further recordings by magic: guard fixtures (e.g. a whole run cut with --all; reported, judged only for frames that must not change)
     // and border / clip choice fixtures

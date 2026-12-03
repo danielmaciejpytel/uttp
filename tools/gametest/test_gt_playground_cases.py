@@ -28,8 +28,8 @@ SAMPLE = os.path.join(HERE, 'testdata', 'playground_cases_sample.txt')
 
 class Cases(unittest.TestCase):
     def test_sets_and_names(self):
-        self.assertEqual(len(pgc.CASE_NAMES), 57)
-        self.assertEqual(len(set(pgc.CASE_NAMES)), 57)
+        self.assertEqual(len(pgc.CASE_NAMES), 58)
+        self.assertEqual(len(set(pgc.CASE_NAMES)), 58)
         self.assertTrue(all(n.startswith('pg_') for n in pgc.CASE_NAMES))
         self.assertEqual(gn.SETS['playground'], gn.SETS['playground_traversal'] + gn.SETS['playground_fists'])
         self.assertEqual(gn.SETS['playground_fists'], ['pg_f01_punch_at_camera', 'pg_f02_block_orbit', 'pg_f03_block_walk'])
@@ -38,9 +38,9 @@ class Cases(unittest.TestCase):
                          ['pg_p01_pillar_sprint', 'pg_t08_hurdle_jog_fwd', 'pg_t09_hurdle_jog_back'])
         # playground_feedback: its own cases only, fists last; none of them in the other playground sets
         fb = gn.SETS['playground_feedback']
-        self.assertEqual(len(fb), 7)
+        self.assertEqual(len(fb), 8)
         self.assertTrue(all(n.startswith('pg_u') for n in fb))
-        self.assertEqual(fb[-1], 'pg_u06_run_strike')
+        self.assertEqual(fb[-2:], ['pg_u06_run_strike', 'pg_u07_stand_strikes'])
         self.assertFalse(set(fb) & set(gn.SETS['playground']))
         # playground_video: 8 obstacle situations x 3 items, the guard strike, 4 car runs x 3 items; grouped by item (two
         # item changes) and none of them in another playground set

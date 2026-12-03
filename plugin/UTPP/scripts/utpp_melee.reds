@@ -2,7 +2,8 @@
 // natural human limits). DLL: mm/MeleeFullBody.hpp (lower-body handover in the motion matching feed, the melee guard) and
 // mm/MeleeAim.hpp (spine tilt in the FK detour). Settings (CET utpp_core): "Melee full body" (UTPPSetMeleeFullBodySetting,
 // default on), "Melee aim tilt" (UTPPSetMeleeAimParams 20 / 35 / 10, off = 0 / 0; default on) and the guard settings
-// melee.guard / melee.guardFullBody / melee.guardAimTilt (UTPPSetMeleeGuard*Setting, all default off).
+// melee.guard / melee.guardFullBody / melee.guardAimTilt (UTPPSetMeleeGuard*Setting; guard and its standing legs default on, the
+// aim tilt off).
 //
 // This script sends, on a change and repeated every 2 s (wrap of LocomotionEventsTransition.OnUpdate):
 //   * the full-body FLAG (UTPPSetMeleeFullBody): true only while

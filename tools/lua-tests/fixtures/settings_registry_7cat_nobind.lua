@@ -101,7 +101,7 @@ return {
     ["melee.fullPose"] = "true",
     ["melee.guard"] = "true",
     ["melee.guardAimTilt"] = "false",
-    ["melee.guardFullBody"] = "false",
+    ["melee.guardFullBody"] = "true",
     ["melee.switchBlend"] = "false",
     ["mm.aimAtCrosshair"] = "true",
     ["mm.aimGameUpper"] = "false",
@@ -232,7 +232,7 @@ return {
     "apply melee.fullBody(true,\"ok\")",
     "apply melee.aimTilt(true,\"ok\")",
     "apply melee.guard(true,\"ok\")",
-    "apply melee.guardFullBody(false,\"ok\")",
+    "apply melee.guardFullBody(true,\"ok\")",
     "apply melee.guardAimTilt(false,\"ok\")",
     "apply melee.fullPose(true,\"ok\")",
     "native UTPPSetMeleeSwitchBlend(false)",
@@ -514,7 +514,7 @@ return {
     "apply melee.fullBody(true,\"ok\")",
     "apply melee.aimTilt(true,\"ok\")",
     "apply melee.guard(true,\"ok\")",
-    "apply melee.guardFullBody(false,\"ok\")",
+    "apply melee.guardFullBody(true,\"ok\")",
     "apply melee.guardAimTilt(false,\"ok\")",
     "apply melee.fullPose(true,\"ok\")",
     "native UTPPSetMeleeSwitchBlend(false)",
@@ -1641,7 +1641,7 @@ return {
       ["type"] = "bool"
     },
     ["melee.guardFullBody"] = {
-      ["default"] = "false",
+      ["default"] = "true",
       ["hasApply"] = true,
       ["hold"] = false,
       ["onOff"] = false,
@@ -2729,7 +2729,7 @@ return {
     ["melee.fullPose"] = "true",
     ["melee.guard"] = "true",
     ["melee.guardAimTilt"] = "false",
-    ["melee.guardFullBody"] = "false",
+    ["melee.guardFullBody"] = "true",
     ["melee.switchBlend"] = "false",
     ["mm.aimAtCrosshair"] = "true",
     ["mm.aimGameUpper"] = "false",
@@ -3339,7 +3339,7 @@ return {
     "apply melee.fullBody(true,\"ok\")",
     "apply melee.aimTilt(true,\"ok\")",
     "apply melee.guard(true,\"ok\")",
-    "apply melee.guardFullBody(false,\"ok\")",
+    "apply melee.guardFullBody(true,\"ok\")",
     "apply melee.guardAimTilt(false,\"ok\")",
     "apply melee.fullPose(true,\"ok\")",
     "apply melee.switchBlend(false,\"ok\")",
@@ -3522,7 +3522,7 @@ return {
     "apply vehicle.jumpOutSidePush(true,\"ok\")"
   },
   ["resetFile"] = "# UTPP settings (utpp_core 0.5.5): key=value, delete a line to restore its default\r\
-core.defaultsRevision=9\r\
+core.defaultsRevision=10\r\
 core.settingsReset=2\r\
 core.log=true\r\
 core.diagnosticLogs=off\r\
@@ -3551,7 +3551,7 @@ mm.weaponUpper=false\r\
 melee.fullBody=true\r\
 melee.aimTilt=true\r\
 melee.guard=true\r\
-melee.guardFullBody=false\r\
+melee.guardFullBody=true\r\
 melee.guardAimTilt=false\r\
 melee.fullPose=true\r\
 melee.switchBlend=false\r\
@@ -4106,7 +4106,7 @@ vehicle.jumpOutSidePush=true\r\
     ["melee.fullPose"] = "true",
     ["melee.guard"] = "true",
     ["melee.guardAimTilt"] = "false",
-    ["melee.guardFullBody"] = "false",
+    ["melee.guardFullBody"] = "true",
     ["melee.switchBlend"] = "false",
     ["mm.aimAtCrosshair"] = "true",
     ["mm.aimGameUpper"] = "false",
@@ -4224,7 +4224,7 @@ vehicle.jumpOutSidePush=true\r\
     ["vehicle.safeTeleportExit"] = "true"
   },
   ["storedFile"] = "# UTPP settings (utpp_core 0.5.5): key=value, delete a line to restore its default\r\
-core.defaultsRevision=9\r\
+core.defaultsRevision=10\r\
 core.settingsReset=2\r\
 core.log=false\r\
 core.diagnosticLogs=off\r\
@@ -4253,7 +4253,7 @@ mm.weaponUpper=false\r\
 melee.fullBody=true\r\
 melee.aimTilt=true\r\
 melee.guard=true\r\
-melee.guardFullBody=false\r\
+melee.guardFullBody=true\r\
 melee.guardAimTilt=false\r\
 melee.fullPose=true\r\
 melee.switchBlend=false\r\
