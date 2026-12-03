@@ -415,7 +415,7 @@ class SessionSettingsTests(unittest.TestCase):
               'mm.leanHeadScale': 0.3, 'mm.leanCoverage': 'standard', 'mm.orientWarp': False, 'mm.strideWarp': False, 'mm.footReplant': 'always',
               'mm.firmFeet': False, 'mm.footYawLock': False, 'mm.turnFootPin': True, 'mm.aimRootAccumulate': True, 'mm.bodyHeightSmooth': False, 'mm.neutralAim': False, 'mm.aimWorldSmooth': False, 'bodyturn.aimJog': False,
               'bodyturn.aimJogSpeed': 3.8, 'bodyturn.aimSmooth': False, 'bodyturn.shooterMode': True, 'mm.overlayInertialSwitch': False,
-              'mm.keepStanceOnDraw': False, 'mm.kneeOverFoot': False, 'body.kneeGuard': False, 'melee.guardFullBody': False}
+              'mm.keepStanceOnDraw': False, 'mm.kneeOverFoot': False, 'body.kneeGuard': False, 'melee.guardFullBody': False, 'mm.idleBreaks': 'relaxed'}
     LOCO = {'mm.walkToggleSpeed': 1.9, 'mm.minAnalogWalkSpeed': 0.82, 'mm.stickSpeed': 'fixed', 'mm.lean': True, 'mm.leanHead': True, 'mm.leanScale': 0.2,
             'mm.leanHeadScale': 0.2, 'mm.leanCoverage': 'wide', 'mm.orientWarp': True, 'mm.strideWarp': True,
             'mm.footReplant': 'crouch', 'mm.firmFeet': True, 'mm.footYawLock': True, 'mm.turnFootPin': True, 'mm.aimRootAccumulate': True, 'mm.bodyHeightSmooth': True, 'mm.neutralAim': True, 'mm.aimWorldSmooth': True,
@@ -428,10 +428,10 @@ class SessionSettingsTests(unittest.TestCase):
     def test_plans(self):
         self.assertEqual(dict(gs.session_plan('author')),
                          {'mm.pelvisYawTrim': 2, 'camera.side': 1, 'mm.shinobiBonusReload': True,
-                          'perspective.scene': False, 'perspective.blend': 0.6, **self.LOCO})
+                          'perspective.scene': False, 'perspective.blend': 0.6, **self.LOCO, 'mm.idleBreaks': 'off'})
         shipped = dict(gs.session_plan('shipped'))
         self.assertEqual(shipped, {'mm.pelvisYawTrim': 2, 'camera.side': 1, 'mm.shinobiBonusReload': True,
-                                   'perspective.scene': False, 'perspective.blend': 0.8, **self.LOCO})
+                                   'perspective.scene': False, 'perspective.blend': 0.8, **self.LOCO, 'mm.idleBreaks': 'off'})
 
     def test_locomotion_keys_are_pinned_at_the_registered_defaults(self):
         """The pinned locomotion values are the `default =` of the mod's Register calls (a changed default must change the pin)."""
@@ -452,6 +452,11 @@ class SessionSettingsTests(unittest.TestCase):
             else:
                 self.assertAlmostEqual(reg, value, msg=key)
             self.assertEqual(gs.SHIPPED_DEFAULTS[key], value, key)
+        # the baseline pins name registered options; the registered default is the shipped value the record compares with
+        for key, _ in gs.BASELINE_PINS:
+            m = re.search(r'Register\(\{\s*key\s*=\s*"' + re.escape(key) + r'".*?default\s*=\s*"([^"]*)"', text, re.S)
+            self.assertIsNotNone(m, key)
+            self.assertEqual(gs.SHIPPED_DEFAULTS[key], m.group(1), key)
         # every lean option of the motion module is pinned
         leans = set(re.findall(r'key\s*=\s*"(mm\.lean\w*)"', text))
         self.assertTrue(leans and leans <= set(gs.LOCO_KEYS), leans)
@@ -480,13 +485,19 @@ class SessionSettingsTests(unittest.TestCase):
         self.assertEqual([d['key'] for d in gs.differs_from_shipped({'perspective.scene': True, 'camera.side': 0.5})],
                          ['perspective.scene', 'camera.side'])
         line = gs.settings_line('author', dict(gs.session_plan('author')))
-        self.assertEqual(line, 'settings author: differ from the shipped defaults: perspective.blend 0.6 (shipped 0.8); ' + self.LOCO_TEXT)
+        self.assertEqual(line, 'settings author: differ from the shipped defaults: perspective.blend 0.6 (shipped 0.8); ' + self.LOCO_TEXT +
+                         '; baseline pins mm.idleBreaks=off')
         self.assertNotIn('mm.pelvisYawTrim', line)
         # a key whose default the harness does not know cannot be called equal: it is listed as unknown
         unknown = gs.differs_from_shipped({'camera.aim.side': 0.5})
         self.assertEqual([(d['key'], d['shipped']) for d in unknown], [('camera.aim.side', None)])
         self.assertIn('camera.aim.side 0.5 (shipped unknown)', gs.settings_line('author', {'camera.aim.side': 0.5}))
-        self.assertEqual(gs.settings_line('shipped', dict(gs.session_plan('shipped'))), 'settings shipped: all as shipped; ' + self.LOCO_TEXT)
+        self.assertEqual(gs.settings_line('shipped', dict(gs.session_plan('shipped'))),
+                         'settings shipped: all as shipped; ' + self.LOCO_TEXT + '; baseline pins mm.idleBreaks=off')
+        # a baseline pin switched back on (--option mm.idleBreaks=neutral) is the registered default again: neither listed nor pinned
+        self.assertEqual(gs.differs_from_shipped({'mm.idleBreaks': 'neutral'}), [])
+        self.assertEqual(gs.settings_line('shipped', {'mm.idleBreaks': 'neutral'}), 'settings shipped: all as shipped')
+        self.assertEqual([d['key'] for d in gs.differs_from_shipped({'mm.idleBreaks': 'relaxed'})], ['mm.idleBreaks'])
         self.assertEqual(gs.settings_line('shipped', {'perspective.blend': 0.8}), 'settings shipped: all as shipped')
         self.assertIn('NOT applied: camera.side', gs.settings_line('author', {}, ['camera.side']))
 

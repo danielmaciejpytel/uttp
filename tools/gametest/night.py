@@ -973,7 +973,7 @@ class Night:
             info['session_settings_conflict'] = clash
             self.log(f'[settings] WARNING: --cet already sets {clash}: the ledger records those values as "previous" and puts them back, '
                      'not the player\'s own; drop those --cet commands when --settings is used')
-        for key, value in gs.session_plan(mode, session_overrides(self.args)) + option_extras(self.args):
+        for key, value in session_items(self.args, mode):
             ent = self.settings.apply(self.settings_io(None, guard), key, value, '--settings')
             if ent['state'] == 'applied':
                 values[key] = value
@@ -5983,7 +5983,7 @@ def dry_run(args) -> int:
     print(f'     launch: {args.launch} -> ' + (f'{GAME_EXE_PATH} (cwd {os.path.dirname(GAME_EXE_PATH)})'
                                                  if args.launch == 'exe' else f'Start-Process {STEAM_URL}'))
     print(f'     quit command (CET console): {gn.QUIT_CMD}')
-    print(f'     --settings {args.settings}: ' + ', '.join(f'{k}={v!r}' for k, v in gs.session_plan(args.settings, session_overrides(args)))
+    print(f'     --settings {args.settings}: ' + ', '.join(f'{k}={v!r}' for k, v in session_items(args, args.settings))
           + ' (set after arming through the ledger, restored before ExitGame)')
     print(f'     recording safety: pose segments (utpp-pose-*.utpppose), input dump (utpp-feed-*.txt) and mod log from {args.log_dir} '
           'are copied into <run>\\logs between the scenarios, at the end of the scenario phase on every exit path, and after the quit')
@@ -6760,6 +6760,21 @@ def option_extras(args) -> list[tuple[str, object]]:
             raise ValueError(f'--option {item!r}: KEY=VALUE expected')
         out.append((key.strip(), val == 'on' if val in ('on', 'off') else val))
     return out
+
+
+def session_items(args, mode: str) -> list[tuple[str, object]]:
+    """The settings applied for the session: the pinned plan with each --option on top. An --option key that is in the plan (e.g. a
+    baseline pin such as mm.idleBreaks=off) replaces the plan value in place, so the ledger applies the key once and remembers the
+    player's own value, not the pinned one."""
+    items = list(gs.session_plan(mode, session_overrides(args)))
+    index = {k: i for i, (k, _) in enumerate(items)}
+    for key, value in option_extras(args):
+        if key in index:
+            items[index[key]] = (key, value)
+        else:
+            index[key] = len(items)
+            items.append((key, value))
+    return items
 
 
 def parse_home_at(text: str) -> tuple[float, float, float] | None:

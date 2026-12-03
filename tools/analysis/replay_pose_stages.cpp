@@ -190,6 +190,12 @@
 //   --lean-scale B,H    body / head lean amounts after --settings-log (motiondriver::SetLeanParams, the mm.leanScale / mm.leanHeadScale
 //                       settings); not passed: the log / build default
 //   --lean-coverage C   lean coverage 0 standard / 1 wide after --settings-log (motiondriver::SetLeanCoverage, mm.leanCoverage)
+//   --idle-breaks T     idle animations 0 off / 1 Neutral / 2 Relaxed after --settings-log (motiondriver::SetIdleBreaks, mm.idleBreaks;
+//                       the settings log call MMIdleBreaks is applied as well; off before it); --idle-breaks-weapon M: 0 always /
+//                       1 unarmed / 2 holster (mm.idleBreaksWeapon, log call MMIdleBreaksWeapon). Not passed: the log / build default.
+//                       --idle-break-seed S: fixed seed of the break row picks (motiondriver::SetIdleBreakSeed); not passed: the first
+//                       seed of the settings log ("UTPP MOTION idle breaks: ... seed=S"; the driver keeps one RNG sequence over its
+//                       controller rebuilds, so that seed replays the session's picks), else a clock seed.
 //   --force-drawn 1     every feed reports a drawn weapon (PSM weapon known + drawn bits; probe of weapon-in-hand locomotion on
 //                       sessions recorded without one; only the motion side sees the flag, the game's weapon layer is not replayed)
 //   --aim-jog-query 1   after every feed ask the host for the aim jog target with the feed's stick and hand the answer to the driver, as
@@ -214,7 +220,8 @@
 //
 // Every run ends with one line
 //   RUNTIME run=<name> secs clipChangesPerS ikCorrMaxCm ikCorrP95Cm turns procYawPerTurnDeg procYawShare feedUsP50 feedUsP95
-// clipChangesPerS: changes of the driver pick clip (Status pick=clip:) per second of feed time.
+// clipChangesPerS: changes of the driver pick clip (Status pick=clip:) per second of feed time. shownClipChangesPerS: changes of the clip the
+// evaluator plays (the pick, or an idle break / the idle-break loop shown over it) per second of feed time.
 // ikCorr*: foot locker correction of either foot (host Status corrL= / corrR=, cm), max and p95 over the frames with a correction.
 // Procedural yaw of a step: the visual root turn not carried by the sampled animation, capsule yaw delta + (offset yaw after - offset yaw
 // before) - animation root yaw delta (root frame probe, deg). A turn: a run of consecutive feeds whose recorded body yaw changes faster
@@ -355,6 +362,24 @@ float Num(const std::string& aStatus, const char* aKey)
     return v.empty() ? std::nanf("") : std::strtof(v.c_str(), nullptr);
 }
 
+// The first idle-break seed of a game log ("UTPP MOTION idle breaks: ... seed=<S>"); false when the log has none.
+bool FirstLoggedIdleBreakSeed(const std::string& aLog, uint64_t& aSeed)
+{
+    std::ifstream in(aLog);
+    std::string line;
+    while (std::getline(in, line))
+    {
+        if (line.find("UTPP MOTION idle breaks:") == std::string::npos)
+            continue;
+        const size_t at = line.find(" seed=");
+        if (at == std::string::npos)
+            continue;
+        aSeed = std::strtoull(line.c_str() + at + 6, nullptr, 10);
+        return aSeed != 0;
+    }
+    return false;
+}
+
 // The setting calls of a game log ("UTPPSet<Name>(<args>) -> 1"), applied in their order through the C++ API; unknown names are counted.
 void ApplyLoggedSettings(const std::string& aLog, int& aApplied, int& aUnknown)
 {
@@ -422,6 +447,8 @@ void ApplyLoggedSettings(const std::string& aLog, int& aApplied, int& aUnknown)
         else if (name == "MMAimRotation") motiondriver::SetAimRotation(flag(0));
         else if (name == "MMAimRootAccumulate") motiondriver::SetAimRootAccumulate(flag(0));
         else if (name == "MMLoadPose") motionhost::SetLoadPose(flag(0));
+        else if (name == "MMIdleBreaks") motiondriver::SetIdleBreaks(static_cast<int32_t>(arg(0)));
+        else if (name == "MMIdleBreaksWeapon") motiondriver::SetIdleBreaksWeapon(static_cast<int32_t>(arg(0)));
         else known = false;
         (known ? aApplied : aUnknown) += 1;
     }
@@ -453,6 +480,7 @@ void ApplyLogBaseline()
     motionhost::SetKneeGuard(false);
     motiondriver::SetOverlayInertialSwitch(false);
     motiondriver::SetKeepStanceOnDraw(false);
+    motiondriver::SetIdleBreaks(0); // idle animations: absent before their build
 }
 // --motion-log: driver trace lines -> file, stamped with the feed time of the feed being stepped
 FILE* g_motionLog = nullptr;
@@ -690,6 +718,8 @@ int ReplayPoseStagesMain(int argc, char** argv)
     int32_t leanPack = -1;                     // --lean-pack: < 0 = not passed (no lean pack)
     float leanScaleBody = -1.0f, leanScaleHead = -1.0f; // --lean-scale B,H: < 0 = not passed
     int32_t leanCoverage = -1;                 // --lean-coverage: < 0 = not passed
+    int32_t idleBreaks = -1, idleBreaksWeapon = -1; // --idle-breaks / --idle-breaks-weapon: < 0 = not passed
+    long long idleBreakSeed = -1;                   // --idle-break-seed: < 0 = not passed
     bool forceDrawn = false;                   // --force-drawn 1: every feed reports a drawn weapon
     // --budget-trip-at T: the feed cost budget reads fixed times (no trip from the replaying machine), except 60 feeds from time T
     // that read 800 us, so the budget trips once at T (about the 31st of them).
@@ -893,6 +923,12 @@ int ReplayPoseStagesMain(int argc, char** argv)
         }
         else if (std::strcmp(argv[i], "--lean-coverage") == 0)
             leanCoverage = std::atoi(argv[i + 1]);
+        else if (std::strcmp(argv[i], "--idle-breaks") == 0)
+            idleBreaks = std::atoi(argv[i + 1]);
+        else if (std::strcmp(argv[i], "--idle-breaks-weapon") == 0)
+            idleBreaksWeapon = std::atoi(argv[i + 1]);
+        else if (std::strcmp(argv[i], "--idle-break-seed") == 0)
+            idleBreakSeed = std::atoll(argv[i + 1]);
         else if (std::strcmp(argv[i], "--force-drawn") == 0)
             forceDrawn = std::atoi(argv[i + 1]) != 0;
         else if (std::strcmp(argv[i], "--crouch-stop") == 0)
@@ -1165,6 +1201,19 @@ int ReplayPoseStagesMain(int argc, char** argv)
         std::fprintf(stderr, "--lean-coverage %d rejected by the driver\n", leanCoverage);
         return 2;
     }
+    if ((idleBreaks >= 0 && !motiondriver::SetIdleBreaks(idleBreaks)) ||
+        (idleBreaksWeapon >= 0 && !motiondriver::SetIdleBreaksWeapon(idleBreaksWeapon)))
+    {
+        std::fprintf(stderr, "--idle-breaks %d / --idle-breaks-weapon %d rejected by the driver\n", idleBreaks, idleBreaksWeapon);
+        return 2;
+    }
+    if (idleBreakSeed >= 0)
+        motiondriver::SetIdleBreakSeed(static_cast<uint64_t>(idleBreakSeed));
+    else if (uint64_t logSeed = 0; !settingsLog.empty() && FirstLoggedIdleBreakSeed(settingsLog, logSeed))
+    {
+        motiondriver::SetIdleBreakSeed(logSeed);
+        std::printf("idle breaks: seed %llu from the settings log\n", static_cast<unsigned long long>(logSeed));
+    }
     motiondriver::SetEnabled(true);
     motiondriver::SetLivePoseHistory(liveHistory);
     if (turnFootPhase >= 0)
@@ -1357,8 +1406,8 @@ int ReplayPoseStagesMain(int argc, char** argv)
     // summary accumulators (see the header)
     std::vector<double> feedUs, corrCm;
     double ikCorrMax = 0, procSum = 0, capSum = 0, turnProc = 0, turnYaw = 0, turnTime = 0, procTurnsSum = 0;
-    int lastPickClip = -2;
-    uint32_t clipChanges = 0, turns = 0;
+    int lastPickClip = -2, lastShownClip = -2;
+    uint32_t clipChanges = 0, shownClipChanges = 0, turns = 0;
     feedUs.reserve(inputs.size());
     // stop / start picks: first-frame foot offset (cm, Root space, the picked clip frame vs the shown feet of the previous feed) and the
     // planted toe drift in the world during the first 0.3 s after the pick (cm, max over both feet while the tail contact >= 0.5)
@@ -1814,6 +1863,15 @@ int ReplayPoseStagesMain(int argc, char** argv)
             }
             if (pc >= 0)
                 lastPickClip = pc;
+            {
+                // the clip the evaluator played: an idle break / the idle-break loop over the pick, else the pick
+                const auto ibp = motiondriver::TestIdleBreakProbe();
+                const int shown = ibp.forced ? ibp.evalClip : pc;
+                if (shown >= 0 && lastShownClip >= 0 && shown != lastShownClip)
+                    ++shownClipChanges;
+                if (shown >= 0)
+                    lastShownClip = shown;
+            }
             haveDriverFeet = g_tailValid && g_driverPose.size() == size_t(nb) * 7 &&
                              FeetAt(*db, footBones, 2, [&](uint32_t b, math::Vec3& p, math::Quat& q) {
                                  const float* v = g_driverPose.data() + size_t(b) * 7;
@@ -2106,10 +2164,10 @@ int ReplayPoseStagesMain(int argc, char** argv)
         if (logs.filename() == "logs" && !logs.parent_path().filename().empty())
             name = logs.parent_path().filename().string();
         std::printf("RUNTIME run=%s secs=%.1f clipChangesPerS=%.3f ikCorrMaxCm=%.2f ikCorrP95Cm=%.2f turns=%u procYawPerTurnDeg=%.2f "
-                    "procYawShare=%.4f feedUsP50=%.1f feedUsP95=%.1f historySearches=%llu\n",
+                    "procYawShare=%.4f feedUsP50=%.1f feedUsP95=%.1f historySearches=%llu shownClipChangesPerS=%.3f\n",
                     name.c_str(), secs, clipChanges / std::max(1e-6, secs), ikCorrMax, pct(corrCm, 0.95), turns,
                     turns ? procTurnsSum / turns : 0.0, capSum > 0 ? procSum / capSum : 0.0, pct(feedUs, 0.5), pct(feedUs, 0.95),
-                    static_cast<unsigned long long>(liveHistorySearches));
+                    static_cast<unsigned long long>(liveHistorySearches), shownClipChanges / std::max(1e-6, secs));
         std::printf("TURNFOOT run=%s searches=%llu\n", name.c_str(), static_cast<unsigned long long>(motiondriver::TestTurnFootPhaseSearches()));
         if (capsuleStats)
             std::printf("CAPSTAT run=%s loggedSamples=%llu logSegments=%llu accelQueries=%llu accelModifierChanges=%llu decelQueries=%llu decelModifierChanges=%llu\n",

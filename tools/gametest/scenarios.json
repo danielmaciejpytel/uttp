@@ -107,6 +107,38 @@
         {"name": "stand_check", "duration": 2.5, "ls": [[0, 0, 0]]}
       ]
     },
+    "idle_breaks_stand": {
+      "description": "idle animations, standing with empty hands: 25 s with both sticks at zero (the first break starts about 3 s after the idle loop, a new one 3 s after each ends; UTPP log 'UTPP MOTION idle breaks: table=...' once and 'UTPP MOTIONIDLE start ...' / 'end ...' with mm.trace on), then a walk forward that interrupts the break or the loop ('UTPP MOTIONIDLE interrupt' or a hand-back on the next update) and a stop. The harness pins mm.idleBreaks=off: run with --option mm.idleBreaks=neutral or =relaxed",
+      "steps": [
+        {"name": "settle", "duration": 1.5, "ls": [[0, 0, 0]], "rs": [[0, 0, 0]], "lt": [[0, 0]], "rt": [[0, 0]], "metrics": false},
+        {"name": "idle", "duration": 25.0, "ls": [[0, 0, 0]], "rs": [[0, 0, 0]]},
+        {"name": "walk_out", "duration": 2.0, "ls": [[0, 0, 0], [0.2, 0, 0.6]]},
+        {"name": "stop", "duration": 2.0, "ls": [[0, 0, 0.6], [0.2, 0, 0]]}
+      ]
+    },
+    "idle_breaks_crouch": {
+      "description": "idle animations, crouching with empty hands: crouch (R3 tap 0.08 s, one toggle), 20 s with both sticks at zero (crouch breaks; the Relaxed table uses the Neutral crouch breaks), uncrouch (one toggle), stand check; FAILs with 'crouch not engaged' / 'crouch not released' as crouch_walk_turns. Run with --option mm.idleBreaks=neutral or =relaxed",
+      "thresholds": {
+        "idle.crouch_fraction": {"min": 0.8, "msg": "crouch not engaged"},
+        "stand_check.stand_fraction": {"min": 0.8, "msg": "crouch not released"}
+      },
+      "steps": [
+        {"name": "settle", "duration": 1.5, "ls": [[0, 0, 0]], "rs": [[0, 0, 0]], "lt": [[0, 0]], "rt": [[0, 0]], "metrics": false},
+        {"name": "crouch", "duration": 2.0, "buttons": [{"t": 0.3, "button": "R3", "hold": 0.08}], "metrics": false},
+        {"name": "idle", "duration": 20.0, "ls": [[0, 0, 0]], "rs": [[0, 0, 0]]},
+        {"name": "uncrouch", "duration": 1.5, "buttons": [{"t": 0.3, "button": "R3", "hold": 0.08}], "metrics": false},
+        {"name": "stand_check", "duration": 2.5, "ls": [[0, 0, 0]]}
+      ]
+    },
+    "idle_breaks_pistol": {
+      "description": "idle animations with a weapon drawn: draw (Y tap; the save's last ranged weapon, a pistol on the test saves), 25 s with both sticks and triggers at zero, holster (double Y tap). With --option mm.idleBreaksWeapon=always the breaks play over the weapon pose ('UTPP MOTIONIDLE start'); with =unarmed none starts while the weapon is out. Run once per mode, each with --option mm.idleBreaks=neutral",
+      "steps": [
+        {"name": "settle", "duration": 1.5, "ls": [[0, 0, 0]], "rs": [[0, 0, 0]], "lt": [[0, 0]], "rt": [[0, 0]], "metrics": false},
+        {"name": "draw", "duration": 2.5, "buttons": [{"t": 0.3, "button": "Y", "hold": 0.1}], "metrics": false},
+        {"name": "idle", "duration": 25.0, "ls": [[0, 0, 0]], "rs": [[0, 0, 0]], "lt": [[0, 0]], "rt": [[0, 0]]},
+        {"name": "holster", "duration": 2.5, "ls": [[0, 0, 0]], "rs": [[0, 0, 0]], "buttons": [{"t": 0.3, "button": "Y", "hold": 0.08}, {"t": 0.45, "button": "Y", "hold": 0.08}], "metrics": false}
+      ]
+    },
     "crouch_full_stick": {
       "description": "crouch (R3 tap 0.08 s, one toggle, as crouch_walk_turns), crouch-walk at FULL stick forward, back, right, left, forward, back (4 s each: two steady segments per stick direction for the speed extraction), then an arc right, stop, uncrouch (one toggle), stand check; FAILs with 'crouch not engaged' / 'crouch not released' when MMTRACE loco is not 2 / 1",
       "thresholds": {

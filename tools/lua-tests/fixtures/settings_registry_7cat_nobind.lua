@@ -131,6 +131,8 @@ return {
     ["mm.handBackBlend"] = "false",
     ["mm.headLead"] = "true",
     ["mm.helperZeroWeightWriters"] = "true",
+    ["mm.idleBreaks"] = "\"neutral\"",
+    ["mm.idleBreaksWeapon"] = "\"unarmed\"",
     ["mm.idleHold"] = "true",
     ["mm.keepStanceOnDraw"] = "true",
     ["mm.kneeFix"] = "true",
@@ -332,6 +334,8 @@ return {
     "native UTPPSetMMCapsuleForecast(false)",
     "native UTPPSetMMAimRotation(true)",
     "native UTPPSetMotionLeanCoverage(1)",
+    "native UTPPSetMMIdleBreaks(1)",
+    "native UTPPSetMMIdleBreaksWeapon(1)",
     "native UTPPSetMMStrideWarp(true)",
     "native UTPPSetMMFirmFeet(true)",
     "native UTPPSetMMFootYawLock(true)",
@@ -400,6 +404,8 @@ return {
     "apply mm.capsuleForecast(false,\"ok\")",
     "apply mm.aimRotation(true,\"ok\")",
     "apply mm.leanCoverage(\"wide\",\"ok\")",
+    "apply mm.idleBreaks(\"neutral\",\"ok\")",
+    "apply mm.idleBreaksWeapon(\"unarmed\",\"ok\")",
     "apply mm.selectionGuards(true,\"ok\")",
     "apply mm.debug(false,\"ok\")",
     "apply camera.impl(true,\"ok\")",
@@ -634,6 +640,8 @@ return {
     "apply mm.capsuleForecast(false,\"ok\")",
     "apply mm.aimRotation(true,\"ok\")",
     "apply mm.leanCoverage(\"wide\",\"ok\")",
+    "apply mm.idleBreaks(\"neutral\",\"ok\")",
+    "apply mm.idleBreaksWeapon(\"unarmed\",\"ok\")",
     "apply mm.selectionGuards(true,\"ok\")",
     "apply mm.debug(false,\"ok\")",
     "apply camera.impl(true,\"ok\")",
@@ -1883,6 +1891,24 @@ return {
       ["section"] = "animation",
       ["type"] = "bool"
     },
+    ["mm.idleBreaks"] = {
+      ["choices"] = "off,neutral,relaxed",
+      ["default"] = "\"neutral\"",
+      ["hasApply"] = true,
+      ["hold"] = false,
+      ["onOff"] = false,
+      ["section"] = "animation",
+      ["type"] = "choice"
+    },
+    ["mm.idleBreaksWeapon"] = {
+      ["choices"] = "unarmed,always,holster",
+      ["default"] = "\"unarmed\"",
+      ["hasApply"] = true,
+      ["hold"] = false,
+      ["onOff"] = false,
+      ["section"] = "animation",
+      ["type"] = "choice"
+    },
     ["mm.idleHold"] = {
       ["default"] = "true",
       ["hasApply"] = true,
@@ -2759,6 +2785,8 @@ return {
     ["mm.handBackBlend"] = "false",
     ["mm.headLead"] = "true",
     ["mm.helperZeroWeightWriters"] = "true",
+    ["mm.idleBreaks"] = "\"neutral\"",
+    ["mm.idleBreaksWeapon"] = "\"unarmed\"",
     ["mm.idleHold"] = "true",
     ["mm.keepStanceOnDraw"] = "true",
     ["mm.kneeFix"] = "true",
@@ -3002,6 +3030,8 @@ return {
     "mm.capsuleForecast",
     "mm.aimRotation",
     "mm.leanCoverage",
+    "mm.idleBreaks",
+    "mm.idleBreaksWeapon",
     "mm.selectionGuards",
     "mm.debug",
     "camera.impl",
@@ -3220,6 +3250,8 @@ return {
     "mm.capsuleForecast",
     "mm.aimRotation",
     "mm.leanCoverage",
+    "mm.idleBreaks",
+    "mm.idleBreaksWeapon",
     "mm.selectionGuards",
     "mm.debug",
     "camera.impl",
@@ -3428,6 +3460,8 @@ return {
     "apply mm.capsuleForecast(false,\"ok\")",
     "apply mm.aimRotation(true,\"ok\")",
     "apply mm.leanCoverage(\"wide\",\"ok\")",
+    "apply mm.idleBreaks(\"neutral\",\"ok\")",
+    "apply mm.idleBreaksWeapon(\"unarmed\",\"ok\")",
     "apply mm.selectionGuards(true,\"ok\")",
     "apply mm.debug(false,\"ok\")",
     "apply camera.impl(true,\"ok\")",
@@ -3646,6 +3680,8 @@ mm.overlayInertialSwitch=true\r\
 mm.capsuleForecast=false\r\
 mm.aimRotation=true\r\
 mm.leanCoverage=wide\r\
+mm.idleBreaks=neutral\r\
+mm.idleBreaksWeapon=unarmed\r\
 mm.selectionGuards=true\r\
 mm.debug=false\r\
 camera.impl=true\r\
@@ -3802,7 +3838,9 @@ vehicle.jumpOutSidePush=true\r\
       "traversal.obstacleReach",
       "traversal.dropVault",
       "traversal.trueDepthVault",
-      "traversal.dropVaultFinish"
+      "traversal.dropVaultFinish",
+      "mm.idleBreaks",
+      "mm.idleBreaksWeapon"
     },
     ["body"] = {
       "body.impl",
@@ -4136,6 +4174,8 @@ vehicle.jumpOutSidePush=true\r\
     ["mm.handBackBlend"] = "false",
     ["mm.headLead"] = "true",
     ["mm.helperZeroWeightWriters"] = "true",
+    ["mm.idleBreaks"] = "\"neutral\"",
+    ["mm.idleBreaksWeapon"] = "\"unarmed\"",
     ["mm.idleHold"] = "true",
     ["mm.keepStanceOnDraw"] = "true",
     ["mm.kneeFix"] = "true",
@@ -4348,6 +4388,8 @@ mm.overlayInertialSwitch=true\r\
 mm.capsuleForecast=false\r\
 mm.aimRotation=true\r\
 mm.leanCoverage=wide\r\
+mm.idleBreaks=neutral\r\
+mm.idleBreaksWeapon=unarmed\r\
 mm.selectionGuards=true\r\
 mm.debug=false\r\
 camera.impl=true\r\
@@ -4519,6 +4561,8 @@ other.module=42\r\
     "/utpp/animation|switch|traversal.dropVault",
     "/utpp/animation|switch|traversal.trueDepthVault",
     "/utpp/animation|switch|traversal.dropVaultFinish",
+    "/utpp/animation|selector|mm.idleBreaks",
+    "/utpp/animation|selector|mm.idleBreaksWeapon",
     "/utpp/bodyturn|switch|bodyturn.weaponTurn",
     "/utpp/bodyturn|switch|bodyturn.aimStrafe",
     "/utpp/bodyturn|switch|bodyturn.aimStrafeUnarmed",

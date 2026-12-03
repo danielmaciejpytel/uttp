@@ -1,0 +1,853 @@
+{
+ "_note": "Crosshair (utpp_reticle.reds / utpp_crosshair.reds) scenarios. Pad only, every step metrics false: no verdict, the evidence is the [utpp_reticle] / [utpp_crosshair] log lines and a Game Bar capture of the run (sheets: video_sheets.py). Run with run.py --scenario-file Source\\tools\\gametest\\scenarios_crosshair.json --scenarios <name> --cet-scenario-cmds (the 'cet' commands are typed once before the run, so run one scenario per call when it has them). Log lines to read: 'equip ... handled=0|1' (class of the crosshair controller; handled=0 means the game's crosshair is shown and the run says nothing about UTPP), 'r via=... R= kick= shots=' (radius log, at most every 0.25 s and 40 lines per game session: a second burst run in the same session can find the budget spent), 'tppAim=1/0' (third-person aim). Hit and kill x markers have no log line: judge them on the frames only. Y TAP draws the holstered weapon; a Y tap with a weapon in the hand switches to the fists and a Y HOLD opens the weapon wheel. RT is an axis (hold = automatic fire). LB HELD longer than 0.1 s is the scanner. The inventory changes (given weapon, ammunition) and the spawned target are not saved: the harness never saves, close the game without saving. Records given by the cet commands (gt_ranged_families.give_cmd, gt_night.enemy_spawn_cmd, text copied from those functions on 2026-11-28; copy it again when they change): SMG Items.Preset_Dian_Default, assault rifle Items.Preset_Hercules_Default (both 'live' evidence in RECORD_EVIDENCE; whether each fires full-auto and uses the Basic class is UNVERIFIED - check 'equip' and 'shots=' after the run). Not automated: optical camo (needs the camo cyberware on the test save; by hand: activate it with the weapon drawn, then compare frames).",
+ "defaults": {
+  "rate_hz": 60,
+  "interp": "smooth"
+ },
+ "scenarios": {
+  "xhair_check": {
+   "description": "pistol (test profile), holstered at the start: Y tap draw, idle, walk, three hip-fire taps, recovery, aim (LT), two aimed taps, release. Rebuild of the October check: rest radius, walk growth, +8 per shot back in 0.25 s, aim visual in third person. ~21 s.",
+   "steps": [
+    {
+     "name": "settle0",
+     "duration": 1.5,
+     "ls": [
+      [
+       0,
+       0,
+       0
+      ]
+     ],
+     "rs": [
+      [
+       0,
+       0,
+       0
+      ]
+     ],
+     "lt": [
+      [
+       0,
+       0
+      ]
+     ],
+     "rt": [
+      [
+       0,
+       0
+      ]
+     ],
+     "metrics": false
+    },
+    {
+     "name": "draw",
+     "duration": 3.0,
+     "buttons": [
+      {
+       "t": 0.3,
+       "button": "Y",
+       "hold": 0.1
+      }
+     ],
+     "metrics": false
+    },
+    {
+     "name": "idle",
+     "duration": 2.0,
+     "metrics": false
+    },
+    {
+     "name": "walk",
+     "duration": 2.5,
+     "ls": [
+      [
+       0,
+       0,
+       0
+      ],
+      [
+       0.3,
+       0,
+       0.5
+      ],
+      [
+       2.2,
+       0,
+       0.5
+      ],
+      [
+       2.4,
+       0,
+       0
+      ]
+     ],
+     "metrics": false
+    },
+    {
+     "name": "settle",
+     "duration": 1.5,
+     "ls": [
+      [
+       0,
+       0,
+       0
+      ]
+     ],
+     "metrics": false
+    },
+    {
+     "name": "hipfire",
+     "duration": 2.5,
+     "rt": {
+      "keys": [
+       [
+        0,
+        0
+       ],
+       [
+        0.2,
+        1
+       ],
+       [
+        0.35,
+        0
+       ],
+       [
+        0.7,
+        1
+       ],
+       [
+        0.85,
+        0
+       ],
+       [
+        1.2,
+        1
+       ],
+       [
+        1.35,
+        0
+       ]
+      ],
+      "interp": "step"
+     },
+     "metrics": false
+    },
+    {
+     "name": "recover",
+     "duration": 2.0,
+     "rt": [
+      [
+       0,
+       0
+      ]
+     ],
+     "metrics": false
+    },
+    {
+     "name": "aim",
+     "duration": 2.0,
+     "lt": {
+      "keys": [
+       [
+        0,
+        0
+       ],
+       [
+        0.1,
+        1
+       ],
+       [
+        5.8,
+        1
+       ],
+       [
+        5.9,
+        0
+       ]
+      ],
+      "interp": "step"
+     },
+     "metrics": false
+    },
+    {
+     "name": "aim_fire",
+     "duration": 2.0,
+     "lt": [
+      [
+       0,
+       1
+      ]
+     ],
+     "rt": {
+      "keys": [
+       [
+        0,
+        0
+       ],
+       [
+        0.3,
+        1
+       ],
+       [
+        0.45,
+        0
+       ],
+       [
+        1.0,
+        1
+       ],
+       [
+        1.15,
+        0
+       ]
+      ],
+      "interp": "step"
+     },
+     "metrics": false
+    },
+    {
+     "name": "release",
+     "duration": 2.0,
+     "lt": [
+      [
+       0,
+       0
+      ]
+     ],
+     "rt": [
+      [
+       0,
+       0
+      ]
+     ],
+     "metrics": false
+    }
+   ]
+  },
+  "xhair_auto_smg": {
+   "description": "gives and draws the SMG (cet), then a 1.5 s hip-fire burst (RT held), recovery, aim, a 1.2 s aimed burst, release. Checks: equip class handled=1 (Basic), kick summing to the cap 24 in hip fire (R = rest + 24 at most), return in ~0.25 s after the burst, aimed bloom kick capped at 120. ~16 s plus the console typing.",
+   "cet": [
+    "local ok,e=pcall(function() local p=Game.GetPlayer() local ts=Game.GetTransactionSystem() local function lst() local ok2,a,b=pcall(function() return ts:GetItemList(p) end) if not ok2 then error('GetItemList failed: '..tostring(a)) end local l=type(b)=='table' and b or a if type(l)~='table' then error('GetItemList returned '..type(l)) end return l end local function ids(tdb) local out={} for _,it in ipairs(lst()) do if ItemID.GetTDBID(it:GetID())==tdb then out[#out+1]=it:GetID() end end return out end local tdb=TweakDBID.new('Items.Preset_Dian_Default') local function amid() local a=nil pcall(function() a=TweakDBInterface.GetWeaponItemRecord(tdb):Ammo():GetID() end) if a and a.hash~=0 then return a end return TweakDBID.new('Ammo.HandgunAmmo') end local have=ids(tdb) local n0=#have local how='had' if n0==0 then ts:GiveItem(p,ItemID.FromTDBID(tdb),1) how='given' have=ids(tdb) end if #have==0 then error('item not in the inventory after the give') end local sc='kept' if how=='given' then sc='none' local okS,part=pcall(function() return ts:RemovePart(p,have[1],TweakDBID.new('AttachmentSlots.Scope')) end) if okS and part and ItemID.IsValid(part) then sc='off' end end local am=ItemID.FromTDBID(amid()) local a0=ts:GetItemQuantity(p,am) if a0<300 then ts:GiveItem(p,am,300-a0) end local a1=ts:GetItemQuantity(p,am) local r=DrawItemRequest.new() r.owner=p r.itemID=have[1] Game.GetScriptableSystemsContainer():Get('EquipmentSystem'):QueueRequest(r) return 'rec=Items.Preset_Dian_Default '..how..' n='..n0..'->'..#have..' ammo='..a0..'->'..a1..' scope='..sc end) Game.UTPPLogLine('[night] RF_GIVE ok='..tostring(ok)..' smg '..tostring(e))"
+   ],
+   "steps": [
+    {
+     "name": "settle",
+     "duration": 3.0,
+     "ls": [
+      [
+       0,
+       0,
+       0
+      ]
+     ],
+     "rs": [
+      [
+       0,
+       0,
+       0
+      ]
+     ],
+     "lt": [
+      [
+       0,
+       0
+      ]
+     ],
+     "rt": [
+      [
+       0,
+       0
+      ]
+     ],
+     "metrics": false
+    },
+    {
+     "name": "idle",
+     "duration": 1.5,
+     "metrics": false
+    },
+    {
+     "name": "hip_burst",
+     "duration": 2.0,
+     "rt": {
+      "keys": [
+       [
+        0,
+        0
+       ],
+       [
+        0.1,
+        1
+       ],
+       [
+        1.6,
+        1
+       ],
+       [
+        1.7,
+        0
+       ]
+      ],
+      "interp": "step"
+     },
+     "metrics": false
+    },
+    {
+     "name": "recover",
+     "duration": 2.0,
+     "rt": [
+      [
+       0,
+       0
+      ]
+     ],
+     "metrics": false
+    },
+    {
+     "name": "aim",
+     "duration": 1.5,
+     "lt": {
+      "keys": [
+       [
+        0,
+        0
+       ],
+       [
+        0.1,
+        1
+       ],
+       [
+        6.0,
+        1
+       ],
+       [
+        6.1,
+        0
+       ]
+      ],
+      "interp": "step"
+     },
+     "metrics": false
+    },
+    {
+     "name": "aim_burst",
+     "duration": 2.0,
+     "lt": [
+      [
+       0,
+       1
+      ]
+     ],
+     "rt": {
+      "keys": [
+       [
+        0,
+        0
+       ],
+       [
+        0.1,
+        1
+       ],
+       [
+        1.3,
+        1
+       ],
+       [
+        1.4,
+        0
+       ]
+      ],
+      "interp": "step"
+     },
+     "metrics": false
+    },
+    {
+     "name": "aim_recover",
+     "duration": 2.0,
+     "lt": [
+      [
+       0,
+       1
+      ]
+     ],
+     "rt": [
+      [
+       0,
+       0
+      ]
+     ],
+     "metrics": false
+    },
+    {
+     "name": "release",
+     "duration": 1.5,
+     "lt": [
+      [
+       0,
+       0
+      ]
+     ],
+     "metrics": false
+    }
+   ]
+  },
+  "xhair_auto_rifle": {
+   "description": "same as xhair_auto_smg with the assault rifle.",
+   "cet": [
+    "local ok,e=pcall(function() local p=Game.GetPlayer() local ts=Game.GetTransactionSystem() local function lst() local ok2,a,b=pcall(function() return ts:GetItemList(p) end) if not ok2 then error('GetItemList failed: '..tostring(a)) end local l=type(b)=='table' and b or a if type(l)~='table' then error('GetItemList returned '..type(l)) end return l end local function ids(tdb) local out={} for _,it in ipairs(lst()) do if ItemID.GetTDBID(it:GetID())==tdb then out[#out+1]=it:GetID() end end return out end local tdb=TweakDBID.new('Items.Preset_Hercules_Default') local function amid() local a=nil pcall(function() a=TweakDBInterface.GetWeaponItemRecord(tdb):Ammo():GetID() end) if a and a.hash~=0 then return a end return TweakDBID.new('Ammo.RifleAmmo') end local have=ids(tdb) local n0=#have local how='had' if n0==0 then ts:GiveItem(p,ItemID.FromTDBID(tdb),1) how='given' have=ids(tdb) end if #have==0 then error('item not in the inventory after the give') end local sc='kept' if how=='given' then sc='none' local okS,part=pcall(function() return ts:RemovePart(p,have[1],TweakDBID.new('AttachmentSlots.Scope')) end) if okS and part and ItemID.IsValid(part) then sc='off' end end local am=ItemID.FromTDBID(amid()) local a0=ts:GetItemQuantity(p,am) if a0<300 then ts:GiveItem(p,am,300-a0) end local a1=ts:GetItemQuantity(p,am) local r=DrawItemRequest.new() r.owner=p r.itemID=have[1] Game.GetScriptableSystemsContainer():Get('EquipmentSystem'):QueueRequest(r) return 'rec=Items.Preset_Hercules_Default '..how..' n='..n0..'->'..#have..' ammo='..a0..'->'..a1..' scope='..sc end) Game.UTPPLogLine('[night] RF_GIVE ok='..tostring(ok)..' assault_rifle '..tostring(e))"
+   ],
+   "steps": [
+    {
+     "name": "settle",
+     "duration": 3.0,
+     "ls": [
+      [
+       0,
+       0,
+       0
+      ]
+     ],
+     "rs": [
+      [
+       0,
+       0,
+       0
+      ]
+     ],
+     "lt": [
+      [
+       0,
+       0
+      ]
+     ],
+     "rt": [
+      [
+       0,
+       0
+      ]
+     ],
+     "metrics": false
+    },
+    {
+     "name": "idle",
+     "duration": 1.5,
+     "metrics": false
+    },
+    {
+     "name": "hip_burst",
+     "duration": 2.0,
+     "rt": {
+      "keys": [
+       [
+        0,
+        0
+       ],
+       [
+        0.1,
+        1
+       ],
+       [
+        1.6,
+        1
+       ],
+       [
+        1.7,
+        0
+       ]
+      ],
+      "interp": "step"
+     },
+     "metrics": false
+    },
+    {
+     "name": "recover",
+     "duration": 2.0,
+     "rt": [
+      [
+       0,
+       0
+      ]
+     ],
+     "metrics": false
+    },
+    {
+     "name": "aim",
+     "duration": 1.5,
+     "lt": {
+      "keys": [
+       [
+        0,
+        0
+       ],
+       [
+        0.1,
+        1
+       ],
+       [
+        6.0,
+        1
+       ],
+       [
+        6.1,
+        0
+       ]
+      ],
+      "interp": "step"
+     },
+     "metrics": false
+    },
+    {
+     "name": "aim_burst",
+     "duration": 2.0,
+     "lt": [
+      [
+       0,
+       1
+      ]
+     ],
+     "rt": {
+      "keys": [
+       [
+        0,
+        0
+       ],
+       [
+        0.1,
+        1
+       ],
+       [
+        1.3,
+        1
+       ],
+       [
+        1.4,
+        0
+       ]
+      ],
+      "interp": "step"
+     },
+     "metrics": false
+    },
+    {
+     "name": "aim_recover",
+     "duration": 2.0,
+     "lt": [
+      [
+       0,
+       1
+      ]
+     ],
+     "rt": [
+      [
+       0,
+       0
+      ]
+     ],
+     "metrics": false
+    },
+    {
+     "name": "release",
+     "duration": 1.5,
+     "lt": [
+      [
+       0,
+       0
+      ]
+     ],
+     "metrics": false
+    }
+   ]
+  },
+  "xhair_hit_kill": {
+   "description": "a target (Character record, not god mode) is spawned 6 m along the camera forward (cet); the drawn weapon (run xhair_check or a give first in the same session) fires one hip tap (hit x), then aims and fires a tap every 0.4 s for 4 s (more hits, then the thick kill x when it dies). Keep the camera level before the run: the target stands on the ground, the crosshair must be on its body. ~13 s.",
+   "cet": [
+    "local ok,e=pcall(function() local d=Game.GetDynamicEntitySystem() d:DeleteTagged('UTPPFightTarget') local id=TweakDBID.new('Character.humanoid_tutorial_idle_ma') if TweakDB:GetRecord(id)==nil then error('record missing') end UTPPENEMYSEQ=(UTPPENEMYSEQ or 0)+1 local a=Game.GetPlayer():GetWorldPosition() local c=Game.GetCameraSystem():GetActiveCameraForward() local m=math.sqrt(c.x*c.x+c.y*c.y) local x,y=c.x/m,c.y/m local s=DynamicEntitySpec.new() s.recordID=id s.position=Vector4.new(a.x+x*6.00,a.y+y*6.00,a.z+0.1,1) s.orientation=EulerAngles.new(0,0,Vector4.new(-x,-y,0,0):ToRotation().yaw):ToQuat() s.persistState=false s.persistSpawn=false s.alwaysSpawned=true s.spawnInView=true s.active=true s.tags={'UTPPFightTarget','UTPPFightTarget'..UTPPENEMYSEQ} d:CreateEntity(s) end) Game.UTPPLogLine('[night] ENEMY_SPAWN ok='..tostring(ok)..' '..tostring(e))"
+   ],
+   "steps": [
+    {
+     "name": "settle",
+     "duration": 3.0,
+     "ls": [
+      [
+       0,
+       0,
+       0
+      ]
+     ],
+     "rs": [
+      [
+       0,
+       0,
+       0
+      ]
+     ],
+     "lt": [
+      [
+       0,
+       0
+      ]
+     ],
+     "rt": [
+      [
+       0,
+       0
+      ]
+     ],
+     "metrics": false
+    },
+    {
+     "name": "hip_hit",
+     "duration": 2.0,
+     "rt": {
+      "keys": [
+       [
+        0,
+        0
+       ],
+       [
+        0.2,
+        1
+       ],
+       [
+        0.35,
+        0
+       ]
+      ],
+      "interp": "step"
+     },
+     "metrics": false
+    },
+    {
+     "name": "aim",
+     "duration": 1.0,
+     "lt": {
+      "keys": [
+       [
+        0,
+        0
+       ],
+       [
+        0.1,
+        1
+       ],
+       [
+        6.0,
+        1
+       ],
+       [
+        6.1,
+        0
+       ]
+      ],
+      "interp": "step"
+     },
+     "metrics": false
+    },
+    {
+     "name": "aim_fire",
+     "duration": 4.5,
+     "lt": [
+      [
+       0,
+       1
+      ]
+     ],
+     "rt": {
+      "keys": [
+       [
+        0,
+        0
+       ],
+       [
+        0.1,
+        1
+       ],
+       [
+        0.25,
+        0
+       ],
+       [
+        0.5,
+        1
+       ],
+       [
+        0.65,
+        0
+       ],
+       [
+        0.9,
+        1
+       ],
+       [
+        1.05,
+        0
+       ],
+       [
+        1.3,
+        1
+       ],
+       [
+        1.45,
+        0
+       ],
+       [
+        1.7,
+        1
+       ],
+       [
+        1.85,
+        0
+       ],
+       [
+        2.1,
+        1
+       ],
+       [
+        2.25,
+        0
+       ],
+       [
+        2.5,
+        1
+       ],
+       [
+        2.65,
+        0
+       ],
+       [
+        2.9,
+        1
+       ],
+       [
+        3.05,
+        0
+       ],
+       [
+        3.3,
+        1
+       ],
+       [
+        3.45,
+        0
+       ],
+       [
+        3.7,
+        1
+       ],
+       [
+        3.85,
+        0
+       ]
+      ],
+      "interp": "step"
+     },
+     "metrics": false
+    },
+    {
+     "name": "after",
+     "duration": 2.0,
+     "lt": [
+      [
+       0,
+       1
+      ]
+     ],
+     "rt": [
+      [
+       0,
+       0
+      ]
+     ],
+     "metrics": false
+    },
+    {
+     "name": "release",
+     "duration": 1.0,
+     "lt": [
+      [
+       0,
+       0
+      ]
+     ],
+     "metrics": false
+    }
+   ]
+  },
+  "xhair_scanner": {
+   "description": "weapon drawn (run after xhair_check in the same call): LB held 2.5 s (scanner), released, 1.5 s, one hip-fire tap, 2 s. Checks on the frames: the UTPP reticle hides with the root in the scanner view and comes back after it, no game crosshair parts left visible. ~8 s.",
+   "steps": [
+    {
+     "name": "settle",
+     "duration": 1.0,
+     "ls": [
+      [
+       0,
+       0,
+       0
+      ]
+     ],
+     "rs": [
+      [
+       0,
+       0,
+       0
+      ]
+     ],
+     "lt": [
+      [
+       0,
+       0
+      ]
+     ],
+     "rt": [
+      [
+       0,
+       0
+      ]
+     ],
+     "metrics": false
+    },
+    {
+     "name": "scan",
+     "duration": 3.0,
+     "buttons": [
+      {
+       "t": 0.2,
+       "button": "LB",
+       "hold": 2.5
+      }
+     ],
+     "metrics": false
+    },
+    {
+     "name": "after",
+     "duration": 1.5,
+     "metrics": false
+    },
+    {
+     "name": "hipfire",
+     "duration": 2.0,
+     "rt": {
+      "keys": [
+       [
+        0,
+        0
+       ],
+       [
+        0.2,
+        1
+       ],
+       [
+        0.35,
+        0
+       ]
+      ],
+      "interp": "step"
+     },
+     "metrics": false
+    }
+   ]
+  }
+ }
+}

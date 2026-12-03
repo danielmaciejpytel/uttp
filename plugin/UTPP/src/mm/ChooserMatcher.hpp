@@ -173,6 +173,10 @@ struct ChooserState
     // The game's own Dodge (PSM detail 7, on the ground): an impulse of up to 11 m/s that decays within ~0.25 s and is no motion this database
     // represents. Written by adapter::MapToChooser; MatcherConfig::dodgeHold keeps the playing clip through it.
     bool dodge = false;
+    // An idle break (mm/IdleBreaks.hpp) is shown over the standing idle: the matcher keeps its playing clip (the idle loop) without a
+    // search, as the reference state machine runs no motion search in the Idle Break state. Written by the motion driver only while a
+    // break or the table's own idle loop is shown and nothing interrupts it; false (default) = no effect.
+    bool idleBreakHold = false;
     // Digital heading step (MatcherConfig::headingCatchUpS): seconds since the wanted run direction jumped by at least
     // MapConfig::headingStepDeg within one feed (a direction key pressed or released while moving, OrientToMovement on the ground;
     // a large value = no step), and the absolute angle (deg) between that direction and the rendered actor facing. Written by
@@ -854,6 +858,7 @@ struct BlendRequest
     bool toGround = false; // the incoming clip alone is a ground locomotion clip in a ground movement mode (a replaced head inherits the fade only then)
     bool toAir = false;    // the incoming pick is made in the air movement mode (take-off / fall): BlendStack::KeepAnklesAboveLayers stays off under it
     bool fullLegFade = false; // a FootOut <-> KneesOut switch inside a slide (blendSlideFamily): BlendStack fades the leg bones over the whole blend time
+    bool quadraticInOut = false; // a state machine blend (idle loop / idle break, never set by the matcher): QuadraticInOut, every bone alike
 };
 
 struct MatchResult
@@ -2287,6 +2292,7 @@ public:
             aState.movementMode == 0 &&
             last.movementMode == 0 && aState.stance == 0 && !aForce;
         const bool continueTurn = turnHold && contEvaluated;
+        const bool continueIdleBreak = aState.idleBreakHold && contEvaluated && aState.movementMode == 0 && !aForce;
         // MatcherConfig::downshiftDeferS for a clip past its indexed rows: a non-loop clip that has played beyond its last indexed row (authored
         // frames left, so no continuing pose) keeps playing without a search while the young downshift is deferred. Otherwise a stick released
         // from a run whose clip runs out of rows on the feed of the downshift shows a Walk clip for one feed before the Stop.
@@ -2325,7 +2331,8 @@ public:
         res.stageContUs = std::chrono::duration<float, std::micro>(tSearch - tCont).count();
         std::chrono::steady_clock::duration queryTime{};
         for (uint32_t i = 0; i < numDb && !continueShotTurn && !continueAimTurn && !continueStartTurn && !continueSlideExit && !continueRise &&
-                                  !continueExitClip && !continueStopClip && !continueDodge && !continueTurn && !continueRowless; ++i)
+                                  !continueExitClip && !continueStopClip && !continueDodge && !continueTurn && !continueRowless &&
+                                  !continueIdleBreak; ++i)
         {
             const uint32_t d = dbList[i];
             const auto tq0 = std::chrono::steady_clock::now();

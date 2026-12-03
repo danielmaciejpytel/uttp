@@ -114,6 +114,7 @@ struct Player
     stridewarp::State stride;  // stride scale of this layer, see WarpStride
     bool handBackFade = false; // this layer fades in over a hand-back tail with the hand-back profile, see Alpha
     bool deadTail = false;     // this stored layer is the extrapolated hand-back pose, see SeedPose
+    bool quadratic = false;    // this layer fades in with QuadraticInOut over its whole blend time, every bone alike (BlendRequest::quadraticInOut), see Alpha
 };
 struct GraphInputs
 {
@@ -611,11 +612,13 @@ class BlendStack
             p.fullLegFade = selected.blend.fullLegFade;
 #endif
             p.strideGround = selected.blend.toGround;
+            p.quadratic = selected.blend.quadraticInOut;
             if (m_handBackPending && m_count > 1)
             {
                 // the first pick over a dead-blended hand-back tail: hand-back profile and time
                 p.handBackFade = true;
                 p.fullLegFade = false;
+                p.quadratic = false;
                 p.duration = blendprofile::kBlendHandBack;
                 m_handBackPending = false;
             }
@@ -1237,6 +1240,14 @@ class BlendStack
     // slide families) otherwise swing the thigh and shin through their difference in a third less time than the rest of the body.
     float Alpha(const Player &p, int32_t bone) const
     {
+        if (p.quadratic)
+        {
+            // a state machine blend (idle loop / idle break): QuadraticInOut, no per-bone profile
+            if (p.duration <= 1e-8f)
+                return 1;
+            const float u = std::clamp(p.clock / p.duration, 0.f, 1.f);
+            return u < 0.5f ? 2 * u * u : 1 - 2 * (1 - u) * (1 - u);
+        }
         const float factor = bone < 0             ? 1.0f
                              : p.handBackFade     ? m_handBackFactors[uint32_t(bone)]
                              : p.fullLegFade      ? m_fullLegFactors[uint32_t(bone)]

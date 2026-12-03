@@ -226,6 +226,17 @@ class SessionOverrides(unittest.TestCase):
         plan = dict(gs.session_plan('author', night.session_overrides(p.parse_args(['--keep-stance', 'off']))))
         self.assertIs(plan['mm.keepStanceOnDraw'], False)
 
+    def test_option_replaces_a_plan_value_in_place(self):
+        """--option on a pinned key (the idle-animation baseline pin) replaces the plan value: the key is applied once."""
+        p = night.build_parser()
+        items = night.session_items(p.parse_args(['--option', 'mm.idleBreaks=neutral', '--option', 'mm.idleBreaksWeapon=always']),
+                                    'shipped')
+        keys = [k for k, _ in items]
+        self.assertEqual(keys.count('mm.idleBreaks'), 1)
+        self.assertEqual(dict(items)['mm.idleBreaks'], 'neutral')
+        self.assertEqual(dict(items)['mm.idleBreaksWeapon'], 'always')
+        self.assertEqual(dict(night.session_items(p.parse_args([]), 'shipped'))['mm.idleBreaks'], 'off')
+
     def test_curb_set_resolves_to_a_scenario_of_the_file(self):
         scen = night.load_scenarios(os.path.join(HERE, 'scenarios.json'))
         names = gn.resolve_sets('curb')

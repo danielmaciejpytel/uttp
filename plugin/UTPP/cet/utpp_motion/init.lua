@@ -138,6 +138,15 @@
 --   mm.turnFootPin bool, default true ("Firm pivot foot in turns on the spot"; DLL default off, the value is sent with the other
 --                  M.OPTIONS) - with the firm feet on, the foot V pivots on while she turns on the spot stays fixed on the ground
 --                  instead of sliding with the animation; the knee may bend up to 10 deg more (native UTPPSetMMTurnFootPin).
+--   mm.idleBreaks choice off / neutral / relaxed, default neutral ("Idle animations"; DLL default off, the value is sent with the
+--                  other M.OPTIONS) - after 3 s of standing or crouching idle V plays a random idle animation (neutral: the neutral
+--                  set over the standing idle; relaxed: the relaxed standing idle and its set, neutral crouch set) (native
+--                  UTPPSetMMIdleBreaks 0 / 1 / 2).
+--   mm.idleBreaksWeapon choice always / unarmed / holster, default unarmed ("Idle animations with a weapon"; DLL default unarmed,
+--                  sent with the other M.OPTIONS) - always = also with a weapon or fists drawn, unarmed = only with empty hands,
+--                  holster = after 3 s standing still with a weapon or fists drawn V puts them away, then the idle animations play
+--                  (native UTPPSetMMIdleBreaksWeapon 0 / 1 / 2; OnUpdate takes the DLL's request, UTPPTakeMMIdleHolster, at most once
+--                  per idle stretch, and queues the game's own unequip request outside combat, vehicles and scenes; never re-equips).
 --   mm.aimAtCrosshair bool, default true (DLL default on; in game: muzzle slot +Y = weapon entity +Y, barrel vs shot
 --                  pitch error median 4.8 deg / p90 10.9 off -> 0.2-0.6 / p90 1.3 on, Kyubi + pistol) - "Weapon aims at crosshair point":
 --                  the DLL barrel
@@ -180,7 +189,7 @@ M.STATUS_PERIOD = 0.5  -- s between status reads while the debug window is shown
 M.want = { enabled = false, pistol1h = false, pistolAuto = true, debug = false, aimGameUpper = false, slide = true, orientWarp = true,
   lean = true, leanHead = true, leanScale = 0.2, leanHeadScale = 0.2, pelvisYawTrim = 2, shoulderNarrow = 2.5,
   feminineFigure = true, barrelLoop = true, walkSpeed = 1.9, minAnalogWalk = 0.82, stickSpeed = "fixed", selectionGuards = true,
-  aimWorldSmooth = true, neutralAim = true, pelvisPlacement = false, bodyHeightSmooth = true, groundFeet = true, stairSteps = false, handBackBlend = false, stepDownReach = false, farJumpGravity = false, capsuleForecast = false, aimRotation = true, leanCoverage = "wide",
+  aimWorldSmooth = true, neutralAim = true, pelvisPlacement = false, bodyHeightSmooth = true, groundFeet = true, stairSteps = false, handBackBlend = false, stepDownReach = false, farJumpGravity = false, capsuleForecast = false, aimRotation = true, leanCoverage = "wide", idleBreaks = "neutral", idleBreaksWeapon = "unarmed",
   strideWarp = true, overlayInertialSwitch = true, firmFeet = true, footYawLock = true, turnFootPin = true,
   aimRootAccumulate = true, fastTurnExit = true, travJumpStartGround = true, travRejectedFallback = true,
   travFinishClip = true, travObstacleContact = true, travObstacleReach = true, travDropVault = true, steadyAirPicks = true,
@@ -238,6 +247,23 @@ local function defaultApi()
   api.havePlayer = function()
     local ok, p = pcall(Game.GetPlayer)
     return ok and p ~= nil
+  end
+  -- mm.idleBreaksWeapon "holster": the DLL's request (once per idle stretch), the script-side gates and the game's own unequip request
+  -- (as the quick slot "hide weapon" command); errors raise into the caller's pcall
+  api.takeIdleHolster = function() return Game.UTPPTakeMMIdleHolster() == true end
+  api.idleHolsterBlocked = function()
+    local p = Game.GetPlayer()
+    if p == nil or p:IsInCombat() or Game.GetMountedVehicle(p) ~= nil then return true end
+    local ws = Game.GetWorkspotSystem()
+    return ws ~= nil and ws:IsActorInWorkspot(p) == true
+  end
+  api.queueHolster = function()
+    local p = Game.GetPlayer()
+    local req = EquipmentSystemWeaponManipulationRequest.new()
+    req.requestType = EquipmentManipulationAction.UnequipWeapon
+    req.owner = p
+    Game.GetScriptableSystemsContainer():Get("EquipmentSystem"):QueueRequest(req)
+    return true
   end
   -- session diagnostics re-armed while the diagnostic logs are on (utpp_core core.diagnosticLogs); errors raise into the caller's pcall
   api.setVehicleVaultLog = function(on) return Game.UTPPSetVehicleVaultLog(on) end
@@ -959,6 +985,10 @@ M.OPTIONS = {
   { want = "aimRotation", field = "setAimRotation", native = "UTPPSetMMAimRotation" },
   { want = "leanCoverage", field = "setLeanCoverage", native = "UTPPSetMotionLeanCoverage",
     arg = function(v) return v == "wide" and 1 or 0 end },
+  { want = "idleBreaks", field = "setIdleBreaks", native = "UTPPSetMMIdleBreaks",
+    arg = function(v) return v == "relaxed" and 2 or (v == "neutral" and 1 or 0) end },
+  { want = "idleBreaksWeapon", field = "setIdleBreaksWeapon", native = "UTPPSetMMIdleBreaksWeapon",
+    arg = function(v) return v == "always" and 0 or (v == "holster" and 2 or 1) end },
   { want = "strideWarp", field = "setStrideWarp", native = "UTPPSetMMStrideWarp" },
   { want = "firmFeet", field = "setFirmFeet", native = "UTPPSetMMFirmFeet" },
   { want = "footYawLock", field = "setFootYawLock", native = "UTPPSetMMFootYawLock" },
@@ -1329,6 +1359,16 @@ function M.RegisterSettings(core)
     label = "motion: lean coverage",
     desc = "Wide (default) = V leans into turns also with a weapon drawn, while aiming (the body only, the head stays on the aim) and when moving crouched. Standard = only when walking or running unarmed and upright.",
     apply = function(v) M.SetOption("leanCoverage", v == "wide" and "wide" or "standard") end })
+  core.Register({ key = "mm.idleBreaks", section = "animation", type = "choice", default = "neutral",
+    choices = { { "off", "Off" }, { "neutral", "Neutral" }, { "relaxed", "Relaxed" } },
+    label = "Idle animations",
+    desc = "After V has stood or crouched still for 3 seconds, she plays a short random idle animation, such as shifting her weight or looking around. Neutral (default) = the neutral set over the usual standing pose. Relaxed = a more relaxed standing pose with its own set. Off = no idle animations.",
+    apply = function(v) M.SetOption("idleBreaks", (v == "relaxed" or v == "off") and v or "neutral") end })
+  core.Register({ key = "mm.idleBreaksWeapon", section = "animation", type = "choice", default = "unarmed",
+    choices = { { "unarmed", "Only with empty hands" }, { "always", "Also with a weapon drawn" }, { "holster", "Put the weapon away first" } },
+    label = "Idle animations with a weapon",
+    desc = "Only with empty hands (default) = the idle animations play only while V holds no weapon and no fists are raised. Also with a weapon drawn = they play with a weapon or fists out as well. Put the weapon away first = after V has stood still for 3 seconds with a weapon or fists out, she puts them away (not in combat, in a vehicle or in a scene), then the idle animations play. V never draws the weapon again by herself.",
+    apply = function(v) M.SetOption("idleBreaksWeapon", (v == "always" or v == "holster") and v or "unarmed") end })
   core.Register({ key = "mm.selectionGuards", section = "motion", type = "bool", default = true,
     label = "motion: clip selection guards",
     desc = "Keeps the motion matcher from switching animation clips back and forth on tiny differences (loops, young starts, dodges, short stick dips). Off = every such guard off, for comparison tests.",
@@ -1350,8 +1390,28 @@ function M.ShowDebug()
   return M.want.debug or (M.rt.overlayOpen and (M.want.enabled or M.rt.applied ~= nil))
 end
 
+-- mm.idleBreaksWeapon "holster": takes the DLL's request (true at most once per idle stretch) and holsters through the game, unless
+-- V is in combat, in a vehicle or in a scene. Returns true when the unequip request was queued.
+function M.IdleHolster(api)
+  if not (api and api.takeIdleHolster and api.takeIdleHolster()) then return false end
+  if api.idleHolsterBlocked and api.idleHolsterBlocked() then
+    log("idle holster skipped (combat, vehicle or scene)")
+    return false
+  end
+  local queued = api.queueHolster and api.queueHolster() == true
+  log("idle holster " .. (queued and "requested" or "not queued"))
+  return queued
+end
+
 function M.OnUpdate(dt, api)
   local rt = M.rt
+  if M.want.enabled and M.want.idleBreaks ~= "off" and M.want.idleBreaksWeapon == "holster" then
+    local okH, errH = pcall(M.IdleHolster, api or M.api)
+    if not okH then
+      rt.errors = rt.errors + 1
+      if rt.errors <= 3 then log("idle holster error: " .. tostring(errH)) end
+    end
+  end
   rt.sinceSync = rt.sinceSync + (dt or 0)
   if rt.sinceSync >= M.SYNC_PERIOD then
     rt.sinceSync = 0

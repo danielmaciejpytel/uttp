@@ -1382,5 +1382,43 @@ do
   core.Set("core.diagnosticLogs", "off")
   check("body trace: diagnostic logs off: the body trace native is not called", #body == 0, table.concat(nat, ","))
 end
+-- mm.idleBreaksWeapon "holster": the menu value maps to weapon mode 2; OnUpdate takes the DLL's request and queues one unequip request,
+-- none without a request, none in combat / a vehicle / a scene, none in the other weapon modes or with the idle animations off
+do
+  local v = fresh()
+  local mode
+  for _, o in ipairs(v.OPTIONS) do if o.want == "idleBreaksWeapon" then mode = o.arg end end
+  check("idle holster: menu values map to the weapon modes 0 / 1 / 2",
+    mode("always") == 0 and mode("unarmed") == 1 and mode("holster") == 2)
+  local takes, queued, blocked = {}, 0, false
+  local api = { takeIdleHolster = function() return table.remove(takes, 1) == true end,
+                idleHolsterBlocked = function() return blocked end,
+                queueHolster = function() queued = queued + 1; return true end }
+  v.want.enabled = true
+  v.want.idleBreaks = "neutral"
+  v.want.idleBreaksWeapon = "holster"
+  v.rt.sinceSync = -1e9 -- no Sync in these frames
+  v.OnUpdate(0.016, api)
+  check("idle holster: no request, no unequip", queued == 0)
+  takes = { true }
+  v.OnUpdate(0.016, api)
+  v.OnUpdate(0.016, api)
+  check("idle holster: one request, one unequip request queued", queued == 1)
+  blocked, takes = true, { true }
+  v.OnUpdate(0.016, api)
+  check("idle holster: combat / vehicle / scene blocks the unequip", queued == 1)
+  blocked = false
+  for _, m in ipairs({ "always", "unarmed" }) do
+    v.want.idleBreaksWeapon, takes = m, { true }
+    v.OnUpdate(0.016, api)
+  end
+  v.want.idleBreaksWeapon, v.want.idleBreaks, takes = "holster", "off", { true }
+  v.OnUpdate(0.016, api)
+  check("idle holster: other weapon modes and idle animations off never holster", queued == 1)
+  v.want.idleBreaks = "neutral"
+  api.takeIdleHolster = function() error("native missing") end
+  local ok = pcall(v.OnUpdate, 0.016, api)
+  check("idle holster: a failing native does not raise out of OnUpdate", ok and queued == 1)
+end
 print(string.format("utpp_motion CET test: %d passed, %d failed", passed, failed))
 assert(failed == 0, "utpp_motion CET regression")
