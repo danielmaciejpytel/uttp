@@ -139,6 +139,14 @@
         {"name": "holster", "duration": 2.5, "ls": [[0, 0, 0]], "rs": [[0, 0, 0]], "buttons": [{"t": 0.3, "button": "Y", "hold": 0.08}, {"t": 0.45, "button": "Y", "hold": 0.08}], "metrics": false}
       ]
     },
+    "idle_breaks_holster": {
+      "description": "idle animations with the holster weapon mode: draw (Y tap; the save's last ranged weapon, a pistol on the test saves), 25 s with both sticks and triggers at zero. After about 3 s still V puts the weapon away by herself (CET log 'idle holster requested', once per idle stretch), then the breaks play as with empty hands ('UTPP MOTIONIDLE start' about 3 s after the weapon is away); V never draws it again by herself, so the scenario ends without a holster step. Run with --option mm.idleBreaks=neutral --option mm.idleBreaksWeapon=holster",
+      "steps": [
+        {"name": "settle", "duration": 1.5, "ls": [[0, 0, 0]], "rs": [[0, 0, 0]], "lt": [[0, 0]], "rt": [[0, 0]], "metrics": false},
+        {"name": "draw", "duration": 2.5, "buttons": [{"t": 0.3, "button": "Y", "hold": 0.1}], "metrics": false},
+        {"name": "idle", "duration": 25.0, "ls": [[0, 0, 0]], "rs": [[0, 0, 0]], "lt": [[0, 0]], "rt": [[0, 0]]}
+      ]
+    },
     "crouch_full_stick": {
       "description": "crouch (R3 tap 0.08 s, one toggle, as crouch_walk_turns), crouch-walk at FULL stick forward, back, right, left, forward, back (4 s each: two steady segments per stick direction for the speed extraction), then an arc right, stop, uncrouch (one toggle), stand check; FAILs with 'crouch not engaged' / 'crouch not released' when MMTRACE loco is not 2 / 1",
       "thresholds": {
