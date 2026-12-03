@@ -366,11 +366,20 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.description", "When a game animation pulls V's joints apart (for example a slide or vault the game plays itself), V's waist, neck, legs and arms keep their own length instead of stretching (default). The lengths are taken from V's own animations after loading. Off = the game's animation is shown as it is. No effect with the Game Animations pack.")
   public let body_rigLengthGuard: Bool = true;
 
-  // camera.idleOrbit
+  // mm.loadPose
   @runtimeProperty("ModSettings.mod", "Ultimate Third Person")
   @runtimeProperty("ModSettings.category", "Camera")
   @runtimeProperty("ModSettings.category.order", "2")
   @runtimeProperty("ModSettings.order", "31")
+  @runtimeProperty("ModSettings.displayName", "Keep V posed while loading")
+  @runtimeProperty("ModSettings.description", "Right after a save loads, V stands in a relaxed idle pose until the game starts moving her, instead of the empty pose with spread arms the game shows there. When the game adds parts to V's body just after loading, her pose continues without a short drop (default). Off = as in earlier versions. No effect with the Game Animations pack.")
+  public let mm_loadPose: Bool = true;
+
+  // camera.idleOrbit
+  @runtimeProperty("ModSettings.mod", "Ultimate Third Person")
+  @runtimeProperty("ModSettings.category", "Camera")
+  @runtimeProperty("ModSettings.category.order", "2")
+  @runtimeProperty("ModSettings.order", "32")
   @runtimeProperty("ModSettings.displayName", "Orbit while standing")
   @runtimeProperty("ModSettings.description", "Standing still, the mouse orbits the camera around V instead of turning her. No effect with the Game Animations pack.")
   public let camera_idleOrbit: Bool = true;
@@ -379,7 +388,7 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.mod", "Ultimate Third Person")
   @runtimeProperty("ModSettings.category", "Camera")
   @runtimeProperty("ModSettings.category.order", "2")
-  @runtimeProperty("ModSettings.order", "32")
+  @runtimeProperty("ModSettings.order", "33")
   @runtimeProperty("ModSettings.displayName", "Hold the view when V turns around")
   @runtimeProperty("ModSettings.description", "When V's body turns more than 120 deg within 0.3 s without the mouse, the camera keeps its direction for 0.6 s. No effect with the Game Animations pack.")
   public let camera_followHoldOnFlip: Bool = true;
@@ -388,7 +397,7 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.mod", "Ultimate Third Person")
   @runtimeProperty("ModSettings.category", "Camera")
   @runtimeProperty("ModSettings.category.order", "2")
-  @runtimeProperty("ModSettings.order", "33")
+  @runtimeProperty("ModSettings.order", "34")
   @runtimeProperty("ModSettings.displayName", "Camera rise over obstacles (m)")
   @runtimeProperty("ModSettings.description", "While V jumps over an obstacle at a run or a walk, the camera rises by about this much and keeps looking at her, so the obstacle hides less of her (a vault into a drop: about twice as much); it comes back down shortly after she lands. Walls and ceilings still stop it. 0.6 is the default; 0 = the camera does not move up.")
   @runtimeProperty("ModSettings.min", "0.0")
@@ -400,7 +409,7 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.mod", "Ultimate Third Person")
   @runtimeProperty("ModSettings.category", "Camera")
   @runtimeProperty("ModSettings.category.order", "2")
-  @runtimeProperty("ModSettings.order", "34")
+  @runtimeProperty("ModSettings.order", "35")
   @runtimeProperty("ModSettings.displayName", "Camera moves toward the centre near walls")
   @runtimeProperty("ModSettings.description", "When a wall or a pillar on the shoulder side would push the camera against V, the camera first moves from her shoulder toward the centre and comes closer only if that is not enough. It goes back once there is room again. Not while aiming or in vehicles. Off: the camera only comes closer.")
   public let camera_sideRelief: Bool = true;
@@ -409,7 +418,7 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.mod", "Ultimate Third Person")
   @runtimeProperty("ModSettings.category", "Camera")
   @runtimeProperty("ModSettings.category.order", "2")
-  @runtimeProperty("ModSettings.order", "35")
+  @runtimeProperty("ModSettings.order", "36")
   @runtimeProperty("ModSettings.displayName", "Animated transitions")
   @runtimeProperty("ModSettings.description", "Off: every switch is an instant cut.")
   public let perspective_animate: Bool = true;
@@ -418,7 +427,7 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.mod", "Ultimate Third Person")
   @runtimeProperty("ModSettings.category", "Camera")
   @runtimeProperty("ModSettings.category.order", "2")
-  @runtimeProperty("ModSettings.order", "36")
+  @runtimeProperty("ModSettings.order", "37")
   @runtimeProperty("ModSettings.displayName", "Audio listener at the camera")
   @runtimeProperty("ModSettings.description", "The active camera also moves the audio listener.")
   public let camera_audio: Bool = true;
@@ -427,7 +436,7 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.mod", "Ultimate Third Person")
   @runtimeProperty("ModSettings.category", "Combat")
   @runtimeProperty("ModSettings.category.order", "3")
-  @runtimeProperty("ModSettings.order", "37")
+  @runtimeProperty("ModSettings.order", "38")
   @runtimeProperty("ModSettings.displayName", "Perspective while aiming")
   @runtimeProperty("ModSettings.description", "Aiming a weapon, throwing a grenade or using arm cyberware. Third person (default): over-the-shoulder aiming. First person: the game's first-person aiming.")
   @runtimeProperty("ModSettings.displayValues.FirstPerson", "First person")
@@ -438,7 +447,7 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.mod", "Ultimate Third Person")
   @runtimeProperty("ModSettings.category", "Combat")
   @runtimeProperty("ModSettings.category.order", "3")
-  @runtimeProperty("ModSettings.order", "38")
+  @runtimeProperty("ModSettings.order", "39")
   @runtimeProperty("ModSettings.displayName", "Perspective while aiming with a scope")
   @runtimeProperty("ModSettings.description", "Applies to ranged weapons with a scope installed and to sniper / precision rifles, instead of 'Perspective while aiming'. First person: the scope view cannot be shown over the shoulder. Third person: the scope picture is not rendered. Default: first person.")
   @runtimeProperty("ModSettings.displayValues.FirstPerson", "First person")
@@ -449,7 +458,7 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.mod", "Ultimate Third Person")
   @runtimeProperty("ModSettings.category", "Combat")
   @runtimeProperty("ModSettings.category.order", "3")
-  @runtimeProperty("ModSettings.order", "39")
+  @runtimeProperty("ModSettings.order", "40")
   @runtimeProperty("ModSettings.displayName", "Perspective in combat")
   @runtimeProperty("ModSettings.description", "Third person: combat stays in third person (default). First person: combat cuts to first person. Weapons are set separately below.")
   @runtimeProperty("ModSettings.displayValues.ThirdPerson", "Third person")
@@ -460,7 +469,7 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.mod", "Ultimate Third Person")
   @runtimeProperty("ModSettings.category", "Combat")
   @runtimeProperty("ModSettings.category.order", "3")
-  @runtimeProperty("ModSettings.order", "40")
+  @runtimeProperty("ModSettings.order", "41")
   @runtimeProperty("ModSettings.displayName", "Perspective with a weapon drawn")
   @runtimeProperty("ModSettings.description", "Third person: a weapon in hand stays in third person (default). First person: first person whenever a weapon is in hand.")
   @runtimeProperty("ModSettings.displayValues.ThirdPerson", "Third person")
@@ -471,7 +480,7 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.mod", "Ultimate Third Person")
   @runtimeProperty("ModSettings.category", "Combat")
   @runtimeProperty("ModSettings.category.order", "3")
-  @runtimeProperty("ModSettings.order", "41")
+  @runtimeProperty("ModSettings.order", "42")
   @runtimeProperty("ModSettings.displayName", "Reload animation during Shinobi bonus")
   @runtimeProperty("ModSettings.description", "Short left-hand move to the magazine when a slide or air dash refills the magazine (Shinobi bonus). On by default. No effect with the Game Animations pack.")
   public let mm_shinobiBonusReload: Bool = true;
@@ -480,7 +489,7 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.mod", "Ultimate Third Person")
   @runtimeProperty("ModSettings.category", "Combat")
   @runtimeProperty("ModSettings.category.order", "3")
-  @runtimeProperty("ModSettings.order", "42")
+  @runtimeProperty("ModSettings.order", "43")
   @runtimeProperty("ModSettings.displayName", "Use UTPP crosshair")
   @runtimeProperty("ModSettings.description", "Replaces the game's crosshair for ordinary guns with a dot, a spread ring and a black hit / kill marker. Smart weapons, charge weapons, power weapons with their own crosshair and scopes keep the game's crosshair.")
   public let crosshair_impl: Bool = true;
@@ -489,7 +498,7 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.mod", "Ultimate Third Person")
   @runtimeProperty("ModSettings.category", "Combat")
   @runtimeProperty("ModSettings.category.order", "3")
-  @runtimeProperty("ModSettings.order", "43")
+  @runtimeProperty("ModSettings.order", "44")
   @runtimeProperty("ModSettings.displayName", "Crosshair colour")
   @runtimeProperty("ModSettings.description", "Colour of the UTPP crosshair's dot and ring. Standard (default): the game's crosshair colour, which also changes over enemies and friends like the game's own crosshair. White, Red, Green, Black: a fixed colour. With Black the shadow and the hit / kill marker turn white so they stay visible.")
   @runtimeProperty("ModSettings.displayValues.Standard", "Standard")
@@ -503,7 +512,7 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.mod", "Ultimate Third Person")
   @runtimeProperty("ModSettings.category", "Combat")
   @runtimeProperty("ModSettings.category.order", "3")
-  @runtimeProperty("ModSettings.order", "44")
+  @runtimeProperty("ModSettings.order", "45")
   @runtimeProperty("ModSettings.displayName", "Melee full body")
   @runtimeProperty("ModSettings.description", "Fists only: standing punches, holds and blocks use the whole melee animation, legs included (not arm cyberware). Throws, other melee weapons and arm cyberware keep the game's animation and the locomotion legs. Moving, crouching or in the air the legs keep the locomotion. Off: the legs always keep the locomotion during melee. No effect with the Game Animations pack.")
   public let melee_fullBody: Bool = true;
@@ -512,7 +521,7 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.mod", "Ultimate Third Person")
   @runtimeProperty("ModSettings.category", "Combat")
   @runtimeProperty("ModSettings.category.order", "3")
-  @runtimeProperty("ModSettings.order", "45")
+  @runtimeProperty("ModSettings.order", "46")
   @runtimeProperty("ModSettings.displayName", "Melee aim tilt")
   @runtimeProperty("ModSettings.description", "Melee attacks and blocks (fists and the other melee weapons) lean V's upper body toward where you aim (up to 20 degrees up, 35 down, within natural limits), like the body and rifle while aiming a gun. Off: the melee animations play unchanged. No effect with the Game Animations pack.")
   public let melee_aimTilt: Bool = true;
@@ -521,7 +530,7 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.mod", "Ultimate Third Person")
   @runtimeProperty("ModSettings.category", "Combat")
   @runtimeProperty("ModSettings.category.order", "3")
-  @runtimeProperty("ModSettings.order", "46")
+  @runtimeProperty("ModSettings.order", "47")
   @runtimeProperty("ModSettings.displayName", "Fists: punch in your own direction")
   @runtimeProperty("ModSettings.description", "With no enemy within about 3 m in view, punching does not turn V toward the camera: she keeps facing where she faces or runs. Near an enemy she turns toward them. Holding block works as before. The game's hit still goes where the camera looks. Fists and Gorilla Arms only. Off = every punch turns V toward the camera.")
   public let bodyturn_meleeFreeStrike: Bool = true;
@@ -530,7 +539,7 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.mod", "Ultimate Third Person")
   @runtimeProperty("ModSettings.category", "Combat")
   @runtimeProperty("ModSettings.category.order", "3")
-  @runtimeProperty("ModSettings.order", "47")
+  @runtimeProperty("ModSettings.order", "48")
   @runtimeProperty("ModSettings.displayName", "Short scopes count as scoped (FPP)")
   @runtimeProperty("ModSettings.description", "Off (default): a short scope (red dot / 1.5x, e.g. on the Overture revolver) keeps over-the-shoulder aiming; only long, tech and power sniper scopes and sniper rifles use 'Perspective while aiming with a scope'. On: short scopes use that setting too.")
   public let perspective_shortScopeFpp: Bool = false;
@@ -539,7 +548,7 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.mod", "Ultimate Third Person")
   @runtimeProperty("ModSettings.category", "Combat")
   @runtimeProperty("ModSettings.category.order", "3")
-  @runtimeProperty("ModSettings.order", "48")
+  @runtimeProperty("ModSettings.order", "49")
   @runtimeProperty("ModSettings.displayName", "Over-the-shoulder aiming")
   @runtimeProperty("ModSettings.description", "When 'Perspective while aiming' is third person: aiming a ranged weapon moves the camera close over the shoulder, V faces the camera direction and the view centre is where the shot goes.")
   public let camera_aim_enabled: Bool = true;
@@ -548,7 +557,7 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.mod", "Ultimate Third Person")
   @runtimeProperty("ModSettings.category", "Combat")
   @runtimeProperty("ModSettings.category.order", "3")
-  @runtimeProperty("ModSettings.order", "49")
+  @runtimeProperty("ModSettings.order", "50")
   @runtimeProperty("ModSettings.displayName", "Aim distance (m)")
   @runtimeProperty("ModSettings.min", "0.6")
   @runtimeProperty("ModSettings.max", "2.0")
@@ -559,7 +568,7 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.mod", "Ultimate Third Person")
   @runtimeProperty("ModSettings.category", "Combat")
   @runtimeProperty("ModSettings.category.order", "3")
-  @runtimeProperty("ModSettings.order", "50")
+  @runtimeProperty("ModSettings.order", "51")
   @runtimeProperty("ModSettings.displayName", "Aim shoulder offset (m)")
   @runtimeProperty("ModSettings.min", "0.0")
   @runtimeProperty("ModSettings.max", "1.0")
@@ -570,7 +579,7 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.mod", "Ultimate Third Person")
   @runtimeProperty("ModSettings.category", "Combat")
   @runtimeProperty("ModSettings.category.order", "3")
-  @runtimeProperty("ModSettings.order", "51")
+  @runtimeProperty("ModSettings.order", "52")
   @runtimeProperty("ModSettings.displayName", "Aim: zoom the FOV")
   @runtimeProperty("ModSettings.description", "On: aiming without a scope narrows the FOV to the weapon's aim FOV. Off (default): the camera only moves over the shoulder.")
   public let camera_aim_zoomFov: Bool = false;
@@ -579,7 +588,7 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.mod", "Ultimate Third Person")
   @runtimeProperty("ModSettings.category", "Combat")
   @runtimeProperty("ModSettings.category.order", "3")
-  @runtimeProperty("ModSettings.order", "52")
+  @runtimeProperty("ModSettings.order", "53")
   @runtimeProperty("ModSettings.displayName", "Aim FOV")
   @runtimeProperty("ModSettings.description", "Used when the weapon's own aim FOV (stat AimFOV) cannot be read.")
   @runtimeProperty("ModSettings.min", "30.0")
@@ -591,7 +600,7 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.mod", "Ultimate Third Person")
   @runtimeProperty("ModSettings.category", "Combat")
   @runtimeProperty("ModSettings.category.order", "3")
-  @runtimeProperty("ModSettings.order", "53")
+  @runtimeProperty("ModSettings.order", "54")
   @runtimeProperty("ModSettings.displayName", "Aim: swap shoulder at walls")
   @runtimeProperty("ModSettings.description", "A wall within 0.5 m on the shoulder side for 0.3 s moves the aim camera to the other shoulder.")
   public let camera_aim_autoSwap: Bool = true;
@@ -600,7 +609,7 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.mod", "Ultimate Third Person")
   @runtimeProperty("ModSettings.category", "Combat")
   @runtimeProperty("ModSettings.category.order", "3")
-  @runtimeProperty("ModSettings.order", "54")
+  @runtimeProperty("ModSettings.order", "55")
   @runtimeProperty("ModSettings.displayName", "Fast return after aiming")
   @runtimeProperty("ModSettings.description", "After aiming (first person) the camera returns over the aim return time and lands behind V's back.")
   public let camera_aimReturn: Bool = true;
@@ -609,7 +618,7 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.mod", "Ultimate Third Person")
   @runtimeProperty("ModSettings.category", "Combat")
   @runtimeProperty("ModSettings.category.order", "3")
-  @runtimeProperty("ModSettings.order", "55")
+  @runtimeProperty("ModSettings.order", "56")
   @runtimeProperty("ModSettings.displayName", "Aim return time (s)")
   @runtimeProperty("ModSettings.min", "0.0")
   @runtimeProperty("ModSettings.max", "2.0")
@@ -620,7 +629,7 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.mod", "Ultimate Third Person")
   @runtimeProperty("ModSettings.category", "Combat")
   @runtimeProperty("ModSettings.category.order", "3")
-  @runtimeProperty("ModSettings.order", "56")
+  @runtimeProperty("ModSettings.order", "57")
   @runtimeProperty("ModSettings.displayName", "Instant switch for combat / weapons")
   @runtimeProperty("ModSettings.description", "Combat and weapons switch instantly instead of the animated transition.")
   public let perspective_combatCut: Bool = false;
@@ -629,7 +638,7 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.mod", "Ultimate Third Person")
   @runtimeProperty("ModSettings.category", "Combat")
   @runtimeProperty("ModSettings.category.order", "3")
-  @runtimeProperty("ModSettings.order", "57")
+  @runtimeProperty("ModSettings.order", "58")
   @runtimeProperty("ModSettings.displayName", "Return delay after combat (s)")
   @runtimeProperty("ModSettings.description", "Time without combat / weapon before third person returns.")
   @runtimeProperty("ModSettings.min", "0.0")
@@ -641,7 +650,7 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.mod", "Ultimate Third Person")
   @runtimeProperty("ModSettings.category", "Combat")
   @runtimeProperty("ModSettings.category.order", "3")
-  @runtimeProperty("ModSettings.order", "58")
+  @runtimeProperty("ModSettings.order", "59")
   @runtimeProperty("ModSettings.displayName", "Third person when blocking (melee)")
   @runtimeProperty("ModSettings.description", "Holding aim with a melee weapon or fists is a block, not aiming: the view stays in third person even when 'Perspective while aiming' is First person (that setting then applies to ranged weapons only). Off: blocking counts as aiming.")
   public let perspective_meleeBlockTpp: Bool = true;
@@ -650,7 +659,7 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.mod", "Ultimate Third Person")
   @runtimeProperty("ModSettings.category", "Combat")
   @runtimeProperty("ModSettings.category.order", "3")
-  @runtimeProperty("ModSettings.order", "59")
+  @runtimeProperty("ModSettings.order", "60")
   @runtimeProperty("ModSettings.displayName", "First person for takedowns")
   @runtimeProperty("ModSettings.description", "Grapples, takedowns and carrying bodies.")
   public let perspective_takedown: Bool = false;
@@ -659,7 +668,7 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.mod", "Ultimate Third Person")
   @runtimeProperty("ModSettings.category", "Interactions")
   @runtimeProperty("ModSettings.category.order", "4")
-  @runtimeProperty("ModSettings.order", "60")
+  @runtimeProperty("ModSettings.order", "61")
   @runtimeProperty("ModSettings.displayName", "First person in scenes and dialogues")
   @runtimeProperty("ModSettings.description", "Scenes from the selected tier upwards use the game's first-person view; afterwards the view returns. Off by default: scenes and dialogues stay in third person.")
   public let perspective_scene: Bool = false;
@@ -668,7 +677,7 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.mod", "Ultimate Third Person")
   @runtimeProperty("ModSettings.category", "Interactions")
   @runtimeProperty("ModSettings.category.order", "4")
-  @runtimeProperty("ModSettings.order", "61")
+  @runtimeProperty("ModSettings.order", "62")
   @runtimeProperty("ModSettings.displayName", "Use UTPP loot view")
   @runtimeProperty("ModSettings.description", "Near lootable items in front of the camera the third-person camera moves closer, which makes them easier to target.")
   public let lootView_impl: Bool = true;
@@ -677,7 +686,7 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.mod", "Ultimate Third Person")
   @runtimeProperty("ModSettings.category", "Interactions")
   @runtimeProperty("ModSettings.category.order", "4")
-  @runtimeProperty("ModSettings.order", "62")
+  @runtimeProperty("ModSettings.order", "63")
   @runtimeProperty("ModSettings.displayName", "Use UTPP interaction reach")
   @runtimeProperty("ModSettings.description", "In third person, vehicle doors and seats offer their prompt when V stands next to them, and doors, terminals and conversations react to the screen centre instead of an exact look-at line. Reach around V is unchanged; first person is unaffected.")
   public let interactRange_impl: Bool = true;
@@ -686,7 +695,7 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.mod", "Ultimate Third Person")
   @runtimeProperty("ModSettings.category", "Interactions")
   @runtimeProperty("ModSettings.category.order", "4")
-  @runtimeProperty("ModSettings.order", "63")
+  @runtimeProperty("ModSettings.order", "64")
   @runtimeProperty("ModSettings.displayName", "Use UTPP head look")
   @runtimeProperty("ModSettings.description", "V turns her head (and a little of the chest) towards what the camera looks at while standing or walking in third person.")
   public let headLook_impl: Bool = true;
@@ -695,7 +704,7 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.mod", "Ultimate Third Person")
   @runtimeProperty("ModSettings.category", "Interactions")
   @runtimeProperty("ModSettings.category.order", "4")
-  @runtimeProperty("ModSettings.order", "64")
+  @runtimeProperty("ModSettings.order", "65")
   @runtimeProperty("ModSettings.displayName", "Look at the camera")
   @runtimeProperty("ModSettings.description", "When the camera is in front of V and looks at her, she looks into the camera.")
   public let headLook_faceCamera: Bool = true;
@@ -704,7 +713,7 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.mod", "Ultimate Third Person")
   @runtimeProperty("ModSettings.category", "Interactions")
   @runtimeProperty("ModSettings.category.order", "4")
-  @runtimeProperty("ModSettings.order", "65")
+  @runtimeProperty("ModSettings.order", "66")
   @runtimeProperty("ModSettings.displayName", "Use UTPP loot range")
   @runtimeProperty("ModSettings.description", "In third person the loot prompt of containers and bodies follows the camera (screen-centre window, as for dropped items). Reach around V is unchanged.")
   public let lootRange_impl: Bool = true;
@@ -713,7 +722,7 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.mod", "Ultimate Third Person")
   @runtimeProperty("ModSettings.category", "Interactions")
   @runtimeProperty("ModSettings.category.order", "4")
-  @runtimeProperty("ModSettings.order", "66")
+  @runtimeProperty("ModSettings.order", "67")
   @runtimeProperty("ModSettings.displayName", "Return delay after scenes (s)")
   @runtimeProperty("ModSettings.description", "Time after a scene before third person returns.")
   @runtimeProperty("ModSettings.min", "0.0")
@@ -725,7 +734,7 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.mod", "Ultimate Third Person")
   @runtimeProperty("ModSettings.category", "Interactions")
   @runtimeProperty("ModSettings.category.order", "4")
-  @runtimeProperty("ModSettings.order", "67")
+  @runtimeProperty("ModSettings.order", "68")
   @runtimeProperty("ModSettings.displayName", "First person at terminals and devices")
   @runtimeProperty("ModSettings.description", "Device zoom, terminals in use, elevators, forcing doors, personal link and breach.")
   public let perspective_interaction: Bool = false;
@@ -734,7 +743,7 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.mod", "Ultimate Third Person")
   @runtimeProperty("ModSettings.category", "Interactions")
   @runtimeProperty("ModSettings.category.order", "4")
-  @runtimeProperty("ModSettings.order", "68")
+  @runtimeProperty("ModSettings.order", "69")
   @runtimeProperty("ModSettings.displayName", "Return delay after interactions (s)")
   @runtimeProperty("ModSettings.description", "Time after the interaction before third person returns.")
   @runtimeProperty("ModSettings.min", "0.0")
@@ -746,7 +755,7 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.mod", "Ultimate Third Person")
   @runtimeProperty("ModSettings.category", "Interactions")
   @runtimeProperty("ModSettings.category.order", "4")
-  @runtimeProperty("ModSettings.order", "69")
+  @runtimeProperty("ModSettings.order", "70")
   @runtimeProperty("ModSettings.displayName", "First person in workspots")
   @runtimeProperty("ModSettings.description", "Sitting, leaning and other workspots (released after 5 minutes if the state gets stuck).")
   public let perspective_workspot: Bool = false;
@@ -755,7 +764,7 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.mod", "Ultimate Third Person")
   @runtimeProperty("ModSettings.category", "Interactions")
   @runtimeProperty("ModSettings.category.order", "4")
-  @runtimeProperty("ModSettings.order", "70")
+  @runtimeProperty("ModSettings.order", "71")
   @runtimeProperty("ModSettings.displayName", "First person on ladders and swimming")
   @runtimeProperty("ModSettings.description", "Off: ladders and swimming stay in third person.")
   public let perspective_traversal: Bool = false;
@@ -764,7 +773,7 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.mod", "Ultimate Third Person")
   @runtimeProperty("ModSettings.category", "Interactions")
   @runtimeProperty("ModSettings.category.order", "4")
-  @runtimeProperty("ModSettings.order", "71")
+  @runtimeProperty("ModSettings.order", "72")
   @runtimeProperty("ModSettings.displayName", "First person while scanning")
   @runtimeProperty("ModSettings.description", "Instant first person while the scanner is open.")
   public let perspective_scanner: Bool = false;
@@ -773,7 +782,7 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.mod", "Ultimate Third Person")
   @runtimeProperty("ModSettings.category", "Interactions")
   @runtimeProperty("ModSettings.category.order", "4")
-  @runtimeProperty("ModSettings.order", "72")
+  @runtimeProperty("ModSettings.order", "73")
   @runtimeProperty("ModSettings.displayName", "Climbing straight after a jump")
   @runtimeProperty("ModSettings.description", "A climb or vault that starts just after a jump uses the same traversal animations as one started from the ground (default). Off = only the animations made for the air, so the game's own climb may play there more often. No effect with the Game Animations pack.")
   public let traversal_jumpStartGround: Bool = true;
@@ -782,7 +791,7 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.mod", "Ultimate Third Person")
   @runtimeProperty("ModSettings.category", "Interactions")
   @runtimeProperty("ModSettings.category.order", "4")
-  @runtimeProperty("ModSettings.order", "73")
+  @runtimeProperty("ModSettings.order", "74")
   @runtimeProperty("ModSettings.displayName", "Try other climb animations")
   @runtimeProperty("ModSettings.description", "When the chosen climb or vault animation does not fit an obstacle, other ones are tried before the game's own animation plays (default). Off = the game's own animation plays at once. No effect with the Game Animations pack.")
   public let traversal_rejectedFallback: Bool = true;
@@ -791,7 +800,7 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.mod", "Ultimate Third Person")
   @runtimeProperty("ModSettings.category", "Interactions")
   @runtimeProperty("ModSettings.category.order", "4")
-  @runtimeProperty("ModSettings.order", "74")
+  @runtimeProperty("ModSettings.order", "75")
   @runtimeProperty("ModSettings.displayName", "Vault and climb from farther away")
   @runtimeProperty("ModSettings.description", "If you press jump while running at a low obstacle that is still a little too far, the jump waits up to 0.4 s so the game can vault or climb it. Otherwise you jump as usual. On by default. No effect with the Game Animations pack.")
   public let traversal_obstacleReach: Bool = true;
@@ -800,7 +809,7 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.mod", "Ultimate Third Person")
   @runtimeProperty("ModSettings.category", "Interactions")
   @runtimeProperty("ModSettings.category.order", "4")
-  @runtimeProperty("ModSettings.order", "75")
+  @runtimeProperty("ModSettings.order", "76")
   @runtimeProperty("ModSettings.displayName", "Vault into a drop")
   @runtimeProperty("ModSettings.description", "When there is no floor behind a low obstacle, V vaults over it into a fall. On by default. No effect with the Game Animations pack.")
   public let traversal_dropVault: Bool = true;
@@ -809,7 +818,7 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.mod", "Ultimate Third Person")
   @runtimeProperty("ModSettings.category", "Interactions")
   @runtimeProperty("ModSettings.category.order", "4")
-  @runtimeProperty("ModSettings.order", "76")
+  @runtimeProperty("ModSettings.order", "77")
   @runtimeProperty("ModSettings.displayName", "Finish vault and climb animations")
   @runtimeProperty("ModSettings.description", "The whole vault or climb animation plays until V has landed, also when the game ends the move early; jumping, turning away or using a weapon still ends it at once (default). A climb straight after a jump starts at the height V has reached. Off = the animation stops when the game's move ends. No effect with the Game Animations pack.")
   public let traversal_finishClip: Bool = true;
@@ -818,7 +827,7 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.mod", "Ultimate Third Person")
   @runtimeProperty("ModSettings.category", "Interactions")
   @runtimeProperty("ModSettings.category.order", "4")
-  @runtimeProperty("ModSettings.order", "77")
+  @runtimeProperty("ModSettings.order", "78")
   @runtimeProperty("ModSettings.displayName", "Hands and body stay on obstacles")
   @runtimeProperty("ModSettings.description", "While V vaults or climbs, the supporting hand rests on the obstacle's edge and V's legs and body are kept out of the obstacle (default). Off = the vault or climb animation plays without these corrections. No effect with the Game Animations pack.")
   public let traversal_obstacleContact: Bool = true;
@@ -827,7 +836,7 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.mod", "Ultimate Third Person")
   @runtimeProperty("ModSettings.category", "Interactions")
   @runtimeProperty("ModSettings.category.order", "4")
-  @runtimeProperty("ModSettings.order", "78")
+  @runtimeProperty("ModSettings.order", "79")
   @runtimeProperty("ModSettings.displayName", "Vault low blocks the game measures as wide")
   @runtimeProperty("ModSettings.description", "When V vaults a block that is short in the direction she runs but that the game reports as wide (for example when running at it at an angle), the mod's hurdle animation plays, legs straight over the block (default). Off = the game's own sideways slide plays there. No effect with the Game Animations pack.")
   public let traversal_trueDepthVault: Bool = true;
@@ -836,7 +845,7 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.mod", "Ultimate Third Person")
   @runtimeProperty("ModSettings.category", "Interactions")
   @runtimeProperty("ModSettings.category.order", "4")
-  @runtimeProperty("ModSettings.order", "79")
+  @runtimeProperty("ModSettings.order", "80")
   @runtimeProperty("ModSettings.displayName", "Finish the vault before a drop")
   @runtimeProperty("ModSettings.description", "When V vaults over a low obstacle into a drop, the vault animation plays on until her legs have cleared the obstacle and the fall follows from the same pose, also when the game ends its vault early (default). Needs Finish vault and climb animations. Off = the vault animation stops when the game's vault ends. No effect with the Game Animations pack.")
   public let traversal_dropVaultFinish: Bool = true;
@@ -845,7 +854,7 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.mod", "Ultimate Third Person")
   @runtimeProperty("ModSettings.category", "Interactions")
   @runtimeProperty("ModSettings.category.order", "4")
-  @runtimeProperty("ModSettings.order", "80")
+  @runtimeProperty("ModSettings.order", "81")
   @runtimeProperty("ModSettings.displayName", "Keep facing direction during vaults")
   @runtimeProperty("ModSettings.description", "While V vaults or climbs, she keeps facing the way she was running instead of turning toward the camera, for example when you run toward the camera over a low obstacle (default). Off = the game may turn her toward the camera during the move. No effect with the Game Animations pack.")
   public let traversal_keepFacing: Bool = true;
@@ -854,7 +863,7 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.mod", "Ultimate Third Person")
   @runtimeProperty("ModSettings.category", "Interactions")
   @runtimeProperty("ModSettings.category.order", "4")
-  @runtimeProperty("ModSettings.order", "81")
+  @runtimeProperty("ModSettings.order", "82")
   @runtimeProperty("ModSettings.displayName", "Keep running pace after climbs")
   @runtimeProperty("ModSettings.description", "When a climb or vault ends while you keep moving, V quickly speeds up to her running pace instead of starting again from standing on top of the obstacle (default). Off = she starts running as from a standstill. No effect with the Game Animations pack.")
   public let traversal_exitKeepPace: Bool = true;
@@ -863,7 +872,7 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.mod", "Ultimate Third Person")
   @runtimeProperty("ModSettings.category", "Interactions")
   @runtimeProperty("ModSettings.category.order", "4")
-  @runtimeProperty("ModSettings.order", "82")
+  @runtimeProperty("ModSettings.order", "83")
   @runtimeProperty("ModSettings.displayName", "Vault slide side")
   @runtimeProperty("ModSettings.description", "Auto (default) = when V slides over an obstacle with the game's own vault, the slide is mirrored if V's legs would swing into a wall beside the obstacle, and over a car hood the legs swing toward the car's front from either side. Any item in hand keeps the game's side. Game = the game's slide as it is. No effect with the Game Animations pack.")
   @runtimeProperty("ModSettings.displayValues.Game", "Game")
@@ -874,7 +883,7 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.mod", "Ultimate Third Person")
   @runtimeProperty("ModSettings.category", "Interactions")
   @runtimeProperty("ModSettings.category.order", "4")
-  @runtimeProperty("ModSettings.order", "83")
+  @runtimeProperty("ModSettings.order", "84")
   @runtimeProperty("ModSettings.displayName", "Climb instead of passing through")
   @runtimeProperty("ModSettings.description", "When no smooth vault or slide over an obstacle fits (for example a block too deep to vault), V climbs onto it instead of the game's own vault, which lets her pass through the obstacle. Cars: see Hood slide by UTPP (off = the game's slide over the hood). On by default. No effect with the Game Animations pack.")
   public let traversal_noClipVault: Bool = true;
@@ -883,7 +892,7 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.mod", "Ultimate Third Person")
   @runtimeProperty("ModSettings.category", "Interactions")
   @runtimeProperty("ModSettings.category.order", "4")
-  @runtimeProperty("ModSettings.order", "84")
+  @runtimeProperty("ModSettings.order", "85")
   @runtimeProperty("ModSettings.displayName", "Hood slide by UTPP")
   @runtimeProperty("ModSettings.description", "When V vaults over a parked car, the mod decides what she does: its own slide over the hood with the legs toward the car's front from either side (never toward the windshield), a hurdle when the car is low and narrow enough, or otherwise a climb onto the car. Where the mod has no slide of its own (male V, or the mod is paused), the game's slide stays. Off = the game's own slide over the car. On by default. No effect with the Game Animations pack.")
   public let traversal_hoodSlide: Bool = true;
@@ -892,7 +901,7 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.mod", "Ultimate Third Person")
   @runtimeProperty("ModSettings.category", "Vehicles")
   @runtimeProperty("ModSettings.category.order", "5")
-  @runtimeProperty("ModSettings.order", "85")
+  @runtimeProperty("ModSettings.order", "86")
   @runtimeProperty("ModSettings.displayName", "Third person on vehicle enter / exit")
   @runtimeProperty("ModSettings.description", "Entering from third person stays in third person until seated (then the vehicle camera); leaving a seat returns to third person as the exit starts. Off: the game camera for the whole transition.")
   public let perspective_vehicleKeepTpp: Bool = true;
@@ -901,7 +910,7 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.mod", "Ultimate Third Person")
   @runtimeProperty("ModSettings.category", "Vehicles")
   @runtimeProperty("ModSettings.category.order", "5")
-  @runtimeProperty("ModSettings.order", "86")
+  @runtimeProperty("ModSettings.order", "87")
   @runtimeProperty("ModSettings.displayName", "Start vehicle rides in third person")
   @runtimeProperty("ModSettings.description", "Every vehicle entry starts in a third-person vehicle camera. The vehicle camera key still switches it during the ride, and that choice is not kept after leaving the vehicle.")
   public let vehicle_forceTppOnEnter: Bool = true;
@@ -910,7 +919,7 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.mod", "Ultimate Third Person")
   @runtimeProperty("ModSettings.category", "Vehicles")
   @runtimeProperty("ModSettings.category.order", "5")
-  @runtimeProperty("ModSettings.order", "87")
+  @runtimeProperty("ModSettings.order", "88")
   @runtimeProperty("ModSettings.displayName", "Walk to the car door before getting in")
   @runtimeProperty("ModSettings.description", "When you enter a car, the character first walks to the spot where the enter animation starts, instead of being pulled there in a fraction of a second. Pressing the interact key again, moving the stick against the walk, taking damage or a moving car cancels it. Off = the game's own quick slide. No effect with the Game Animations pack.")
   public let vehicle_approachWalk: Bool = true;
@@ -919,7 +928,7 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.mod", "Ultimate Third Person")
   @runtimeProperty("ModSettings.category", "Vehicles")
   @runtimeProperty("ModSettings.category.order", "5")
-  @runtimeProperty("ModSettings.order", "88")
+  @runtimeProperty("ModSettings.order", "89")
   @runtimeProperty("ModSettings.displayName", "Clear the car when jumping out")
   @runtimeProperty("ModSettings.description", "When you jump out of a standing car (double press of the exit key), the character gets a small push away from the car body, so she does not touch the fender on the way down. Off = the game's own jump-out.")
   public let vehicle_jumpOutSidePush: Bool = true;
@@ -928,7 +937,7 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.mod", "Ultimate Third Person")
   @runtimeProperty("ModSettings.category", "Advanced")
   @runtimeProperty("ModSettings.category.order", "6")
-  @runtimeProperty("ModSettings.order", "89")
+  @runtimeProperty("ModSettings.order", "90")
   @runtimeProperty("ModSettings.displayName", "Empty-hands zoom: steps")
   @runtimeProperty("ModSettings.description", "Third-person zoom steps (aim = step 1, wheel up / down while aiming).")
   @runtimeProperty("ModSettings.min", "1")
@@ -940,7 +949,7 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.mod", "Ultimate Third Person")
   @runtimeProperty("ModSettings.category", "Advanced")
   @runtimeProperty("ModSettings.category.order", "6")
-  @runtimeProperty("ModSettings.order", "90")
+  @runtimeProperty("ModSettings.order", "91")
   @runtimeProperty("ModSettings.displayName", "Empty-hands zoom: first distance (m)")
   @runtimeProperty("ModSettings.min", "0.6")
   @runtimeProperty("ModSettings.max", "2.0")
@@ -951,7 +960,7 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.mod", "Ultimate Third Person")
   @runtimeProperty("ModSettings.category", "Advanced")
   @runtimeProperty("ModSettings.category.order", "6")
-  @runtimeProperty("ModSettings.order", "91")
+  @runtimeProperty("ModSettings.order", "92")
   @runtimeProperty("ModSettings.displayName", "Empty-hands zoom: last distance (m)")
   @runtimeProperty("ModSettings.min", "0.6")
   @runtimeProperty("ModSettings.max", "2.0")
@@ -962,7 +971,7 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.mod", "Ultimate Third Person")
   @runtimeProperty("ModSettings.category", "Advanced")
   @runtimeProperty("ModSettings.category.order", "6")
-  @runtimeProperty("ModSettings.order", "92")
+  @runtimeProperty("ModSettings.order", "93")
   @runtimeProperty("ModSettings.displayName", "Gamepad stick speed")
   @runtimeProperty("ModSettings.description", "Walk or run (default): pushing the stick less than about two thirds of the way makes V walk at a steady walking pace, pushing it further makes her run at full speed, and crouching always uses the full crouch speed, so her feet match the animations. Follows the stick: her speed changes smoothly with how far the stick is pushed, as in the base game. Only on foot in third person; sprinting, aiming, the walk toggle and slowed scenes are unchanged.")
   @runtimeProperty("ModSettings.displayValues.WalkOrRun", "Walk or run")
@@ -973,7 +982,7 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.mod", "Ultimate Third Person")
   @runtimeProperty("ModSettings.category", "Advanced")
   @runtimeProperty("ModSettings.category.order", "6")
-  @runtimeProperty("ModSettings.order", "93")
+  @runtimeProperty("ModSettings.order", "94")
   @runtimeProperty("ModSettings.displayName", "Empty-hands zoom: FPP past last step")
   @runtimeProperty("ModSettings.description", "On: past the last step the view goes to first person and the game's own (Kiroshi) zoom takes over. Off: the wheel stops at the last third-person step.")
   public let camera_zoomUnarmed_fppHandoff: Bool = false;
@@ -1010,6 +1019,7 @@ public class UTPPModSettings extends IScriptable {
     s += "mm_shoulderWidth=" + UTPPMSFloat(this.mm_shoulderWidth) + "\n";
     s += "mm_feminineFigure=" + UTPPMSBool(this.mm_feminineFigure) + "\n";
     s += "body_rigLengthGuard=" + UTPPMSBool(this.body_rigLengthGuard) + "\n";
+    s += "mm_loadPose=" + UTPPMSBool(this.mm_loadPose) + "\n";
     s += "camera_idleOrbit=" + UTPPMSBool(this.camera_idleOrbit) + "\n";
     s += "camera_followHoldOnFlip=" + UTPPMSBool(this.camera_followHoldOnFlip) + "\n";
     s += "camera_vaultRise=" + UTPPMSFloat(this.camera_vaultRise) + "\n";

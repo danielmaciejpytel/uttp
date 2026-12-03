@@ -1809,18 +1809,29 @@ Paths PathsLocked(Body aBody)
     return g_haveOverride[i] ? g_override[i] : PathsForBody(aBody, g_dataDir);
 }
 
-void RemapLocked()
+// aKeepActions (OnArmedKeep: the rig only grew, the mapped bones are the same): the running weapon action states (authored reload /
+// recoil, reload contact fade and episode, shot hold and episode) are plain flags and clocks, kept so a re-arm in the middle of a
+// reload or a shot does not restart it. Everything that holds indices of the old rig (reload contact config, capture read map) is
+// rebuilt below either way, and the shot base sample is checked against the rig and the capture generation where it is used. A
+// keep whose new map fails resets them as any re-arm.
+void RemapLocked(bool aKeepActions = false)
 {
-    g_authoredReload = false;
-    ResetAuthoredRecoil();
-    g_reloadContactFade.Reset(); g_reloadContactEpisode.Reset();
-    g_reloadContactsEligible = false;
+    if (!aKeepActions)
+    {
+        g_authoredReload = false;
+        ResetAuthoredRecoil();
+        g_reloadContactFade.Reset(); g_reloadContactEpisode.Reset();
+        g_reloadContactsEligible = false;
+    }
     reload_contacts_runtime::g_config.Publish(reload_contacts_runtime::Prepared{});
-    integ::g_gamePoseCaptureWanted.store(false, std::memory_order_relaxed);
-    g_shootLastReadyValid = g_shootBaseValid = false;
-    g_shootEventTicks = 0;
-    g_shootHold.Reset();
-    g_shootEpisode.Reset();
+    if (!aKeepActions)
+    {
+        integ::g_gamePoseCaptureWanted.store(false, std::memory_order_relaxed);
+        g_shootLastReadyValid = g_shootBaseValid = false;
+        g_shootEventTicks = 0;
+        g_shootHold.Reset();
+        g_shootEpisode.Reset();
+    }
     static uint64_t captureGeneration = 0;
     integ::PoseSnapshot captureMap{};
     captureMap.sequence = ++captureGeneration;
@@ -1832,6 +1843,11 @@ void RemapLocked()
     g_topology = adapter::TopologyMismatches(g_bundle->db, g_gameHashes, g_gameParents);
     g_map = integ::BuildBoneMap(g_bundle->dbHashes, g_bundle->dbParents, g_gameHashes, g_gameParents, kFirstBone);
     const auto readMap = integ::BuildBoneMap(g_bundle->dbHashes, g_bundle->dbParents, g_gameHashes, g_gameParents, 0);
+    if (aKeepActions && !(g_map.ok && readMap.ok && g_topology == 0))
+    {
+        RemapLocked(false); // the kept rig does not map: reset as any re-arm
+        return;
+    }
     if (g_map.ok && readMap.ok && g_topology == 0)
     {
         captureMap.rig = g_rig;
@@ -3437,6 +3453,58 @@ void OnArmed(uint64_t aRig, const std::vector<uint64_t>& aGameHashes, const std:
         g_gameHashes = aGameHashes;
         g_gameParents = aGameParents;
         RemapLocked();
+    }
+    catch (...) // hook inside the v1 arm path: no exception may leave it
+    {
+        g_rig = 0;
+        g_map = integ::BoneMapResult{};
+        FaultLocked("fault:armed-exception");
+    }
+}
+
+// A held snapshot of the old rig (start pose of a running hand-in / handover / get-up / probe blend) re-expressed on the grown rig:
+// every game index is moved to the bone of the same name (aNewOf: old index -> new index, -1 = gone) and the rig identity follows,
+// so the blend continues instead of stopping on the rig check (BlendFromHeldSpan). Snapshots of another rig are left alone.
+static void RemapHeldSnapLocked(integ::PoseSnapshot& aSnap, uint64_t aOldRig, const std::vector<int32_t>& aNewOf)
+{
+    if (aOldRig == 0 || aSnap.rig != aOldRig)
+        return;
+    aSnap.rig = g_rig;
+    const uint32_t n = std::min(aSnap.numBones, integ::kMaxMMBones);
+    for (uint32_t i = 0; i < n; ++i)
+    {
+        const int32_t gi = aSnap.gameIndex[i];
+        aSnap.gameIndex[i] = (gi >= 0 && static_cast<size_t>(gi) < aNewOf.size()) ? aNewOf[static_cast<size_t>(gi)] : -1;
+    }
+}
+
+// Re-arm keep (v1 mm.loadPose: the rig only grew, the mapped bones are unchanged): the new rig and its bone map, every running state
+// (pending pose, running flag, hand-in / handover clocks, held poses, traversal, the running reload / shot) kept - v2 continues on
+// the next feed without a re-entry, and a Tick republish in between re-applies its last pose through the new map. The held start
+// poses of running blends move to the new game indices by bone name.
+void OnArmedKeep(uint64_t aRig, const std::vector<uint64_t>& aGameHashes, const std::vector<int16_t>& aGameParents)
+{
+    std::lock_guard lock(g_m);
+    try
+    {
+        const uint64_t oldRig = g_rig;
+        std::unordered_map<uint64_t, int32_t> newIndex;
+        newIndex.reserve(aGameHashes.size());
+        for (size_t i = 0; i < aGameHashes.size(); ++i)
+            newIndex.emplace(aGameHashes[i], static_cast<int32_t>(i));
+        std::vector<int32_t> newOf(g_gameHashes.size(), -1);
+        for (size_t i = 0; i < g_gameHashes.size(); ++i)
+        {
+            const auto it = newIndex.find(g_gameHashes[i]);
+            if (it != newIndex.end())
+                newOf[i] = it->second;
+        }
+        g_rig = aRig;
+        g_gameHashes = aGameHashes;
+        g_gameParents = aGameParents;
+        RemapLocked(true);
+        for (integ::PoseSnapshot* held : {&g_lastSnap, &g_lastBaseSnap, &g_probeHeld, &g_guHeld, &g_guShown})
+            RemapHeldSnapLocked(*held, oldRig, newOf);
     }
     catch (...) // hook inside the v1 arm path: no exception may leave it
     {

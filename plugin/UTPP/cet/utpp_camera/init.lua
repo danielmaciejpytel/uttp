@@ -463,6 +463,19 @@ function M.PoseWriteTppWanted(T, freeze, camOK, res, held, commands, onFoot)
   end
   return true
 end
+-- load pose heartbeat value (DLL UTPPSetBootPose): p = PSM blackboard read (vehicle, workspot, high, loco = LocomotionDetailed,
+-- device), mounted = Game.GetMountedVehicle found a vehicle. 0 = not on foot (vehicle, workspot, a high-level state 3..6: scene,
+-- swimming...; controlling a device), 2 = crouching (LocomotionDetailed Crouch 3), 1 = standing (also while the PSM has not
+-- written anything yet after a load).
+function M.BootPoseMode(p, mounted)
+  p = p or {}
+  if mounted or (p.vehicle or 0) ~= 0 or (p.workspot or 0) ~= 0 or ((p.high or 0) >= 3 and (p.high or 0) <= 6)
+      or p.device == true then
+    return 0
+  end
+  if (p.loco or 0) == 3 then return 2 end
+  return 1
+end
 -- diagnostic: which clause of PoseWriteTppWanted vetoes the write ("ok" when none; "command" = a command veto)
 function M.PoseWriteDeniedReason(T, freeze, camOK, res, held, onFoot)
   if not T then return "noT" end
@@ -3590,6 +3603,25 @@ if type(registerForEvent) == "function" then
     M.Log(string.format("pose nudge (%s): StandEnter %s", tostring(why), ok and "pushed" or ("FAILED " .. tostring(err))))
     return ok
   end
+  -- load pose heartbeat (DLL UTPPSetBootPose, setting mm.loadPose): while this camera writes the third-person view, every 0.2 s
+  -- whether V is on foot (M.BootPoseMode). The DLL shows its standing idle after an arm (save load) only while this heartbeat is
+  -- fresh and not 0, until the first locomotion feed; without the heartbeat (first person, menu) it never starts.
+  local function bootPoseBeat(player, on)
+    if not on or player == nil then G.bootBeatAt = nil; return end
+    if G.bootBeatAt ~= nil and G.clock - G.bootBeatAt < 0.2 and G.clock >= G.bootBeatAt then return end
+    G.bootBeatAt = G.clock
+    local okV, veh = pcall(function() return Game.GetMountedVehicle(player) end)
+    local p = psm(player)
+    local mode = M.BootPoseMode(p, okV and veh ~= nil)
+    pcall(function() return Game.UTPPSetBootPose(mode) end)
+    -- one line per change in the first 10 s after the full body (a save load): shows whether the mount / workspot was readable in time
+    if mode ~= G.bootBeatMode and G.bootLogUntil ~= nil and G.clock <= G.bootLogUntil then
+      M.Log(string.format("load pose heartbeat: %d (mounted=%s vehicle=%s workspot=%s high=%s loco=%s) %.2f s after the full body", mode,
+        tostring(okV and veh ~= nil), tostring(p.vehicle), tostring(p.workspot), tostring(p.high), tostring(p.loco),
+        G.clock - (G.bootLogUntil - 10)))
+    end
+    G.bootBeatMode = mode
+  end
   function M.NudgePose()
     local okP, player = pcall(function() return Game.GetPlayer() end)
     if not okP or player == nil then return false end
@@ -3603,6 +3635,7 @@ if type(registerForEvent) == "function" then
       if c == "fpp_on" or c == "cam_off" or c == "rep_off" then M.PoseWriteTpp(false) end
       M.stats.cmds[c] = (M.stats.cmds[c] or 0) + 1
       if c == "rep_on" then
+        G.bootLogUntil, G.bootBeatMode = G.clock + 10, nil -- load pose heartbeat: log its changes for 10 s
         if M.rt.body and M.rt.poseNudge then
           G.nudges = { { t = G.clock + 0.4, why = "after full body" }, { t = G.clock + 0.9, why = "after full body" } }
         end
@@ -4677,8 +4710,10 @@ if type(registerForEvent) == "function" then
       end
       -- The existing camera owner/watchdog decides perspective. Do not compare
       -- this frame's target against a potentially previous-frame rendered transform.
-      M.PoseWriteTpp(poseWriteTpp and poseWriteSucceeded and poseWriteCamera ~= nil and
-        G.use == poseWriteCamera and (G.use == "world" or G.use == "comp"))
+      local poseWriteNow = poseWriteTpp and poseWriteSucceeded and poseWriteCamera ~= nil and
+        G.use == poseWriteCamera and (G.use == "world" or G.use == "comp")
+      M.PoseWriteTpp(poseWriteNow)
+      bootPoseBeat(player, poseWriteNow)
       if not freeze then
         local look = M.S.look
         lookWriteFrame(G.lwTarget, G.lwTarget and (M.aim.on and "aim" or (M.zoomU.on and "zoom" or (look.free and "free"

@@ -132,6 +132,14 @@ PERF_STATUS_CMD = ("local ok,s=pcall(function() return Game.UTPPGetMotionStatus(
                    "pcall(function() Game.UTPPLogLine('[night] PERF '..tostring(ok)..' '..tostring(s)) end) "
                    "pcall(function() local i=string.find(tostring(s),'wallP95us=',1,true) "
                    "if i then Game.UTPPLogLine('[night] PERFB '..string.sub(tostring(s),i)) end end)")
+# In-session reload of the newest save of the same playthrough (the quick load of the death menu:
+# inkISystemRequestsHandler.LoadLastCheckpoint(onlySamePlaythrough), orphans.script:45270, deathMenu.script:83)
+RELOAD_CMD = ("pcall(function() Game.UTPPLogLine('[night] RELOAD request') end) "
+              "local ok,e=pcall(function() GetSingleton('inkMenuScenario'):GetSystemRequestsHandler():LoadLastCheckpoint(true) end) "
+              "pcall(function() Game.UTPPLogLine('[night] RELOAD sent ok='..tostring(ok)..' '..tostring(e)) end)")
+# the lines of a save load as the mod logs them (the rig re-arm, the load pose, the T-pose watchdog)
+RELOAD_REARM = 'player animated object/tracks changed, re-arming'   # the first line of the new session after a load
+RELOAD_LINES = ('re-arming', 'UTPP boot pose:', 'UTPP re-arm kept:', 'UTPP TPOSE-RISK', 'load pose heartbeat:')
 NIGHT_TAG = 'UTPPNight'
 FALLBACK_VEHICLE = os.environ.get('UTPP_NIGHT_VEHICLE', 'Vehicle.v_standard2_archer_hella_player')
 # UTPP_NIGHT_VEHICLE=<record> forces that vehicle record (e.g. a car while the active player vehicle is a motorcycle)

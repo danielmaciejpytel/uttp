@@ -526,6 +526,32 @@ bool GetSpeedMap(int32_t aLoco, float aGame[3], float aDb[3], int32_t& aCount);
 void OnArmed(void* aRig, const std::vector<uint64_t>& aGameHashes, const std::vector<int16_t>& aGameParents);
 void OnDisarmed();
 
+// Load pose (setting mm.loadPose, DLL default on). Two parts:
+//  - boot pose: after every arm that is not kept, while third person is active (the camera's pose write permission is fresh),
+//    the camera reports V on foot (SetBootPose, a heartbeat) and no real locomotion feed has arrived yet, Tick publishes a
+//    standing (or crouching) idle of the database at full weight instead of nothing (the game's own third-person pose there
+//    is a T-pose). The matcher is re-seeded on every arm, so an in-session load never shows the pose from before the load.
+//    It ends on the first real feed (the body continues from it; a release state on that feed hands V to the game at once
+//    as before), on third person off or a missing heartbeat for 1 s, a heartbeat reporting V off foot, a disarm or after
+//    kBootPoseMaxSeconds shown. Both timers count game time (the sim clock: a pause menu or photo mode does not run them; a frame
+//    adds at most 0.05 s). A matcher re-init while shown (settings apply) re-seeds the idle. One log line per load (with the
+//    arm -> first feed time).
+//  - re-arm keep: a re-arm on foot to a rig that only grew (every bone of the old rig is still there, e.g. the third-person head
+//    item adds helper bones 619 -> 645 -> 700) with a mapped database bone set that resolves to the same names and parents keeps
+//    the published weight and the motion driver state instead of dropping V to the game pose and fading back in.
+inline constexpr float kBootPoseMaxSeconds = 20.0f;     // boot pose cap per arm (game seconds shown)
+inline constexpr float kBootHeartbeatSeconds = 0.5f;    // SetBootPose is valid this long
+inline constexpr float kTposeRiskSeconds = 0.3f;        // watchdog: no MM pose in third person for longer -> one log line
+void SetLoadPose(bool aOn);
+bool LoadPose();
+// Camera heartbeat (game thread, every 0.2 s while the camera writes the third-person view): aMode 0 = no boot pose (mounted,
+// workspot, scene, swimming...), 1 = V stands, 2 = V crouches.
+void SetBootPose(int32_t aMode);
+// Watchdog counter: third-person episodes without a published MM pose for more than kTposeRiskSeconds outside release states.
+uint64_t TposeRiskEpisodes();
+// True when the last OnArmed kept the published pose of a grown rig (re-arm keep): the caller keeps the camera permission too.
+bool LastArmKeptPose();
+
 void Feed(const FeedInput& aIn);
 void Tick();
 // Ragdoll native get-up: called by the script natives right after a successful Begin (never from inside it: lock order v1 g_mutex -> v2 mutex).
@@ -725,6 +751,10 @@ struct MotionHooks // UTPP-MOTION SEAM
     // the feed, once per feed, with the visual root offset applied to it (x, y in m, yaw in rad). null = not recorded. Keep LAST.
     void (*published)(const mm::BoneTransform* aPose, uint32_t aNumBones, float aDt, float aOffX, float aOffY,
                       float aOffYaw) = nullptr; // UTPP-MOTION SEAM
+    // Re-arm keep (mm.loadPose): the rig only grew and v1 keeps its weight - v2 takes the new rig and bone map but keeps its running
+    // state (no re-entry, no pop). null = armed is called as for any re-arm. Keep LAST.
+    void (*armedKeep)(uint64_t aRig, const std::vector<uint64_t>& aGameHashes,
+                      const std::vector<int16_t>& aGameParents) = nullptr; // UTPP-MOTION SEAM
 }; // UTPP-MOTION SEAM
 void SetMotionHooks(const MotionHooks* aHooks); // UTPP-MOTION SEAM (null = uninstall)
 // UTPP-MOTION SEAM test hook (motion_adapter integration test): v1 matcher / steering state around a v2-owned span.

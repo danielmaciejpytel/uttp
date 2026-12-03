@@ -29,6 +29,12 @@ public native func UTPPSetHelperZeroWeightWriters(on: Bool) -> Bool
 // Rig length guard: the spine, neck, head, legs, feet, forearms and hands keep V's own bone lengths (within a band) when a game animation
 // pulls the joints apart (a released vault or slide, a heavy landing). Off by default. Always returns true.
 public native func UTPPSetRigLengthGuard(on: Bool) -> Bool
+// Load pose: after a save load V shows a standing idle until the first locomotion update (instead of the game's empty third-person
+// pose), and a re-arm to a rig that only grew keeps V's pose. On by default. Always returns true.
+public native func UTPPSetMMLoadPose(on: Bool) -> Bool
+// Load pose heartbeat of the camera (every 0.2 s while it writes the third-person view): 0 = V not on foot, 1 = standing,
+// 2 = crouching. Always returns true.
+public native func UTPPSetBootPose(mode: Int32) -> Bool
 // Melee full pose: at a clip switch the arms and the spine above the layer blend from the pose of the previous frame into the new clip
 // over 0.1 s instead of the game's hard cut. Off by default. Always returns true.
 public native func UTPPSetMeleeSwitchBlend(on: Bool) -> Bool
