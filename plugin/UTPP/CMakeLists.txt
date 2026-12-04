@@ -1217,5 +1217,10 @@ if(DEFINED _utpp_mdmotion_data_native)
   set_tests_properties(utpp_mm_loco_turn_foot_phase_mut1 PROPERTIES PASS_REGULAR_EXPRESSION "FAIL [^\n]*turn clip enters on the shown foot phase")
 endif()
 
+# First-fault record of the pose hooks (src/FaultReport.hpp): record once, publish, print once; real access violation and stack
+# overflow through the production filter.
+utpp_test_exe(utpp_fault_report_test tests/FaultReportTest.cpp)
+add_test(NAME utpp_fault_report_test COMMAND utpp_fault_report_test)
+
 # ---- ctest labels (area / mutation / base / slow); keep this LAST so every test above is labelled ----
 include(${CMAKE_CURRENT_SOURCE_DIR}/tests/labels.cmake)

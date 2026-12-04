@@ -15,6 +15,7 @@
 
 #include "CommonUtil.hpp"
 #include "PoseHook.hpp"
+#include "FaultReport.hpp"
 #include "State.hpp"
 #include "FkHook.hpp"
 #include "EarlyPoseRuntime.hpp"
@@ -486,6 +487,8 @@ void CensusMapping(void* aGraph, void* aContext, void* aSource, unsigned int aLo
 // callback stay inside this SEH boundary. No source/destination rig conflation.
 void ApplyEarlyMapping(void* aGraph, void* aContext, unsigned int aLod)
 {
+    bool faulted = false;
+    faultreport::Enter(faultreport::Layer::Identify);
     __try
     {
         // vehicle batch W1 P2: the mount / exit transition writes at MM weight 0 (mmActive false), so a running transition or
@@ -519,6 +522,7 @@ void ApplyEarlyMapping(void* aGraph, void* aContext, unsigned int aLod)
         // playerBones) of the MAIN mapping job (FkSideMapping: main anchors + every transition bone covered, as EvaluateMapping);
         // the helper jobs of the same frame find the core records already written and must not apply the transition again.
         // Non-zero = a transition frame: no MM blend, reload contacts, AO or game pose sample on it.
+        faultreport::Enter(faultreport::Layer::VehicleTransition);
         if (mm::vehtrans::Wanted())
         {
             // The weight-0 writer window of this cycle opens here, before the transition writes, as the FK owner opens it before
@@ -538,6 +542,7 @@ void ApplyEarlyMapping(void* aGraph, void* aContext, unsigned int aLod)
                 return;
             if (!g_hot.mmActive.load(std::memory_order_acquire)) return; // transition / capture only: no MM pose to write
         }
+        faultreport::Enter(faultreport::Layer::PoseGate);
         if (!g_hot.perspectiveWrite.Allows(now.QuadPart,
                 g_hot.perspectiveWriteMaxAge.load(std::memory_order_relaxed))) return;
         mm::integ::PoseSnapshot snapshot;
@@ -554,10 +559,12 @@ void ApplyEarlyMapping(void* aGraph, void* aContext, unsigned int aLod)
         view.outputCount = *reinterpret_cast<const uint32_t*>(desc + kDescCountOff);
         view.sourceNames = {reinterpret_cast<const uint64_t*>(names), sourceCount};
         view.pairs = {pairs, pairCount * 2u};
+        faultreport::Enter(faultreport::Layer::BodyHeight);
         ApplyBodyHeight(snapshot, now.QuadPart);
+        faultreport::Enter(faultreport::Layer::EarlyEvaluate);
         earlyruntime::EvaluateMapping(view, snapshot, now.QuadPart, &ApplyPoseSnapshot);
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (faultreport::Filter(GetExceptionInformation(), faultreport::Stage::Mapping))
     {
         // Keep the selected Mapping owner. Never recover by applying the late
         // FK pose after a partial early write; latch MM off for this session.
@@ -567,7 +574,10 @@ void ApplyEarlyMapping(void* aGraph, void* aContext, unsigned int aLod)
         g_hot.perspectiveWrite.Reset();
         g_hot.fault.store(true, std::memory_order_release);
         earlyruntime::Disarm();
+        faulted = true;
     }
+    if (faulted)
+        faultreport::Finish(); // outside the handler block: a stack overflow gets its guard page back
 }
 } // namespace
 

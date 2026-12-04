@@ -31,6 +31,7 @@
 #include "BodyHelperRuntime.hpp"
 #include "EarlyPoseRuntime.hpp"
 #include "FkHook.hpp"
+#include "FaultReport.hpp"
 #include "MotionHost.hpp"
 #include "MotionDriver.hpp" // UTPP-MOTION SEAM
 #include "PoseHook.hpp"
@@ -1121,6 +1122,13 @@ void LogHelperCoverageIfDue()
     LogInfo("%s", line.c_str());
 }
 
+// The exception that switched the pose stages off (FaultReport.hpp), logged once, outside the animation threads. Not gated by the
+// diagnostic logs.
+void LogPendingFault()
+{
+    faultreport::PrintPending([](const char* aLine) { LogError("%s", aLine); });
+}
+
 // RED4ext Running-state update: at most once per second, re-arm if not armed or the player changed.
 bool OnRunningEnter(RED4ext::CGameApplication*)
 {
@@ -1130,6 +1138,7 @@ bool OnRunningEnter(RED4ext::CGameApplication*)
 bool OnRunningUpdate(RED4ext::CGameApplication*)
 {
     utpp::locomotion::OnRunning(); // fallback if Enter was missed; no-op after the first call
+    LogPendingFault(); // one atomic load while nothing is pending
     motionhost::Tick(); // every frame: fades the MM weight out when the script feed stops
     utpp::ragdollslot::OnFrame(); // ragdoll episode clock (cheap while idle)
     utpp::loothead::Tick(); // Phase 5N step 5: LootRange / HeadGuard (reverts when the TPP heartbeat stops)
@@ -1199,6 +1208,7 @@ double TicksToUs(uint64_t aTicks)
 
 std::string BuildStatus()
 {
+    LogPendingFault(); // also here, in case the Running-state callback was not registered
     std::lock_guard lock(g_coldMutex);
     char buf[2048];
     std::snprintf(
@@ -4737,6 +4747,7 @@ void OnLoad()
 
 void OnUnload()
 {
+    LogPendingFault();
     bodytraceruntime::Shutdown(); // continuous helper capture: stop the writer thread, drain and close the files first
     posecaptureruntime::Shutdown(); // compact capture: the same, pending block and trailer included
     utpp::locomotion::Shutdown(); // Phase 5N step 4a
