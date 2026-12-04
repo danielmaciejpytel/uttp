@@ -138,7 +138,9 @@ class SessionEnd(tnd.Base):
     # -- main(): every exit path of the session --
     def run_main(self, cycles, *extra):
         night.run_cycles = cycles
-        argv = ['--go', '--out-root', os.path.join(self.root, 'out'), '--log-dir', self.game, '--graphics', 'low', *extra]
+        # --body keep: these cases are about the graphics profile; a body choice would select among the real game saves
+        argv = ['--go', '--out-root', os.path.join(self.root, 'out'), '--log-dir', self.game, '--graphics', 'low', '--body', 'keep',
+                *extra]
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             try:
