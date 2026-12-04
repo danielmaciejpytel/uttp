@@ -650,7 +650,8 @@ inline float GuardIdleStep(GuardIdleState& aG, const State& aS, const PoseTables
     else
     {
         aG.weight = std::fmax(0.0f, aG.weight - dt / kGuardIdleOutSeconds);
-        aG.progress = aG.weight;
+        // the ease-in progress of this weight (inverse smoothstep): a resumed ease-in continues from the shown weight without a jump
+        aG.progress = 0.5f - std::sin(std::asin(1.0f - 2.0f * std::fmin(aG.weight, 1.0f)) / 3.0f);
     }
     if (!(aG.weight > 0.0f))
     {

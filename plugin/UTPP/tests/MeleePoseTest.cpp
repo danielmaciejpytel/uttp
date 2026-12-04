@@ -2292,6 +2292,23 @@ void RunGuardIdleWindow(const char* aLabel,const PoseTables& aT, const meleepose
     Check(on.kneeRate <= std::fmax(off.kneeRate, 360.0f), "guard idle: knee flex no faster than the frozen guard's strike (or 360 deg/s)", on.kneeRate);
     Check(on.strikeHips <= std::fmax(off.strikeHips * 1.25f, 0.6f), "guard idle: the strike takes over from the loop without a Hips jump (m/s)", on.strikeHips);
     Check(on.strikeAnkle <= std::fmax(off.strikeAnkle * 1.25f, 0.3f), "guard idle: the strike takes over from the loop without an ankle jump (m/s)", on.strikeAnkle);
+
+    // a short gap (the upper body moves for a few frames) resumes the loop from the shown weight, without a one-call jump
+    const int32_t strike = meleepose::FindClip(aT, aW, "combo_attack_01");
+    meleepose::State st{};
+    st.clip = strike;
+    st.row = float(aT.clipFirstRow[size_t(strike)] + aT.clipRowCount[size_t(strike)] - 1);
+    st.havePose = st.havePrevKey = true;
+    meleepose::GuardIdleState gs{};
+    float shown = 0.0f, maxStep = 0.0f;
+    for (int i = 0; i < 90; ++i)
+    {
+        meleepose::LowerPose pose = meleepose::RowPose(aT, uint32_t(st.row));
+        const float w = meleepose::GuardIdleStep(gs, st, aT, &aW, i < 40 || i >= 45, 1.0f / 60.0f, pose);
+        maxStep = std::fmax(maxStep, std::fabs(w - shown));
+        shown = w;
+    }
+    Check(maxStep <= 0.07f && shown >= 0.999f, "guard idle: resuming during the ease out moves the weight without a jump (largest step)", maxStep);
 }
 
 void RunGuardStanceWindow(const char* aLabel,const PoseTables& aT, const meleepose::Weapon& aW, const std::vector<int16_t>& aPar,
