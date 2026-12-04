@@ -295,6 +295,36 @@ class LoadTests(unittest.TestCase):
         self.assertEqual(idler.stop(), {'available': True, 'ticks': idler.ticks, 'processes_set_idle': 1})
         self.assertEqual(gt_load.OthersIdler(lambda: [], ps=type('NoClass', (), {})()).tick(), 0)   # no priority class: nothing
 
+    def test_load_from_the_system_times(self):
+        # (idle, kernel including idle, user): 100 units passed, 25 of them idle
+        self.assertEqual(gt_load.busy_percent((0, 0, 0), (25, 60, 40)), 75.0)
+        self.assertIsNone(gt_load.busy_percent((1, 2, 3), (1, 2, 3)))
+        self.assertIsNone(gt_load.busy_percent(None, (1, 2, 3)))
+        readings = iter([(0, 0, 0), (0, 0, 0), (50, 80, 20), None])
+        cpu = gt_load.SystemCpu(reader=lambda: next(readings))
+        self.assertEqual((cpu(), cpu(), cpu()), (None, 50.0, None))
+        self.assertIsNone(gt_load.cpu_percent_system(0, reader=lambda: None))
+
+    @unittest.skipUnless(os.name == 'nt', 'Windows system times')
+    def test_this_machine_gives_samples_without_psutil(self):
+        s = gt_load.LoadSampler(period=0.2, use_psutil=False, proc_probe=lambda: []).start()
+        import time
+        time.sleep(1.1)
+        r = s.stop()
+        self.assertGreaterEqual(r['samples'], 2)
+        self.assertEqual((r['method'], r['cores']), ('GetSystemTimes/tasklist', os.cpu_count()))
+        self.assertTrue(0.0 <= r['cpu_mean_pct'] <= 100.0)
+
+    def test_unreadable_process_list_is_counted(self):
+        class Failed:
+            returncode, stdout = 1, ''
+        self.assertIsNone(gt_load.compilers_tasklist(runner=lambda *a, **k: Failed()))
+        s = gt_load.LoadSampler(cpu_probe=lambda: 5.0, proc_probe=lambda: [], proc_every=1)
+        s._procs = lambda: None
+        s.sample(0)
+        self.assertEqual(s.result()['process_lists_failed'], 1)
+        self.assertIn('could not be read', gt_load.format_load(s.result()))
+
     def test_typeperf_fallback_parser(self):
         class R:
             stdout = '"(PDH-CSV 4.0)","\\\\PC\\Processor(_Total)\\% Processor Time"\n"11/14/2026 02:00:00.000","37.250000"\n'
