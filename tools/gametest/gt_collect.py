@@ -60,11 +60,6 @@ def pose_files(folder: str) -> list[str]:
     return sorted(files, key=lambda p: (name_stamp(p) or datetime.min, os.path.basename(p)))
 
 
-def first_with(folder: str, pattern: str) -> str | None:
-    files = sorted(glob.glob(os.path.join(folder, pattern)))
-    return files[0] if files else None
-
-
 def session_log(folder: str) -> str | None:
     """The plugin log of a folder as the readers want it: the CURRENT utpp-<stamp>.log (readers add the rotated .N.log parts
     themselves). Plain sorting would put utpp-<stamp>.1.log, the older part of a rotated session, first."""

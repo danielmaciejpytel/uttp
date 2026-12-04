@@ -67,7 +67,6 @@ STALL_FRACTION = 0.05
 OBSERVED_EPS_DEG = 1.0                        # slack on the observed bands (a hinge joint has a zero-width band on two axes)
 PLANT_CHUNK = 6                               # frames per planted-foot chunk
 PLANT_HEIGHT_M = 0.03
-MOVING_CM_S = 8.0                             # hips speed (cm/s) above which a frame counts as movement when the log gives no clip family
 COINCIDE_LOG_S = 0.15                         # log events (ms resolution) match a discontinuity within this many seconds
 COINCIDE_FRAMES = 2
 TRACK = ['Hips', 'Spine', 'Spine1', 'Spine2', 'Spine3', 'Neck', 'Head', 'LeftHand', 'RightHand', 'LeftFoot', 'RightFoot']

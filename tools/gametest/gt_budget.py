@@ -71,11 +71,6 @@ class Budget:
             if note:
                 self.notes[name] = note
 
-    def set_phase(self, name: str, seconds: float, note: str = '') -> None:
-        self.phases[name] = round(seconds, 1)
-        if note:
-            self.notes[name] = note
-
     # ---- report
     def rows(self) -> list[dict]:
         out = []

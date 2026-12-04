@@ -92,10 +92,6 @@ class Track:
                 return tuple(av + (bv - av) * e for av, bv in zip(a[1:], b[1:]))
         return tuple(keys[-1][1:])  # pragma: no cover
 
-    def end_value(self, duration: float) -> tuple:
-        return self.value(duration)
-
-
 def polar_to_xy(deg: float, mag: float) -> tuple[float, float]:
     r = math.radians(deg)
     return mag * math.sin(r), mag * math.cos(r)

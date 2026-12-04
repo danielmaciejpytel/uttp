@@ -230,11 +230,6 @@ class Win32Api:
         h = user32.WindowFromPoint(wintypes.POINT(x, y))
         return user32.GetAncestor(h, GA_ROOT) if h else 0
 
-    def cursor_pos(self) -> tuple[int, int]:
-        p = wintypes.POINT()
-        user32.GetCursorPos(ctypes.byref(p))
-        return p.x, p.y
-
     def key_down_now(self, vk: int) -> bool:
         return bool(user32.GetAsyncKeyState(vk) & 0x8000)
 

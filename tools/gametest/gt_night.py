@@ -1045,7 +1045,6 @@ def approach_stick(player_xy, cam_fwd_xy, target_xy, mag: float = 0.6) -> tuple[
 
 # ---------------------------------------------------------------------------------------------- ffmpeg
 
-GAME_TITLE = 'Cyberpunk 2077 (C) 2020 by CD Projekt RED'
 START_RE = re.compile(r'Input #0, (\w+),.*?\n\s*Duration: [^,]+, start: (-?\d+\.\d+)', re.S)
 SIZE_RE = re.compile(r'Stream #0:0[^\n]*?Video: [^\n]*?, (\d{2,5})x(\d{2,5})')
 TIME_RE = re.compile(r'time=(\d+):(\d\d):(\d\d(?:\.\d+)?)')
