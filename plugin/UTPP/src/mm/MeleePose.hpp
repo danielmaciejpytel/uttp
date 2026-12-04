@@ -574,6 +574,107 @@ inline float Step(State& aS, const PoseTables& aT, const Weapon* aWeapon, const 
     return w;
 }
 
+// ------------------------------------------------------------------------------------------------ guard idle (standing guard between strikes)
+//
+// Between strikes the game holds a static guard pose on the upper body (melee_idlepose); the layer then stays locked on the last row of
+// the strike that ended (the clock clamps there) and the legs show one frozen pose. The weapon section's own idle loop
+// (kGuardIdleClip: a boxer's bounce and weight shift on planted feet, starting and ending in the stance every strike ends in) is
+// played on its own looping clock and added to the written pose as a delta from the loop's first row: identity when it starts, so
+// no jump, and the stance the strike left (its own footwork included) is kept, the loop only moves around it. It eases in once the
+// guard is held with a still upper body and the strike's clock stands at its clip end, and eases out over kGuardIdleOutSeconds when
+// anything else starts (a strike, a block, moving).
+
+inline constexpr const char* kGuardIdleClip = "guard_idle_loop";
+inline constexpr float kGuardIdleInSeconds = 0.4f;  // ease in (smoothstep; the loop starts at its first row = no motion yet)
+inline constexpr float kGuardIdleOutSeconds = 0.4f; // ease out (linear) when a strike or anything else starts: the loop's weight shift,
+                                                    // up to 14 cm, returns at ~0.35 m/s; the loop clock stands meanwhile
+inline constexpr float kGuardIdleEndRows = 1.0f;    // the layer's clock counts as standing within this many rows of its clip end ...
+
+// Global clip index of aName inside the weapon section (-1 = none).
+inline int32_t FindClip(const PoseTables& aT, const Weapon& aW, std::string_view aName)
+{
+    for (uint32_t c = aW.firstClip; c < aW.firstClip + aW.clipCount && c < aT.clipNames.size(); ++c)
+        if (std::string_view(aT.clipNames[c]) == aName)
+            return int32_t(c);
+    return -1;
+}
+
+struct GuardIdleState
+{
+    uint64_t weapon = 0;
+    int32_t clip = -1;  // global clip index of the loop (-1 = none in this section)
+    float t = 0.0f;     // loop clock, rows from the loop's first row
+    float progress = 0.0f; // ease in 0..1 (linear; the weight follows its smoothstep)
+    float weight = 0.0f;   // weight shown; the ease out lowers it linearly (constant speed of the returning offset, no peak mid-way)
+};
+
+inline constexpr float kGuardIdleStandRate = 0.25f; // ... or its clock runs at most this share of the table rate (a still guard pose matched on
+                                                    // the first rows of a clip that starts in the same stance)
+
+// True when the layer's clock stands: at the end of a finished clip, on a pose clip, or nearly still on a static guard pose (the moment
+// the guard idle may take over).
+inline bool ClockStands(const State& aS, const PoseTables& aT)
+{
+    if (aS.clip < 0 || size_t(aS.clip) >= aT.clipFirstRow.size())
+        return false;
+    const float last = float(aT.clipFirstRow[size_t(aS.clip)] + aT.clipRowCount[size_t(aS.clip)] - 1);
+    return aT.clipRowCount[size_t(aS.clip)] <= 2 || aS.row >= last - kGuardIdleEndRows || aS.rate <= kGuardIdleStandRate * aT.rowsPerSecond;
+}
+
+// One call after Step. aWant = the standing guard is held (PSM melee Idle, guard legs on, not moving); the upper body stillness and the
+// clock at the clip end are checked here from aS. Changes aPose (the layer's pose of this call) by the loop delta at the eased weight;
+// returns that weight (0 = aPose untouched).
+inline float GuardIdleStep(GuardIdleState& aG, const State& aS, const PoseTables& aT, const Weapon* aWeapon, bool aWant, float aDt,
+                           LowerPose& aPose)
+{
+    const float dt = (std::isfinite(aDt) && aDt > 0.0f) ? (aDt > kMaxDt ? kMaxDt : aDt) : 0.0f;
+    if (!aT.ok || !aWeapon)
+    {
+        aG = GuardIdleState{};
+        return 0.0f;
+    }
+    if (aWeapon->hash != aG.weapon)
+    {
+        aG = GuardIdleState{};
+        aG.weapon = aWeapon->hash;
+        aG.clip = FindClip(aT, *aWeapon, kGuardIdleClip);
+    }
+    if (aG.clip < 0 || aT.clipRowCount[size_t(aG.clip)] < 3)
+        return 0.0f;
+    const bool want = aWant && aS.havePose && aS.havePrevKey && aS.keySpeed < kStillDegPerSec && ClockStands(aS, aT);
+    if (want)
+    {
+        aG.progress = std::fmin(1.0f, aG.progress + (dt > 0.0f ? dt / kGuardIdleInSeconds : 0.0f));
+        aG.weight = std::fmax(aG.weight, aG.progress * aG.progress * (3.0f - 2.0f * aG.progress)); // smoothstep
+    }
+    else
+    {
+        aG.weight = std::fmax(0.0f, aG.weight - dt / kGuardIdleOutSeconds);
+        aG.progress = aG.weight;
+    }
+    if (!(aG.weight > 0.0f))
+    {
+        aG.t = 0.0f; // the next guard starts the loop from its first row (no motion at the start)
+        return 0.0f;
+    }
+    const float span = float(aT.clipRowCount[size_t(aG.clip)] - 1); // the last row repeats the first
+    if (want) // easing out, the loop stands: its offset only decays (no further sway under the strike)
+        aG.t = std::fmod(aG.t + aT.rowsPerSecond * dt, span);
+    const float first = float(aT.clipFirstRow[size_t(aG.clip)]);
+    const LowerPose base = RowPose(aT, uint32_t(first));
+    const LowerPose cur = SamplePose(aT, uint32_t(aG.clip), first + aG.t);
+    const float w = aG.weight;
+    const Quat id{0.0f, 0.0f, 0.0f, 1.0f};
+    for (int k = 0; k < kLowerBones; ++k)
+    {
+        // the loop's change of this local since its first row, in the parent frame, applied to the written local
+        const Quat d = math::QuatNormalize(math::QuatMul(cur.q[k], math::QuatInv(base.q[k])));
+        aPose.q[k] = math::QuatNormalize(math::QuatMul(math::QuatNlerpShortest(id, d, w), aPose.q[k]));
+    }
+    aPose.hips = aPose.hips + (cur.hips - base.hips) * w;
+    return w;
+}
+
 // Writes aPose into the local records with weight aW (rotations nlerp, Hips translation lerp). False (records untouched) for a bad
 // rig / record.
 inline bool WriteLower(uint8_t* aBones, uint32_t aCount, const LowerRig& aRig, const LowerPose& aPose, float aW)
@@ -631,6 +732,8 @@ inline constexpr float kStepLiftShare = 0.25f;   // step height = this share of 
 inline constexpr float kStepLiftMin = 0.045f, kStepLiftMax = 0.07f; // ... clamped (m; above kLiftHeight: a step never moves on the ground)
 inline constexpr float kStepUpSeconds = 0.06f;   // a step rises to its height in place and sets down in place in this time
 inline constexpr float kReleaseSeconds = 0.1f;   // a released foot reaches the written ankle in this time
+inline constexpr float kExitReleaseSeconds = 0.15f; // a plant released into locomotion during the hand-back joins the incoming pose over
+                                                    // this time, lifted along an arc (see BorderStep)
 inline constexpr float kClipKneeRate = 3.1416f;  // rad/s (180 deg/s), the return hands the knee plane back no faster than this
 inline constexpr float kTailSeconds = 0.6f;      // after the last write: the borders end at the latest after this time
 inline constexpr float kCapsuleMoveSpeed = 0.3f; // m/s, planar capsule speed above which no foot is held (the plants are in the character frame)
@@ -648,7 +751,7 @@ struct FootState
     FootMode mode = FootMode::Free;
     Vec3 lock{}, from{};
     float lift = 0.0f, h = 0.0f; // Stepping: step height, current height above 'from'
-    uint8_t phase = 0;           // Stepping: 0 rise, 1 move, 2 set down
+    uint8_t phase = 0;           // Stepping: 0 rise, 1 move, 2 set down; Free: 3 a released step, 4 a released plant on the way out
     float release = 1.0f;  // Free: progress of the release from 'from' (1 = done)
     Vec3 prevIn{};         // written ankle of the previous call
     bool havePrev = false;
@@ -679,6 +782,8 @@ struct BorderInfo
 {
     bool active = false, hipsLimited = false, stepStarted = false;
     int planted = 0; // feet held at their plant this call
+    int clipSteps = 0; // steps started this call because the written clip lifts the foot (the clip's own footwork)
+    int corrSteps = 0; // steps started this call to move a planted foot the clip does not lift (corrections: stance drift, the end)
     float hipsOffset = 0.0f;
     int hingeLegs = 0;        // legs solved with the knee hinge this call (SolveHingeLeg; 0 = the two-bone solve as it is)
     float offHingeDeg = 0.0f; // largest knee rotation off its flex axis of the two-bone solve this call (deg)
@@ -1002,6 +1107,7 @@ inline bool BorderStep(BorderState& aS, uint8_t* aBones, uint32_t aCount, const 
             {
                 StartStep(f, f.lock, w);
                 info.stepStarted = true;
+                ++info.corrSteps;
             }
             else
             {
@@ -1015,6 +1121,17 @@ inline bool BorderStep(BorderState& aS, uint8_t* aBones, uint32_t aCount, const 
             f.mode = FootMode::Free;
             f.from = f.lock;
             f.release = 0.0f;
+            // released into locomotion while the layer hands the legs back (a run / walk start out of the guard stance): the incoming
+            // pose moves on with the fade, and the guard's rear foot was the start's stance foot ~30 cm ahead (in game 2026-12-03 it
+            // was dragged there along the ground in ~0.13 s at up to 4 m/s). The foot joins it over kExitReleaseSeconds along an arc
+            // whose height follows the distance it has to cover (phase 4)
+            if (!(aWriting && (aFade >= 0.0f ? aFade : aWeight) >= 0.999f))
+            {
+                f.phase = 4;
+                f.h = 0.0f;
+                f.lift = 0.0f;
+                f.stepDist = 0.0f;
+            }
         }
         // leaving into locomotion (the capsule moves, the layer no longer at full weight: the fade out of a guard stance or a strike
         // under a run start): a border step would chase the incoming foot at kStepSpeed, far slower than a start's own steps, and the
@@ -1039,12 +1156,14 @@ inline bool BorderStep(BorderState& aS, uint8_t* aBones, uint32_t aCount, const 
                 {
                     StartStep(f, f.lock, w);
                     info.stepStarted = true;
+                    ++info.clipSteps;
                 }
                 else
                 {
                     f.mode = FootMode::Free;
                     f.from = f.lock;
                     f.release = 0.0f;
+                    ++info.clipSteps; // the clip's own lift, followed as written
                 }
             }
             else if (Horizontal(w, f.lock) > ((aS.returning || aSettle) ? kSlideTolerance : kStepDistance))
@@ -1053,6 +1172,7 @@ inline bool BorderStep(BorderState& aS, uint8_t* aBones, uint32_t aCount, const 
                 // written pose is a standing stance at full weight, the standing guard: the feet settle on it before the next strike)
                 StartStep(f, f.lock, w);
                 info.stepStarted = true;
+                ++info.corrSteps;
             }
             else
             {
@@ -1130,10 +1250,20 @@ inline bool BorderStep(BorderState& aS, uint8_t* aBones, uint32_t aCount, const 
         }
         else if (f.mode == FootMode::Free && f.release < 1.0f)
         {
-            f.release = std::fmin(1.0f, f.release + (dt > 0.0f ? dt / kReleaseSeconds : 1.0f));
+            f.release = std::fmin(1.0f, f.release + (dt > 0.0f ? dt / (f.phase == 4 ? kExitReleaseSeconds : kReleaseSeconds) : 1.0f));
             const float s = Smooth01(f.release);
             target = f.from + (w - f.from) * s;
-            if (f.phase == 3)
+            if (f.phase == 4)
+            {
+                // the arc's height grows with the largest distance to the incoming ankle seen so far (no lift for a foot that is already
+                // there), and the foot does not sink below its plant on the way
+                f.stepDist = std::fmax(f.stepDist, Horizontal(w, f.from));
+                f.lift = std::fmax(f.lift, std::fmin(f.stepDist * kStepLiftShare, kStepLiftMax));
+                target.z = std::fmax(target.z, std::fmin(f.from.z, w.z)) + f.lift * std::sin(3.14159265f * f.release);
+                if (f.release >= 1.0f)
+                    f.phase = 0;
+            }
+            else if (f.phase == 3)
             {
                 // a released step: from its current height, over an arc of its lift, down on the incoming ankle
                 target.z += std::fmax(f.h * (1.0f - s), f.lift * std::sin(3.14159265f * f.release));
