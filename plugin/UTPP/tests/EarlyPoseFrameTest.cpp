@@ -6,9 +6,11 @@
 // core writers (coverage row), take the same route and leave the same records under both owners:
 //   normal locomotion, vehicle transition (weight 0), vault episode (window open, live motion write), reload with the contact solve (authored Pistol2H clip and
 //   rifle game clip), a frame whose main job is not admitted, a frame without a main job, and a main job on another worker thread.
+// Last, both hooks get an unreadable output descriptor: the pose latch must close and the first-fault record must be published.
 // usage: EarlyPoseFrameTest <woman helper fixture dir>
 #include "../src/BodyHelperRuntime.hpp"
 #include "../src/EarlyPoseRuntime.hpp"
+#include "../src/FaultReport.hpp"
 #include "../src/FkHook.hpp"
 #include "../src/PoseHook.hpp"
 #include "../src/State.hpp"
@@ -697,6 +699,46 @@ int main(int argc, char** argv)
         check(shadowcopy::Arm(reinterpret_cast<uint64_t>(g_metaRig), plain.names, plain.parents) == 0 &&
               shadowcopy::Status() == shadowcopy::ArmStatus::NoShadowBones, "shadow: a rig without shadow bones is left alone");
         shadowcopy::Disarm();
+    }
+
+    // ---- an unreadable output descriptor through both hooks (LAST: the fault latch and the process-wide fault record stay used):
+    // the handler of each hook latches the pose stages off and publishes the first-fault record (FaultReport.hpp)
+    {
+        namespace fr = utpp::faultreport;
+        auto* page = static_cast<uint8_t*>(VirtualAlloc(nullptr, 0x1000, MEM_RESERVE | MEM_COMMIT, PAGE_NOACCESS));
+        check(page != nullptr, "fault: unreadable page");
+        check(fr::g_slot.state.load() == fr::kEmpty, "fault: no earlier frame left a fault record");
+        auto latched = [&](fr::Stage stage, const std::string& at) {
+            check(g_hot.fault.load() && !g_hot.mmActive.load() && !g_hot.enabled.load() &&
+                  g_hot.faultCode.load() == static_cast<uint32_t>(EXCEPTION_ACCESS_VIOLATION), at + "the pose stages are latched off");
+            fr::Snapshot f;
+            const bool taken = fr::Take(f);
+            check(taken, at + "the record is published");
+            const uint64_t base = reinterpret_cast<uint64_t>(page);
+            check(taken && f.code == static_cast<uint32_t>(EXCEPTION_ACCESS_VIOLATION) && f.stage == stage &&
+                  f.layer == fr::Layer::Identify && f.hasAccess && f.accessKind == 0 && f.accessTarget >= base &&
+                  f.accessTarget < base + 0x1000 && f.further == 0, at + "stage, layer and the read of the descriptor are recorded");
+        };
+        if (page)
+        {
+            check(Arm(er::Owner::Mapping, work), "fault mapping: armed");
+            g_hot.enabled.store(true);
+            Job bad = g_main;
+            bad.Wire();
+            Put<uint8_t*>(bad.context, 0x38, page);
+            RunJob(bad);
+            latched(fr::Stage::Mapping, "fault mapping: ");
+
+            fr::g_slot.state.store(fr::kEmpty);
+            fr::g_slot.further.store(0);
+            check(Arm(er::Owner::FK, work), "fault FK: armed");
+            g_hot.enabled.store(true);
+            FkDetour(page, g_metaRig);
+            latched(fr::Stage::FK, "fault FK: ");
+            g_hot.armed.store(false);
+            er::Disarm();
+            VirtualFree(page, 0, MEM_RELEASE);
+        }
     }
 
     std::error_code ec; fs::remove_all(work, ec);

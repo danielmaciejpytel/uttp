@@ -25,6 +25,7 @@
 
 #include "CommonUtil.hpp"
 #include "FkHook.hpp"
+#include "FaultReport.hpp"
 #include "QuatMath.hpp"
 #include "State.hpp"
 #include "PoseHook.hpp"
@@ -240,6 +241,7 @@ void BodyHeightOnFeed(void* aPlayer, float aFeedZ, bool aTrace, void (*aLog)(con
 uint32_t ApplyPoseSnapshot(void*, uint8_t* aDesc, uint8_t* bones, uint32_t aCount,
                            uint64_t aMergedRig, const mm::integ::PoseSnapshot& snap, int64_t aNow)
 {
+    faultreport::Enter(faultreport::Layer::PoseGate);
     if (!aDesc || !bones || !aCount || !g_hot.mmActive.load(std::memory_order_acquire))
         return 0;
     // Ragdoll episode (ragdoll/RagdollEpisode.hpp): the engine owns V's pose; no MM blend, reload contacts or AO on any path.
@@ -271,6 +273,7 @@ uint32_t ApplyPoseSnapshot(void*, uint8_t* aDesc, uint8_t* bones, uint32_t aCoun
     // From here on the published pose and the layers on top of it (aim offset, melee, head look, reload contacts) write core bones; a
     // fully masked blend (n == 0 below) can still be followed by those layers, so the writer is recorded here.
     mm::corewrite::Mark(snap.source == mm::integ::kPoseSourceDriver ? mm::corewrite::kDriver : mm::corewrite::kHost);
+    faultreport::Enter(faultreport::Layer::ReloadPrepare);
     mm::integ::CaptureGamePoseSample(bones, aCount, aMergedRig, aNow);
     mm::reload_contacts_runtime::Prepared reloadConfig;
     mm::reload_contacts_runtime::Cycle reloadCycle;
@@ -318,6 +321,7 @@ uint32_t ApplyPoseSnapshot(void*, uint8_t* aDesc, uint8_t* bones, uint32_t aCoun
     // melee reference pose guard (mm/MeleePoseGuard.hpp): a frame where the graph left the upper body on the skeleton's reference pose
     // gets the last good engine pose back before any layer reads it. It runs (and stores good poses) whenever the melee upper body is
     // shown from the game pose, the fists guard stance included, not only while the melee aim tilt fades in (GuardEngineWeight).
+    faultreport::Enter(faultreport::Layer::MeleeGuard);
     utpp::meleepose::GuardEngine(bones, aCount, reinterpret_cast<void*>(aMergedRig),
                                  mm::meleepose::GuardEngineWeight(snap.meleeAimWeight, snap.meleeGuardMaskWeight), aNow);
     // melee full body: when the engine pose of Hips is not where MM's Hips are (the kneeling engine base of Male V) the lower body stays on MM
@@ -325,11 +329,13 @@ uint32_t ApplyPoseSnapshot(void*, uint8_t* aDesc, uint8_t* bones, uint32_t aCoun
                                                        : utpp::meleebase::LowerBodyReset();
     // melee chest base correction: the key bones of the game pose, before the blend mixes them with the MM pose (see MeleeBaseRuntime.hpp)
     utpp::meleebase::CaptureEngineKeys(bones, aCount, reinterpret_cast<void*>(aMergedRig), snap.meleeAimWeight);
+    faultreport::Enter(faultreport::Layer::Blend);
     const uint32_t n = mm::integ::BlendIntoRecords(bones, aCount, snap, snap.weight, keepLowerOnMM);
     if (captured) captured = mm::posetrace::Capture(trace, 1, bones, aCount);
     // Melee full pose (mm/MeleePose.hpp): while the melee full body hands the lower body over (standing strikes), the matched clip's
     // own Hips / Spine / legs, time-synchronised with it. After the blend (it replaces the engine base and the kept MM legs alike),
     // before the chest correction, which it scales down by its share.
+    faultreport::Enter(faultreport::Layer::MeleePose);
     utpp::meleepose::Apply(bones, aCount, reinterpret_cast<void*>(aMergedRig), snap.lowerScale, aNow);
     if (n)
     {
@@ -337,21 +343,27 @@ uint32_t ApplyPoseSnapshot(void*, uint8_t* aDesc, uint8_t* bones, uint32_t aCoun
         g_hot.mmBonesWritten.value.fetch_add(n, std::memory_order_relaxed);
     }
     // 0.6.3 aim offset: on the final local pose (game upper body blended in by the mask), before FK. Guards inside.
+    faultreport::Enter(faultreport::Layer::AimOffset);
     aimofs::Apply(bones, aCount, reinterpret_cast<void*>(aMergedRig), snap.weight, snap.upperScale, aNow);
     // Melee chest base correction (2026-11-13, mm/MeleeBase.hpp): the chest of a recognised fists clip frame goes back to the authored
     // orientation on the hips / spine the game shows. Before the tilt, which composes on top of it.
+    faultreport::Enter(faultreport::Layer::MeleeBase);
     utpp::meleebase::Apply(bones, aCount, reinterpret_cast<void*>(aMergedRig), snap.weight, snap.upperScale, snap.meleeAimWeight, snap.meleeBase, aNow);
     // Melee aim tilt (2026-11-09, mm/MeleeAim.hpp): spine pitch / yaw toward the camera aim point while the melee mask reason
     // is on (snap.meleeAimWeight 0 = no-op). Its own layer: the gun aim offset above stays off in melee.
+    faultreport::Enter(faultreport::Layer::MeleeAim);
     utpp::meleeaim::Apply(bones, aCount, reinterpret_cast<void*>(aMergedRig), snap.weight, snap.upperScale, snap.meleeAimWeight,
                           aNow);
     // Head look (mm/HeadLook.hpp): Spine3 (small share, no weapon in hand), Neck / Neck1 / Head and the eyes toward the target the CET
     // module sends (UTPPSetHeadLook). After every other layer so that it measures the head the pose really has; before the reload
     // contacts, which stay the last core write. Gate = MM ownership x (1 - melee fade); idle: two relaxed loads, no write.
+    faultreport::Enter(faultreport::Layer::HeadLook);
     utpp::headlook::Apply(bones, aCount, reinterpret_cast<void*>(aMergedRig), snap.weight, snap.upperScale, snap.meleeAimWeight,
                           snap.traceOverlay, aNow);
     // Gun bash: wrist bend limit of the game's left arm, after every layer that writes the arms (no reload correction runs in a bash).
+    faultreport::Enter(faultreport::Layer::GunBash);
     ApplyGunBashWrist(bones, aCount, aMergedRig, snap, aNow);
+    faultreport::Enter(faultreport::Layer::ReloadContacts);
     if (reloadRecOn)
         mm::reload_contacts_runtime::TraceClavicles(reloadConfig, bones, aCount, reloadRec.clavIn);
     if (reloadCaptured)
@@ -432,6 +444,7 @@ uint32_t ApplyPoseSnapshot(void*, uint8_t* aDesc, uint8_t* bones, uint32_t aCoun
         }
     }
 
+    faultreport::Enter(faultreport::Layer::ReloadTrace);
     if (reloadRecOn)
     {
         mm::reload_contacts_runtime::TraceClavicles(reloadConfig, bones, aCount, reloadRec.clavOut);
@@ -516,6 +529,7 @@ void ApplyMotionMatching(uint8_t* aDesc, void* aRig, uint32_t aCount, int64_t aN
     // length guard (while it is on: on the game's own pose and within a short tail after its last write; a write also opens the window
     // of its own call, below). The vault slide mirror's window and weight are read once per call (snapshot), so this window and its
     // pass below use the same weight.
+    faultreport::Enter(faultreport::Layer::ZeroWindow);
     const mm::slidemirror::rt::Snap slideSnap = mm::slidemirror::rt::Snapshot(aNow, util::QpcFrequency());
     const bool zeroWriterRecompute = bodyhelperruntime::Enabled() && bodyhelperruntime::ZeroWriterRecompute();
     if (zeroWriterRecompute)
@@ -530,6 +544,7 @@ void ApplyMotionMatching(uint8_t* aDesc, void* aRig, uint32_t aCount, int64_t aN
     }
     // Seated neck cut (mm/VehicleTransition.hpp SEATED NECK CUT): the game adds the seating-edge upper-body pop after the early
     // mapping job, so the guard runs on the pose the FK pass receives, for every write owner (armed only by a mount).
+    faultreport::Enter(faultreport::Layer::NeckGuard);
     if (mm::vehtrans::Wanted() &&
         mm::vehtrans::NeckGuard(*reinterpret_cast<uint8_t**>(aDesc + kDescBonesOff), aCount, reinterpret_cast<uint64_t>(aRig), aNow))
         mm::corewrite::Mark(mm::corewrite::kNeckGuard);
@@ -537,6 +552,7 @@ void ApplyMotionMatching(uint8_t* aDesc, void* aRig, uint32_t aCount, int64_t aN
     // (option traversal.slideSide, side decided by the motion driver). Same stage and rules as the vault limiters below (the pose the FK
     // pass receives, every write owner, TPP only, MM weight 0) and their writer bit, so the skin helper recompute rebuilds the helpers from
     // the mirrored pose. It runs first: the limiters then work on the shown (mirrored) pose. One relaxed load while idle.
+    faultreport::Enter(faultreport::Layer::SlideMirror);
     if (slideSnap.active &&
         mm::slidemirror::rt::FkPass(*reinterpret_cast<uint8_t**>(aDesc + kDescBonesOff), aCount, aRig, slideSnap, aNow,
                                     g_hot.perspectiveWrite.Allows(aNow, g_hot.perspectiveWriteMaxAge.load(std::memory_order_relaxed))))
@@ -547,6 +563,7 @@ void ApplyMotionMatching(uint8_t* aDesc, void* aRig, uint32_t aCount, int64_t aN
     // the seated neck cut: the pose the FK pass receives, every write owner, third person only; lengths learned only from calls that
     // carry the full motion matching pose of this rig (early mapping owner, published weight and body scales at 1: the snapshot is read
     // only until the lengths are learned). FK thread only (about 18 square roots per call); one relaxed load while the setting is off.
+    faultreport::Enter(faultreport::Layer::RigLength);
     if (mm::riglength::rt::Active())
     {
         const bool rigLenAllows = g_hot.perspectiveWrite.Allows(aNow, g_hot.perspectiveWriteMaxAge.load(std::memory_order_relaxed));
@@ -573,12 +590,14 @@ void ApplyMotionMatching(uint8_t* aDesc, void* aRig, uint32_t aCount, int64_t aN
     // within ~0.12 s of the release). One relaxed load while idle (the weight is 0 outside the episode).
     {
         const int64_t vaultTps = util::QpcFrequency();
+        faultreport::Enter(faultreport::Layer::VaultTorso);
         if (mm::vaulttorso::rt::Active(aNow, vaultTps) &&
             mm::vaulttorso::rt::FkPass(*reinterpret_cast<uint8_t**>(aDesc + kDescBonesOff), aCount, aRig, aNow, vaultTps,
                                        g_hot.perspectiveWrite.Allows(aNow, g_hot.perspectiveWriteMaxAge.load(std::memory_order_relaxed))))
             mm::corewrite::Mark(mm::corewrite::kVaultTorso);
         // Vault shoulder limiter (mm/VaultShoulder.hpp): the same released car vault in every weapon state squeezes the shoulder joints; the
         // clavicles are brought back toward V's own pose (the shoulder width stays in the body's band). Same stage, rules and writer bit.
+        faultreport::Enter(faultreport::Layer::VaultShoulder);
         if (mm::vaultshoulder::rt::Active(aNow, vaultTps) &&
             mm::vaultshoulder::rt::FkPass(*reinterpret_cast<uint8_t**>(aDesc + kDescBonesOff), aCount, aRig, aNow, vaultTps,
                                           g_hot.perspectiveWrite.Allows(aNow, g_hot.perspectiveWriteMaxAge.load(std::memory_order_relaxed))))
@@ -586,6 +605,7 @@ void ApplyMotionMatching(uint8_t* aDesc, void* aRig, uint32_t aCount, int64_t aN
     }
     // Ownership is session-scoped, not a per-frame fallback. A rejected early
     // mapping pass must never reopen the late FK write path.
+    faultreport::Enter(faultreport::Layer::VehicleTransition);
     if (earlyruntime::CurrentOwner() != earlyruntime::Owner::FK)
         return;
     // Vehicle mount / exit transition (mm/VehicleTransition.hpp). Wanted() is false unless MMDriver called BeginMount or
@@ -599,6 +619,7 @@ void ApplyMotionMatching(uint8_t* aDesc, void* aRig, uint32_t aCount, int64_t aN
         if (mm::vehtrans::FkSide(vehBones, aCount, reinterpret_cast<uint64_t>(aRig), aNow, vehAllows))
             return;
     }
+    faultreport::Enter(faultreport::Layer::FkGate);
     if (!g_hot.mmActive.load(std::memory_order_acquire) ||
         !g_hot.perspectiveWrite.Allows(aNow, g_hot.perspectiveWriteMaxAge.load(std::memory_order_relaxed)))
         return;
@@ -611,11 +632,13 @@ void ApplyMotionMatching(uint8_t* aDesc, void* aRig, uint32_t aCount, int64_t aN
     auto* bones = *reinterpret_cast<uint8_t**>(aDesc + kDescBonesOff);
     if (mm::groundfeet::rt::Recording())
         RecordIkJoints(bones, aCount, reinterpret_cast<uint64_t>(aRig), aNow);
+    faultreport::Enter(faultreport::Layer::BodyHeight);
     ApplyBodyHeight(snap, aNow);
     ApplyPoseSnapshot(nullptr, aDesc, bones, aCount, reinterpret_cast<uint64_t>(aRig), snap, aNow);
     // The game filled the shadow skeleton from the main bones before this write; set it again from the written pose. The published
     // writer mark is set once the pose passed every gate (third person, weight > 0, rig, age), also when the blend itself was fully
     // masked and only the layers on top of it (melee, aim, head look, reload contacts) wrote.
+    faultreport::Enter(faultreport::Layer::ShadowCopy);
     if (snap.weight > 0.0f && (mm::corewrite::Current() & mm::corewrite::kPublishedMask))
         shadowcopy::Apply(bones, aCount, reinterpret_cast<uint64_t>(aRig));
 }
@@ -623,6 +646,7 @@ void ApplyMotionMatching(uint8_t* aDesc, void* aRig, uint32_t aCount, int64_t aN
 // No C++ objects with destructors here; may fault on a bad descriptor, caught by the caller.
 void ApplyUnguarded(uint8_t* aDesc, void* aRig, int64_t aNow)
 {
+    faultreport::Enter(faultreport::Layer::Identify);
     const uint64_t tag = *reinterpret_cast<const uint64_t*>(aDesc + kDescTagOff);
     const uint32_t count = *reinterpret_cast<const uint32_t*>(aDesc + kDescCountOff);
     const uint64_t a = g_hot.trackA.load(std::memory_order_relaxed);
@@ -666,6 +690,7 @@ void ApplyUnguarded(uint8_t* aDesc, void* aRig, int64_t aNow)
 
     // Motion matching first; the Test A rotation below (if enabled) applies on top of it.
     // Explicit helper capture also works with MM disabled; this is not pose ownership.
+    faultreport::Enter(faultreport::Layer::BodyTrace);
     if (mm::bodytrace::g_capture.Active())
     {
         mm::bodytrace::Frame helperFrame;
@@ -673,12 +698,14 @@ void ApplyUnguarded(uint8_t* aDesc, void* aRig, int64_t aNow)
         const bool helperCaptured = mm::bodytrace::g_capture.Begin(helperFrame, helperBones, count,
             reinterpret_cast<uint64_t>(aRig), reinterpret_cast<uint64_t>(aDesc), aNow, GetCurrentThreadId());
         ApplyMotionMatching(aDesc, aRig, count, aNow);
+        faultreport::Enter(faultreport::Layer::BodyTrace);
         if (helperCaptured)
             mm::bodytrace::g_capture.End(helperFrame, helperBones, count,
                 reinterpret_cast<uint64_t>(aRig), reinterpret_cast<uint64_t>(aDesc));
     }
     else ApplyMotionMatching(aDesc, aRig, count, aNow);
 
+    faultreport::Enter(faultreport::Layer::TestRotation);
     if (earlyruntime::CurrentOwner() != earlyruntime::Owner::FK || !g_hot.enabled.load(std::memory_order_relaxed) ||
         ragdoll::GameOwned())
         return;
@@ -700,24 +727,30 @@ void ApplyUnguarded(uint8_t* aDesc, void* aRig, int64_t aNow)
         g_hot.appliedCalls.value.fetch_add(1, std::memory_order_relaxed);
 }
 
-int FaultFilter(unsigned long aCode)
+// Latch code for the status line, then the first-fault record for the log (FaultReport.hpp).
+int FaultFilter(const EXCEPTION_POINTERS* aInfo)
 {
-    g_hot.faultCode.store(static_cast<uint32_t>(aCode), std::memory_order_relaxed);
-    return EXCEPTION_EXECUTE_HANDLER;
+    g_hot.faultCode.store(static_cast<uint32_t>(aInfo->ExceptionRecord->ExceptionCode), std::memory_order_relaxed);
+    return faultreport::Filter(aInfo, faultreport::Stage::FK);
 }
 
 __declspec(noinline) void ApplyGuarded(uint8_t* aDesc, void* aRig, int64_t aNow)
 {
+    bool faulted = false;
+    faultreport::Enter(faultreport::Layer::Entry);
     __try
     {
         ApplyUnguarded(aDesc, aRig, aNow);
     }
-    __except (FaultFilter(GetExceptionCode()))
+    __except (FaultFilter(GetExceptionInformation()))
     {
         g_hot.enabled.store(false, std::memory_order_relaxed);
         g_hot.mmActive.store(false, std::memory_order_relaxed);
         g_hot.fault.store(true, std::memory_order_release);
+        faulted = true;
     }
+    if (faulted)
+        faultreport::Finish(); // outside the handler block: a stack overflow gets its guard page back
 }
 } // namespace
 
