@@ -12,6 +12,7 @@
     red4ext\plugins\UTPP\UTPP.dll                               Build\UTPP\package (= Build\UTPP\UTPP.dll)
     r6\scripts\UTPP\utpp_melee.reds, utpp_body.reds, utpp_modsettings.reds          Build\UTPP\package (= Source\plugin\UTPP\scripts)
     bin\x64\plugins\cyber_engine_tweaks\mods\utpp_core\init.lua Build\UTPP\package (= Source\plugin\UTPP\cet)
+    r6\scripts\UTPP\utpp_manifest.reds, ...\mods\utpp_core\utpp_manifest.lua    compatibility manifest id (same sources)
     archive\pc\mod\utpp_melee.archive                           -Archive (default <PackDir>\packed\utpp_melee.archive)
     archive\pc\mod\utpp_melee_tpp.archive.xl                    -Xl (default <PackDir>\packed\utpp_melee_tpp.archive.xl)
     -ArchiveOnly: only the two archive files (no DLL / scripts / CET; the script / state-table checks below still read the package scripts)
@@ -155,6 +156,8 @@ $code = @(
     @('r6\scripts\UTPP\utpp_melee.reds', 'scripts\utpp_melee.reds'),
     @('r6\scripts\UTPP\utpp_body.reds', 'scripts\utpp_body.reds'),
     @('r6\scripts\UTPP\utpp_modsettings.reds', 'scripts\utpp_modsettings.reds'),
+    @('r6\scripts\UTPP\utpp_manifest.reds', 'scripts\utpp_manifest.reds'),
+    @('bin\x64\plugins\cyber_engine_tweaks\mods\utpp_core\utpp_manifest.lua', 'cet\utpp_core\utpp_manifest.lua'),
     @('bin\x64\plugins\cyber_engine_tweaks\mods\utpp_core\init.lua', 'cet\utpp_core\init.lua')
 )
 foreach ($c in $code) {
