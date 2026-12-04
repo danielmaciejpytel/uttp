@@ -2,17 +2,13 @@
 # Included from plugin/UTPP/CMakeLists.txt (include(tests/replay.cmake OPTIONAL)); expects UTPP_WARNINGS.
 # Data (outside git): woman v2 .utppmm (+ .chooser.json) and Build/test-data/replay/*.feed from tools/replay/extract_feeds.py.
 # Run by the worktree build script (no ctest entry: the feed list lives in the build script).
-add_executable(utpp_motion_replay EXCLUDE_FROM_ALL tests/FeedReplayMotion.cpp src/mm/MotionAdapter.hpp src/mm/ChooserMatcher.hpp src/mm/Inertializer.hpp
+utpp_test_exe(utpp_motion_replay EXCLUDE_FROM_ALL tests/FeedReplayMotion.cpp src/mm/MotionAdapter.hpp src/mm/ChooserMatcher.hpp src/mm/Inertializer.hpp
                src/mm/MotionDatabase.hpp src/mm/Chooser.hpp src/mm/MMMath.hpp src/mm/MotionPose.hpp src/mm/Overlay.hpp
                src/mm/OverlayFile.hpp src/mm/GripIK.hpp src/mm/IdleBreaks.hpp)
-target_compile_options(utpp_motion_replay PRIVATE ${UTPP_WARNINGS} /EHsc)
-target_compile_features(utpp_motion_replay PRIVATE cxx_std_20)
 
 # Stage replay of a recorded game feed dump through the real driver and leg tail (tools/analysis/replay_pose_stages.cpp): the local pose
 # of every database bone per feed, before and after the leg tail. A tool, no ctest entry; used by tools/analysis/pose_stage_pops.py.
-add_executable(utpp_replay_pose_stages EXCLUDE_FROM_ALL ../../tools/analysis/replay_pose_stages.cpp src/MotionHost.cpp src/MotionDriver.cpp)
-target_link_libraries(utpp_replay_pose_stages PRIVATE bcrypt)
-target_compile_options(utpp_replay_pose_stages PRIVATE ${UTPP_WARNINGS} /EHsc)
+utpp_test_exe(utpp_replay_pose_stages EXCLUDE_FROM_ALL ../../tools/analysis/replay_pose_stages.cpp ${UTPP_MOTION_TRAV_FAULTS_OBJS} LIBS bcrypt)
 # TEST_FAULTS: the feed time seam used by --budget-trip-at (a forced cost budget trip in a replay)
 target_compile_definitions(utpp_replay_pose_stages PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE UTPP_MOTION_DRIVER_TEST_TRAV
                            UTPP_MOTION_DRIVER_TEST_FAULTS)
@@ -23,12 +19,9 @@ target_compile_features(utpp_replay_pose_stages PRIVATE cxx_std_20)
 set(UTPP_KNEE_TRACK_FIXTURE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../../Build/test-data/knee_track" CACHE PATH "Knee track feed + settings log")
 set(_utpp_knee_track_data "${CMAKE_CURRENT_SOURCE_DIR}/../../../Data")
 if(EXISTS "${UTPP_KNEE_TRACK_FIXTURE_DIR}/knee_track_feed_woman.txt" AND EXISTS "${_utpp_knee_track_data}/utpp_base.utppmm")
-  add_executable(utpp_mm_loco_knee_track_test tests/KneeTrackReplayTest.cpp src/MotionHost.cpp src/MotionDriver.cpp)
-  target_link_libraries(utpp_mm_loco_knee_track_test PRIVATE bcrypt)
-  target_compile_options(utpp_mm_loco_knee_track_test PRIVATE ${UTPP_WARNINGS} /EHsc)
-  target_compile_definitions(utpp_mm_loco_knee_track_test PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE UTPP_MOTION_DRIVER_TEST_TRAV
-                             UTPP_MOTION_DRIVER_TEST_FAULTS)
-  target_compile_features(utpp_mm_loco_knee_track_test PRIVATE cxx_std_20)
+  utpp_test_exe(utpp_mm_loco_knee_track_test tests/KneeTrackReplayTest.cpp ${UTPP_MOTION_TRAV_FAULTS_OBJS}
+      DEFS WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE UTPP_MOTION_DRIVER_TEST_TRAV
+           UTPP_MOTION_DRIVER_TEST_FAULTS LIBS bcrypt)
   file(TO_NATIVE_PATH "${_utpp_knee_track_data}" _utpp_kt_data)
   file(TO_NATIVE_PATH "${_utpp_knee_track_data}/utpp_base.utppmm" _utpp_kt_db)
   file(TO_NATIVE_PATH "${UTPP_KNEE_TRACK_FIXTURE_DIR}/knee_track_feed_woman.txt" _utpp_kt_feed)
@@ -49,12 +42,9 @@ endif()
 # Build/test-data/run_stop_foot; the tests exist only where it does). The _mut_off entry replays with the re-rank off and must FAIL.
 set(UTPP_RUN_STOP_FOOT_FIXTURE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../../Build/test-data/run_stop_foot" CACHE PATH "Run stop feed + settings log")
 if(EXISTS "${UTPP_RUN_STOP_FOOT_FIXTURE_DIR}/run_stop_feed_woman.txt" AND EXISTS "${_utpp_knee_track_data}/utpp_base.utppmm")
-  add_executable(utpp_mm_loco_run_stop_foot_test tests/RunStopFootReplayTest.cpp src/MotionHost.cpp src/MotionDriver.cpp)
-  target_link_libraries(utpp_mm_loco_run_stop_foot_test PRIVATE bcrypt)
-  target_compile_options(utpp_mm_loco_run_stop_foot_test PRIVATE ${UTPP_WARNINGS} /EHsc)
-  target_compile_definitions(utpp_mm_loco_run_stop_foot_test PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE UTPP_MOTION_DRIVER_TEST_TRAV
-                             UTPP_MOTION_DRIVER_TEST_FAULTS)
-  target_compile_features(utpp_mm_loco_run_stop_foot_test PRIVATE cxx_std_20)
+  utpp_test_exe(utpp_mm_loco_run_stop_foot_test tests/RunStopFootReplayTest.cpp ${UTPP_MOTION_TRAV_FAULTS_OBJS}
+      DEFS WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE UTPP_MOTION_DRIVER_TEST_TRAV
+           UTPP_MOTION_DRIVER_TEST_FAULTS LIBS bcrypt)
   file(TO_NATIVE_PATH "${_utpp_knee_track_data}" _utpp_rs_data)
   file(TO_NATIVE_PATH "${_utpp_knee_track_data}/utpp_base.utppmm" _utpp_rs_db)
   file(TO_NATIVE_PATH "${UTPP_RUN_STOP_FOOT_FIXTURE_DIR}/run_stop_feed_woman.txt" _utpp_rs_feed)

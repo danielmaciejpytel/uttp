@@ -1,9 +1,7 @@
 # ---- Speed converter, gait ramp (speedconv::GaitStep, MapConfig::speedConverter bit kGaitRamp): ramp across a gait change, hand-off
 # at the game speed / after kGaitRampMaxS / on an inactive feed, held speeds unchanged. No data files.
 # Included from plugin/UTPP/CMakeLists.txt (include(tests/speedconv_gait.cmake OPTIONAL)); expects UTPP_WARNINGS.
-add_executable(utpp_mm_loco_speedconv_gait_test tests/SpeedConv_gaitTest.cpp src/mm/speedconv_gait.hpp)
-target_compile_options(utpp_mm_loco_speedconv_gait_test PRIVATE ${UTPP_WARNINGS} /EHsc)
-target_compile_features(utpp_mm_loco_speedconv_gait_test PRIVATE cxx_std_20)
+utpp_test_exe(utpp_mm_loco_speedconv_gait_test tests/SpeedConv_gaitTest.cpp src/mm/speedconv_gait.hpp)
 add_test(NAME utpp_mm_loco_speedconv_gait_test COMMAND utpp_mm_loco_speedconv_gait_test)
 # Mutations (UTPP_SPEED_CONVERTER_MUTATION=N), each must fail its own check:
 #   20 = no gait ramp: the first walk -> run feed is already at the run speed;
@@ -12,10 +10,8 @@ add_test(NAME utpp_mm_loco_speedconv_gait_test COMMAND utpp_mm_loco_speedconv_ga
 #   23 = a ramp also starts inside a speed change: a gait change during a start ramps;
 #   24 = no confirmation: the walk gait the stick passes on a stop ramps.
 foreach(_utpp_scg_mut 20 21 22 23 24)
-    add_executable(utpp_mm_loco_speedconv_gait_mut${_utpp_scg_mut} tests/SpeedConv_gaitTest.cpp src/mm/speedconv_gait.hpp)
-    target_compile_options(utpp_mm_loco_speedconv_gait_mut${_utpp_scg_mut} PRIVATE ${UTPP_WARNINGS} /EHsc)
-    target_compile_features(utpp_mm_loco_speedconv_gait_mut${_utpp_scg_mut} PRIVATE cxx_std_20)
-    target_compile_definitions(utpp_mm_loco_speedconv_gait_mut${_utpp_scg_mut} PRIVATE UTPP_SPEED_CONVERTER_MUTATION=${_utpp_scg_mut})
+    utpp_test_exe(utpp_mm_loco_speedconv_gait_mut${_utpp_scg_mut} tests/SpeedConv_gaitTest.cpp src/mm/speedconv_gait.hpp
+        DEFS UTPP_SPEED_CONVERTER_MUTATION=${_utpp_scg_mut})
     add_test(NAME utpp_mm_loco_speedconv_gait_mut${_utpp_scg_mut} COMMAND utpp_mm_loco_speedconv_gait_mut${_utpp_scg_mut})
 endforeach()
 set_tests_properties(utpp_mm_loco_speedconv_gait_mut20 PROPERTIES PASS_REGULAR_EXPRESSION "FAIL walk->run ramps after the confirmation")

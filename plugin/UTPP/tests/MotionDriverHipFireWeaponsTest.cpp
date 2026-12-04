@@ -13,6 +13,7 @@
 // UTPP_MOTION_DRIVER_HIPFIRE_ROUTE_MUTATION=1 (the route gate is always open, the pre-P9 behaviour) must print a FAIL line.
 // =4 (no shot event wait: the native arms from the Shoot state until its first event) must fail the -late cases; =5 (the native
 // fallback takes the game's clavicles) must fail the -noshot cases.
+#define UTPP_HARNESS_KEEP_MAIN // this test calls UnusedIntegrationMain for its child processes
 #define main UnusedIntegrationMain
 #include "MotionDriverIntegrationTest.cpp"
 #undef main

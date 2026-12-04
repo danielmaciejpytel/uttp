@@ -15,8 +15,6 @@ foreach(_utpp_lean_var UTPP_LEAN_WOMAN_BIN UTPP_LEAN_WOMAN_JSON UTPP_LEAN_MAN_BI
                     "(pass -D${_utpp_lean_var}=<path>)")
   endif()
 endforeach()
-add_executable(utpp_mm_lean_pack_test tests/LeanPackTest.cpp src/mm/LeanPack.hpp src/mm/BlendSpace.hpp
+utpp_test_exe(utpp_mm_lean_pack_test tests/LeanPackTest.cpp src/mm/LeanPack.hpp src/mm/BlendSpace.hpp
                src/mm/Additive.hpp src/mm/MiniJson.hpp src/mm/MMMath.hpp)
-target_compile_options(utpp_mm_lean_pack_test PRIVATE ${UTPP_WARNINGS} /EHsc)
-target_compile_features(utpp_mm_lean_pack_test PRIVATE cxx_std_20)
 add_test(NAME utpp_mm_lean_pack_test COMMAND utpp_mm_lean_pack_test "${UTPP_LEAN_WOMAN_BIN}" "${UTPP_LEAN_WOMAN_JSON}" "${UTPP_LEAN_MAN_BIN}")

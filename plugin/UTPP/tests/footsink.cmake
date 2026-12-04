@@ -29,11 +29,8 @@ if(DEFINED _utpp_ls_args)
     # 11 = no ankle floor (BlendStack::KeepAnklesAboveLayers, loco-fix 2026-11-09): the sprint -> slide entry sink stays
     set(_utpp_fs_expect_11 "FAIL FS-23 A ")
     foreach(_utpp_fs_mut 1 2 3 4 5 6 7 8 9 10 11)
-        add_executable(utpp_mm_footsink_mut${_utpp_fs_mut} tests/LocoStanceTest.cpp src/mm/Overlay.hpp src/mm/MotionPose.hpp src/mm/ChooserMatcher.hpp)
-        target_compile_features(utpp_mm_footsink_mut${_utpp_fs_mut} PRIVATE cxx_std_20)
-        target_compile_options(utpp_mm_footsink_mut${_utpp_fs_mut} PRIVATE ${UTPP_WARNINGS} /EHsc)
-        target_compile_definitions(utpp_mm_footsink_mut${_utpp_fs_mut} PRIVATE UTPP_FOOTSINK_MUTATION=${_utpp_fs_mut})
-        target_link_libraries(utpp_mm_footsink_mut${_utpp_fs_mut} PRIVATE bcrypt)
+        utpp_test_exe(utpp_mm_footsink_mut${_utpp_fs_mut} tests/LocoStanceTest.cpp src/mm/Overlay.hpp src/mm/MotionPose.hpp src/mm/ChooserMatcher.hpp
+            DEFS UTPP_FOOTSINK_MUTATION=${_utpp_fs_mut} LIBS bcrypt)
         add_test(NAME utpp_mm_footsink_mut${_utpp_fs_mut} COMMAND utpp_mm_footsink_mut${_utpp_fs_mut} ${_utpp_ls_args})
         set_tests_properties(utpp_mm_footsink_mut${_utpp_fs_mut} PROPERTIES PASS_REGULAR_EXPRESSION "${_utpp_fs_expect_${_utpp_fs_mut}}")
     endforeach()
@@ -41,50 +38,40 @@ endif()
 # FootLocker blend-out sink bound (FootLocker::kBlendOutSinkMax, loco-fix 2026-11-09): UTPP_FLSINK_MUTATION=1 removes it, the mixed 40 s run
 # of tests/MMFootLockTest.cpp (check d2) must then report an ankle more than 3 cm under the animated one.
 if(UTPP_MMDB_TEST_FILE)
-    add_executable(utpp_mm_footlock_flsink_mut1 tests/MMFootLockTest.cpp src/BaseDatabase.hpp src/mm/MMMath.hpp src/mm/BaseTrajectory.hpp
-                   src/mm/Inertializer.hpp src/mm/BaseMatcher.hpp src/mm/FootLocker.hpp)
-    target_compile_options(utpp_mm_footlock_flsink_mut1 PRIVATE ${UTPP_WARNINGS} /EHsc)
-    target_compile_definitions(utpp_mm_footlock_flsink_mut1 PRIVATE UTPP_FLSINK_MUTATION=1)
+    utpp_test_exe(utpp_mm_footlock_flsink_mut1 tests/MMFootLockTest.cpp src/BaseDatabase.hpp src/mm/MMMath.hpp src/mm/BaseTrajectory.hpp
+                   src/mm/Inertializer.hpp src/mm/BaseMatcher.hpp src/mm/FootLocker.hpp DEFS UTPP_FLSINK_MUTATION=1)
     add_test(NAME utpp_mm_footlock_flsink_mut1 COMMAND utpp_mm_footlock_flsink_mut1 "${UTPP_MMDB_TEST_FILE}")
     set_tests_properties(utpp_mm_footlock_flsink_mut1 PROPERTIES PASS_REGULAR_EXPRESSION "\\[FAIL\\] [(]d2[)] mixed 40 s: the blend-out keeps the ankle")
 endif()
 # FootLocker standing-stop swing-contact release (FootLocker::StopSwingContact, loco-stop-knees 2026-11-09): UTPP_FLSTOP_MUTATION=1 removes
 # it, the walk stop with a false swing contact of tests/MMFootLockTest.cpp (check s1) must then report the swing foot pulled off its spacing.
 if(UTPP_MMDB_TEST_FILE)
-    add_executable(utpp_mm_footlock_flstop_mut1 tests/MMFootLockTest.cpp src/BaseDatabase.hpp src/mm/MMMath.hpp src/mm/BaseTrajectory.hpp
-                   src/mm/Inertializer.hpp src/mm/BaseMatcher.hpp src/mm/FootLocker.hpp)
-    target_compile_options(utpp_mm_footlock_flstop_mut1 PRIVATE ${UTPP_WARNINGS} /EHsc)
-    target_compile_definitions(utpp_mm_footlock_flstop_mut1 PRIVATE UTPP_FLSTOP_MUTATION=1)
+    utpp_test_exe(utpp_mm_footlock_flstop_mut1 tests/MMFootLockTest.cpp src/BaseDatabase.hpp src/mm/MMMath.hpp src/mm/BaseTrajectory.hpp
+                   src/mm/Inertializer.hpp src/mm/BaseMatcher.hpp src/mm/FootLocker.hpp DEFS UTPP_FLSTOP_MUTATION=1)
     add_test(NAME utpp_mm_footlock_flstop_mut1 COMMAND utpp_mm_footlock_flstop_mut1 "${UTPP_MMDB_TEST_FILE}")
     set_tests_properties(utpp_mm_footlock_flstop_mut1 PROPERTIES PASS_REGULAR_EXPRESSION "\\[FAIL\\] [(]s1[)] walk stop, false swing contact: the foot spacing")
 endif()
 # FootLocker planted foot yaw lock (FootLocker::SetYawLock): UTPP_FLYAW_MUTATION=1 holds no yaw while planted, the 20 deg turn of
 # tests/MMFootLockTest.cpp (check y1) must then report the foot turned with the animation.
 if(UTPP_MMDB_TEST_FILE)
-    add_executable(utpp_mm_footlock_flyaw_mut1 tests/MMFootLockTest.cpp src/BaseDatabase.hpp src/mm/MMMath.hpp src/mm/BaseTrajectory.hpp
-                   src/mm/Inertializer.hpp src/mm/BaseMatcher.hpp src/mm/FootLocker.hpp)
-    target_compile_options(utpp_mm_footlock_flyaw_mut1 PRIVATE ${UTPP_WARNINGS} /EHsc)
-    target_compile_definitions(utpp_mm_footlock_flyaw_mut1 PRIVATE UTPP_FLYAW_MUTATION=1)
+    utpp_test_exe(utpp_mm_footlock_flyaw_mut1 tests/MMFootLockTest.cpp src/BaseDatabase.hpp src/mm/MMMath.hpp src/mm/BaseTrajectory.hpp
+                   src/mm/Inertializer.hpp src/mm/BaseMatcher.hpp src/mm/FootLocker.hpp DEFS UTPP_FLYAW_MUTATION=1)
     add_test(NAME utpp_mm_footlock_flyaw_mut1 COMMAND utpp_mm_footlock_flyaw_mut1 "${UTPP_MMDB_TEST_FILE}")
     set_tests_properties(utpp_mm_footlock_flyaw_mut1 PROPERTIES PASS_REGULAR_EXPRESSION "\\[FAIL\\] [(]y1[)] yaw lock: the planted foot keeps its world yaw")
 endif()
 # FootLocker standing-stop firm plant (FootLocker::SetStopFirmPlant): UTPP_FLFIRM_MUTATION=1 removes the wait for a firm contact, the short
 # partial contact of tests/StandingStopSupportTest.cpp must then plant the foot.
 if(UTPP_MMDB_TEST_FILE)
-    add_executable(utpp_standing_stop_support_flfirm_mut1 tests/StandingStopSupportTest.cpp src/BaseDatabase.hpp src/mm/FootLocker.hpp)
-    target_compile_features(utpp_standing_stop_support_flfirm_mut1 PRIVATE cxx_std_20)
-    target_compile_options(utpp_standing_stop_support_flfirm_mut1 PRIVATE ${UTPP_WARNINGS} /EHsc)
-    target_compile_definitions(utpp_standing_stop_support_flfirm_mut1 PRIVATE UTPP_FLFIRM_MUTATION=1)
+    utpp_test_exe(utpp_standing_stop_support_flfirm_mut1 tests/StandingStopSupportTest.cpp src/BaseDatabase.hpp src/mm/FootLocker.hpp
+        DEFS UTPP_FLFIRM_MUTATION=1)
     add_test(NAME utpp_standing_stop_support_flfirm_mut1 COMMAND utpp_standing_stop_support_flfirm_mut1 "${UTPP_MMDB_TEST_FILE}")
     set_tests_properties(utpp_standing_stop_support_flfirm_mut1 PROPERTIES PASS_REGULAR_EXPRESSION "FAIL firm plant: a short partial contact in a standing stop never locks")
 endif()
 # FootLocker relock guard (FootLocker::kRelockGuard): UTPP_FLRELOCK_MUTATION=1 removes it, the firm foot of tests/MMFootLockTest.cpp (check ff7)
 # whose contact comes back mid-fade must then relock beyond maxDrift, drift-unlock and grow its shown offset again.
 if(UTPP_MMDB_TEST_FILE)
-    add_executable(utpp_mm_footlock_flrelock_mut1 tests/MMFootLockTest.cpp src/BaseDatabase.hpp src/mm/MMMath.hpp src/mm/BaseTrajectory.hpp
-                   src/mm/Inertializer.hpp src/mm/BaseMatcher.hpp src/mm/FootLocker.hpp)
-    target_compile_options(utpp_mm_footlock_flrelock_mut1 PRIVATE ${UTPP_WARNINGS} /EHsc)
-    target_compile_definitions(utpp_mm_footlock_flrelock_mut1 PRIVATE UTPP_FLRELOCK_MUTATION=1)
+    utpp_test_exe(utpp_mm_footlock_flrelock_mut1 tests/MMFootLockTest.cpp src/BaseDatabase.hpp src/mm/MMMath.hpp src/mm/BaseTrajectory.hpp
+                   src/mm/Inertializer.hpp src/mm/BaseMatcher.hpp src/mm/FootLocker.hpp DEFS UTPP_FLRELOCK_MUTATION=1)
     add_test(NAME utpp_mm_footlock_flrelock_mut1 COMMAND utpp_mm_footlock_flrelock_mut1 "${UTPP_MMDB_TEST_FILE}")
     set_tests_properties(utpp_mm_footlock_flrelock_mut1 PROPERTIES PASS_REGULAR_EXPRESSION "\\[FAIL\\] [(]ff7[)] a contact back mid-fade keeps the fade going")
 endif()

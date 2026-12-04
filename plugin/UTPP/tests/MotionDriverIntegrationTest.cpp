@@ -2989,6 +2989,9 @@ int MotionFixChildMain(const std::string& aData, const std::string& aDb, const s
 }
 
 #include "LegacyDllDefaults.hpp" // earlier DLL startup values for the scenarios below
+// A test that #includes this file renames main (#define main ...). The suite entry point below is compiled only for the standalone
+// test and for includers that call the renamed function (they define UTPP_HARNESS_KEEP_MAIN before the #include).
+#if !defined(main) || defined(UTPP_HARNESS_KEEP_MAIN)
 int main(int argc, char** argv)
 {
     const bool firmFeetAtStart = motionhost::FirmFeet(); // the DLL default, read before the baseline switches it off
@@ -5970,3 +5973,4 @@ int main(int argc, char** argv)
     std::printf("RESULT pass=%d fail=%d\n", g_pass, g_fail);
     return g_fail ? 1 : 0;
 }
+#endif // !defined(main) || defined(UTPP_HARNESS_KEEP_MAIN)

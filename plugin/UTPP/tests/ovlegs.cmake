@@ -12,11 +12,8 @@ if(DEFINED _utpp_ls_args)
     set(_utpp_ol_expect_2 "FAIL OVLEGS-1 armed edge 69[.]236: the composed ankles stay within 1[.]5 cm")
 # removed 2026-11-05 (review R12), which cheaper test kills the same site: utpp_mm_ovlegs_mut2
     foreach(_utpp_ol_mut 2)
-        add_executable(utpp_mm_ovlegs_mut${_utpp_ol_mut} tests/LocoStanceTest.cpp src/mm/Overlay.hpp src/mm/MotionPose.hpp src/mm/ChooserMatcher.hpp)
-        target_compile_features(utpp_mm_ovlegs_mut${_utpp_ol_mut} PRIVATE cxx_std_20)
-        target_compile_options(utpp_mm_ovlegs_mut${_utpp_ol_mut} PRIVATE ${UTPP_WARNINGS} /EHsc)
-        target_compile_definitions(utpp_mm_ovlegs_mut${_utpp_ol_mut} PRIVATE UTPP_OVLEGS_MUTATION=${_utpp_ol_mut})
-        target_link_libraries(utpp_mm_ovlegs_mut${_utpp_ol_mut} PRIVATE bcrypt)
+        utpp_test_exe(utpp_mm_ovlegs_mut${_utpp_ol_mut} tests/LocoStanceTest.cpp src/mm/Overlay.hpp src/mm/MotionPose.hpp src/mm/ChooserMatcher.hpp
+            DEFS UTPP_OVLEGS_MUTATION=${_utpp_ol_mut} LIBS bcrypt)
         add_test(NAME utpp_mm_ovlegs_mut${_utpp_ol_mut} COMMAND utpp_mm_ovlegs_mut${_utpp_ol_mut} ${_utpp_ls_args})
         set_tests_properties(utpp_mm_ovlegs_mut${_utpp_ol_mut} PROPERTIES PASS_REGULAR_EXPRESSION "${_utpp_ol_expect_${_utpp_ol_mut}}")
     endforeach()

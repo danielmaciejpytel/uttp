@@ -22,14 +22,10 @@
 # The test prints "failed groups: [a][b]..." as its last line. Each mutation test expects the FIRST FAIL line of its group(s) (the text the test
 # prints for it; a mutant with two groups: both, in output order), not the final summary, so the early exit of tests/TestFailFast.hpp can stop it at that line.
 # Mutants are RUN-TIME: one executable (utpp_mm_vehtrans_rt) reads UTPP_MUTATION_VEHTRANS (src/MutationSelect.hpp), ctest runs it once per mutation.
-add_executable(utpp_mm_vehtrans_test tests/MMVehicleTransitionTest.cpp src/mm/VehicleTransition.hpp)
-target_compile_features(utpp_mm_vehtrans_test PRIVATE cxx_std_20)
-target_compile_options(utpp_mm_vehtrans_test PRIVATE ${UTPP_WARNINGS} /EHsc)
+utpp_test_exe(utpp_mm_vehtrans_test tests/MMVehicleTransitionTest.cpp src/mm/VehicleTransition.hpp)
 add_test(NAME utpp_mm_vehtrans_test COMMAND utpp_mm_vehtrans_test)
-add_executable(utpp_mm_vehtrans_rt tests/MMVehicleTransitionTest.cpp src/mm/VehicleTransition.hpp src/MutationSelect.hpp)
-target_compile_features(utpp_mm_vehtrans_rt PRIVATE cxx_std_20)
-target_compile_options(utpp_mm_vehtrans_rt PRIVATE ${UTPP_WARNINGS} /EHsc)
-target_compile_definitions(utpp_mm_vehtrans_rt PRIVATE UTPP_RUNTIME_MUTATION_VEHTRANS)
+utpp_test_exe(utpp_mm_vehtrans_rt tests/MMVehicleTransitionTest.cpp src/mm/VehicleTransition.hpp src/MutationSelect.hpp
+    DEFS UTPP_RUNTIME_MUTATION_VEHTRANS)
 set(_vt_mut_re_1 "FAIL .a. cut-frame max per-bone jump .= 15 deg.*FAIL .b. offsets start at the full A-B difference .. 40 deg. after the")
 set(_vt_mut_re_2 "FAIL .d. root offset = -.world jump. on the cut frame")
 set(_vt_mut_re_3 "FAIL .e. hips height offset 0 after the hold .game hips .0.45 m.")

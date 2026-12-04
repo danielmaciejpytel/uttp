@@ -8,6 +8,7 @@
 // does not matter).
 // Seven representative profiles also run with the -man suffix (Male V, W5 2026-11-06).
 // Usage: utpp_motion_driver_recoil_reach_test <data dir> [ignored]
+#define UTPP_HARNESS_KEEP_MAIN // this test calls UnusedIntegrationMain for its child processes
 #define main UnusedIntegrationMain
 #include "MotionDriverIntegrationTest.cpp"
 #undef main

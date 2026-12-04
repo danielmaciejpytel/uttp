@@ -20,10 +20,8 @@ foreach(_utpp_ov_var UTPP_OVERLAY_WOMAN_FILE UTPP_OVERLAY_MAN_FILE)
   endif()
   list(APPEND _utpp_overlay_test_args "${_utpp_ov_path}")
 endforeach()
-add_executable(utpp_mm_overlay_test tests/OverlayTest.cpp src/mm/Additive.hpp src/mm/Overlay.hpp src/mm/OverlayFile.hpp
+utpp_test_exe(utpp_mm_overlay_test tests/OverlayTest.cpp src/mm/Additive.hpp src/mm/Overlay.hpp src/mm/OverlayFile.hpp
                src/mm/MMMath.hpp)
-target_compile_options(utpp_mm_overlay_test PRIVATE ${UTPP_WARNINGS} /EHsc)
-target_compile_features(utpp_mm_overlay_test PRIVATE cxx_std_20)
 add_test(NAME utpp_mm_overlay_test COMMAND utpp_mm_overlay_test ${_utpp_overlay_test_args})
 
 # Knee hinge of the legs region (tests/OverlayLegsHingeTest.cpp): stop / start frames of both motion databases composed with the
@@ -42,10 +40,8 @@ foreach(_utpp_olh_mut 0 1)
   else()
     set(_utpp_olh_name utpp_mm_overlay_legs_hinge_mut${_utpp_olh_mut})
   endif()
-  add_executable(${_utpp_olh_name} EXCLUDE_FROM_ALL tests/OverlayLegsHingeTest.cpp src/mm/Additive.hpp src/mm/Overlay.hpp
+  utpp_test_exe(${_utpp_olh_name} EXCLUDE_FROM_ALL tests/OverlayLegsHingeTest.cpp src/mm/Additive.hpp src/mm/Overlay.hpp
                  src/mm/OverlayFile.hpp src/mm/MotionDatabase.hpp)
-  target_compile_options(${_utpp_olh_name} PRIVATE ${UTPP_WARNINGS} /EHsc)
-  target_compile_features(${_utpp_olh_name} PRIVATE cxx_std_20)
   if(NOT _utpp_olh_mut EQUAL 0)
     target_compile_definitions(${_utpp_olh_name} PRIVATE UTPP_OVLEGS_HINGE_MUTATION=${_utpp_olh_mut})
   endif()
@@ -60,10 +56,8 @@ foreach(_utpp_ols_mut 0 1)
   else()
     set(_utpp_ols_name utpp_mm_overlay_legs_swing_mut${_utpp_ols_mut})
   endif()
-  add_executable(${_utpp_ols_name} tests/OverlayLegsSwingTest.cpp src/mm/Additive.hpp src/mm/Overlay.hpp src/mm/OverlayFile.hpp
+  utpp_test_exe(${_utpp_ols_name} tests/OverlayLegsSwingTest.cpp src/mm/Additive.hpp src/mm/Overlay.hpp src/mm/OverlayFile.hpp
                  src/mm/MotionDatabase.hpp)
-  target_compile_options(${_utpp_ols_name} PRIVATE ${UTPP_WARNINGS} /EHsc)
-  target_compile_features(${_utpp_ols_name} PRIVATE cxx_std_20)
   add_test(NAME ${_utpp_ols_name} COMMAND ${_utpp_ols_name} ${_utpp_olh_args})
   if(NOT _utpp_ols_mut EQUAL 0)
     target_compile_definitions(${_utpp_ols_name} PRIVATE UTPP_OVLEGS_SWING_MUTATION=${_utpp_ols_mut})
@@ -72,7 +66,5 @@ foreach(_utpp_ols_mut 0 1)
 endforeach()
 
 # Bounded first-shot capture grace must not flash native FPP arms before transfer.
-add_executable(utpp_mm_hipfire_warmup_test tests/HipFireWarmupTest.cpp)
-target_compile_options(utpp_mm_hipfire_warmup_test PRIVATE ${UTPP_WARNINGS} /EHsc)
-target_compile_features(utpp_mm_hipfire_warmup_test PRIVATE cxx_std_20)
+utpp_test_exe(utpp_mm_hipfire_warmup_test tests/HipFireWarmupTest.cpp)
 add_test(NAME utpp_mm_hipfire_warmup_test COMMAND utpp_mm_hipfire_warmup_test)

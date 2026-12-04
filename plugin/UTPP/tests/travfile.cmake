@@ -24,7 +24,5 @@ foreach(_utpp_trav_var UTPP_TRAV_WOMAN_FILE UTPP_TRAV_MAN_FILE UTPP_TRAV_WOMAN_M
   endif()
   list(APPEND _utpp_travfile_test_args "${_utpp_trav_path}")
 endforeach()
-add_executable(utpp_mm_travfile_test tests/TraversalFileTest.cpp src/mm/TraversalFile.hpp src/mm/BaseTraversal.hpp)
-target_compile_options(utpp_mm_travfile_test PRIVATE ${UTPP_WARNINGS} /EHsc)
-target_compile_features(utpp_mm_travfile_test PRIVATE cxx_std_20)
+utpp_test_exe(utpp_mm_travfile_test tests/TraversalFileTest.cpp src/mm/TraversalFile.hpp src/mm/BaseTraversal.hpp)
 add_test(NAME utpp_mm_travfile_test COMMAND utpp_mm_travfile_test ${_utpp_travfile_test_args})

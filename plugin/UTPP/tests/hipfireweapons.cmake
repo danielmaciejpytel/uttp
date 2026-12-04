@@ -13,13 +13,13 @@
 foreach(_m "" 1 3 4 5)
     if(_m STREQUAL "")
         set(_tgt utpp_motion_driver_hipfire_weapons_test)
+        set(_src ${UTPP_MOTION_TRAV_OBJS})
     else()
         set(_tgt utpp_motion_driver_hipfire_weapons_mut${_m})
+        set(_src ${UTPP_MOTION_SRCS})
     endif()
-    add_executable(${_tgt} tests/MotionDriverHipFireWeaponsTest.cpp src/MotionHost.cpp src/MotionDriver.cpp)
-    target_compile_features(${_tgt} PRIVATE cxx_std_20)
-    target_compile_options(${_tgt} PRIVATE ${UTPP_WARNINGS} /EHsc)
-    target_compile_definitions(${_tgt} PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE UTPP_MOTION_DRIVER_TEST_TRAV)
+    utpp_test_exe(${_tgt} tests/MotionDriverHipFireWeaponsTest.cpp ${_src}
+        DEFS WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE UTPP_MOTION_DRIVER_TEST_TRAV)
     if(NOT _m STREQUAL "")
         target_compile_definitions(${_tgt} PRIVATE UTPP_MOTION_DRIVER_HIPFIRE_ROUTE_MUTATION=${_m})
     endif()
@@ -32,38 +32,26 @@ endforeach()
 
 # Policy level: HipFireNativeActionOwner (HipFirePose.hpp) with transferRoute. Mutation 1 (UTPP_HIPFIRE_ROUTE_MUTATION: the route is
 # always true) MUST fail the new asserts of the overlay test (synthetic part, no data argument) and the warm-up test (exit code 10).
-add_executable(utpp_mm_overlay_hipfire_mut1 tests/OverlayTest.cpp src/mm/Additive.hpp src/mm/Overlay.hpp src/mm/OverlayFile.hpp
-               src/mm/HipFirePose.hpp)
-target_compile_options(utpp_mm_overlay_hipfire_mut1 PRIVATE ${UTPP_WARNINGS} /EHsc)
-target_compile_features(utpp_mm_overlay_hipfire_mut1 PRIVATE cxx_std_20)
-target_compile_definitions(utpp_mm_overlay_hipfire_mut1 PRIVATE UTPP_HIPFIRE_ROUTE_MUTATION=1)
+utpp_test_exe(utpp_mm_overlay_hipfire_mut1 tests/OverlayTest.cpp src/mm/Additive.hpp src/mm/Overlay.hpp src/mm/OverlayFile.hpp
+               src/mm/HipFirePose.hpp DEFS UTPP_HIPFIRE_ROUTE_MUTATION=1)
 add_test(NAME utpp_mm_overlay_hipfire_mut1 COMMAND utpp_mm_overlay_hipfire_mut1)
 set_tests_properties(utpp_mm_overlay_hipfire_mut1 PROPERTIES PASS_REGULAR_EXPRESSION "FAIL: hipfire P9")
 
-add_executable(utpp_mm_hipfire_warmup_mut1 tests/HipFireWarmupTest.cpp)
-target_compile_options(utpp_mm_hipfire_warmup_mut1 PRIVATE ${UTPP_WARNINGS} /EHsc)
-target_compile_features(utpp_mm_hipfire_warmup_mut1 PRIVATE cxx_std_20)
-target_compile_definitions(utpp_mm_hipfire_warmup_mut1 PRIVATE UTPP_HIPFIRE_ROUTE_MUTATION=1)
+utpp_test_exe(utpp_mm_hipfire_warmup_mut1 tests/HipFireWarmupTest.cpp DEFS UTPP_HIPFIRE_ROUTE_MUTATION=1)
 add_test(NAME utpp_mm_hipfire_warmup_mut1 COMMAND utpp_mm_hipfire_warmup_mut1)
 set_tests_properties(utpp_mm_hipfire_warmup_mut1 PROPERTIES WILL_FAIL TRUE)
 
 # Shot event wait: mutation 2 (UTPP_HIPFIRE_ROUTE_MUTATION=2: the owner ignores the wait = the native arms from the Shoot state until
 # its first shot event) MUST fail the warm-up test (exit code 12).
-add_executable(utpp_mm_hipfire_warmup_mut2 tests/HipFireWarmupTest.cpp)
-target_compile_options(utpp_mm_hipfire_warmup_mut2 PRIVATE ${UTPP_WARNINGS} /EHsc)
-target_compile_features(utpp_mm_hipfire_warmup_mut2 PRIVATE cxx_std_20)
-target_compile_definitions(utpp_mm_hipfire_warmup_mut2 PRIVATE UTPP_HIPFIRE_ROUTE_MUTATION=2)
+utpp_test_exe(utpp_mm_hipfire_warmup_mut2 tests/HipFireWarmupTest.cpp DEFS UTPP_HIPFIRE_ROUTE_MUTATION=2)
 add_test(NAME utpp_mm_hipfire_warmup_mut2 COMMAND utpp_mm_hipfire_warmup_mut2)
 set_tests_properties(utpp_mm_hipfire_warmup_mut2 PROPERTIES WILL_FAIL TRUE)
 
 # P9 C: the hip raise out of Ready (OverlayTimes::hipFireReadyToAiming, OverlayInputs::hipFireRaise). Mutation 1
 # (UTPP_OVL_HIPFIRE_MUTATION: the hip shot keeps the 0.2 s readyToAiming) MUST fail the machine checks of the overlay test and the
 # first-shot raise bound of the driver-level hipfire cases.
-add_executable(utpp_mm_overlay_hipraise_mut1 tests/OverlayTest.cpp src/mm/Additive.hpp src/mm/Overlay.hpp src/mm/OverlayFile.hpp
-               src/mm/HipFirePose.hpp)
-target_compile_options(utpp_mm_overlay_hipraise_mut1 PRIVATE ${UTPP_WARNINGS} /EHsc)
-target_compile_features(utpp_mm_overlay_hipraise_mut1 PRIVATE cxx_std_20)
-target_compile_definitions(utpp_mm_overlay_hipraise_mut1 PRIVATE UTPP_OVL_HIPFIRE_MUTATION=1)
+utpp_test_exe(utpp_mm_overlay_hipraise_mut1 tests/OverlayTest.cpp src/mm/Additive.hpp src/mm/Overlay.hpp src/mm/OverlayFile.hpp
+               src/mm/HipFirePose.hpp DEFS UTPP_OVL_HIPFIRE_MUTATION=1)
 add_test(NAME utpp_mm_overlay_hipraise_mut1 COMMAND utpp_mm_overlay_hipraise_mut1)
 set_tests_properties(utpp_mm_overlay_hipraise_mut1 PROPERTIES PASS_REGULAR_EXPRESSION "FAIL: hipfire P9 C")
 
@@ -71,21 +59,15 @@ set_tests_properties(utpp_mm_overlay_hipraise_mut1 PROPERTIES PASS_REGULAR_EXPRE
 
 # P9 A (review): a stance / move key change inside the hip raise must not restart the hands fade. Mutation 2 (UTPP_OVL_HIPFIRE_MUTATION=2)
 # = no guard: the hands reach Aim 0.18 - 0.22 s after the shot while the AO alpha is full after 0.1 s; the overlay test MUST fail.
-add_executable(utpp_mm_overlay_hipraise_mut2 tests/OverlayTest.cpp src/mm/Additive.hpp src/mm/Overlay.hpp src/mm/OverlayFile.hpp
-               src/mm/HipFirePose.hpp)
-target_compile_options(utpp_mm_overlay_hipraise_mut2 PRIVATE ${UTPP_WARNINGS} /EHsc)
-target_compile_features(utpp_mm_overlay_hipraise_mut2 PRIVATE cxx_std_20)
-target_compile_definitions(utpp_mm_overlay_hipraise_mut2 PRIVATE UTPP_OVL_HIPFIRE_MUTATION=2)
+utpp_test_exe(utpp_mm_overlay_hipraise_mut2 tests/OverlayTest.cpp src/mm/Additive.hpp src/mm/Overlay.hpp src/mm/OverlayFile.hpp
+               src/mm/HipFirePose.hpp DEFS UTPP_OVL_HIPFIRE_MUTATION=2)
 add_test(NAME utpp_mm_overlay_hipraise_mut2 COMMAND utpp_mm_overlay_hipraise_mut2)
 set_tests_properties(utpp_mm_overlay_hipraise_mut2 PROPERTIES PASS_REGULAR_EXPRESSION "FAIL: hipfire P9 A")
 
 # P9 B (review 3): the AO alpha of the hip shot takes the raise with the hands (0.1 s; 600 deg/s at a 60 deg yaw is under AoJumpDeg(dt)).
 # Mutation 3 (UTPP_OVL_HIPFIRE_MUTATION=3) = the AO alpha trails the hands (0.2 s): the overlay test and the driver-level hipfire cases MUST fail.
-add_executable(utpp_mm_overlay_hipraise_mut3 tests/OverlayTest.cpp src/mm/Additive.hpp src/mm/Overlay.hpp src/mm/OverlayFile.hpp
-               src/mm/HipFirePose.hpp)
-target_compile_options(utpp_mm_overlay_hipraise_mut3 PRIVATE ${UTPP_WARNINGS} /EHsc)
-target_compile_features(utpp_mm_overlay_hipraise_mut3 PRIVATE cxx_std_20)
-target_compile_definitions(utpp_mm_overlay_hipraise_mut3 PRIVATE UTPP_OVL_HIPFIRE_MUTATION=3)
+utpp_test_exe(utpp_mm_overlay_hipraise_mut3 tests/OverlayTest.cpp src/mm/Additive.hpp src/mm/Overlay.hpp src/mm/OverlayFile.hpp
+               src/mm/HipFirePose.hpp DEFS UTPP_OVL_HIPFIRE_MUTATION=3)
 add_test(NAME utpp_mm_overlay_hipraise_mut3 COMMAND utpp_mm_overlay_hipraise_mut3)
 set_tests_properties(utpp_mm_overlay_hipraise_mut3 PROPERTIES PASS_REGULAR_EXPRESSION "FAIL: hipfire P9 B")
 
