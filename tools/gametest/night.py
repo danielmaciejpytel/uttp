@@ -3468,7 +3468,7 @@ class Night:
             self.log(f'[pg] {name}: skipped ({rec["skip_reason"]})')
             return rec
         if c.get('car') and self.body in ('male', 'man'):     # --body male, or 'man' read from the log
-            rec.update(verdict='SKIP', skip_reason=PG_CAR_BODY_SKIP)
+            rec.update(verdict='SKIP', skip_reason=PG_CAR_BODY_SKIP, expected_skip=True)
             self.log(f'[pg] {name}: skipped ({PG_CAR_BODY_SKIP})')
             return rec
         if c.get('car') and not self.pg_car_ready(pad, guard, name, rec):
@@ -5164,7 +5164,7 @@ class Night:
                                 if walks:
                                     rec['recovery'] = self.recover(pad, guard, plan, name, sc, res, log_off)
                         except NeedsKeyboard as e:   # --background: keyboard / mouse input is refused
-                            rec['verdict'], rec['skip_reason'] = 'SKIP', 'needs keyboard'
+                            rec.update(verdict='SKIP', skip_reason='needs keyboard', expected_skip=True)
                             self.log(f'[scenarios] {name}: skipped, needs keyboard ({e})')
                             pad.release()
                         except ScenarioTimeout as e:
@@ -5368,8 +5368,11 @@ class Night:
         summary['macro_failures'] = self.macro_summary('failures')
         summary['macro_invalid'] = self.macro_summary('invalid')
         summary['weapon_blocks'] = self.cycle.get('weapon_blocks') or []
-        summary['overall'] = gn.overall_with_macros((summary.get('harness') or {}).get('overall') or 'PASS',
-                                                    summary['macro_failures'], summary['macro_invalid'])
+        verdict = gn.cycle_overall(summary.get('harness'), judged_runs, self.judged_scenarios(self.cycle.get('scenarios')),
+                                   summary['macro_failures'], summary['macro_invalid'])
+        self.apply_overall(verdict)
+        summary.update(overall=verdict['overall'], overall_reason=verdict['reason'],
+                       observation_only=verdict['observation_only'], result=self.cycle.get('result'))
         # failures at a glance: test mechanics (crouch/mount/weapon/timeouts) vs locomotion metrics
         mech, metr = gn.split_failures(harness_steps, self.judged_scenarios(self.cycle.get('scenarios', [])))
         summary['mechanics_failures'] = mech
@@ -5742,7 +5745,7 @@ class Night:
         try:
             self.collect(rec, plan)
         except Exception as e:  # noqa: BLE001
-            self.log(f'[night] collect failed: {e!r}')
+            self.collect_failed(e)
         self.cycle['end'] = datetime.now()
         self.report_budget()
         self.save()
@@ -5759,6 +5762,33 @@ class Night:
         if text:
             res = self.cycle.get('result')
             self.cycle['result'] = text if res == 'ok' else f'{res}; {text}'
+
+    def apply_overall(self, verdict: dict) -> None:
+        """Keep the cycle verdict (gt_night.cycle_overall) in the cycle record; an 'ok' result that it does not support is
+        replaced (gt_night.result_with_overall) and with it the exit status of main()."""
+        self.cycle['overall'] = verdict['overall']
+        self.cycle['result'] = gn.result_with_overall(self.cycle.get('result'), verdict)
+        self.log(f'[verdict] overall {verdict["overall"]}' + (f': {verdict["reason"]}' if verdict['reason'] else '')
+                 + (' (observation only: the cycle is not failed by it)' if verdict['observation_only'] else ''))
+
+    def collect_failed(self, error: Exception) -> None:
+        """The collect did not finish: unless a FAIL is already known, the cycle was not judged (the checks after the verdict,
+        such as the pose limits, may be missing). A summary.json already written gets the same verdict."""
+        self.log(f'[night] collect failed: {error!r}')
+        if self.cycle.get('overall') == 'FAIL':
+            return
+        verdict = {'overall': 'INVALID', 'reason': f'collect failed: {error!r}', 'observation_only': False}
+        self.apply_overall(verdict)
+        try:
+            path = os.path.join(self.cycle_dir, 'summary.json')
+            if os.path.isfile(path):
+                with open(path, encoding='utf-8') as f:
+                    summary = json.load(f)
+                summary.update(overall=verdict['overall'], overall_reason=verdict['reason'], observation_only=False,
+                               result=self.cycle.get('result'))
+                self.write_summary(summary)
+        except (OSError, ValueError) as e:
+            self.log(f'[night] summary.json not updated: {e!r}')
 
     def apply_graphics(self) -> None:
         """--graphics low: the lowest quality profile, with the game closed, before the launch. Put back by finish_graphics at
@@ -6697,6 +6727,7 @@ def run_cycles(night: Night, args, results: list, body: str | None) -> bool:
         try:
             c = night.run_cycle(n)
             results.append({'cycle': c['name'], 'body': body, 'result': c['result'],
+                            **({'overall': c['overall']} if c.get('overall') else {}),
                             **({'pose_owner': gt_log.pose_owner_label(c['pose_owner'])} if c.get('pose_owner') else {}),
                             **({'pose_limits_exceeded': c['pose_limits_exceeded']} if c.get('pose_limits_exceeded') else {}),
                             **({'body_mismatch': c['body_mismatch']} if c.get('body_mismatch') else {}),
@@ -6789,6 +6820,10 @@ def parse_home_at(text: str) -> tuple[float, float, float] | None:
 
 
 def main(argv=None) -> int:
+    """Exit status: 0 every cycle has the result 'ok' and no pose limit was exceeded ('ok' means overall PASS, or NOT_RUN of an
+    observation-only run: no metrics declared and no skips other than those expected from the run's configuration); 1 any
+    other outcome (overall FAIL, INVALID or an unplanned NOT_RUN, a failed or stopped cycle, no
+    cycle at all); 2 no --go; 3 a stop file exists; 4 the --body start was refused. --dry-run: 0 prerequisites ok, 1 not."""
     args = finalize_args(build_parser().parse_args(argv))
     if args.dry_run:
         return dry_run(args)
