@@ -4,9 +4,7 @@
 # Mutation builds / tampered inputs MUST report a failure ("FAIL " in the output): PASS_REGULAR_EXPRESSION ignores the exit code.
 
 # Table + data + reds/exporter sync. The reds are the only place that maps a weapon record to an id; a drifted copy has to fail.
-add_executable(utpp_recoil_profiles_test tests/RecoilProfilesTest.cpp src/mm/AuthoredRecoil.hpp src/mm/RecoilProfiles.hpp)
-target_compile_features(utpp_recoil_profiles_test PRIVATE cxx_std_20)
-target_compile_options(utpp_recoil_profiles_test PRIVATE ${UTPP_WARNINGS} /EHsc)
+utpp_test_exe(utpp_recoil_profiles_test tests/RecoilProfilesTest.cpp src/mm/AuthoredRecoil.hpp src/mm/RecoilProfiles.hpp)
 set(_utpp_rp_recoil_dir "${_utpp_mdmotion_data_native}\\recoil")
 set(_utpp_rp_reds "${CMAKE_CURRENT_SOURCE_DIR}/scripts/utpp_motion.reds")
 set(_utpp_rp_exporter "${CMAKE_CURRENT_SOURCE_DIR}/../../tools/analysis/export_nue_native_recoil_curves.py")
@@ -22,19 +20,14 @@ add_test(NAME utpp_recoil_profiles_mut_reds COMMAND utpp_recoil_profiles_test "$
 set_tests_properties(utpp_recoil_profiles_mut_reds PROPERTIES PASS_REGULAR_EXPRESSION "FAIL ")
 
 # Primitive of the player/clip (src/mm/AuthoredRecoil.hpp), registered here for the first time: synthetic fixtures, no data dir.
-add_executable(utpp_authored_recoil_test tests/AuthoredRecoilTest.cpp src/mm/AuthoredRecoil.hpp)
-target_compile_features(utpp_authored_recoil_test PRIVATE cxx_std_20)
-target_compile_options(utpp_authored_recoil_test PRIVATE ${UTPP_WARNINGS} /EHsc)
+utpp_test_exe(utpp_authored_recoil_test tests/AuthoredRecoilTest.cpp src/mm/AuthoredRecoil.hpp)
 add_test(NAME utpp_authored_recoil_test COMMAND utpp_authored_recoil_test "${CMAKE_CURRENT_BINARY_DIR}/authored_recoil_fixture")
 
 # Driver level: SetRecoilProfile / UTPP_MOTION_DRIVER_RECOIL_PROFILE_MUTATION (profile ignored = the pre-profile build, only the Nue has one)
 # MUST fail the profile cases of utpp_motion_driver_hipfire_weapons_test (MotionDriverHipFireWeaponsTest.cpp).
-add_executable(utpp_motion_driver_recoil_profile_mut1 tests/MotionDriverHipFireWeaponsTest.cpp src/MotionHost.cpp src/MotionDriver.cpp)
-target_compile_features(utpp_motion_driver_recoil_profile_mut1 PRIVATE cxx_std_20)
-target_compile_options(utpp_motion_driver_recoil_profile_mut1 PRIVATE ${UTPP_WARNINGS} /EHsc)
-target_compile_definitions(utpp_motion_driver_recoil_profile_mut1 PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE UTPP_MOTION_DRIVER_TEST_TRAV
-                           UTPP_MOTION_DRIVER_RECOIL_PROFILE_MUTATION=1)
-target_link_libraries(utpp_motion_driver_recoil_profile_mut1 PRIVATE bcrypt)
+utpp_test_exe(utpp_motion_driver_recoil_profile_mut1 tests/MotionDriverHipFireWeaponsTest.cpp src/MotionHost.cpp src/MotionDriver.cpp
+    DEFS WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE UTPP_MOTION_DRIVER_TEST_TRAV
+         UTPP_MOTION_DRIVER_RECOIL_PROFILE_MUTATION=1 LIBS bcrypt)
 add_test(NAME utpp_motion_driver_recoil_profile_mut1 COMMAND utpp_motion_driver_recoil_profile_mut1 "${_utpp_mdmotion_data_native}" "${UTPP_MMDB_TEST_FILE}")
 set_tests_properties(utpp_motion_driver_recoil_profile_mut1 PROPERTIES PASS_REGULAR_EXPRESSION "FAIL ")
 
@@ -42,19 +35,14 @@ set_tests_properties(utpp_motion_driver_recoil_profile_mut1 PROPERTIES PASS_REGU
 # Player level: the series limits are not passed (legacy accumulation), and a clip switch deletes the running offset.
 foreach(_m limits switch)
     string(TOUPPER ${_m} _M)
-    add_executable(utpp_authored_recoil_mut_${_m} tests/AuthoredRecoilTest.cpp src/mm/AuthoredRecoil.hpp)
-    target_compile_features(utpp_authored_recoil_mut_${_m} PRIVATE cxx_std_20)
-    target_compile_options(utpp_authored_recoil_mut_${_m} PRIVATE ${UTPP_WARNINGS} /EHsc)
-    target_compile_definitions(utpp_authored_recoil_mut_${_m} PRIVATE UTPP_RECOIL_${_M}_MUTATION=1)
+    utpp_test_exe(utpp_authored_recoil_mut_${_m} tests/AuthoredRecoilTest.cpp src/mm/AuthoredRecoil.hpp DEFS UTPP_RECOIL_${_M}_MUTATION=1)
     add_test(NAME utpp_authored_recoil_mut_${_m} COMMAND utpp_authored_recoil_mut_${_m} "${CMAKE_CURRENT_BINARY_DIR}/authored_recoil_fixture_${_m}")
     set_tests_properties(utpp_authored_recoil_mut_${_m} PROPERTIES PASS_REGULAR_EXPRESSION "FAIL ")
 endforeach()
 
 # Profile level: LimitsOf returns the legacy mode for every profile -> the burst checks of the profile test fail on the clamp / steps.
-add_executable(utpp_recoil_profiles_mut_series tests/RecoilProfilesTest.cpp src/mm/AuthoredRecoil.hpp src/mm/RecoilProfiles.hpp)
-target_compile_features(utpp_recoil_profiles_mut_series PRIVATE cxx_std_20)
-target_compile_options(utpp_recoil_profiles_mut_series PRIVATE ${UTPP_WARNINGS} /EHsc)
-target_compile_definitions(utpp_recoil_profiles_mut_series PRIVATE UTPP_RECOIL_SERIES_MUTATION=1)
+utpp_test_exe(utpp_recoil_profiles_mut_series tests/RecoilProfilesTest.cpp src/mm/AuthoredRecoil.hpp src/mm/RecoilProfiles.hpp
+    DEFS UTPP_RECOIL_SERIES_MUTATION=1)
 add_test(NAME utpp_recoil_profiles_mut_series COMMAND utpp_recoil_profiles_mut_series "${_utpp_rp_recoil_dir}" "${_utpp_rp_reds}" "${_utpp_rp_exporter}")
 set_tests_properties(utpp_recoil_profiles_mut_series PROPERTIES PASS_REGULAR_EXPRESSION "FAIL ")
 
@@ -66,11 +54,8 @@ foreach(_m "recoil_exit:UTPP_MOTION_DRIVER_RECOIL_EXIT_MUTATION")
     list(GET _parts 0 _tag)
     list(GET _parts 1 _def)
     set(_tgt utpp_motion_driver_${_tag}_mut1)
-    add_executable(${_tgt} tests/MotionDriverHipFireWeaponsTest.cpp src/MotionHost.cpp src/MotionDriver.cpp)
-    target_compile_features(${_tgt} PRIVATE cxx_std_20)
-    target_compile_options(${_tgt} PRIVATE ${UTPP_WARNINGS} /EHsc)
-    target_compile_definitions(${_tgt} PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE UTPP_MOTION_DRIVER_TEST_TRAV ${_def}=1)
-    target_link_libraries(${_tgt} PRIVATE bcrypt)
+    utpp_test_exe(${_tgt} tests/MotionDriverHipFireWeaponsTest.cpp src/MotionHost.cpp src/MotionDriver.cpp
+        DEFS WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE UTPP_MOTION_DRIVER_TEST_TRAV ${_def}=1 LIBS bcrypt)
     add_test(NAME ${_tgt} COMMAND ${_tgt} "${_utpp_mdmotion_data_native}" "${UTPP_MMDB_TEST_FILE}")
     set_tests_properties(${_tgt} PROPERTIES PASS_REGULAR_EXPRESSION "FAIL ")
 endforeach()
@@ -81,13 +66,13 @@ endforeach()
 foreach(_m "")
     if(_m STREQUAL "")
         set(_tgt utpp_motion_driver_recoil_reach_test)
+        set(_src ${UTPP_MOTION_TRAV_OBJS})
     else()
         set(_tgt utpp_motion_driver_recoil_reach_mut${_m})
+        set(_src ${UTPP_MOTION_SRCS})
     endif()
-    add_executable(${_tgt} tests/MotionDriverRecoilReachTest.cpp src/MotionHost.cpp src/MotionDriver.cpp)
-    target_compile_features(${_tgt} PRIVATE cxx_std_20)
-    target_compile_options(${_tgt} PRIVATE ${UTPP_WARNINGS} /EHsc)
-    target_compile_definitions(${_tgt} PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE UTPP_MOTION_DRIVER_TEST_TRAV)
+    utpp_test_exe(${_tgt} tests/MotionDriverRecoilReachTest.cpp ${_src}
+        DEFS WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE UTPP_MOTION_DRIVER_TEST_TRAV)
     if(NOT _m STREQUAL "")
         target_compile_definitions(${_tgt} PRIVATE UTPP_RECOIL_SERIES_MUTATION=${_m})
     endif()

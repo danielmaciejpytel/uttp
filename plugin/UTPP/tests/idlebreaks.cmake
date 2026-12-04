@@ -11,9 +11,7 @@ set(UTPP_IDLEBREAKS_ROOT "${_utpp_ib_root}" CACHE PATH "Project root for utpp_mm
 if(NOT EXISTS "${UTPP_IDLEBREAKS_ROOT}/Extracted/sourcepack/editor-export/choosers_rules.txt")
   message(WARNING "UTPP_IDLEBREAKS_ROOT = '${UTPP_IDLEBREAKS_ROOT}' has no Extracted/sourcepack/editor-export: utpp_mm_idlebreaks_test will FAIL")
 endif()
-add_executable(utpp_mm_idlebreaks_test tests/IdleBreaksTest.cpp src/mm/IdleBreaks.hpp src/mm/MiniJson.hpp)
-target_compile_options(utpp_mm_idlebreaks_test PRIVATE ${UTPP_WARNINGS} /EHsc)
-target_compile_features(utpp_mm_idlebreaks_test PRIVATE cxx_std_20)
+utpp_test_exe(utpp_mm_idlebreaks_test tests/IdleBreaksTest.cpp src/mm/IdleBreaks.hpp src/mm/MiniJson.hpp)
 add_test(NAME utpp_mm_idlebreaks_test COMMAND utpp_mm_idlebreaks_test
          --rules "${UTPP_IDLEBREAKS_ROOT}/Extracted/sourcepack/editor-export/choosers_rules.txt"
          --clips "${UTPP_IDLEBREAKS_ROOT}/Animations/retarget/out_sourcepack_woman_knee"

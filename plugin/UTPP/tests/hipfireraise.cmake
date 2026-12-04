@@ -5,11 +5,8 @@
 # the second key change inside the 0.2 s fade takes its remainder, a whole pose switch in one frame); 5 = no floor (a key change in the last
 # frames of the raise snaps in one frame).
 foreach(_m 4 5)
-    add_executable(utpp_mm_overlay_hipraise_mut${_m} tests/OverlayTest.cpp src/mm/Additive.hpp src/mm/Overlay.hpp src/mm/OverlayFile.hpp
-                   src/mm/HipFirePose.hpp)
-    target_compile_options(utpp_mm_overlay_hipraise_mut${_m} PRIVATE ${UTPP_WARNINGS} /EHsc)
-    target_compile_features(utpp_mm_overlay_hipraise_mut${_m} PRIVATE cxx_std_20)
-    target_compile_definitions(utpp_mm_overlay_hipraise_mut${_m} PRIVATE UTPP_OVL_HIPFIRE_MUTATION=${_m})
+    utpp_test_exe(utpp_mm_overlay_hipraise_mut${_m} tests/OverlayTest.cpp src/mm/Additive.hpp src/mm/Overlay.hpp src/mm/OverlayFile.hpp
+                   src/mm/HipFirePose.hpp DEFS UTPP_OVL_HIPFIRE_MUTATION=${_m})
     add_test(NAME utpp_mm_overlay_hipraise_mut${_m} COMMAND utpp_mm_overlay_hipraise_mut${_m})
     set_tests_properties(utpp_mm_overlay_hipraise_mut${_m} PROPERTIES PASS_REGULAR_EXPRESSION "FAIL: hipfire P9 A2")
 endforeach()

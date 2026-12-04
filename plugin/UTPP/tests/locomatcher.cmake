@@ -8,10 +8,8 @@ if(NOT EXISTS "${_utpp_lm_data}/utpp_motion_woman_knee_twistfix_slide.utppmm" AN
 endif()
 if(EXISTS "${_utpp_lm_data}/utpp_motion_woman_knee_twistfix_slide.utppmm"
    AND EXISTS "${_utpp_lm_data}/utpp_motion_woman_knee_twistfix_slide.chooser.json")
-    add_executable(utpp_mm_loco_matcher_test tests/LocoMatcherTest.cpp src/mm/MotionBlendStack.hpp src/mm/MotionAdapter.hpp src/mm/ChooserMatcher.hpp src/mm/MotionPlayRate.hpp)
-    target_compile_features(utpp_mm_loco_matcher_test PRIVATE cxx_std_20)
-    target_compile_options(utpp_mm_loco_matcher_test PRIVATE ${UTPP_WARNINGS} /EHsc)
-    target_link_libraries(utpp_mm_loco_matcher_test PRIVATE bcrypt)
+    utpp_test_exe(utpp_mm_loco_matcher_test tests/LocoMatcherTest.cpp src/mm/MotionBlendStack.hpp src/mm/MotionAdapter.hpp src/mm/ChooserMatcher.hpp src/mm/MotionPlayRate.hpp
+        LIBS bcrypt)
     add_test(NAME utpp_mm_loco_matcher_test COMMAND utpp_mm_loco_matcher_test
              "${CMAKE_CURRENT_SOURCE_DIR}/tests/data/loco_feeds_20261031_2255.txt"
              "${_utpp_lm_data}/utpp_motion_woman_knee_twistfix_slide")
@@ -32,11 +30,8 @@ if(EXISTS "${_utpp_lm_data}/utpp_motion_woman_knee_twistfix_slide.utppmm"
     set(_utpp_lm_expect_6 "FAIL ST-1 slow stand walk 99[.]0-101[.]3 s plays a Walk_Loop_")
     set(_utpp_lm_expect_7 "FAIL STOP a selected Stop clip plays on while the stick stays released")
     foreach(_utpp_lm_mut 1 2 3 4 5 6 7)
-        add_executable(utpp_mm_loco_matcher_mut${_utpp_lm_mut} tests/LocoMatcherTest.cpp src/mm/MotionBlendStack.hpp src/mm/MotionAdapter.hpp src/mm/ChooserMatcher.hpp src/mm/MotionPlayRate.hpp)
-        target_compile_features(utpp_mm_loco_matcher_mut${_utpp_lm_mut} PRIVATE cxx_std_20)
-        target_compile_options(utpp_mm_loco_matcher_mut${_utpp_lm_mut} PRIVATE ${UTPP_WARNINGS} /EHsc)
-        target_compile_definitions(utpp_mm_loco_matcher_mut${_utpp_lm_mut} PRIVATE UTPP_LOCOMATCHER_MUTATION=${_utpp_lm_mut})
-        target_link_libraries(utpp_mm_loco_matcher_mut${_utpp_lm_mut} PRIVATE bcrypt)
+        utpp_test_exe(utpp_mm_loco_matcher_mut${_utpp_lm_mut} tests/LocoMatcherTest.cpp src/mm/MotionBlendStack.hpp src/mm/MotionAdapter.hpp src/mm/ChooserMatcher.hpp src/mm/MotionPlayRate.hpp
+            DEFS UTPP_LOCOMATCHER_MUTATION=${_utpp_lm_mut} LIBS bcrypt)
         add_test(NAME utpp_mm_loco_matcher_mut${_utpp_lm_mut} COMMAND utpp_mm_loco_matcher_mut${_utpp_lm_mut}
                  "${CMAKE_CURRENT_SOURCE_DIR}/tests/data/loco_feeds_20261031_2255.txt"
                  "${_utpp_lm_data}/utpp_motion_woman_knee_twistfix_slide")

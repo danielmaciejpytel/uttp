@@ -2,10 +2,8 @@
 # Included from plugin/UTPP/CMakeLists.txt (include(tests/motion_traversal.cmake OPTIONAL)); expects UTPP_WARNINGS.
 # Data (motion-derived, outside git) is passed at run time by the worktree build script:
 #   Data/traversal/traversal_table.json, Data/traversal/utpp_traversal_{woman,man}.utpptrav
-add_executable(utpp_motion_traversal_test tests/MotionTraversalTest.cpp src/mm/MotionTraversal.hpp src/mm/TraversalFile.hpp
+utpp_test_exe(utpp_motion_traversal_test tests/MotionTraversalTest.cpp src/mm/MotionTraversal.hpp src/mm/TraversalFile.hpp
                src/mm/BaseTraversal.hpp src/mm/MiniJson.hpp)
-target_compile_options(utpp_motion_traversal_test PRIVATE ${UTPP_WARNINGS} /EHsc)
-target_compile_features(utpp_motion_traversal_test PRIVATE cxx_std_20)
 # Registered with ctest like travfile.cmake: data paths resolved by CMake (Data/traversal next to the main checkout or the
 # worktree, or the UTPP_TRAV_* cache variables of travfile.cmake when that file is included first); a missing file FAILS.
 if(NOT DEFINED _utpp_trav_dir)
@@ -50,11 +48,8 @@ set(_utpp_travmotion_mut_expect2 "FAIL: [a-z]+ \\(6\\) vault with obstacleEnd 1.
 set(_utpp_travmotion_mut_expect3 "FAIL: woman hood \\[[^]]*\\] hood slide legs must go toward the car front")
 set(_utpp_travmotion_mut_expect4 "FAIL: [a-z]+ oblique \\[[^]]*\\]: a true-depth corner must be Unsupported\\(oblique\\)")
 foreach(_m 1 2 3 4)
-  add_executable(utpp_motion_traversal_mut${_m} tests/MotionTraversalTest.cpp src/mm/MotionTraversal.hpp src/mm/TraversalFile.hpp
-                 src/mm/BaseTraversal.hpp src/mm/MiniJson.hpp)
-  target_compile_options(utpp_motion_traversal_mut${_m} PRIVATE ${UTPP_WARNINGS} /EHsc)
-  target_compile_features(utpp_motion_traversal_mut${_m} PRIVATE cxx_std_20)
-  target_compile_definitions(utpp_motion_traversal_mut${_m} PRIVATE UTPP_TRAVV2_MUTATION=${_m})
+  utpp_test_exe(utpp_motion_traversal_mut${_m} tests/MotionTraversalTest.cpp src/mm/MotionTraversal.hpp src/mm/TraversalFile.hpp
+                 src/mm/BaseTraversal.hpp src/mm/MiniJson.hpp DEFS UTPP_TRAVV2_MUTATION=${_m})
   add_test(NAME utpp_motion_traversal_mut${_m} COMMAND utpp_motion_traversal_mut${_m} ${_utpp_motion_traversal_test_args})
   set_tests_properties(utpp_motion_traversal_mut${_m} PROPERTIES PASS_REGULAR_EXPRESSION "${_utpp_travmotion_mut_expect${_m}}")
 endforeach()

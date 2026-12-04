@@ -8,10 +8,8 @@ if(NOT EXISTS "${_utpp_jp_data}/utpp_motion_woman_knee_twistfix_slide.utppmm" AN
 endif()
 if(EXISTS "${_utpp_jp_data}/utpp_motion_woman_knee_twistfix_slide.utppmm"
    AND EXISTS "${_utpp_jp_data}/utpp_motion_woman_knee_twistfix_slide.chooser.json")
-    add_executable(utpp_mm_jump_pick_test tests/JumpPickTest.cpp src/mm/MotionBlendStack.hpp src/mm/MotionAdapter.hpp src/mm/ChooserMatcher.hpp)
-    target_compile_features(utpp_mm_jump_pick_test PRIVATE cxx_std_20)
-    target_compile_options(utpp_mm_jump_pick_test PRIVATE ${UTPP_WARNINGS} /EHsc)
-    target_link_libraries(utpp_mm_jump_pick_test PRIVATE bcrypt)
+    utpp_test_exe(utpp_mm_jump_pick_test tests/JumpPickTest.cpp src/mm/MotionBlendStack.hpp src/mm/MotionAdapter.hpp src/mm/ChooserMatcher.hpp
+        LIBS bcrypt)
     add_test(NAME utpp_mm_jump_pick_test COMMAND utpp_mm_jump_pick_test
              "${CMAKE_CURRENT_SOURCE_DIR}/tests/data/jump_feeds_20261021_1213.txt"
              "${_utpp_jp_data}/utpp_motion_woman_knee_twistfix_slide"
@@ -29,11 +27,8 @@ if(EXISTS "${_utpp_jp_data}/utpp_motion_woman_knee_twistfix_slide.utppmm"
         # retargeted with the twistfix clips.
         # UTPP_FOOTSINK_MUTATION=12 (src/mm/MotionBlendStack.hpp): the leg bones of a FootOut <-> KneesOut fade keep their shorter fade; the man
         # bundle must then break the family switch bound (the woman bundle stays under it, so this mutant runs on the man bundle).
-        add_executable(utpp_mm_jump_pick_man_footsink_mut12 tests/JumpPickTest.cpp src/mm/MotionBlendStack.hpp src/mm/MotionAdapter.hpp src/mm/ChooserMatcher.hpp)
-        target_compile_features(utpp_mm_jump_pick_man_footsink_mut12 PRIVATE cxx_std_20)
-        target_compile_options(utpp_mm_jump_pick_man_footsink_mut12 PRIVATE ${UTPP_WARNINGS} /EHsc)
-        target_compile_definitions(utpp_mm_jump_pick_man_footsink_mut12 PRIVATE UTPP_FOOTSINK_MUTATION=12)
-        target_link_libraries(utpp_mm_jump_pick_man_footsink_mut12 PRIVATE bcrypt)
+        utpp_test_exe(utpp_mm_jump_pick_man_footsink_mut12 tests/JumpPickTest.cpp src/mm/MotionBlendStack.hpp src/mm/MotionAdapter.hpp src/mm/ChooserMatcher.hpp
+            DEFS UTPP_FOOTSINK_MUTATION=12 LIBS bcrypt)
         add_test(NAME utpp_mm_jump_pick_man_footsink_mut12 COMMAND utpp_mm_jump_pick_man_footsink_mut12
                  "${CMAKE_CURRENT_SOURCE_DIR}/tests/data/jump_feeds_20261021_1213.txt"
                  "${_utpp_jp_data}/utpp_motion_man_knee_slide"
@@ -63,11 +58,8 @@ if(EXISTS "${_utpp_jp_data}/utpp_motion_woman_knee_twistfix_slide.utppmm"
     # 23 (r5 air) only databases that index a fall clip themselves drop their Start / Off rows from the apex of a jump-out flight (the Far database keeps its Start clip over open ground).
     # Run-time mutants (src/MutationSelect.hpp): every mutation site is a plain run-time branch, so ONE executable reads the mutation number from
     # UTPP_MUTATION_JUMPPICK and ctest runs it once per mutation (UTPP_MUTATION_JUMPPICK unset = the base test).
-    add_executable(utpp_mm_jump_pick_rt tests/JumpPickTest.cpp src/mm/MotionBlendStack.hpp src/mm/MotionAdapter.hpp src/mm/ChooserMatcher.hpp src/MutationSelect.hpp)
-    target_compile_features(utpp_mm_jump_pick_rt PRIVATE cxx_std_20)
-    target_compile_options(utpp_mm_jump_pick_rt PRIVATE ${UTPP_WARNINGS} /EHsc)
-    target_compile_definitions(utpp_mm_jump_pick_rt PRIVATE UTPP_RUNTIME_MUTATION_JUMPPICK)
-    target_link_libraries(utpp_mm_jump_pick_rt PRIVATE bcrypt)
+    utpp_test_exe(utpp_mm_jump_pick_rt tests/JumpPickTest.cpp src/mm/MotionBlendStack.hpp src/mm/MotionAdapter.hpp src/mm/ChooserMatcher.hpp src/MutationSelect.hpp
+        DEFS UTPP_RUNTIME_MUTATION_JUMPPICK LIBS bcrypt)
     foreach(_m 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23)
         add_test(NAME utpp_mm_jump_pick_mut${_m} COMMAND utpp_mm_jump_pick_rt
                  "${CMAKE_CURRENT_SOURCE_DIR}/tests/data/jump_feeds_20261021_1213.txt"

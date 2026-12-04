@@ -12,9 +12,7 @@ foreach(_m 0 1 2 5 6 7 8 9 12)
     else()
         set(_tgt utpp_ShooterModeStrafeMap_mut${_m})
     endif()
-    add_executable(${_tgt} tests/ShooterModeStrafeMapTest.cpp src/mm/MotionAdapter.hpp src/mm/MotionTrajectory.hpp)
-    target_compile_options(${_tgt} PRIVATE ${UTPP_WARNINGS} /EHsc)
-    target_compile_features(${_tgt} PRIVATE cxx_std_20)
+    utpp_test_exe(${_tgt} tests/ShooterModeStrafeMapTest.cpp src/mm/MotionAdapter.hpp src/mm/MotionTrajectory.hpp)
     add_test(NAME ${_tgt} COMMAND ${_tgt})
     if(_m GREATER 0)
         target_compile_definitions(${_tgt} PRIVATE UTPP_SHOOTER_MODE_MUTATION=${_m})
@@ -41,15 +39,14 @@ if(DEFINED _utpp_mdmotion_data_native AND UTPP_MMDB_TEST_FILE)
     foreach(_m 0 3 4 10 11 13 15 16 17 18)
         if(_m EQUAL 0)
             set(_tgt utpp_motion_driver_shooter_mode_test)
+            set(_src ${UTPP_MOTION_TRAV_OBJS})
         else()
             set(_tgt utpp_motion_driver_shooter_mode_mut${_m})
+            set(_src ${UTPP_MOTION_SRCS})
         endif()
         # tests/MotionDriverIntegrationTest.cpp is #included by the test (its main renamed), not compiled on its own
-        add_executable(${_tgt} tests/MotionDriverShooterModeTest.cpp src/MotionHost.cpp src/MotionDriver.cpp)
-        target_link_libraries(${_tgt} PRIVATE bcrypt)
-        target_compile_options(${_tgt} PRIVATE ${UTPP_WARNINGS} /EHsc)
-        target_compile_definitions(${_tgt} PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE UTPP_MOTION_DRIVER_TEST_TRAV)
-        target_compile_features(${_tgt} PRIVATE cxx_std_20)
+        utpp_test_exe(${_tgt} tests/MotionDriverShooterModeTest.cpp ${_src}
+            DEFS WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE UTPP_MOTION_DRIVER_TEST_TRAV LIBS bcrypt)
         if(_m GREATER 0)
             target_compile_definitions(${_tgt} PRIVATE UTPP_SHOOTER_MODE_MUTATION=${_m})
         endif()
@@ -73,12 +70,9 @@ if(DEFINED _utpp_mdmotion_data_native AND UTPP_MMDB_TEST_FILE)
     # A6 precondition alone (--spin-repeat): without the H2 safeguard the matcher picks the spin again and again on both recorded feeds. Measured
     # without the carried steering residual (UTPP_STEER_CARRY_MUTATION=1, src/mm/MotionBlendStack.hpp), which masks part of the repeat; the
     # safeguard checks run on the shipped build above. A positive test: it passes only on PASS lines (exit code 0).
-    add_executable(utpp_motion_driver_shooter_mode_spin_repeat_test tests/MotionDriverShooterModeTest.cpp src/MotionHost.cpp src/MotionDriver.cpp)
-    target_link_libraries(utpp_motion_driver_shooter_mode_spin_repeat_test PRIVATE bcrypt)
-    target_compile_options(utpp_motion_driver_shooter_mode_spin_repeat_test PRIVATE ${UTPP_WARNINGS} /EHsc)
-    target_compile_definitions(utpp_motion_driver_shooter_mode_spin_repeat_test PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE
-                               UTPP_MOTION_DRIVER_TEST_TRAV UTPP_STEER_CARRY_MUTATION=1)
-    target_compile_features(utpp_motion_driver_shooter_mode_spin_repeat_test PRIVATE cxx_std_20)
+    utpp_test_exe(utpp_motion_driver_shooter_mode_spin_repeat_test tests/MotionDriverShooterModeTest.cpp src/MotionHost.cpp src/MotionDriver.cpp
+        DEFS WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE
+             UTPP_MOTION_DRIVER_TEST_TRAV UTPP_STEER_CARRY_MUTATION=1 LIBS bcrypt)
     add_test(NAME utpp_motion_driver_shooter_mode_spin_repeat_test COMMAND utpp_motion_driver_shooter_mode_spin_repeat_test ${_utpp_fn_args} --spin-repeat)
     # A16 alone (aim pitch plan 2026-10-30 seam C: the barrel loop target in the pose frame, loop off bit-identical, loop on converges): no
     # recorded feed needed, so it runs where the replay feeds are missing too (the full test above also runs A16).

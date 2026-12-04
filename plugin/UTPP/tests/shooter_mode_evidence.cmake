@@ -13,9 +13,8 @@
 #     bodyTurnSwitchedOff, motiondriver::TestStrafeProbe), so the target exists only when MotionAdapter.hpp has them. The session feeds live in
 #     Research/logs/game (outside git): a test is registered per session whose feed exists.
 if(DEFINED _utpp_mdmotion_data_native AND UTPP_MMDB_TEST_FILE)
-    add_executable(utpp_motion_driver_decisiondump EXCLUDE_FROM_ALL tests/MotionDriverDecisionDump.cpp src/MotionHost.cpp src/MotionDriver.cpp)
-    target_link_libraries(utpp_motion_driver_decisiondump PRIVATE bcrypt)
-    target_compile_options(utpp_motion_driver_decisiondump PRIVATE ${UTPP_WARNINGS} /EHsc)
+    utpp_test_exe(utpp_motion_driver_decisiondump EXCLUDE_FROM_ALL tests/MotionDriverDecisionDump.cpp src/MotionHost.cpp src/MotionDriver.cpp
+        LIBS bcrypt)
     # UTPP_MUTATION_JUMPPICK (run-time, unset = 0 = production) switches single selection churn guards off for the replay analysis
     target_compile_definitions(utpp_motion_driver_decisiondump PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE UTPP_MOTION_DRIVER_TEST_TRAV UTPP_RUNTIME_MUTATION_JUMPPICK)
     target_compile_features(utpp_motion_driver_decisiondump PRIVATE cxx_std_20)
@@ -23,11 +22,8 @@ if(DEFINED _utpp_mdmotion_data_native AND UTPP_MMDB_TEST_FILE)
     file(READ "${CMAKE_CURRENT_SOURCE_DIR}/src/mm/MotionAdapter.hpp" _utpp_fe_drmotion)
     string(FIND "${_utpp_fe_drmotion}" "bodyTurnSwitchedOff" _utpp_fe_has_h2)
     if(NOT _utpp_fe_has_h2 EQUAL -1)
-        add_executable(utpp_motion_driver_h2session_test tests/H2SessionGateTest.cpp src/MotionHost.cpp src/MotionDriver.cpp)
-        target_link_libraries(utpp_motion_driver_h2session_test PRIVATE bcrypt)
-        target_compile_options(utpp_motion_driver_h2session_test PRIVATE ${UTPP_WARNINGS} /EHsc)
-        target_compile_definitions(utpp_motion_driver_h2session_test PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE UTPP_MOTION_DRIVER_TEST_TRAV)
-        target_compile_features(utpp_motion_driver_h2session_test PRIVATE cxx_std_20)
+        utpp_test_exe(utpp_motion_driver_h2session_test tests/H2SessionGateTest.cpp ${UTPP_MOTION_TRAV_OBJS}
+            DEFS WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE UTPP_MOTION_DRIVER_TEST_TRAV LIBS bcrypt)
         set(_utpp_fe_logs "${_utpp_mdmotion_data}/../Research/logs/game")
         # <session label> <feed file>: 12:13 = the current mode (hip fire, ADS); 01:16 = body turn on, weapon turn on, melee + free look + stagger;
         # 10-15 02:28 / 00:09 = recordings with melee combat in motion (the arm cause and the melee exclusion matter there)

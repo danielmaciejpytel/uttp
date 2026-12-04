@@ -1,9 +1,7 @@
 # ---- Item render plane core (src/render/ItemPlaneCore.hpp): policy table, force -> vanilla restore, outside-broadcast writes kept,
 # pruning, cap (+ reclaim of dead entries at the cap), (instance, reference block) key. Pure core, no game types, no data files.
 # Included from plugin/UTPP/CMakeLists.txt (include(tests/itemplane.cmake OPTIONAL)); expects UTPP_WARNINGS.
-add_executable(utpp_itemplane_core_test tests/ItemPlaneCoreTest.cpp src/render/ItemPlaneCore.hpp)
-target_compile_options(utpp_itemplane_core_test PRIVATE ${UTPP_WARNINGS} /EHsc)
-target_compile_features(utpp_itemplane_core_test PRIVATE cxx_std_20)
+utpp_test_exe(utpp_itemplane_core_test tests/ItemPlaneCoreTest.cpp src/render/ItemPlaneCore.hpp)
 add_test(NAME utpp_itemplane_core_test COMMAND utpp_itemplane_core_test)
 # Mutations (UTPP_ITEMPLANE_MUTATION=N, list in ItemPlaneCore.hpp), each must fail its own check:
 #   1 = no policy gate; 2 = no inside-broadcast gate; 3 = forcing rewrites every plane; 4 = re-apply rewrites outside-written
@@ -12,10 +10,8 @@ add_test(NAME utpp_itemplane_core_test COMMAND utpp_itemplane_core_test)
 #   (queued entAnimParamsEvent, NG1); 12 = every outside write marks outsideLast (no agreement check, SPECIAL-2);
 #   13 = no reclaim at the cap (dead entries fill the table, new components dropped); 14 = reclaim ignores the rate limit.
 foreach(_utpp_ip_mut 1 2 3 4 5 6 7 8 9 10 11 12 13 14)
-    add_executable(utpp_itemplane_core_mut${_utpp_ip_mut} tests/ItemPlaneCoreTest.cpp src/render/ItemPlaneCore.hpp)
-    target_compile_options(utpp_itemplane_core_mut${_utpp_ip_mut} PRIVATE ${UTPP_WARNINGS} /EHsc)
-    target_compile_features(utpp_itemplane_core_mut${_utpp_ip_mut} PRIVATE cxx_std_20)
-    target_compile_definitions(utpp_itemplane_core_mut${_utpp_ip_mut} PRIVATE UTPP_ITEMPLANE_MUTATION=${_utpp_ip_mut})
+    utpp_test_exe(utpp_itemplane_core_mut${_utpp_ip_mut} tests/ItemPlaneCoreTest.cpp src/render/ItemPlaneCore.hpp
+        DEFS UTPP_ITEMPLANE_MUTATION=${_utpp_ip_mut})
     add_test(NAME utpp_itemplane_core_mut${_utpp_ip_mut} COMMAND utpp_itemplane_core_mut${_utpp_ip_mut})
 endforeach()
 set_tests_properties(utpp_itemplane_core_mut1 PROPERTIES PASS_REGULAR_EXPRESSION "FAIL policy off: broadcast on, requested 2")

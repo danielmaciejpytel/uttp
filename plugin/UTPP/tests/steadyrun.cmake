@@ -7,9 +7,7 @@ if(NOT EXISTS "${_utpp_sr_data}/utpp_motion_woman_knee_twistfix_slide.utppmm" AN
 endif()
 if(EXISTS "${_utpp_sr_data}/utpp_motion_woman_knee_twistfix_slide.utppmm"
    AND EXISTS "${_utpp_sr_data}/utpp_motion_woman_knee_twistfix_slide.chooser.json")
-    add_executable(utpp_mm_steadyrun_test tests/SteadyRunLoopTest.cpp src/mm/MotionAdapter.hpp src/mm/ChooserMatcher.hpp src/mm/MotionPlayRate.hpp)
-    target_compile_features(utpp_mm_steadyrun_test PRIVATE cxx_std_20)
-    target_compile_options(utpp_mm_steadyrun_test PRIVATE ${UTPP_WARNINGS} /EHsc)
-    target_link_libraries(utpp_mm_steadyrun_test PRIVATE bcrypt)
+    utpp_test_exe(utpp_mm_steadyrun_test tests/SteadyRunLoopTest.cpp src/mm/MotionAdapter.hpp src/mm/ChooserMatcher.hpp src/mm/MotionPlayRate.hpp
+        LIBS bcrypt)
     add_test(NAME utpp_mm_steadyrun_test COMMAND utpp_mm_steadyrun_test "${_utpp_sr_data}/utpp_motion_woman_knee_twistfix_slide.utppmm")
 endif()

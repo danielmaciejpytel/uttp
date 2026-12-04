@@ -8,10 +8,7 @@ if(NOT EXISTS "${_utpp_ls_data}/utpp_motion_woman_knee_twistfix_slide.utppmm" AN
 endif()
 if(EXISTS "${_utpp_ls_data}/utpp_motion_woman_knee_twistfix_slide.utppmm"
    AND EXISTS "${_utpp_ls_data}/utpp_motion_woman_knee_twistfix_slide.chooser.json")
-    add_executable(utpp_mm_locostart_test tests/LocoStartTest.cpp src/mm/MotionAdapter.hpp src/mm/MotionTrajectory.hpp src/MotionDriver.hpp)
-    target_compile_features(utpp_mm_locostart_test PRIVATE cxx_std_20)
-    target_compile_options(utpp_mm_locostart_test PRIVATE ${UTPP_WARNINGS} /EHsc)
-    target_link_libraries(utpp_mm_locostart_test PRIVATE bcrypt)
+    utpp_test_exe(utpp_mm_locostart_test tests/LocoStartTest.cpp src/mm/MotionAdapter.hpp src/mm/MotionTrajectory.hpp src/MotionDriver.hpp LIBS bcrypt)
     add_test(NAME utpp_mm_locostart_test COMMAND utpp_mm_locostart_test
              "${CMAKE_CURRENT_SOURCE_DIR}/tests/data/loco_start_feeds_20261031_2255.txt"
              "${_utpp_ls_data}/utpp_motion_woman_knee_twistfix_slide"
@@ -27,11 +24,8 @@ if(EXISTS "${_utpp_ls_data}/utpp_motion_woman_knee_twistfix_slide.utppmm"
     #       With the held-pick stages of the speed converter the matcher may keep the clip; the mutant is then caught by the
     #       changed ground inputs on the held sprint feeds of the same fixture.
     foreach(_m 1 2 3 4)
-        add_executable(utpp_mm_locostart_mut${_m} tests/LocoStartTest.cpp src/mm/MotionAdapter.hpp src/mm/MotionTrajectory.hpp src/MotionDriver.hpp)
-        target_compile_features(utpp_mm_locostart_mut${_m} PRIVATE cxx_std_20)
-        target_compile_options(utpp_mm_locostart_mut${_m} PRIVATE ${UTPP_WARNINGS} /EHsc)
-        target_compile_definitions(utpp_mm_locostart_mut${_m} PRIVATE UTPP_LOCOSTART_MUTATION=${_m})
-        target_link_libraries(utpp_mm_locostart_mut${_m} PRIVATE bcrypt)
+        utpp_test_exe(utpp_mm_locostart_mut${_m} tests/LocoStartTest.cpp src/mm/MotionAdapter.hpp src/mm/MotionTrajectory.hpp src/MotionDriver.hpp
+            DEFS UTPP_LOCOSTART_MUTATION=${_m} LIBS bcrypt)
         add_test(NAME utpp_mm_locostart_mut${_m} COMMAND utpp_mm_locostart_mut${_m}
                  "${CMAKE_CURRENT_SOURCE_DIR}/tests/data/loco_start_feeds_20261031_2255.txt"
                  "${_utpp_ls_data}/utpp_motion_woman_knee_twistfix_slide"

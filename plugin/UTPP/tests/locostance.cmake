@@ -14,10 +14,7 @@ if(EXISTS "${_utpp_ls_data}/utpp_motion_woman_knee_twistfix_slide.utppmm"
    AND EXISTS "${_utpp_ls_ov}" AND EXISTS "${_utpp_ls_style}")
     set(_utpp_ls_args "${CMAKE_CURRENT_SOURCE_DIR}/tests/data/loco_feeds_20261031_2255.txt"
         "${_utpp_ls_data}/utpp_motion_woman_knee_twistfix_slide" "${_utpp_ls_ov}" "${_utpp_ls_style}")
-    add_executable(utpp_mm_loco_stance_test tests/LocoStanceTest.cpp src/mm/Overlay.hpp src/mm/MotionPose.hpp src/mm/ChooserMatcher.hpp)
-    target_compile_features(utpp_mm_loco_stance_test PRIVATE cxx_std_20)
-    target_compile_options(utpp_mm_loco_stance_test PRIVATE ${UTPP_WARNINGS} /EHsc)
-    target_link_libraries(utpp_mm_loco_stance_test PRIVATE bcrypt)
+    utpp_test_exe(utpp_mm_loco_stance_test tests/LocoStanceTest.cpp src/mm/Overlay.hpp src/mm/MotionPose.hpp src/mm/ChooserMatcher.hpp LIBS bcrypt)
     add_test(NAME utpp_mm_loco_stance_test COMMAND utpp_mm_loco_stance_test ${_utpp_ls_args})
     # Mutations (UTPP_LOCOSTANCE_MUTATION=N in src/mm/Overlay.hpp + src/mm/MotionPose.hpp), each must print its own FAIL line
     # (PASS_REGULAR_EXPRESSION ignores the exit code, so a setup error cannot count as a killed mutant):
@@ -28,11 +25,8 @@ if(EXISTS "${_utpp_ls_data}/utpp_motion_woman_knee_twistfix_slide.utppmm"
     set(_utpp_ls_expect_2 "FAIL RC1 stand -> crouch at [0-9.]+ [(]moving[)]: the overlay keeps")
     set(_utpp_ls_expect_3 "FAIL CR-4 holster / draw inside the crouch -> stand fade")
     foreach(_utpp_ls_mut 1 2 3)
-        add_executable(utpp_mm_loco_stance_mut${_utpp_ls_mut} tests/LocoStanceTest.cpp src/mm/Overlay.hpp src/mm/MotionPose.hpp src/mm/ChooserMatcher.hpp)
-        target_compile_features(utpp_mm_loco_stance_mut${_utpp_ls_mut} PRIVATE cxx_std_20)
-        target_compile_options(utpp_mm_loco_stance_mut${_utpp_ls_mut} PRIVATE ${UTPP_WARNINGS} /EHsc)
-        target_compile_definitions(utpp_mm_loco_stance_mut${_utpp_ls_mut} PRIVATE UTPP_LOCOSTANCE_MUTATION=${_utpp_ls_mut})
-        target_link_libraries(utpp_mm_loco_stance_mut${_utpp_ls_mut} PRIVATE bcrypt)
+        utpp_test_exe(utpp_mm_loco_stance_mut${_utpp_ls_mut} tests/LocoStanceTest.cpp src/mm/Overlay.hpp src/mm/MotionPose.hpp src/mm/ChooserMatcher.hpp
+            DEFS UTPP_LOCOSTANCE_MUTATION=${_utpp_ls_mut} LIBS bcrypt)
         add_test(NAME utpp_mm_loco_stance_mut${_utpp_ls_mut} COMMAND utpp_mm_loco_stance_mut${_utpp_ls_mut} ${_utpp_ls_args})
         set_tests_properties(utpp_mm_loco_stance_mut${_utpp_ls_mut} PROPERTIES PASS_REGULAR_EXPRESSION "${_utpp_ls_expect_${_utpp_ls_mut}}")
     endforeach()

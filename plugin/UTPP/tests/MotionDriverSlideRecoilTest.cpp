@@ -8,6 +8,7 @@
 // The -man variants (Male V, W5 2026-11-06) run on the man slide bundle utpp_motion_man_knee_slide.
 // Usage: utpp_motion_driver_slide_recoil_test <data dir> [ignored]
 // UTPP_MOTION_DRIVER_FIX_MUTATION=21 (slide outside the authored recoil domain, the pre-fix gate) must print a FAIL line.
+#define UTPP_HARNESS_KEEP_MAIN // this test calls UnusedIntegrationMain for its child processes
 #define main UnusedIntegrationMain
 #include "MotionDriverIntegrationTest.cpp"
 #undef main
