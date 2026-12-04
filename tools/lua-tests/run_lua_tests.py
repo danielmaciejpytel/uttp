@@ -132,7 +132,8 @@ standalone_globals = {
     "UTPP_CORE_PATH": utpp_core_mod,
 }
 for name in ("test_utpp_reload_gate.lua", "test_utpp_reload_gate_adapter.lua", "test_utpp_deform_probe.lua",
-             "test_utpp_mount_probe.lua", "test_utpp_camera_pose_write.lua", "test_utpp_headlook.lua"):
+             "test_utpp_mount_probe.lua", "test_utpp_camera_pose_write.lua", "test_utpp_headlook.lua",
+             "test_utpp_manifest.lua"):
     own = lua.luaL_newstate()
     assert own, "Lua state unavailable"
     try:

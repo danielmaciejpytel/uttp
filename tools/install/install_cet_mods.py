@@ -1,4 +1,6 @@
-"""Install selected UTPP CET mod folders (our own files) into the game with backup of existing files."""
+"""Install selected UTPP CET mod folders (our own files) into the game with backup of existing files.
+utpp_core carries the compatibility manifest id: after a change of the id a CET-only install also needs the matching
+UTPP.dll and utpp_manifest.reds, otherwise the game reports the mismatch."""
 import hashlib, json, os, shutil, subprocess, sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))   # the tools folder

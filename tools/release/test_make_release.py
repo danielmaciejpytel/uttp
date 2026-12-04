@@ -316,6 +316,51 @@ class ParriedGraph(unittest.TestCase):
         self.assertEqual([i for i in F.items if i["level"] in ("FAIL", "WARN")], [])
 
 
+class ManifestParts(unittest.TestCase):
+    """The packer refuses a package whose DLL, redscript file and CET file do not carry the code tree's manifest id."""
+    TREE = HERE.parents[1]
+
+    def setUp(self):
+        self.gen = mr.load_manifest_generator(self.TREE)
+        self.texts = {mr.P_CET + "utpp_core/utpp_manifest.lua": (self.TREE / self.gen.LUA).read_text(encoding="ascii"),
+                      mr.P_REDS + "utpp_manifest.reds": (self.TREE / self.gen.REDS).read_text(encoding="ascii")}
+        self.want = self.gen.parse_id(self.gen.LUA, self.texts[mr.P_CET + "utpp_core/utpp_manifest.lua"])
+        self.dll = b"\0x\0" + (self.gen.MARKER + self.want).encode("ascii") + b"\0"
+
+    def findings(self, texts, dll):
+        F = mr.Findings()
+        mr.check_manifest_parts(texts, dll, F, self.gen, self.want)
+        return F.items
+
+    def test_matching_parts_pass(self):
+        self.assertEqual(self.findings(self.texts, self.dll), [])
+
+    def test_committed_files_equal_the_sources(self):
+        self.assertEqual(self.gen.compute(), self.want)
+        for rel, text in self.gen.render(self.want).items():
+            self.assertEqual((self.TREE / rel).read_bytes(), text.encode("ascii"), rel)
+
+    def test_each_mismatching_or_missing_part_fails(self):
+        for rel in list(self.texts):
+            for bad in (self.texts[rel].replace(self.want, "0" * 16), None):
+                texts = dict(self.texts)
+                if bad is None:
+                    del texts[rel]
+                else:
+                    texts[rel] = bad
+                found = self.findings(texts, self.dll)
+                self.assertEqual(len(found), 1, found)
+                self.assertIn(rel, str(found[0]))
+        for dll in (None, b"no marker", self.dll.replace(self.want.encode(), b"0" * 16)):
+            found = self.findings(self.texts, dll)
+            self.assertEqual(len(found), 1, found)
+            self.assertIn(mr.DLL_REL, str(found[0]))
+
+    def test_parts_are_in_the_ship_list(self):
+        rels = {rel for rel, _, _ in mr.CODE}
+        self.assertTrue(set(self.texts) <= rels)
+
+
 class ShipLists(unittest.TestCase):
     def all_paths(self):
         p = [r for r, _, _ in mr.DATA] + [r for r, _, _ in mr.DATA_NUE] + [r for r, _ in mr.DATA_PENDING]

@@ -43,6 +43,7 @@ report/manifest go to <out>\\dryrun\\. Exit code 0 = no FAIL finding, 1 = at lea
 import argparse
 import datetime
 import hashlib
+import importlib.util
 import json
 import os
 import re
@@ -226,10 +227,10 @@ CODE = [
               "utpp_crosshair.reds", "utpp_reticle.reds", "utpp_itemplane.reds", "utpp_loothead.reds", "utpp_locomotion.reds",
               "utpp_weapon_restriction.reds", "utpp_vehicle_exit.reds", "utpp_vehicle_anim.reds", "utpp_traversal.reds",
               "utpp_gamelook_exit.reds", "utpp_modsettings.reds", "utpp_modsettings_bridge.reds", "utpp_shoulder_input.reds",
-              "utpp_ragdoll.reds"]   # utpp.reds / utpp_bodyturn.reds call UTPPRgBusy / UTPPRgKnockdownFeed (2026-11-03)
+              "utpp_manifest.reds", "utpp_ragdoll.reds"]   # utpp.reds / utpp_bodyturn.reds call UTPPRgBusy / UTPPRgKnockdownFeed (2026-11-03)
 ] + [
     (P_CET + m + "/" + f, "cet/" + m + "/" + f, "core")
-    for m, f in [("utpp_core", "init.lua"), ("utpp_camera", "init.lua"), ("utpp_camera", "camera_math.lua"),
+    for m, f in [("utpp_core", "init.lua"), ("utpp_core", "utpp_manifest.lua"), ("utpp_camera", "init.lua"), ("utpp_camera", "camera_math.lua"),
                  ("utpp_body", "init.lua"), ("utpp_body", "body_parts.lua"), ("utpp_bodyturn", "init.lua"),
                  ("utpp_perspective", "init.lua"), ("utpp_motion", "init.lua"), ("utpp_vehiclecam", "init.lua"),
                  ("utpp_loothead", "init.lua")]
@@ -1209,6 +1210,26 @@ def check_pose_stage(dll_bytes, F):
               "writes the pose in the FK stage); rebuild it")
 
 
+def load_manifest_generator(code_tree):
+    """tools/settings/gen_manifest.py of the code tree being packaged."""
+    spec = importlib.util.spec_from_file_location("utpp_gen_manifest", Path(code_tree) / "tools" / "settings" / "gen_manifest.py")
+    gen = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(gen)
+    return gen
+
+
+def check_manifest_parts(rel_to_text, dll_bytes, F, gen, want):
+    """The shipped DLL, redscript file and CET file carry the compatibility manifest id of the code tree's sources (want)."""
+    for rel, src in ((P_CET + "utpp_core/utpp_manifest.lua", gen.LUA), (P_REDS + "utpp_manifest.reds", gen.REDS)):
+        text = rel_to_text.get(rel)
+        got = gen.parse_id(src, text) if text is not None else None
+        if got != want:
+            F.add("FAIL", "manifest", rel, "manifest id %s, the code tree gives %s (run tools/settings/gen_manifest.py)"
+                  % (got or "missing", want))
+    if dll_bytes is None or (gen.MARKER + want).encode("ascii") not in dll_bytes:
+        F.add("FAIL", "manifest", DLL_REL, "the DLL does not carry manifest id %s (built from other sources: rebuild it)" % want)
+
+
 def check_required(rel_to_text, F, names):
     """The Animation pack and Diagnostic logs menu entries, the diagnostic defaults and the README / licence texts must be staged;
     no early pose file of any name (the stage is built in; such a file can only turn it off)."""
@@ -1620,6 +1641,11 @@ def main():
     mode_e = next((e for e in entries if e.rel == SKIN_MODE_REL), None)
     dll_e = next((e for e in entries if e.kind == "dll"), None)
     check_pose_stage(dll_e.data if dll_e else None, F)
+    try:
+        manifest_gen = load_manifest_generator(tree_root)
+        check_manifest_parts(texts, dll_e.data if dll_e else None, F, manifest_gen, manifest_gen.compute())
+    except (Exception, SystemExit) as ex:
+        F.add("FAIL", "manifest", str(tree_root), "the manifest id of the code tree cannot be computed: %s" % ex)
     check_skin_helpers({e.rel: e.sha for e in entries}, mode_e.data if mode_e else None, approved, approved_err,
                        dll_e.data if dll_e else None, F)
     check_forbidden_names([e.rel for e in entries], args.nue, F)

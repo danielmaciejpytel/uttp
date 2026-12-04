@@ -2147,6 +2147,7 @@ function M.ResetNoticeTick(dt, playing)
   S.resetNotice = false
   R.shown = ok == true
   pcall(M.Save)
+  if R.shown then M.manifest.hold = M.RESET_NOTICE_SECONDS end
   if R.shown then
     M.Log("settings reset: message shown" .. (S.resetDropped ~= nil and (" (" .. S.resetDropped .. " stored values dropped at "
       .. "this start)") or " (the reset was done at an earlier start)")
@@ -2155,6 +2156,106 @@ function M.ResetNoticeTick(dt, playing)
     M.Log("settings reset: the message could not be shown (" .. tostring(res) .. ")")
   end
   return R.shown
+end
+
+-- ================================================================ compatibility manifest
+-- UTPP.dll, the redscript files and the CET modules carry one generated id (tools/settings/gen_manifest.py). It is compared
+-- once: at onInit when both game calls answer there, otherwise after MANIFEST_MISSING_AFTER seconds with a player (a call
+-- that still fails then counts as "missing": an older or absent DLL / script file). One log line; on a mismatch one message
+-- on the screen, sent like the settings reset message (M.ResetNoticeTick) and after it.
+M.MANIFEST_TEXT = "Ultimate Third Person Project: the mod files do not match each other or UTPP.dll did not load. "
+  .. "Please reinstall the whole mod (game version 2.50 is required)."
+-- only the redscript id is missing (DLL and CET files match): old script files, or the game scripts did not compile
+M.MANIFEST_SCRIPTS_TEXT = "Ultimate Third Person Project: its game scripts did not load. Please reinstall the whole mod. "
+  .. "If this message stays, the script compilation failed: check that redscript, RED4ext and Codeware are installed "
+  .. "and up to date for game version 2.50; another script mod can also cause it."
+M.MANIFEST_MISSING_AFTER = 3.0
+M.MANIFEST_RETRY = 0.5
+
+local function loadManifest()
+  local ok, t = pcall(require, "utpp_manifest")
+  if not ok or type(t) ~= "table" then ok, t = pcall(dofile, "utpp_manifest.lua") end
+  if (not ok or type(t) ~= "table") and type(UTPP_CORE_PATH) ~= "nil" then -- offline tests: next to this file
+    ok, t = pcall(dofile, (string.gsub(tostring(UTPP_CORE_PATH), "init%.lua$", "utpp_manifest.lua")))
+  end
+  if ok and type(t) == "table" and type(t.id) == "string" and t.id ~= "" then return t.id end
+  return nil
+end
+
+-- api (offline tests): dll(), scripts(), notify(text, seconds); in the game the Game.* calls
+function M.ManifestReset(api, cetId)
+  M.manifest = { api = api, cet = cetId, verdict = nil, waited = 0, retry = 0, notice = false, hold = 0 }
+end
+M.ManifestReset(nil, loadManifest())
+
+local function manifestRead(field, native)
+  local api = M.manifest.api
+  local ok, id = pcall(function()
+    if api then return api[field]() end
+    return Game[native]()
+  end)
+  if ok and type(id) == "string" and id ~= "" then return id end
+  return nil
+end
+
+-- compares and logs once; final = a call that fails now counts as missing. Returns the verdict (nil = not decided yet).
+function M.ManifestCheck(final)
+  local X = M.manifest
+  if X.verdict then return X.verdict end
+  local dll = manifestRead("dll", "UTPPGetManifestId")
+  local scripts = manifestRead("scripts", "UTPPScriptsManifestId")
+  if not final and (dll == nil or scripts == nil) then return nil end
+  local cet = X.cet
+  if cet ~= nil and dll == cet and scripts == cet then
+    X.verdict = "compatible"
+    M.Log("manifest compatible id=" .. cet)
+  else
+    local noScripts = cet ~= nil and dll == cet and scripts == nil
+    X.verdict, X.notice = "mismatch", true
+    X.text = noScripts and M.MANIFEST_SCRIPTS_TEXT or M.MANIFEST_TEXT
+    M.Log("manifest MISMATCH dll=" .. (dll or "missing") .. " cet=" .. (cet or "missing") .. " scripts=" .. (scripts or "missing")
+      .. (noScripts and " - reinstall the mod; if it stays, check the redscript compilation (redscript, RED4ext, Codeware)"
+        or " - reinstall the mod"))
+  end
+  return X.verdict
+end
+
+-- the message without the UTPP script function (older or missing redscript files): the game's own warning message
+local function manifestShowDirect(text, seconds)
+  local msg = SimpleScreenMessage.new()
+  msg.isShown, msg.duration, msg.message = true, seconds, text
+  local defs = Game.GetAllBlackboardDefs()
+  Game.GetBlackboardSystem():Get(defs.UI_Notifications):SetVariant(defs.UI_Notifications.WarningMessage, ToVariant(msg), true)
+  return true
+end
+
+-- one step per onUpdate with a player; playing = neither a menu nor the pause screen is open
+function M.ManifestTick(dt, playing)
+  local X = M.manifest
+  dt = (type(dt) == "number" and dt == dt and dt > 0 and dt < 5) and dt or 0
+  if not X.verdict then
+    X.waited, X.retry = X.waited + dt, X.retry - dt
+    local final = X.waited >= M.MANIFEST_MISSING_AFTER
+    if not final and X.retry > 0 then return end
+    X.retry = M.MANIFEST_RETRY
+    M.ManifestCheck(final)
+  end
+  if not X.notice or not playing then return end
+  if S.resetNotice then return end -- both use the one warning message of the game: the reset message goes first
+  if X.hold > 0 then X.hold = X.hold - dt; return end
+  local R = M.resetNotice
+  X.played = (X.played or 0) + dt
+  if not ((R.ready and X.played >= M.RESET_NOTICE_DELAY) or X.played >= M.RESET_NOTICE_FALLBACK) then return end
+  local ok, res
+  if X.api then
+    ok, res = pcall(X.api.notify, X.text, M.RESET_NOTICE_SECONDS)
+  else
+    ok, res = pcall(function() return Game.UTPPShowMessage(X.text, M.RESET_NOTICE_SECONDS) end)
+    if not ok then ok, res = pcall(manifestShowDirect, X.text, M.RESET_NOTICE_SECONDS) end
+  end
+  if ok and res == false then return end -- no game session yet: next frame
+  X.notice = false
+  if not ok then M.Log("manifest: the message could not be shown (" .. tostring(res) .. ")") end
 end
 
 M.Register({ key = M.DIAG_KEY, section = "general", type = "choice", default = "off",
@@ -3522,6 +3623,7 @@ if type(registerForEvent) == "function" then
       S.resetDropped ~= nil and ("reset to the defaults (" .. S.resetDropped .. " stored values dropped)")
         or (next(S.stored) ~= nil and "loaded" or "defaults"),
       tostring(M.Effective("headLook.impl")), tostring(M.Effective("lootView.impl"))))
+    pcall(M.ManifestCheck, false)
     -- motion matching switches (applied now: play needs MM without console commands)
     pcall(M.SetupMMSettings, function(on) return Game.UTPPSetMMEnabled(on) end, function(on) return Game.UTPPSetMMTrace(on) end,
       { setHoldPose = function(on) return Game.UTPPSetMMHoldPose(on) end,
@@ -3607,6 +3709,7 @@ if type(registerForEvent) == "function" then
     local menu = inMenu()
     pcall(M.DiagTick, dt, not menu)
     pcall(M.ResetNoticeTick, dt, not menu)
+    pcall(M.ManifestTick, dt, not menu)
     pcall(M.PackSend, clock, newSession)
     pcall(M.SyncHoldPose, "session") -- a call that failed earlier is repeated here
     if M.pack.pending then
