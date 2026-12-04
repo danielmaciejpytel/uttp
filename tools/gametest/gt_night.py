@@ -1534,6 +1534,59 @@ def overall_with_macros(overall: str | None, failures: list[dict], invalid: list
     return 'FAIL' if (failures or invalid or overall != 'PASS') else 'PASS'
 
 
+NOT_RUN_VERDICT = 'NOT_RUN'      # overall: nothing was scored
+
+
+def cycle_overall(harness: dict | None, runs, records, failures: list[dict], invalid: list[dict]) -> dict:
+    """The verdict of a whole cycle: {'overall', 'reason', 'observation_only'}. `harness` is the harness summary (None = no
+    analysis, {'error': ..} = it crashed), `runs` the judged plan runs, `records` the judged scenario records. Pure.
+
+    FAIL     a harness verdict FAIL or a failed / INVALID macro
+    INVALID  played runs could not be judged: no analysis, a crashed analysis or one without a verdict
+    NOT_RUN  nothing was scored. observation_only: nothing was meant to be scored - no played step declares metrics, every
+             scenario record with a verdict is a SKIP expected from the run's configuration ('expected_skip': a case that does
+             not exist for this body, keyboard input in a background run), and there is a played step (probe, film and diagnostic
+             sets) or such a skip. Any other skip, or a step with metrics that gave no score, is not observation only
+    PASS     at least one harness step or scenario record was scored, and nothing above applies"""
+    def out(overall, reason='', observation_only=False):
+        return {'overall': overall, 'reason': reason, 'observation_only': observation_only}
+    runs, records = list(runs or []), list(records or [])
+    error = (harness or {}).get('error')
+    verdict = None if error else (harness or {}).get('overall')
+    if failures or invalid:
+        return out('FAIL', macro_result_text(failures, invalid))
+    if verdict == 'FAIL':
+        counts = ', '.join(f'{k} {v}' for k, v in (harness.get('counts') or {}).items() if v)
+        aborted = len(harness.get('aborted_runs') or [])
+        return out('FAIL', 'harness steps: ' + (counts or 'no step rows') + (f', {aborted} aborted runs' if aborted else ''))
+    if error:
+        return out('INVALID', f'the analysis crashed: {error}')
+    if harness is None and runs:
+        return out('INVALID', 'the played runs were not analysed (no mod log)')
+    if harness is not None and verdict != 'PASS':
+        return out('INVALID', f'the analysis gave no verdict ({verdict!r})')
+    counts = (harness or {}).get('counts') or {}
+    if counts.get('PASS') or counts.get('FAIL') or any(r.get('verdict') == 'PASS' for r in records):
+        return out('PASS')
+    steps = [s for r in runs for s in r.get('steps') or []]
+    judged = [r for r in records if r.get('verdict')]
+    if (steps or judged) and not any(s.get('metrics', True) for s in steps) \
+            and all(r['verdict'] == 'SKIP' and r.get('expected_skip') for r in judged):
+        expected = sorted({str(r.get('skip_reason')) for r in judged})
+        return out(NOT_RUN_VERDICT, f'only expected skips: {"; ".join(expected)}' if expected else 'no played step declares metrics',
+                   observation_only=True)
+    skips = sorted({str(r['skip_reason']) for r in records if r.get('skip_reason')})
+    return out(NOT_RUN_VERDICT, 'nothing was scored' + (f' (skipped: {"; ".join(skips)})' if skips else ''))
+
+
+def result_with_overall(result: str | None, verdict: dict) -> str | None:
+    """The cycle result after the verdict: an 'ok' cycle stays 'ok' only with overall PASS or as an observation-only run. Any
+    other result already says why the cycle is not ok and is kept."""
+    if result != 'ok' or verdict['overall'] == 'PASS' or verdict['observation_only']:
+        return result
+    return f'harness {verdict["overall"]}: {verdict["reason"]}'
+
+
 # ---------------------------------------------------------------------------------------------- game blocks the weapon
 
 def blocked_weapon_events(text: str) -> list[dict]:
