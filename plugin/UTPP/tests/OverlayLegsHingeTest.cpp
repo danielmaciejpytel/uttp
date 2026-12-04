@@ -34,20 +34,15 @@
 #include "../src/mm/MotionDatabase.hpp"
 #include "../src/mm/Overlay.hpp"
 #include "../src/mm/OverlayFile.hpp"
+#include "TestCheck.hpp"
 
 using namespace utpp::mm;
 using namespace utpp::mm::ov;
 using Form = LayerInputs::LegsForm;
 
-static int g_pass = 0, g_fail = 0;
-static void Check(bool aOk, const std::string& aWhat)
-{
-    if (aOk)
-        ++g_pass;
-    else
-        ++g_fail;
-    std::printf("%s %s\n", aOk ? "PASS" : "FAIL", aWhat.c_str());
-}
+using testcheck::lines::Check;
+using testcheck::lines::g_pass;
+using testcheck::lines::g_fail;
 
 struct KneeBand
 {

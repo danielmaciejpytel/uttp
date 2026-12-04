@@ -28,24 +28,16 @@
 
 #include "../src/mm/MotionDatabase.hpp"
 #include "../src/mm/MiniJson.hpp"
+#include "TestCheck.hpp"
 
 using namespace utpp::mm;
 using namespace utpp::mm::motion;
 namespace json = utpp::json;
 
-static int g_pass = 0;
-static int g_fail = 0;
+using testcheck::failonly::Check;
+using testcheck::failonly::g_pass;
+using testcheck::failonly::g_fail;
 
-static void Check(bool aOk, const std::string& aWhat)
-{
-    if (aOk)
-        ++g_pass;
-    else
-    {
-        ++g_fail;
-        std::printf("FAIL: %s\n", aWhat.c_str());
-    }
-}
 
 static bool ReadBytes(const char* aPath, std::vector<uint8_t>& aOut)
 {

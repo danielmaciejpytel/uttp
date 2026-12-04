@@ -24,15 +24,13 @@
 #include <limits>
 
 #include "../src/mm/Steering.hpp"
+#include "TurnHostCommon.hpp"
 namespace utpp::motiondriver
 {
 void TestSetMapSpeedConverter(int32_t aBits, float aFriction, float aMaxTurnDeg); // MapConfig::speedConverter (-1 = the default)
 }
 namespace
 {
-constexpr float kDegT = mm::integ::kDegToRad;
-float WrapT(float a) { return std::remainder(a, 360.0f); }
-
 // Recorded game flicks (run and sprint, Female V): the stick sits in the dead zone for about 0.05 s while the capsule slows (about
 // 25 m/s^2 running, 50 m/s^2 sprinting); the stick then points behind with the sprint state gone (the turn is a run turn) while the
 // capsule still moves ahead for about 0.03 s, then its velocity reverses at once.
@@ -55,29 +53,6 @@ bool PhaseFrameHook(const int32_t* aBaseGameIndex, uint32_t aBaseBones, motionho
     g_pf.off[1] = g_pf.root ? aOut.rootOffsetY : 0.0f;
     g_pf.off[2] = g_pf.root ? aOut.rootOffsetYaw : 0.0f;
     return ok;
-}
-
-// authored ROOT turn of a clip over all its frames (deg, + = left)
-float ClipTurnDeg(const mm::motion::MotionDatabase& aDb, int32_t aClip)
-{
-    if (aClip < 0 || static_cast<uint32_t>(aClip) >= aDb.NumClips())
-        return 0.0f;
-    const auto& cl = aDb.Clip(static_cast<uint32_t>(aClip));
-    double t = 0;
-    for (uint32_t f = 0; f < cl.numFrames; ++f)
-        t += aDb.Root(cl.firstFrame + f).dyaw;
-    return static_cast<float>(t) / kDegT;
-}
-
-bool ParsePick(int32_t& aClip, float& aTime)
-{
-    const std::string pk = StatusField(motiondriver::Status(), "pick=clip:");
-    const size_t at = pk.find('@'), sl = pk.find("/db");
-    if (at == std::string::npos || sl == std::string::npos || sl <= at)
-        return false;
-    aClip = std::atoi(pk.substr(0, at).c_str());
-    aTime = static_cast<float>(std::atof(pk.substr(at + 1, sl - at - 1).c_str()));
-    return true;
 }
 
 struct FlickRun
@@ -110,18 +85,12 @@ FlickRun RunFlick(const Rig& aRig, const mm::motion::MotionDatabase& aDb, const 
     const float dt = 1.0f / aHz;
     const float speed = aSprint ? kSprintSpeed : kRunSpeed, decel = aSprint ? 50.0f : 25.0f;
     const int stand = int(aHz * 0.5f), flick = int(aHz * aFlickS), total = flick + int(aHz * 1.5f);
-    motionhost::FeedInput f;
-    f.tppActive = true;
-    f.haveAir = true;
-    f.onGround = true;
-    f.distToGround = 0;
-    f.psmBlock = mm::integ::kPsmWeaponKnown;
+    motionhost::FeedInput f = GroundedFeed();
     float yaw = 0, vx = 0, vy = 0, px = 0, py = 0;
     bool turnDone = false, picked = false;
     int32_t lastClip = -1;
     float lastTime = 0;
-    float lockPath[2] = {0, 0}, prevToe[2][2] = {{0, 0}, {0, 0}};
-    bool prevC[2] = {false, false};
+    PlantedToePath toes;
     for (int i = 0; i < total; ++i)
     {
         const bool after = i >= flick;
@@ -143,17 +112,7 @@ FlickRun RunFlick(const Rig& aRig, const mm::motion::MotionDatabase& aDb, const 
         const float sp = after ? kRunSpeed : speed; // run speed after the flick (sprint released)
         const float dvx = (moving && !slowing ? -std::sin(target * kDegT) * sp : 0.0f) - vx,
                     dvy = (moving && !slowing ? std::cos(target * kDegT) * sp : 0.0f) - vy;
-        const float dv = std::hypot(dvx, dvy), lim = slowing ? 0.0f : 8.0f * dt;
-        if (dv > lim)
-        {
-            vx += dvx * lim / dv;
-            vy += dvy * lim / dv;
-        }
-        else
-        {
-            vx += dvx;
-            vy += dvy;
-        }
+        ApproachVelocity(vx, vy, dvx, dvy, slowing ? 0.0f : 8.0f * dt);
         f.dt = dt;
         f.velWorld[0] = vx;
         f.velWorld[1] = vy;
@@ -196,30 +155,7 @@ FlickRun RunFlick(const Rig& aRig, const mm::motion::MotionDatabase& aDb, const 
         }
         // planted toe world path: drawn root = capsule (integrated feed velocity, fed actor yaw) + root offset of the frame
         if (window && ReadPublished())
-        {
-            const float c0 = std::cos(yaw * kDegT), s0 = std::sin(yaw * kDegT);
-            const float rx = px + c0 * g_pf.off[0] - s0 * g_pf.off[1], ry = py + s0 * g_pf.off[0] + c0 * g_pf.off[1];
-            const float ry2 = yaw * kDegT + g_pf.off[2], c = std::cos(ry2), sn = std::sin(ry2);
-            for (int side = 0; side < 2; ++side)
-            {
-                float m[3];
-                const bool con = havePick && ContactAt(aDb, clip, clipTime, side) >= 0.5f && aToe[side] >= 0 && ModelPos(g_read, aRig, aToe[side], m);
-                if (con)
-                {
-                    const float w[2] = {rx + c * m[0] - sn * m[1], ry + sn * m[0] + c * m[1]};
-                    if (prevC[side])
-                        lockPath[side] += std::hypot(w[0] - prevToe[side][0], w[1] - prevToe[side][1]) * 100.0f;
-                    prevToe[side][0] = w[0];
-                    prevToe[side][1] = w[1];
-                }
-                else if (prevC[side])
-                {
-                    out.lockPathCm = std::fmax(out.lockPathCm, lockPath[side]);
-                    lockPath[side] = 0;
-                }
-                prevC[side] = con;
-            }
-        }
+            toes.Add(havePick, aDb, clip, clipTime, aRig, aToe, yaw, px, py, g_pf.off);
         if (havePick)
         {
             lastClip = clip;
@@ -234,7 +170,7 @@ FlickRun RunFlick(const Rig& aRig, const mm::motion::MotionDatabase& aDb, const 
         if (i == flick + int(aHz * 1.0f))
             out.yawAt1s = yaw;
     }
-    out.lockPathCm = std::fmax(out.lockPathCm, std::fmax(lockPath[0], lockPath[1]));
+    out.lockPathCm = toes.Result();
     out.searches = motiondriver::TestTurnFootPhaseSearches() - searches0;
     const motiondriver::TurnFootOutcome outcome1 = motiondriver::TestTurnFootPhaseOutcome();
     out.outcome = {outcome1.kept - outcome0.kept, outcome1.changed - outcome0.changed, outcome1.refused - outcome0.refused};
@@ -283,14 +219,8 @@ int main(int argc, char** argv)
         Check(RigFromDb(DataPaths(argv[1], bd.body).files.db, rig, &db), std::string(bd.body) + ": rig from the motion database");
         if (!db)
             continue;
-        int32_t toe[2] = {-1, -1};
-        for (uint32_t b = 0; b < db->NumBones(); ++b)
-        {
-            if (db->BoneName(b) == "LeftToeBase")
-                toe[0] = static_cast<int32_t>(b);
-            if (db->BoneName(b) == "RightToeBase")
-                toe[1] = static_cast<int32_t>(b);
-        }
+        int32_t toe[2];
+        FindToes(*db, toe);
         motiondriver::SetEnabled(false);
         motiondriver::SetPathsOverride(bd.index, DataPaths(argv[1], bd.body));
         motiondriver::SetRigBody(bd.index);

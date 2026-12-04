@@ -26,20 +26,16 @@
 
 #include "../src/mm/MotionPose.hpp"
 #include "TestFailFast.hpp"
+#include "TestCheck.hpp"
 
 using namespace utpp::mm;
 using namespace utpp::mm::ov;
 
 namespace
 {
-int g_pass = 0, g_fail = 0;
-void Check(bool aOk, const std::string& aWhat)
-{
-    (aOk ? g_pass : g_fail)++;
-    std::printf("%s %s\n", aOk ? "PASS" : "FAIL", aWhat.c_str());
-    if (!aOk)
-        UtppFailFastNote(std::string("FAIL ") + aWhat);
-}
+using testcheck::linesstop::Check;
+using testcheck::linesstop::g_pass;
+using testcheck::linesstop::g_fail;
 template <class... A> std::string F(const char* aFmt, A... a)
 {
     char b[512];

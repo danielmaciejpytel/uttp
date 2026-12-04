@@ -25,6 +25,7 @@
 #include "../src/MotionHost.hpp"
 #include "../src/State.hpp"
 #include "../src/mm/Steering.hpp"
+#include "TestCheck.hpp"
 
 namespace utpp
 {
@@ -34,12 +35,9 @@ mm::integ::SeqlockBuffer<mm::integ::PoseSnapshot> g_mmPose;
 
 namespace
 {
-int g_pass = 0, g_fail = 0;
-void Check(const char* aName, bool aOk, const std::string& aDetail = {})
-{
-    (aOk ? g_pass : g_fail)++;
-    std::printf("[%s] %s%s%s\n", aOk ? "PASS" : "FAIL", aName, aDetail.empty() ? "" : " -- ", aDetail.c_str());
-}
+using testcheck::bracket::Check;
+using testcheck::bracket::g_pass;
+using testcheck::bracket::g_fail;
 
 std::string ClipName(const std::string& aStatus)
 {

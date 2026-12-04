@@ -34,23 +34,16 @@
 
 #include "../src/mm/MotionTraversal.hpp"
 #include "../src/mm/TraversalContact.hpp"
+#include "TestCheck.hpp"
 
 using namespace utpp::mm::traversal;
 using namespace utpp::mm::traversal::v2;
 
-static int g_pass = 0, g_fail = 0;
+using testcheck::failonly::Check;
+using testcheck::failonly::g_pass;
+using testcheck::failonly::g_fail;
 static Config g_baseCfg; // config of the grid cases
 static bool g_diag = false; // --diag: one line per planned case (rig, case, montage, result, reason, wanted rate, steps, limit)
-static void Check(bool aOk, const std::string& aWhat)
-{
-    if (aOk)
-        ++g_pass;
-    else
-    {
-        ++g_fail;
-        std::printf("FAIL: %s\n", aWhat.c_str());
-    }
-}
 
 static bool ReadAll(const char* aPath, std::string& aOut)
 {

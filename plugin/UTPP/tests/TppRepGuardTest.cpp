@@ -8,24 +8,16 @@
 #include <vector>
 
 #include "world/TppRepGuardCore.hpp"
+#include "TestCheck.hpp"
 
 using namespace utpp::tpprepguard;
 
 namespace
 {
-int g_pass = 0;
-int g_fail = 0;
+using testcheck::failonly::Check;
+using testcheck::failonly::g_pass;
+using testcheck::failonly::g_fail;
 
-void Check(bool aOk, const char* aWhat)
-{
-    if (aOk)
-        ++g_pass;
-    else
-    {
-        ++g_fail;
-        std::printf("FAIL: %s\n", aWhat);
-    }
-}
 
 void GateTests()
 {

@@ -15,20 +15,13 @@
 #include <vector>
 
 #include "../src/mm/BaseTraversal.hpp"
+#include "TestCheck.hpp"
 
 using namespace utpp::mm::traversal;
 
-static int g_pass = 0, g_fail = 0;
-static void Check(bool aOk, const std::string& aWhat)
-{
-    if (aOk)
-        ++g_pass;
-    else
-    {
-        ++g_fail;
-        std::printf("FAIL: %s\n", aWhat.c_str());
-    }
-}
+using testcheck::failonly::Check;
+using testcheck::failonly::g_pass;
+using testcheck::failonly::g_fail;
 
 static bool ReadAll(const char* aPath, std::string& aOut)
 {

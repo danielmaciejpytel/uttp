@@ -33,65 +33,28 @@
 #include <sstream>
 #include <string>
 #include <vector>
+#include "ReplayPoseMath.hpp"
 
 namespace kneetrack
 {
-struct V3
-{
-    double x = 0, y = 0, z = 0;
-};
-inline V3 Sub(V3 a, V3 b) { return {a.x - b.x, a.y - b.y, a.z - b.z}; }
-inline V3 Add(V3 a, V3 b) { return {a.x + b.x, a.y + b.y, a.z + b.z}; }
-inline V3 Mul(V3 a, double s) { return {a.x * s, a.y * s, a.z * s}; }
-inline double Dot(V3 a, V3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
-inline V3 Cross(V3 a, V3 b) { return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x}; }
-inline double Len(V3 a) { return std::sqrt(Dot(a, a)); }
-struct Q
-{
-    double x = 0, y = 0, z = 0, w = 1;
-};
-inline Q QMul(Q a, Q b)
-{
-    return {a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y, a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x,
-            a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w, a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z};
-}
-inline Q QNorm(Q q)
-{
-    const double l = std::sqrt(q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w);
-    return l > 1e-12 ? Q{q.x / l, q.y / l, q.z / l, q.w / l} : Q{};
-}
-inline V3 QRot(Q q, V3 v)
-{
-    const V3 u{q.x, q.y, q.z};
-    const V3 t = Mul(Cross(u, v), 2.0);
-    return Add(Add(v, Mul(t, q.w)), Cross(u, t));
-}
+using replaypose::V3;
+using replaypose::Sub;
+using replaypose::Add;
+using replaypose::Mul;
+using replaypose::Dot;
+using replaypose::Cross;
+using replaypose::Len;
+using replaypose::Q;
+using replaypose::QMul;
+using replaypose::QNorm;
+using replaypose::QRot;
+using replaypose::Fk;
 inline double Wrap(double a) { return std::remainder(a, 360.0); }
 
 struct Leg
 {
     double angle = 0, offsetCm = 0, bendDeg = 180;
 };
-
-// model positions of the bones of one pose block (numBones x 7: px py pz qx qy qz qw, local), parents before children
-inline std::vector<V3> Fk(const float* aPose, const std::vector<int>& aParents)
-{
-    const size_t n = aParents.size();
-    std::vector<V3> p(n);
-    std::vector<Q> q(n);
-    for (size_t b = 0; b < n; ++b)
-    {
-        const float* v = aPose + b * 7;
-        const V3 tl{v[0], v[1], v[2]};
-        const Q ql = QNorm(Q{v[3], v[4], v[5], v[6]});
-        const int par = aParents[b];
-        if (par < 0)
-            p[b] = tl, q[b] = ql;
-        else
-            p[b] = Add(p[size_t(par)], QRot(q[size_t(par)], tl)), q[b] = QMul(q[size_t(par)], ql);
-    }
-    return p;
-}
 
 inline Leg Measure(const std::vector<V3>& aP, int aHipL, int aHipR, int aHip, int aKnee, int aAnkle)
 {
@@ -207,49 +170,15 @@ int main(int argc, char** argv)
     }
 
     // header: bone names / parents, meta layout
-    std::ifstream txt(prefix + ".txt");
-    std::vector<std::string> names;
-    std::vector<int> parents;
-    size_t metaN = 0;
-    std::vector<std::string> meta;
-    for (std::string ln; std::getline(txt, ln);)
-    {
-        std::istringstream ss(ln);
-        std::string k;
-        ss >> k;
-        if (k == "meta")
-        {
-            ss >> metaN;
-            for (std::string m; ss >> m;)
-                meta.push_back(m);
-        }
-        else if (k == "bone")
-        {
-            int idx = 0, par = -1;
-            std::string nm;
-            ss >> idx >> nm >> par;
-            names.push_back(nm);
-            parents.push_back(par);
-        }
-    }
-    txt.close();
-    auto boneOf = [&](const char* aName) {
-        for (size_t b = 0; b < names.size(); ++b)
-            if (names[b] == aName)
-                return int(b);
-        return -1;
-    };
-    auto metaOf = [&](const char* aName) {
-        for (size_t i = 0; i < meta.size(); ++i)
-            if (meta[i] == aName)
-                return int(i);
-        return -1;
-    };
+    const replaypose::Header hdr = replaypose::ReadHeader(prefix + ".txt", [](const std::string&, std::istringstream&) {});
+    const std::vector<std::string>& names = hdr.names, &meta = hdr.meta;
+    const std::vector<int>& parents = hdr.parents;
+    const size_t metaN = hdr.metaN;
+    auto boneOf = [&](const char* aName) { return hdr.BoneOf(aName); };
+    auto metaOf = [&](const char* aName) { return hdr.MetaOf(aName); };
     const int hipL = boneOf("LeftUpLeg"), hipR = boneOf("RightUpLeg"), kneeR = boneOf("RightLeg"), ankR = boneOf("RightFoot");
     const int mT = metaOf("t"), mC = metaOf("contactR"), mCorr = metaOf("corrR_cm");
-    bool parentsOrdered = true;
-    for (size_t b = 0; b < parents.size(); ++b)
-        parentsOrdered = parentsOrdered && parents[b] < int(b);
+    const bool parentsOrdered = hdr.ParentsOrdered();
     if (hipL < 0 || hipR < 0 || kneeR < 0 || ankR < 0 || mT < 0 || mC < 0 || mCorr < 0 || metaN != meta.size() || !parentsOrdered)
     {
         std::printf("KNEETRACK FAIL replay header (bones %zu meta %zu)\n", names.size(), meta.size());

@@ -6,17 +6,15 @@
 #include <cmath>
 #include <cstdio>
 #include <string>
+#include "TestCheck.hpp"
 
 using namespace utpp::mm;
 
 namespace
 {
-int passed = 0, failed = 0;
-void Check(const std::string& name, bool ok)
-{
-    std::printf("%s %s\n", ok ? "PASS" : "FAIL", name.c_str());
-    ok ? ++passed : ++failed;
-}
+using testcheck::named::Check;
+using testcheck::named::passed;
+using testcheck::named::failed;
 void SetRot(float* aBone, float aDeg, int aAxis)
 {
     const float h = 0.5f * aDeg * 3.14159265358979f / 180.0f;

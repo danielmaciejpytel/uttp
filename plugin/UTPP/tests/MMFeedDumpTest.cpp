@@ -33,6 +33,7 @@
 #include "../src/MotionHost.hpp"
 #include "../src/State.hpp"
 #include "../src/mm/FeedDump.hpp"
+#include "TestCheck.hpp"
 
 namespace utpp
 {
@@ -45,12 +46,9 @@ namespace
 namespace fs = std::filesystem;
 namespace fd = utpp::mm::feeddump;
 
-int g_pass = 0, g_fail = 0;
-void Check(const char* aName, bool aOk, const std::string& aDetail = {})
-{
-    (aOk ? g_pass : g_fail)++;
-    std::printf("[%s] %s%s%s\n", aOk ? "PASS" : "FAIL", aName, aDetail.empty() ? "" : " -- ", aDetail.c_str());
-}
+using testcheck::bracket::Check;
+using testcheck::bracket::g_pass;
+using testcheck::bracket::g_fail;
 
 std::vector<std::string> g_logLines;
 void CaptureLog(const char* aLine)

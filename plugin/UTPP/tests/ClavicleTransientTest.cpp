@@ -43,19 +43,14 @@
 #include "../src/mm/MeshArmClavicleLimit.hpp"
 #include "../src/mm/MotionDatabase.hpp"
 #include "../src/mm/OverlayFile.hpp"
+#include "TestCheck.hpp"
 
 using namespace utpp::mm;
 using namespace utpp::mm::ov;
 
-static int g_pass = 0, g_fail = 0;
-static void Check(bool aOk, const std::string& aWhat)
-{
-    if (aOk)
-        ++g_pass;
-    else
-        ++g_fail;
-    std::printf("%s %s\n", aOk ? "PASS" : "FAIL", aWhat.c_str());
-}
+using testcheck::lines::Check;
+using testcheck::lines::g_pass;
+using testcheck::lines::g_fail;
 static std::string F(const char* aFmt, ...)
 {
     char buf[1024];

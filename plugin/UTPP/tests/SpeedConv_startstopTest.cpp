@@ -7,17 +7,15 @@
 #include <cstdio>
 #include <algorithm>
 #include <vector>
+#include "TestCheck.hpp"
 
 using namespace utpp::mm;
 using namespace utpp::mm::adapter;
 using motiontraj::V3;
 
-static int passed = 0, failed = 0;
-static void Check(const char* label, bool ok)
-{
-    std::printf("%s %s\n", ok ? "PASS" : "FAIL", label);
-    ok ? ++passed : ++failed;
-}
+using testcheck::named::Check;
+using testcheck::named::passed;
+using testcheck::named::failed;
 
 static constexpr float kDt = 1.0f / 60.0f;
 static constexpr float kAccel = 800.0f, kBrake = 2000.0f;

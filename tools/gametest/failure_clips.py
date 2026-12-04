@@ -25,6 +25,10 @@ import sys
 from datetime import datetime
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+if HERE not in sys.path:
+    sys.path.insert(0, HERE)
+from run_times import parse_time as _t  # noqa: E402
+
 PROJECT = os.path.abspath(os.path.join(HERE, '..', '..', '..'))
 MEDIA = os.path.join(PROJECT, 'Media')
 FFMPEG = os.path.join(PROJECT, 'Tools', 'pylibs', 'imageio_ffmpeg', 'binaries', 'ffmpeg-win-x86_64-v7.1.exe')
@@ -32,12 +36,6 @@ BAD_STEP = ('FAIL', 'INVALID', 'ABORTED')
 MAX_SCENARIO_S = 80.0   # a 190 s whole-scenario clip was 86 MB, over the 30 MB a remote viewer can receive
 PER_CAUSE = 6           # clips per cause: the first failing item of each scenario first, then the others in time order
 _NUMBER = re.compile(r'-?\d+(?:\.\d+)?')
-
-
-def _t(s):
-    if isinstance(s, datetime):
-        return s
-    return datetime.strptime(s, '%Y-%m-%d %H:%M:%S.%f' if '.' in s else '%Y-%m-%d %H:%M:%S')
 
 
 def _load(p):

@@ -16,17 +16,15 @@
 
 #include "../src/ragdoll/RagdollEpisode.hpp"
 #include "../src/ragdoll/RagdollGuards.hpp"
+#include "TestCheck.hpp"
 
 using namespace utpp::ragdoll;
 
 namespace
 {
-int g_pass = 0, g_fail = 0;
-void Check(bool aOk, const std::string& aWhat, const std::string& aDetail = {})
-{
-    (aOk ? g_pass : g_fail)++;
-    std::printf("%s %s%s%s\n", aOk ? "PASS" : "FAIL", aWhat.c_str(), aDetail.empty() ? "" : " | ", aDetail.c_str());
-}
+using testcheck::detail::Check;
+using testcheck::detail::g_pass;
+using testcheck::detail::g_fail;
 
 bool Is(const Episode& e, EpState s) { return e.State() == s; }
 

@@ -68,6 +68,7 @@
 #include "../src/mm/HipFirePose.hpp" // shot event wait bound (hipfire-*-late / -noshot)
 #include "MotionFixRealFrames.hpp" // motionfix 9a
 #include "TestFailFast.hpp" // mutation early exit (UTPP_TEST_STOP_ON), called from Check()
+#include "DriverTestRig.hpp"
 
 namespace utpp
 {
@@ -187,36 +188,8 @@ motionhost::FeedInput ToInput(const Frame& r)
 }
 
 // ------------------------------------------------------------------ rig = database bones (live player rig must match them)
-struct Rig
-{
-    std::vector<uint64_t> hashes;
-    std::vector<int16_t> parents;
-    uint32_t bones = 0;
-};
-bool RigFromDb(const std::string& aPath, Rig& aRig, std::unique_ptr<mm::motion::MotionDatabase>* aKeep = nullptr)
-{
-    std::ifstream f(aPath, std::ios::binary);
-    if (!f)
-        return false;
-    std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
-    if (bytes.size() < 32)
-        return false;
-    uint64_t rig = 0;
-    std::memcpy(&rig, bytes.data() + 24, sizeof(rig));
-    auto db = std::make_unique<mm::motion::MotionDatabase>();
-    std::string err;
-    if (!db->LoadFromMemory(bytes, rig, err))
-        return false;
-    aRig.bones = db->NumBones();
-    for (uint32_t i = 0; i < db->NumBones(); ++i)
-    {
-        aRig.hashes.push_back(mm::integ::CNameHash(db->BoneName(i)));
-        aRig.parents.push_back(static_cast<int16_t>(db->BoneParent(i)));
-    }
-    if (aKeep)
-        *aKeep = std::move(db);
-    return true;
-}
+using drivertest::Rig;
+using drivertest::RigFromDb;
 motiondriver::Paths DataPaths(const std::string& aData, const char* aBody)
 {
     const std::string b(aBody);
@@ -362,15 +335,7 @@ static int32_t PidOf(const std::string& aCase)
     const size_t at = aCase.find("-pid");
     return at == std::string::npos ? 0 : std::atoi(aCase.c_str() + at + 4);
 }
-std::string StatusField(const std::string& aStatus, const char* aKey)
-{
-    const size_t p = aStatus.find(aKey);
-    if (p == std::string::npos)
-        return {};
-    const size_t s = p + std::strlen(aKey);
-    const size_t e = aStatus.find(' ', s);
-    return aStatus.substr(s, e == std::string::npos ? std::string::npos : e - s);
-}
+using drivertest::StatusField;
 
 // The driver options whose DLL defaults follow the shipped settings (lean, head lean, slide, orientation warp and stride warping on,
 // fixed stick speed). The expectations of the tests that call this were measured with these options off: recorded feeds that ran on

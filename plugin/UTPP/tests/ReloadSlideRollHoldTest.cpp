@@ -20,9 +20,11 @@
 #include <cstdio>
 #include <cstring>
 #include <limits>
+#include "TestCheck.hpp"
 using namespace utpp::mm::reload_contacts_runtime;
-static int g_fail=0,g_pass=0;
-static void Check(bool ok,const char* what){(ok?g_pass:g_fail)++;std::printf("%s %s\n",ok?"PASS":"FAIL",what);}
+using testcheck::lines::Check;
+using testcheck::lines::g_pass;
+using testcheck::lines::g_fail;
 
 // N37 03:39:50.93 k10 (M_Neutral_Slide_FootOut_Into_Rfoot) edge at index 2
 static const float kSlideR_dt[92]={0.01537f,0.01840f,0.01537f,0.01827f,0.01513f,0.01627f,0.01715f,0.01735f,0.01524f,0.01700f,0.01888f,0.01524f,0.01650f,0.01608f,0.01684f,0.01738f,0.01792f,0.01533f,0.01709f,0.01627f,0.01604f,0.01655f,0.01875f,0.01470f,0.01672f,0.01679f,0.01684f,0.01629f,0.01893f,0.01493f,0.01649f,0.01825f,0.01590f,0.01638f,0.01574f,0.01932f,0.01468f,0.01675f,0.01783f,0.01604f,0.01602f,0.01659f,0.01830f,0.02103f,0.01084f,0.01652f,0.01671f,0.01673f,0.01612f,0.01991f,0.01441f,0.01675f,0.01730f,0.01638f,0.01579f,0.02263f,0.01241f,0.01627f,0.01669f,0.01649f,0.01675f,0.01525f,0.01928f,0.01412f,0.01637f,0.01736f,0.01639f,0.01715f,0.01600f,0.01754f,0.01598f,0.01685f,0.01696f,0.01654f,0.02498f,0.01103f,0.01393f,0.01602f,0.01701f,0.01628f,0.01686f,0.01691f,0.01587f,0.01700f,0.01685f,0.01626f,0.01668f,0.01645f,0.01697f,0.01859f,0.01486f,0.01659f};

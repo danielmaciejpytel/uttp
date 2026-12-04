@@ -38,6 +38,8 @@
 #include "../src/mm/MagTap.hpp"
 #include "../src/mm/MotionDatabase.hpp"
 #include "TestFailFast.hpp"
+#include "TestCheck.hpp"
+#include "DriverTestRig.hpp"
 
 namespace mm = utpp::mm;
 namespace motionhost = utpp::motionhost;
@@ -48,31 +50,15 @@ using mm::math::Vec3;
 
 namespace
 {
-int g_pass = 0, g_fail = 0;
-void Check(bool aOk, const char* aWhat, const std::string& aDetail = {})
-{
-    (aOk ? g_pass : g_fail)++;
-    std::printf("%s %s%s%s\n", aOk ? "PASS" : "FAIL", aWhat, aDetail.empty() ? "" : " | ", aDetail.c_str());
-    if (!aOk)
-        UtppFailFastNote(std::string("FAIL ") + aWhat + (aDetail.empty() ? "" : " | ") + aDetail);
-}
+using testcheck::detailstop::Check;
+using testcheck::detailstop::g_pass;
+using testcheck::detailstop::g_fail;
 std::string F(double v) { char b[32]; std::snprintf(b, sizeof b, "%.4f", v); return b; }
-std::string StatusField(const std::string& aStatus, const char* aKey)
-{
-    const size_t p = aStatus.find(aKey);
-    if (p == std::string::npos)
-        return {};
-    const size_t s = p + std::strlen(aKey);
-    const size_t e = aStatus.find(' ', s);
-    return aStatus.substr(s, e == std::string::npos ? std::string::npos : e - s);
-}
+using drivertest::StatusField;
 
-struct Rig
+struct Rig : drivertest::Rig
 {
-    std::vector<uint64_t> hashes;
-    std::vector<int16_t> parents;
     std::vector<std::string> names;
-    uint32_t bones = 0;
     int Find(const char* aName) const
     {
         for (uint32_t i = 0; i < bones; ++i)
@@ -81,27 +67,14 @@ struct Rig
         return -1;
     }
 };
+// drivertest::RigFromDb with the bone names kept
 bool RigFromDb(const std::string& aPath, Rig& aRig)
 {
-    std::ifstream f(aPath, std::ios::binary);
-    if (!f)
+    std::unique_ptr<utpp::mm::motion::MotionDatabase> db;
+    if (!drivertest::RigFromDb(aPath, aRig, &db))
         return false;
-    std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
-    if (bytes.size() < 32)
-        return false;
-    uint64_t rig = 0;
-    std::memcpy(&rig, bytes.data() + 24, sizeof(rig));
-    mm::motion::MotionDatabase db;
-    std::string err;
-    if (!db.LoadFromMemory(bytes, rig, err))
-        return false;
-    aRig.bones = db.NumBones();
-    for (uint32_t i = 0; i < db.NumBones(); ++i)
-    {
-        aRig.hashes.push_back(mm::integ::CNameHash(db.BoneName(i)));
-        aRig.parents.push_back(static_cast<int16_t>(db.BoneParent(i)));
-        aRig.names.emplace_back(db.BoneName(i));
-    }
+    for (uint32_t i = 0; i < db->NumBones(); ++i)
+        aRig.names.emplace_back(db->BoneName(i));
     return true;
 }
 

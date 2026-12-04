@@ -10,17 +10,15 @@
 #include "../src/BaseDatabase.hpp"
 #include "../src/mm/BaseMatcher.hpp"
 #include "../src/mm/SpeedCalibration.hpp"
+#include "TestCheck.hpp"
 
 using namespace utpp::mm;
 
 namespace
 {
-int g_pass = 0, g_fail = 0;
-void Check(const char* aName, bool aOk, const std::string& aDetail = {})
-{
-    (aOk ? g_pass : g_fail)++;
-    std::printf("[%s] %s%s%s\n", aOk ? "PASS" : "FAIL", aName, aDetail.empty() ? "" : " -- ", aDetail.c_str());
-}
+using testcheck::bracket::Check;
+using testcheck::bracket::g_pass;
+using testcheck::bracket::g_fail;
 bool Near(float a, float b, float eps) { return std::fabs(a - b) <= eps; }
 
 // Same state masks as MMDriver::ComputeStateTagMasksLocked (exclude lands on).

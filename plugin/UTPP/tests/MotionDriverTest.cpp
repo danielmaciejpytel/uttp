@@ -35,6 +35,8 @@
 
 #include <windows.h>
 #include <bcrypt.h>
+#include "TestCheck.hpp"
+#include "DriverTestRig.hpp"
 #pragma comment(lib, "bcrypt")
 
 namespace utpp::motiondriver
@@ -47,14 +49,9 @@ using mm::adapter::Fallback;
 
 namespace
 {
-int g_pass = 0, g_fail = 0;
-void Check(bool aOk, const char* aWhat, const std::string& aDetail = {})
-{
-    (aOk ? g_pass : g_fail)++;
-    std::printf("%s %s%s%s\n", aOk ? "PASS" : "FAIL", aWhat, aDetail.empty() ? "" : " | ", aDetail.c_str());
-    if (!aOk)
-        UtppFailFastNote(std::string("FAIL ") + aWhat + (aDetail.empty() ? "" : " | ") + aDetail);
-}
+using testcheck::detailstop::Check;
+using testcheck::detailstop::g_pass;
+using testcheck::detailstop::g_fail;
 
 // Independent SHA-256 of a whole file (own read + CNG), compared with the driver's worker-thread status sha=.
 std::string FileSha256(const std::string& aPath)
@@ -92,36 +89,8 @@ std::string FileSha256(const std::string& aPath)
     return s;
 }
 
-struct Rig
-{
-    std::vector<uint64_t> hashes;
-    std::vector<int16_t> parents;
-    uint32_t bones = 0;
-};
-
-// The armed rig of a test = the database bones themselves (name hash + parent), as the live player rig must match them.
-bool RigFromDb(const std::string& aPath, Rig& aRig)
-{
-    std::ifstream f(aPath, std::ios::binary);
-    if (!f)
-        return false;
-    std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
-    if (bytes.size() < 32)
-        return false;
-    uint64_t rig = 0;
-    std::memcpy(&rig, bytes.data() + 24, sizeof(rig));
-    mm::motion::MotionDatabase db;
-    std::string err;
-    if (!db.LoadFromMemory(bytes, rig, err))
-        return false;
-    aRig.bones = db.NumBones();
-    for (uint32_t i = 0; i < db.NumBones(); ++i)
-    {
-        aRig.hashes.push_back(mm::integ::CNameHash(db.BoneName(i)));
-        aRig.parents.push_back(static_cast<int16_t>(db.BoneParent(i)));
-    }
-    return true;
-}
+using drivertest::Rig;
+using drivertest::RigFromDb;
 
 motiondriver::Paths DataPaths(const std::string& aData, const char* aBody)
 {
@@ -250,15 +219,7 @@ void SnapModel(const mm::integ::PoseSnapshot& s, const Rig& aR, std::vector<mm::
     }
 }
 
-std::string StatusField(const std::string& aStatus, const char* aKey)
-{
-    const size_t p = aStatus.find(aKey);
-    if (p == std::string::npos)
-        return {};
-    const size_t s = p + std::strlen(aKey);
-    const size_t e = aStatus.find(' ', s);
-    return aStatus.substr(s, e == std::string::npos ? std::string::npos : e - s);
-}
+using drivertest::StatusField;
 
 // Steps aN frames; returns the number of frames with a v2 pose applied (all finite, bone map = 0..n-1 of the rig)
 int RunFrames(int aN, uint64_t aRig, const Rig& aR, uint32_t aEffGate, uint32_t aPsmBlock, bool& aFinite, bool& aMapOk)

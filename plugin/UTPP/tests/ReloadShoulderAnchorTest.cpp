@@ -20,9 +20,11 @@
 #include <memory>
 #include <string>
 #include <vector>
+#include "TestCheck.hpp"
 using namespace utpp::mm;
-static int g_pass=0,g_fail=0;
-static void Check(bool ok,const char* what){(ok?g_pass:g_fail)++;std::printf("%s %s\n",ok?"PASS":"FAIL",what);}
+using testcheck::lines::Check;
+using testcheck::lines::g_pass;
+using testcheck::lines::g_fail;
 static void Records(const ov::Pose& p,std::vector<unsigned char>& out)
 {
     out.resize(size_t(p.n)*48);

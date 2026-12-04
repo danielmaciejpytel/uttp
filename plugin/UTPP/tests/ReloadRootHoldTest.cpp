@@ -20,6 +20,7 @@
 #include <cstdio>
 #include <cstring>
 #include <vector>
+#include "TestCheck.hpp"
 
 using namespace utpp::mm;
 using motionRoot::OffsetRoot;
@@ -42,12 +43,9 @@ struct RootEpisode
 #include "data/recording_1215_reload_root.inc"
 
 constexpr float kDeg = math::kPi / 180.f;
-int passed = 0, failed = 0;
-void Check(const char *name, bool ok)
-{
-    std::printf("%s %s\n", ok ? "PASS" : "FAIL", name);
-    ok ? ++passed : ++failed;
-}
+using testcheck::named::Check;
+using testcheck::named::passed;
+using testcheck::named::failed;
 float WrapDeg(float d)
 {
     return float(std::remainder(double(d), 360.0));

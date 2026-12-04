@@ -8,9 +8,11 @@
 #include <cmath>
 #include <cstdio>
 #include <limits>
+#include "TestCheck.hpp"
 using namespace utpp::mm::reload_contacts_runtime;
-static int g_fail=0,g_pass=0;
-static void Check(bool ok,const char* what){(ok?g_pass:g_fail)++;std::printf("%s %s\n",ok?"PASS":"FAIL",what);}
+using testcheck::lines::Check;
+using testcheck::lines::g_pass;
+using testcheck::lines::g_fail;
 
 // N37 03:39:12.36 k5 edge at index 2
 static const float kRun1_dt[34]={0.01541f,0.01845f,0.01541f,0.01843f,0.01518f,0.01608f,0.01706f,0.01673f,0.01609f,0.01714f,0.01921f,0.01391f,0.01650f,0.01659f,0.01651f,0.01745f,0.01636f,0.01801f,0.01591f,0.01628f,0.01668f,0.01670f,0.01689f,0.01809f,0.01495f,0.01674f,0.01761f,0.01582f,0.01662f,0.01858f,0.01469f,0.01701f,0.01565f,0.01687f};

@@ -24,6 +24,7 @@
 #include "../src/mm/AirState.hpp"
 #include "../src/mm/MotionBlendStack.hpp"
 #include "TestFailFast.hpp"
+#include "FeedFixture.hpp"
 
 // the chooser mapping and the air state treat a PSM Fall on a step-down alike
 static_assert(utpp::mm::air::kStepDownPsmFallSeconds == utpp::mm::adapter::kGroundDropPsmFallS &&
@@ -79,75 +80,9 @@ struct Section
     std::vector<Row> rows;
 };
 
-float Num(const std::string& aTok, float aDef = 0.0f) { return aTok == "-" ? aDef : std::strtof(aTok.c_str(), nullptr); }
+using feedfix::Num;
 
-bool LoadFixture(const char* aPath, std::vector<Section>& aOut)
-{
-    std::ifstream f(aPath);
-    if (!f)
-        return false;
-    std::string line;
-    std::vector<std::string> cols;
-    while (std::getline(f, line))
-    {
-        if (!line.empty() && line.back() == '\r')
-            line.pop_back();
-        if (line.rfind("# cols", 0) == 0)
-        {
-            std::istringstream is(line.substr(6));
-            std::string c;
-            cols.clear();
-            while (is >> c)
-                cols.push_back(c);
-            continue;
-        }
-        if (line.empty() || line[0] == '#')
-            continue;
-        if (line.rfind("@slide ", 0) == 0)
-        {
-            std::string name = line.substr(7);
-            name = name.substr(0, name.find(' '));
-            aOut.push_back({name, {}});
-            continue;
-        }
-        if (aOut.empty() || cols.empty())
-            return false;
-        std::istringstream is(line);
-        std::vector<std::string> tok;
-        std::string t;
-        while (is >> t)
-            tok.push_back(t);
-        if (tok.size() != cols.size())
-            return false;
-        auto at = [&](const char* aName) -> const std::string& {
-            for (size_t i = 0; i < cols.size(); ++i)
-                if (cols[i] == aName)
-                    return tok[i];
-            static const std::string kDash = "-";
-            return kDash;
-        };
-        Row r;
-        r.t = std::strtod(at("t").c_str(), nullptr);
-        r.dt = Num(at("dt"));
-        r.vel[0] = Num(at("vx"));
-        r.vel[1] = Num(at("vy"));
-        r.vel[2] = Num(at("vz"));
-        r.mv[0] = Num(at("mvx"));
-        r.mv[1] = Num(at("mvy"));
-        r.yaw = Num(at("yawDeg"));
-        r.cam = Num(at("camDeg"));
-        r.loco = static_cast<int>(Num(at("loco")));
-        r.psm = static_cast<uint32_t>(std::strtoull(at("psm").c_str(), nullptr, 10));
-        r.haveTarget = at("haveTarget") == "1";
-        r.target = Num(at("targetYawDeg"));
-        r.onGround = at("onGround") == "-" ? -1 : static_cast<int>(Num(at("onGround")));
-        r.dist = Num(at("distGround"), -1.0f);
-        r.fall = static_cast<int>(Num(at("psmFall")));
-        r.walk = static_cast<int>(Num(at("walk")));
-        aOut.back().rows.push_back(r);
-    }
-    return !aOut.empty();
-}
+bool LoadFixture(const char* aPath, std::vector<Section>& aOut) { return feedfix::LoadSlides(aPath, aOut); }
 
 // ---- one replay configuration: the knobs under test (production defaults)
 struct Variant

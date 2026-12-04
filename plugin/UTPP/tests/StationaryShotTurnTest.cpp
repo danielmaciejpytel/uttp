@@ -11,6 +11,7 @@
 #include <cmath>
 #include <cstdio>
 #include <string>
+#include "TestCheck.hpp"
 
 using namespace utpp::mm;
 
@@ -24,12 +25,9 @@ struct ShotFrame
 };
 #include "data/recording_1215_shot_turn.inc"
 
-int passed = 0, failed = 0;
-void Check(const char *name, bool ok)
-{
-    std::printf("%s %s\n", ok ? "PASS" : "FAIL", name);
-    ok ? ++passed : ++failed;
-}
+using testcheck::named::Check;
+using testcheck::named::passed;
+using testcheck::named::failed;
 float Diff(float a, float b)
 {
     return std::fabs(std::remainder(a - b, 360.f));

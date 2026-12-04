@@ -14,16 +14,14 @@
 #include <string>
 
 #include "../src/mm/MotionAdapter.hpp"
+#include "TestCheck.hpp"
 
 namespace
 {
 using namespace utpp::mm;
-int g_pass = 0, g_fail = 0;
-void Check(bool aOk, const std::string& aWhat, const std::string& aDetail = {})
-{
-    (aOk ? g_pass : g_fail)++;
-    std::printf("%s %s%s%s\n", aOk ? "PASS" : "FAIL", aWhat.c_str(), aDetail.empty() ? "" : " | ", aDetail.c_str());
-}
+using testcheck::detail::Check;
+using testcheck::detail::g_pass;
+using testcheck::detail::g_fail;
 constexpr float kDt = 1.0f / 60.0f;
 constexpr float kNaN = std::numeric_limits<float>::quiet_NaN();
 

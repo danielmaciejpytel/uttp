@@ -12,6 +12,7 @@
 #include <cstdio>
 #include <string>
 #include <vector>
+#include "TestCheck.hpp"
 
 using namespace utpp::mm::ov;
 
@@ -24,12 +25,9 @@ struct ActionEdge
 };
 #include "data/recording_2108_hipfire_actions.inc"
 
-int passed = 0, failed = 0;
-void Check(const std::string &name, bool ok)
-{
-    std::printf("%s %s\n", ok ? "PASS" : "FAIL", name.c_str());
-    ok ? ++passed : ++failed;
-}
+using testcheck::named::Check;
+using testcheck::named::passed;
+using testcheck::named::failed;
 
 struct Replay
 {

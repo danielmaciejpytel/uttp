@@ -6,16 +6,14 @@
 #include <cmath>
 #include <cstdio>
 #include <vector>
+#include "TestCheck.hpp"
 
 using namespace utpp::mm;
 using namespace utpp::mm::adapter;
 
-static int passed = 0, failed = 0;
-static void Check(const char* label, bool ok)
-{
-    std::printf("%s %s\n", ok ? "PASS" : "FAIL", label);
-    ok ? ++passed : ++failed;
-}
+using testcheck::named::Check;
+using testcheck::named::passed;
+using testcheck::named::failed;
 
 // A straight run along world +y at the game run speed (3.85 m/s after a 0.5 s ramp), aDodgeFrom..aDodgeTo feeds in the dodge state.
 // Returns ChooserState::rateSpeedScale and isStarting of every feed.

@@ -18,17 +18,15 @@
 
 #include "../src/mm/PoseCaptureFormat.hpp"
 #include "PoseCaptureFixture.hpp"
+#include "TestCheck.hpp"
 
 using namespace utpp::mm::posecapture;
 
 namespace
 {
-int g_pass = 0, g_fail = 0;
-void Check(bool aOk, const std::string& aWhat)
-{
-    (aOk ? g_pass : g_fail)++;
-    std::printf("%s %s\n", aOk ? "PASS" : "FAIL", aWhat.c_str());
-}
+using testcheck::lines::Check;
+using testcheck::lines::g_pass;
+using testcheck::lines::g_fail;
 template <class... A> std::string F(const char* aFmt, A... a)
 {
     char b[512];

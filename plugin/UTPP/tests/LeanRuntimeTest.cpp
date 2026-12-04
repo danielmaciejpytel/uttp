@@ -22,22 +22,15 @@
 #include <vector>
 
 #include "../src/mm/LeanRuntime.hpp"
+#include "TestCheck.hpp"
 
 using namespace utpp::mm;
 namespace ln = utpp::mm::lean;
 namespace lr = utpp::mm::leanrt;
 
-static int g_pass = 0, g_fail = 0;
-static void Check(bool aOk, const std::string& aWhat)
-{
-    if (aOk)
-        ++g_pass;
-    else
-    {
-        ++g_fail;
-        std::printf("FAIL: %s\n", aWhat.c_str());
-    }
-}
+using testcheck::failonly::Check;
+using testcheck::failonly::g_pass;
+using testcheck::failonly::g_fail;
 static bool Near(float a, float b, float tol) { return std::fabs(a - b) <= tol; }
 static constexpr float kPi = 3.14159265358979f;
 

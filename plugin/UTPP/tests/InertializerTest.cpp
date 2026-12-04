@@ -25,24 +25,16 @@
 #include <vector>
 
 #include "../src/mm/Inertializer.hpp"
+#include "TestCheck.hpp"
 
 using namespace utpp::mm;
 using math::Quat;
 using math::Vec3;
 
-static int g_pass = 0;
-static int g_fail = 0;
+using testcheck::failonly::Check;
+using testcheck::failonly::g_pass;
+using testcheck::failonly::g_fail;
 
-static void Check(bool aOk, const std::string& aWhat)
-{
-    if (aOk)
-        ++g_pass;
-    else
-    {
-        ++g_fail;
-        std::printf("FAIL: %s\n", aWhat.c_str());
-    }
-}
 
 static float Len(Vec3 v) { return std::sqrt(math::Dot(v, v)); }
 static Quat QZ(float a) { return Quat{0.0f, 0.0f, std::sin(0.5f * a), std::cos(0.5f * a)}; }

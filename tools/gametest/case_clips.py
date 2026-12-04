@@ -38,6 +38,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
 import gt_playground_cases as pgc  # noqa: E402
+from run_times import parse_time as _t  # noqa: E402
 
 DEFAULT_KEY_S = 3.0
 LOG_TS = re.compile(r'^\[(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d+)\]')
@@ -75,12 +76,6 @@ def load_captions(path: str) -> dict:
 
 def ffmpeg_path() -> str:
     return os.path.join(project_root(), 'Tools', 'pylibs', 'imageio_ffmpeg', 'binaries', 'ffmpeg-win-x86_64-v7.1.exe')
-
-
-def _t(s) -> datetime:
-    if isinstance(s, datetime):
-        return s
-    return datetime.strptime(s, '%Y-%m-%d %H:%M:%S.%f' if '.' in s else '%Y-%m-%d %H:%M:%S')
 
 
 def log_parts(run_dir: str) -> list[str]:

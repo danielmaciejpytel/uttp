@@ -21,18 +21,16 @@
 #include "../src/DiagReport.hpp"
 #include "../src/DiagReportRuntime.hpp"
 #include "../src/PathScrub.hpp"
+#include "TestCheck.hpp"
 
 namespace fs = std::filesystem;
 using namespace utpp::diagreport;
 
 namespace
 {
-int g_pass = 0, g_fail = 0;
-void Check(bool aOk, const std::string& aWhat)
-{
-    (aOk ? g_pass : g_fail)++;
-    std::printf("%s %s\n", aOk ? "PASS" : "FAIL", aWhat.c_str());
-}
+using testcheck::lines::Check;
+using testcheck::lines::g_pass;
+using testcheck::lines::g_fail;
 bool Has(const std::string& aText, const std::string& aNeedle) { return aText.find(aNeedle) != std::string::npos; }
 bool HasAbsolutePath(const std::string& aText)
 {

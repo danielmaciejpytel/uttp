@@ -69,6 +69,8 @@
 #include "../src/State.hpp"
 #include "../src/mm/MotionDatabase.hpp"
 #include "TestFailFast.hpp"
+#include "TestCheck.hpp"
+#include "DriverTestRig.hpp"
 
 namespace utpp
 {
@@ -81,14 +83,9 @@ using namespace utpp::mm;
 
 namespace
 {
-int g_pass = 0, g_fail = 0;
-void Check(bool aOk, const std::string& aWhat, const std::string& aDetail = {})
-{
-    (aOk ? g_pass : g_fail)++;
-    std::printf("%s %s%s%s\n", aOk ? "PASS" : "FAIL", aWhat.c_str(), aDetail.empty() ? "" : " | ", aDetail.c_str());
-    if (!aOk)
-        UtppFailFastNote(std::string("FAIL ") + aWhat + (aDetail.empty() ? "" : " | ") + aDetail);
-}
+using testcheck::detailstop::Check;
+using testcheck::detailstop::g_pass;
+using testcheck::detailstop::g_fail;
 std::string F(double v, int p = 3)
 {
     char b[64];
@@ -446,15 +443,7 @@ uint64_t SnapHash(const integ::PoseSnapshot& aS)
     return h;
 }
 
-std::string StatusField(const std::string& aStatus, const char* aKey)
-{
-    const size_t p = aStatus.find(aKey);
-    if (p == std::string::npos)
-        return {};
-    const size_t s = p + std::strlen(aKey);
-    const size_t e = aStatus.find(' ', s);
-    return aStatus.substr(s, e == std::string::npos ? std::string::npos : e - s);
-}
+using drivertest::StatusField;
 
 struct Out
 {

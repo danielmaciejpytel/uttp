@@ -28,6 +28,8 @@ GAMETEST = os.path.normpath(os.path.join(HERE, '..', 'gametest'))
 if GAMETEST not in sys.path:
     sys.path.insert(0, GAMETEST)
 
+from run_times import parse_time as _t  # noqa: E402
+
 FPS = 30
 SIDE_W = 960
 SIDE_H = 1080
@@ -40,12 +42,6 @@ class FilmError(ValueError):
 
 
 # ---------------------------------------------------------------------------------------------- run folders
-def _t(s) -> datetime:
-    if isinstance(s, datetime):
-        return s
-    return datetime.strptime(s, '%Y-%m-%d %H:%M:%S.%f' if '.' in s else '%Y-%m-%d %H:%M:%S')
-
-
 def _load(path: str) -> dict:
     with open(path, encoding='utf-8') as f:
         return json.load(f)

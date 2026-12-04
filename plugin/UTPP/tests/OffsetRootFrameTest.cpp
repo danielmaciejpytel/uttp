@@ -1,14 +1,12 @@
 // World-frame covariance of capsule translation; the spring is part of the oracle.
 #include "../src/mm/OffsetRoot.hpp"
 #include <cstdio>
+#include "TestCheck.hpp"
 
 using namespace utpp::mm;
-static int passed = 0, failed = 0;
-static void Check(const char* name, bool ok)
-{
-    std::printf("%s %s\n", ok ? "PASS" : "FAIL", name);
-    ok ? ++passed : ++failed;
-}
+using testcheck::named::Check;
+using testcheck::named::passed;
+using testcheck::named::failed;
 
 int main(int argc, char** argv)
 {

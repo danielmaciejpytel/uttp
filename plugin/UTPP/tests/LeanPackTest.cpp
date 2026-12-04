@@ -28,23 +28,16 @@
 #include "../src/mm/LeanPack.hpp"
 #include "../src/mm/BlendSpace.hpp"
 #include "../src/mm/MiniJson.hpp"
+#include "TestCheck.hpp"
 
 using namespace utpp::mm;
 using namespace utpp::mm::lean;
 namespace json = utpp::json;
 using Tri = LeanPack::Tri;
 
-static int g_pass = 0, g_fail = 0;
-static void Check(bool aOk, const std::string& aWhat)
-{
-    if (aOk)
-        ++g_pass;
-    else
-    {
-        ++g_fail;
-        std::printf("FAIL: %s\n", aWhat.c_str());
-    }
-}
+using testcheck::failonly::Check;
+using testcheck::failonly::g_pass;
+using testcheck::failonly::g_fail;
 static bool Near(float a, float b, float tol) { return std::fabs(a - b) <= tol; }
 
 static std::vector<uint8_t> ReadAll(const std::string& aPath)

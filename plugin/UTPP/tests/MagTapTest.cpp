@@ -10,6 +10,7 @@
 #include <string>
 
 #include "../src/mm/MagTap.hpp"
+#include "TestCheck.hpp"
 
 namespace mm = utpp::mm;
 namespace magtap = utpp::mm::magtap;
@@ -18,12 +19,9 @@ using mm::math::Vec3;
 
 namespace
 {
-int g_pass = 0, g_fail = 0;
-void Check(bool aOk, const char* aWhat, const std::string& aDetail = {})
-{
-    (aOk ? g_pass : g_fail)++;
-    std::printf("%s %s%s%s\n", aOk ? "PASS" : "FAIL", aWhat, aDetail.empty() ? "" : " | ", aDetail.c_str());
-}
+using testcheck::detail::Check;
+using testcheck::detail::g_pass;
+using testcheck::detail::g_fail;
 std::string F(double v) { char b[32]; std::snprintf(b, sizeof b, "%.5f", v); return b; }
 
 constexpr float kRiseSlope = 1.5f / magtap::kOutSeconds; // max d(weight)/dt of the envelope (smoothstep rise)
