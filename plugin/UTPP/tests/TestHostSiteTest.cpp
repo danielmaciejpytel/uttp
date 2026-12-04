@@ -13,24 +13,16 @@
 #include <vector>
 
 #include "../testhost/TestHostCore.hpp"
+#include "TestCheck.hpp"
 
 using namespace utpp::testhost;
 
 namespace
 {
-int g_fail = 0;
-int g_pass = 0;
+using testcheck::failonly::Check;
+using testcheck::failonly::g_pass;
+using testcheck::failonly::g_fail;
 
-void Check(bool aOk, const char* aName)
-{
-    if (aOk)
-        ++g_pass;
-    else
-    {
-        ++g_fail;
-        std::printf("FAIL: %s\n", aName);
-    }
-}
 
 template <class T> T Rd(const std::vector<uint8_t>& aF, size_t aOff)
 {

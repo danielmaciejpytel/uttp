@@ -26,22 +26,14 @@
 
 #include "../src/mm/IdleBreaks.hpp"
 #include "../src/mm/MiniJson.hpp"
+#include "TestCheck.hpp"
 
 using namespace utpp::mm::idlebreak;
 
-static int g_pass = 0;
-static int g_fail = 0;
+using testcheck::failonly::Check;
+using testcheck::failonly::g_pass;
+using testcheck::failonly::g_fail;
 
-static void Check(bool aOk, const std::string& aWhat)
-{
-    if (aOk)
-        ++g_pass;
-    else
-    {
-        ++g_fail;
-        std::printf("FAIL: %s\n", aWhat.c_str());
-    }
-}
 
 static bool ReadFile(const std::string& aPath, std::string& aOut)
 {

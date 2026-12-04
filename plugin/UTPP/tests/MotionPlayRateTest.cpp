@@ -5,9 +5,11 @@
 #include <limits>
 #include <set>
 #include <vector>
+#include "TestCheck.hpp"
 using namespace utpp::mm;
-static int passed=0,failed=0;
-static void Check(const char* label,bool ok){std::printf("%s %s\n",ok?"PASS":"FAIL",label);ok?++passed:++failed;}
+using testcheck::named::Check;
+using testcheck::named::passed;
+using testcheck::named::failed;
 static bool Near(float a,float b,float e=2e-4f){return std::isfinite(a)&&std::fabs(a-b)<=e;}
 static bool Eligible(const motion::ChannelRecord& c){return (c.flags&motion::kChanTrajectory)&&c.kind==2&&!(c.flags&motion::kChanNormalizeOutput);}
 static std::vector<float> Raw(const motion::MotionDatabase& db,uint32_t d,uint32_t r){

@@ -12,13 +12,11 @@
 #include <fstream>
 #include <memory>
 #include <vector>
+#include "TestCheck.hpp"
 using namespace utpp::mm;
-static int g_pass = 0, g_fail = 0;
-static void Check(bool ok, const char* what)
-{
-    (ok ? g_pass : g_fail)++;
-    std::printf("%s %s\n", ok ? "PASS" : "FAIL", what);
-}
+using testcheck::lines::Check;
+using testcheck::lines::g_pass;
+using testcheck::lines::g_fail;
 int main(int argc, char** argv)
 {
     if (argc != 2) return 2;

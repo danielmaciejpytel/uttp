@@ -18,6 +18,8 @@
 
 #include "../src/MotionHost.hpp"
 #include "../src/MotionDriver.hpp"
+#include "TestCheck.hpp"
+#include "DriverTestRig.hpp"
 
 namespace mm = utpp::mm;
 namespace motionhost = utpp::motionhost;
@@ -25,53 +27,16 @@ namespace motiondriver = utpp::motiondriver;
 
 namespace
 {
-int g_pass = 0, g_fail = 0;
+using testcheck::detail::Check;
+using testcheck::detail::g_pass;
+using testcheck::detail::g_fail;
 int g_body = 0;                  // TR-dll male parity: --body man selects the man slide / plain bundles, overlay, style and traversal files
 const char* g_bodyName = "woman";
-void Check(bool aOk, const char* aWhat, const std::string& aDetail = {})
-{
-    (aOk ? g_pass : g_fail)++;
-    std::printf("%s %s%s%s\n", aOk ? "PASS" : "FAIL", aWhat, aDetail.empty() ? "" : " | ", aDetail.c_str());
-}
 
-std::string StatusField(const std::string& aStatus, const char* aKey)
-{
-    const size_t p = aStatus.find(aKey);
-    if (p == std::string::npos)
-        return {};
-    const size_t s = p + std::strlen(aKey);
-    const size_t e = aStatus.find(' ', s);
-    return aStatus.substr(s, e == std::string::npos ? std::string::npos : e - s);
-}
+using drivertest::StatusField;
 
-struct Rig
-{
-    std::vector<uint64_t> hashes;
-    std::vector<int16_t> parents;
-    uint32_t bones = 0;
-};
-bool RigFromDb(const std::string& aPath, Rig& aRig)
-{
-    std::ifstream f(aPath, std::ios::binary);
-    if (!f)
-        return false;
-    std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
-    if (bytes.size() < 32)
-        return false;
-    uint64_t rig = 0;
-    std::memcpy(&rig, bytes.data() + 24, sizeof(rig));
-    mm::motion::MotionDatabase db;
-    std::string err;
-    if (!db.LoadFromMemory(bytes, rig, err))
-        return false;
-    aRig.bones = db.NumBones();
-    for (uint32_t i = 0; i < db.NumBones(); ++i)
-    {
-        aRig.hashes.push_back(mm::integ::CNameHash(db.BoneName(i)));
-        aRig.parents.push_back(static_cast<int16_t>(db.BoneParent(i)));
-    }
-    return true;
-}
+using drivertest::Rig;
+using drivertest::RigFromDb;
 
 motiondriver::Paths DataPaths(const std::string& aData, const std::string& aStem)
 {

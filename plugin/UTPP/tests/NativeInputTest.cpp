@@ -13,22 +13,14 @@
 #include "../src/input/NativeInputCore.hpp"
 #include "../src/input/ApproachCore.hpp"
 #include "../src/input/LocomotionCore.hpp"
+#include "TestCheck.hpp"
 
 using namespace utpp::freemove::nativein;
 
-static int g_pass = 0;
-static int g_fail = 0;
+using testcheck::failonly::Check;
+using testcheck::failonly::g_pass;
+using testcheck::failonly::g_fail;
 
-static void Check(bool aOk, const std::string& aWhat)
-{
-    if (aOk)
-        ++g_pass;
-    else
-    {
-        ++g_fail;
-        std::printf("FAIL: %s\n", aWhat.c_str());
-    }
-}
 
 static const Pat* const kAll[] = {&kPatReader,  &kPatCaller, &kPatHandlerCall, &kPatLookup, &kPatMoveX, &kPatMoveY,
                                   &kPatStoreY,  &kPatGuardA, &kPatGuardB, &kPatBranch, &kPatAnimX,       &kPatAnimY,  &kPatAnimSet};

@@ -22,21 +22,14 @@
 #include "../src/mm/AimSpineYawFilter.hpp"
 #include "../src/mm/OverlayFile.hpp"
 #include "../src/mm/HipFirePose.hpp"
+#include "TestCheck.hpp"
 
 using namespace utpp::mm;
 using namespace utpp::mm::ov;
 
-static int g_pass = 0, g_fail = 0;
-static void Check(bool aOk, const std::string& aWhat)
-{
-    if (aOk)
-        ++g_pass;
-    else
-    {
-        ++g_fail;
-        std::printf("FAIL: %s\n", aWhat.c_str());
-    }
-}
+using testcheck::failonly::Check;
+using testcheck::failonly::g_pass;
+using testcheck::failonly::g_fail;
 static Quat AxisAngle(Vec3 aAxis, float aDeg)
 {
     const float h = 0.5f * aDeg * math::kPi / 180.0f;

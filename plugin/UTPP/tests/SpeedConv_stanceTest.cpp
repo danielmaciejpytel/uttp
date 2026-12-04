@@ -3,17 +3,15 @@
 #include "../src/mm/MotionAdapter.hpp"
 #include <cmath>
 #include <cstdio>
+#include "TestCheck.hpp"
 
 using namespace utpp::mm;
 using namespace utpp::mm::adapter;
 using motiontraj::V3;
 
-static int passed = 0, failed = 0;
-static void Check(const char* label, bool ok)
-{
-    std::printf("%s %s\n", ok ? "PASS" : "FAIL", label);
-    ok ? ++passed : ++failed;
-}
+using testcheck::named::Check;
+using testcheck::named::passed;
+using testcheck::named::failed;
 
 // Walk forward (world +y) with the facing held at yaw 0 (aiming strafes), then the stick and the capsule velocity flip to backward at
 // once (the game turns the capsule within a feed). Returns the query velocity of the first 0.1 s ahead, aAfter feeds after the flip.

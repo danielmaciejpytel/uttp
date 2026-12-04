@@ -16,6 +16,7 @@
 #include <cstdio>
 #include <string>
 #include <vector>
+#include "TestCheck.hpp"
 
 using namespace utpp::mm;
 using motionRoot::OffsetRoot;
@@ -39,12 +40,9 @@ struct RestEpisode
 #include "data/recording_1215_rest_offset.inc"
 
 constexpr float kDeg = math::kPi / 180.f;
-int passed = 0, failed = 0;
-void Check(const std::string &name, bool ok)
-{
-    std::printf("%s %s\n", ok ? "PASS" : "FAIL", name.c_str());
-    ok ? ++passed : ++failed;
-}
+using testcheck::named::Check;
+using testcheck::named::passed;
+using testcheck::named::failed;
 float WrapDeg(float d)
 {
     return float(std::remainder(double(d), 360.0));

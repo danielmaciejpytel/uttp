@@ -4,16 +4,14 @@
 #include "../src/mm/speedconv_air.hpp"
 #include <cmath>
 #include <cstdio>
+#include "TestCheck.hpp"
 
 using namespace utpp::mm;
 using motiontraj::V3;
 
-static int passed = 0, failed = 0;
-static void Check(const char* label, bool ok)
-{
-    std::printf("%s %s\n", ok ? "PASS" : "FAIL", label);
-    ok ? ++passed : ++failed;
-}
+using testcheck::named::Check;
+using testcheck::named::passed;
+using testcheck::named::failed;
 
 static float HeadingDeg(V3 v) { return std::atan2(v.y, v.x) * 57.2957795f; }
 

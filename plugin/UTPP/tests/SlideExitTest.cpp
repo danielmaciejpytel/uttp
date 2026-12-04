@@ -40,6 +40,8 @@
 #include <vector>
 
 #include "../src/mm/MotionBlendStack.hpp"
+#include "TestCheck.hpp"
+#include "FeedFixture.hpp"
 
 namespace adapter = utpp::mm::adapter;
 namespace integ = utpp::mm::integ;
@@ -51,16 +53,10 @@ using utpp::mm::BoneTransform;
 
 namespace
 {
-int g_fail = 0, g_checks = 0;
-bool g_report = false;
-void Check(bool aOk, const char* aWhat, double aA = 0.0, double aB = 0.0)
-{
-    ++g_checks;
-    if (!aOk)
-        ++g_fail;
-    if (!aOk || g_report)
-        std::printf("%s %s (%.3f, %.3f)\n", aOk ? "PASS" : "FAIL", aWhat, aA, aB);
-}
+using testcheck::measured::Check;
+using testcheck::measured::g_fail;
+using testcheck::measured::g_checks;
+using testcheck::measured::g_report;
 
 // ---- bounds the production configuration must meet (the pre-fix replay: 60-90 deg, 0.00-0.53 s, 24 short runs, 4 false drops)
 constexpr double kMaxRotDeg = 25.0;       // task bound: Hips / Spine3 rotation per 0.1 s on a ground exit
@@ -91,75 +87,9 @@ struct Section
     std::vector<Row> rows;
 };
 
-float Num(const std::string& aTok, float aDef = 0.0f) { return aTok == "-" ? aDef : std::strtof(aTok.c_str(), nullptr); }
+using feedfix::Num;
 
-bool LoadFixture(const char* aPath, std::vector<Section>& aOut)
-{
-    std::ifstream f(aPath);
-    if (!f)
-        return false;
-    std::string line;
-    std::vector<std::string> cols;
-    while (std::getline(f, line))
-    {
-        if (!line.empty() && line.back() == '\r')
-            line.pop_back();
-        if (line.rfind("# cols", 0) == 0)
-        {
-            std::istringstream is(line.substr(6));
-            std::string c;
-            cols.clear();
-            while (is >> c)
-                cols.push_back(c);
-            continue;
-        }
-        if (line.empty() || line[0] == '#')
-            continue;
-        if (line.rfind("@slide ", 0) == 0)
-        {
-            std::string name = line.substr(7);
-            name = name.substr(0, name.find(' '));
-            aOut.push_back({name, {}});
-            continue;
-        }
-        if (aOut.empty() || cols.empty())
-            return false;
-        std::istringstream is(line);
-        std::vector<std::string> tok;
-        std::string t;
-        while (is >> t)
-            tok.push_back(t);
-        if (tok.size() != cols.size())
-            return false;
-        auto at = [&](const char* aName) -> const std::string& {
-            for (size_t i = 0; i < cols.size(); ++i)
-                if (cols[i] == aName)
-                    return tok[i];
-            static const std::string kDash = "-";
-            return kDash;
-        };
-        Row r;
-        r.t = std::strtod(at("t").c_str(), nullptr);
-        r.dt = Num(at("dt"));
-        r.vel[0] = Num(at("vx"));
-        r.vel[1] = Num(at("vy"));
-        r.vel[2] = Num(at("vz"));
-        r.mv[0] = Num(at("mvx"));
-        r.mv[1] = Num(at("mvy"));
-        r.yaw = Num(at("yawDeg"));
-        r.cam = Num(at("camDeg"));
-        r.loco = static_cast<int>(Num(at("loco")));
-        r.psm = static_cast<uint32_t>(std::strtoull(at("psm").c_str(), nullptr, 10));
-        r.haveTarget = at("haveTarget") == "1";
-        r.target = Num(at("targetYawDeg"));
-        r.onGround = at("onGround") == "-" ? -1 : static_cast<int>(Num(at("onGround")));
-        r.dist = Num(at("distGround"), -1.0f);
-        r.fall = static_cast<int>(Num(at("psmFall")));
-        r.walk = static_cast<int>(Num(at("walk")));
-        aOut.back().rows.push_back(r);
-    }
-    return !aOut.empty();
-}
+bool LoadFixture(const char* aPath, std::vector<Section>& aOut) { return feedfix::LoadSlides(aPath, aOut); }
 
 // ---- one replay configuration: the knobs under test (production defaults) and the fidelity gaps
 struct Variant

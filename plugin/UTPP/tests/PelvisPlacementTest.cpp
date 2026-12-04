@@ -9,14 +9,12 @@
 
 #include "../src/mm/FootLocker.hpp"
 #include "../src/mm/PelvisPlacement.hpp"
+#include "TestCheck.hpp"
 
 using namespace utpp::mm;
-static int passed = 0, failed = 0;
-static void Check(bool ok, const char* name, int hz = 0)
-{
-    std::printf("%s %s%s%s\n", ok ? "PASS" : "FAIL", name, hz ? " @Hz=" : "", hz ? std::to_string(hz).c_str() : "");
-    ok ? ++passed : ++failed;
-}
+using testcheck::tallied::Check;
+using testcheck::tallied::passed;
+using testcheck::tallied::failed;
 static float Len(math::Vec3 v) { return std::sqrt(math::Dot(v, v)); }
 static math::Quat X(float degrees) { return legik::AxisAngle({1, 0, 0}, degrees * math::kPi / 180.f); }
 

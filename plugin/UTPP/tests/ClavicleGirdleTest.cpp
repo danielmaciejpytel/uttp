@@ -41,18 +41,16 @@
 #include "../src/mm/MeshArmClavicleLimit.hpp"
 #include "../src/mm/MotionDatabase.hpp"
 #include "../src/mm/OverlayFile.hpp"
+#include "TestCheck.hpp"
 
 using namespace utpp::mm;
 using namespace utpp::mm::ov;
 
-static int g_pass = 0, g_fail = 0;
+using testcheck::lines::Check;
+using testcheck::lines::g_pass;
+using testcheck::lines::g_fail;
 static std::string g_dumpBody;
 static float g_maxShift = kGirdleMaxHandShiftM; // --max-shift cm (study of the bound; the test checks the runtime value)
-static void Check(bool aOk, const std::string& aWhat)
-{
-    (aOk ? g_pass : g_fail)++;
-    std::printf("%s %s\n", aOk ? "PASS" : "FAIL", aWhat.c_str());
-}
 static std::string F(const char* aFmt, ...)
 {
     char buf[1024];

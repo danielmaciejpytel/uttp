@@ -9,15 +9,13 @@
 
 #include "../src/mm/StairSteps.hpp"
 #include "../src/mm/StrideWarp.hpp"
+#include "TestCheck.hpp"
 
 using namespace utpp::mm;
 using namespace utpp::mm::stairsteps;
-static int passed = 0, failed = 0;
-static void Check(bool ok, const std::string& name)
-{
-    std::printf("%s %s\n", ok ? "PASS" : "FAIL", name.c_str());
-    ok ? ++passed : ++failed;
-}
+using testcheck::tallied::Check;
+using testcheck::tallied::passed;
+using testcheck::tallied::failed;
 
 enum class Ground
 {

@@ -28,21 +28,14 @@
 #include "../src/mm/MotionDatabase.hpp"
 #include "../src/mm/Overlay.hpp"
 #include "../src/mm/OverlayFile.hpp"
+#include "TestCheck.hpp"
 
 using namespace utpp::mm;
 namespace dm = utpp::mm::dualmirror;
 
-static int g_pass = 0, g_fail = 0;
-static void Check(bool aOk, const std::string& aWhat)
-{
-    if (aOk)
-        ++g_pass;
-    else
-    {
-        ++g_fail;
-        std::printf("FAIL: %s\n", aWhat.c_str());
-    }
-}
+using testcheck::failonly::Check;
+using testcheck::failonly::g_pass;
+using testcheck::failonly::g_fail;
 
 // Independent forward kinematics (float, root to leaf) -> model transforms.
 struct Model

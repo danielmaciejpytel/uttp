@@ -9,22 +9,14 @@
 #include <string>
 
 #include "../src/input/LocomotionCore.hpp"
+#include "TestCheck.hpp"
 
 using namespace utpp::freemove;
 
-static int g_pass = 0;
-static int g_fail = 0;
+using testcheck::failonly::Check;
+using testcheck::failonly::g_pass;
+using testcheck::failonly::g_fail;
 
-static void Check(bool aOk, const char* aWhat)
-{
-    if (aOk)
-        ++g_pass;
-    else
-    {
-        ++g_fail;
-        std::printf("FAIL: %s\n", aWhat);
-    }
-}
 
 static bool Near(float a, float b, float eps = 1e-4f)
 {
