@@ -2,9 +2,12 @@
 
   python gt_post.py sheets <run folder> [--only NAME] [--workers N]     build the contact sheets of a run (the on-demand form
                                                                          after a --fast run); the recording may already be in Media
-  python gt_post.py cores                                               idle cores and the pool size this machine would get
+  python gt_post.py cores                                               load and the pool size this machine would get
 
-The pool size follows the cores that are idle when the work starts (idle_cores / pool_size), never more than MAX_POOL; the
+The pool size follows the load when the work starts (pool_size), within thread_budget() (16, never more than half of the
+machine); with an unknown load only MIN_POOL workers start. A run that has sheets, clips and the pose meter going at the same
+time splits that number between them (post_shares). The shares count worker processes and the clip encoder threads; the
+ffmpeg of a sheet job, the decoders and the numeric libraries of the meter pick their own thread counts. The
 workers run at below-normal priority so a pose meter or a game that is still closing keeps its time. One job = one process:
   sheet <annotated_main args>      video_sheets.annotated_main in its own interpreter (the log is parsed once per job)
   clip <spec.json>                 one failure clip (failure_clips.cut)
@@ -30,7 +33,8 @@ sys.path.insert(0, HERE)
 import gt_load  # noqa: E402
 import gt_night as gn  # noqa: E402
 
-MAX_POOL = 24                      # project rule: heavy scripts use up to about 24 threads / processes
+THREAD_LIMIT = 16                  # project rule: all heavy work together uses at most 16 threads and half of the CPU
+MAX_POOL = THREAD_LIMIT
 RESERVE_CORES = 1                  # left to the other post-processing (pose meter workers) and to the system
 MIN_POOL = 2                       # a loaded machine still gets some parallelism
 BELOW_NORMAL = 0x00004000          # BELOW_NORMAL_PRIORITY_CLASS (CreateProcess flag)
@@ -40,18 +44,27 @@ JOB_TIMEOUT_S = 1800.0
 
 
 # ---------------------------------------------------------------------------------------------- pool size
+def thread_budget(cores: int | None = None) -> int:
+    """Threads all heavy work together may use on this machine: THREAD_LIMIT, never more than half of the processors."""
+    cores = cores or os.cpu_count() or 4
+    return max(1, min(THREAD_LIMIT, cores // 2))
+
+
+def cpu_percent_now(sample_s: float = 0.5) -> float | None:
+    """Total CPU load over `sample_s`: psutil, else the system times, else typeperf; None when nothing can measure it."""
+    try:
+        import psutil
+        return float(psutil.cpu_percent(interval=sample_s))
+    except Exception:  # noqa: BLE001
+        pct = gt_load.cpu_percent_system(sample_s)
+        return gt_load.cpu_percent_typeperf() if pct is None else pct
+
+
 def idle_cores(sample_s: float = 0.5, probe=None) -> float:
-    """Cores that are idle right now (cores x (1 - CPU load)): psutil over `sample_s`, else typeperf, else half of them."""
+    """Cores that are idle right now (cores x (1 - CPU load)), from probe() or cpu_percent_now; half of them when the load
+    cannot be measured (pool_size does not rely on that estimate)."""
     cores = os.cpu_count() or 4
-    pct = None
-    if probe is not None:
-        pct = probe()
-    else:
-        try:
-            import psutil
-            pct = float(psutil.cpu_percent(interval=sample_s))
-        except Exception:  # noqa: BLE001
-            pct = gt_load.cpu_percent_typeperf()
+    pct = probe() if probe is not None else cpu_percent_now(sample_s)
     if pct is None:
         pct = 50.0
     return max(0.0, cores * (1.0 - pct / 100.0))
@@ -59,11 +72,28 @@ def idle_cores(sample_s: float = 0.5, probe=None) -> float:
 
 def pool_size(njobs: int, idle: float | None = None, reserve: int = RESERVE_CORES, cap: int = MAX_POOL,
               floor: int = MIN_POOL) -> int:
-    """Workers for `njobs` jobs: the idle cores minus `reserve`, at least `floor`, at most `cap`, never more than the jobs."""
+    """Workers for `njobs` jobs, never more than the jobs or `cap`. Without `idle` the load is measured: the workers are what
+    is left of thread_budget() beside the cores that are busy already, minus `reserve`, at least `floor`; just `floor` when the
+    load cannot be measured. With `idle` given: the idle cores minus `reserve`, at least `floor`."""
     if njobs <= 0:
         return 1
-    idle = idle_cores() if idle is None else idle
+    if idle is None:
+        budget = thread_budget()
+        cap, floor = min(cap, budget), min(floor, budget)
+        pct = cpu_percent_now()
+        if pct is None:
+            return max(1, min(njobs, cap, floor))
+        idle = budget - (os.cpu_count() or 4) * pct / 100.0        # what is left of the budget
     return max(1, min(njobs, cap, max(floor, int(idle) - reserve)))
+
+
+def post_shares(meter: int, clips: bool, budget: int | None = None) -> tuple[int, int]:
+    """(share of the sheets, share of the clips while the sheets still run) of what `meter` running pose meter processes leave
+    of the budget. Without clips the sheets get all of it; once the sheets have ended the clips get the sum of both shares.
+    Each share is at least 1, also on a machine too small for that."""
+    free = max(1, (budget or thread_budget()) - meter)
+    reserve = max(1, free // 4) if clips and free > 1 else 0
+    return free - reserve, max(1, reserve)
 
 
 def child_command(kind: str, *args: str) -> list[str]:
@@ -89,7 +119,7 @@ def run_pool(jobs, workers: int, runner=subprocess.run, timeout: float = JOB_TIM
             return name, {'ok': False, 'rc': None, 'seconds': round(time.monotonic() - t0, 2), 'error': repr(e)[:300]}
     if not jobs:
         return {}
-    workers = max(1, min(int(workers), len(jobs)))
+    workers = max(1, min(int(workers), len(jobs), thread_budget()))
     if workers == 1:
         done = [one(j) for j in jobs]
     else:
@@ -174,7 +204,7 @@ def run_sheets(jobs: list[dict], sheet_dir: str, workers: int = 0, runner=subpro
     t0 = time.monotonic()
     if not jobs:
         return {}, {'workers': 0, 'seconds': 0.0, 'jobs': 0, 'busy_s': 0.0, 'slowest': []}
-    workers = workers or pool_size(len(jobs))
+    workers = min(workers or pool_size(len(jobs)), thread_budget())
     named = [(f'{j["sheet"]}#{j["part"]}' if j['part'] is not None else j['sheet'],
               child_command('sheet', *j['args'])) for j in jobs]
     res = run_pool(named, workers, runner)
@@ -195,13 +225,16 @@ def run_sheets(jobs: list[dict], sheet_dir: str, workers: int = 0, runner=subpro
 
 
 # ---------------------------------------------------------------------------------------------- failure clips
-def cut_pool(video: str, jobs, ffmpeg: str, small: bool, workers: int = 0, scratch: str = '', runner=subprocess.run) -> dict:
-    """Cuts the clips of failure_clips.make_clips ([(item, out path)]) in the pool. Returns {out path: None | error text}."""
+def cut_pool(video: str, jobs, ffmpeg: str, small: bool, workers: int = 0, scratch: str = '', runner=subprocess.run,
+             budget: int = 0) -> dict:
+    """Cuts the clips of failure_clips.make_clips ([(item, out path)]) in the pool; workers x encoder threads stay within
+    `budget` (0 or more than thread_budget() = thread_budget()). Returns {out path: None | error text}."""
     jobs = list(jobs)
     if not jobs:
         return {}
-    workers = workers or pool_size(len(jobs))
-    threads = max(1, min(4, (os.cpu_count() or 4) // max(1, workers)))
+    budget = min(budget or thread_budget(), thread_budget())
+    workers = max(1, min(workers or pool_size(len(jobs)), budget, len(jobs)))
+    threads = max(1, min(4, budget // workers))
     scratch = scratch or os.path.join(os.path.dirname(jobs[0][1]), '_clip_specs')
     os.makedirs(scratch, exist_ok=True)
     named = []
@@ -294,15 +327,16 @@ def main(argv=None) -> int:
     sh = sub.add_parser('sheets', help='contact sheets of a finished run folder')
     sh.add_argument('run_dir')
     sh.add_argument('--only', default='', help='one sheet: full or <scenario>_r<run>_start / _end')
-    sh.add_argument('--workers', type=int, default=0, help='processes (0 = from the idle cores)')
+    sh.add_argument('--workers', type=int, default=0, help='processes (0 = from the load; never above the thread budget)')
     sh.add_argument('--ffmpeg', default='')
     sh.add_argument('--keep-frames', action='store_true')
     sh.add_argument('--no-media-move', action='store_true', help='leave the sheet images in the run folder')
-    sub.add_parser('cores', help='idle cores and the pool size they give')
+    sub.add_parser('cores', help='measured load, thread budget and the pool size they give')
     a = ap.parse_args(argv)
     if a.cmd == 'cores':
-        idle = idle_cores()
-        print(f'cores {os.cpu_count()}, idle {idle:.1f}, pool for 40 jobs {pool_size(40, idle)}')
+        pct = cpu_percent_now()
+        load = 'unknown' if pct is None else f'{pct:.1f} %, idle {idle_cores(probe=lambda: pct):.1f}'
+        print(f'cores {os.cpu_count()}, load {load}, thread budget {thread_budget()}, pool for 40 jobs now {pool_size(40)}')
         return 0
     res, timing = sheets_for_run(a.run_dir, a.only, a.workers, a.ffmpeg, a.keep_frames, move=not a.no_media_move)
     bad = {k: v for k, v in res.items() if v != 'ok'}

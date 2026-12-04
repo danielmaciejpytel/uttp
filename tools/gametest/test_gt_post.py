@@ -39,10 +39,71 @@ class PoolSizeTests(unittest.TestCase):
 
     def test_pool_size_is_clamped(self):
         self.assertEqual(gt_post.pool_size(40, idle=8.0), 7)                                # idle - 1 reserved
-        self.assertEqual(gt_post.pool_size(40, idle=31.0), gt_post.MAX_POOL)                # never more than 24
+        self.assertEqual(gt_post.pool_size(40, idle=31.0), gt_post.MAX_POOL)                # never more than the thread limit
         self.assertEqual(gt_post.pool_size(40, idle=0.2), gt_post.MIN_POOL)                 # a busy machine still gets some
         self.assertEqual(gt_post.pool_size(3, idle=20.0), 3)                                # no more workers than jobs
         self.assertEqual(gt_post.pool_size(0, idle=20.0), 1)
+
+
+class ThreadLimitTests(unittest.TestCase):
+    def test_budget_is_16_threads_and_never_more_than_half(self):
+        self.assertEqual(gt_post.MAX_POOL, 16)
+        for cores, want in ((64, 16), (32, 16), (16, 8), (4, 2), (1, 1)):
+            self.assertEqual(gt_post.thread_budget(cores), want, cores)
+
+    def test_unknown_load_gives_the_small_pool(self):
+        with mock.patch('os.cpu_count', return_value=32), mock.patch.object(gt_post, 'cpu_percent_now', return_value=None):
+            self.assertEqual(gt_post.pool_size(40), gt_post.MIN_POOL)
+            self.assertEqual(gt_post.pool_size(1), 1)
+
+    def test_measured_load_leaves_the_rest_of_the_budget(self):
+        with mock.patch('os.cpu_count', return_value=32):
+            for pct, want in ((0.0, 15), (25.0, 7), (50.0, gt_post.MIN_POOL), (100.0, gt_post.MIN_POOL)):
+                with mock.patch.object(gt_post, 'cpu_percent_now', return_value=pct):
+                    self.assertEqual(gt_post.pool_size(40), want, pct)
+        with mock.patch('os.cpu_count', return_value=2), mock.patch.object(gt_post, 'cpu_percent_now', return_value=0.0):
+            self.assertEqual(gt_post.pool_size(40), 1)
+
+    def test_requested_workers_and_encoder_threads_stay_within_the_budget(self):
+        seen = []
+
+        def runner(argv, **kw):
+            with open(argv[-1], encoding='utf-8') as f:
+                seen.append(gt_post.json.load(f)['threads'])
+            return ok()
+        item = {'verdict': 'FAIL', 'name': 'n', 'why': 'w', 'start': 0, 'end': 1}
+        with tempfile.TemporaryDirectory() as d, mock.patch('os.cpu_count', return_value=32):
+            for asked in (24, 8, 3):
+                seen.clear()
+                gt_post.cut_pool('v.mp4', [(item, os.path.join(d, f'c{i}.mp4')) for i in range(40)], 'ffmpeg', False,
+                                 workers=asked, runner=runner)
+                self.assertLessEqual(min(asked, 16) * max(seen), 16, asked)
+            _, timing = gt_post.run_sheets([{'sheet': f's{i}', 'part': None, 'args': []} for i in range(40)], d, 24,
+                                           runner=lambda argv, **kw: ok())
+            self.assertEqual(timing['workers'], 16)
+
+
+class ShareTests(unittest.TestCase):
+    def test_shares_of_one_budget(self):
+        self.assertEqual(gt_post.post_shares(4, True, 16), (9, 3))
+        self.assertEqual(gt_post.post_shares(4, False, 16)[0], 12)
+        self.assertEqual(gt_post.post_shares(0, True, 16), (12, 4))
+        self.assertEqual(gt_post.post_shares(4, True, 2), (1, 1))          # too small a machine: one process each
+
+    def test_clip_workers_and_encoder_threads_stay_within_the_share(self):
+        seen = []
+
+        def runner(argv, **kw):
+            with open(argv[-1], encoding='utf-8') as f:
+                seen.append(json.load(f)['threads'])
+            return ok()
+        item = {'verdict': 'FAIL', 'name': 'n', 'why': 'w', 'start': 0.0, 'end': 1.0}
+        with tempfile.TemporaryDirectory() as d, mock.patch('os.cpu_count', return_value=32):
+            for asked, share in ((24, 3), (2, 12), (1, 3)):
+                seen.clear()
+                gt_post.cut_pool('v.mp4', [(item, os.path.join(d, f'c{i}.mp4')) for i in range(20)], 'ffmpeg', False,
+                                 workers=asked, runner=runner, budget=share)
+                self.assertLessEqual(min(asked, share) * max(seen), share, (asked, share))
 
 
 class RunPoolTests(unittest.TestCase):

@@ -12,6 +12,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import threading
 import time as real_time
 import unittest
 from datetime import datetime, timedelta
@@ -382,7 +383,7 @@ class CollectPostTests(Base):
             seen['sheet_jobs'] = jobs
             return {j['sheet']: 'ok' for j in jobs}, {'workers': 5, 'seconds': 1.0, 'jobs': len(jobs), 'busy_s': 3.0, 'slowest': []}
 
-        def cut_pool(video, jobs, ffmpeg, small, workers=0, scratch='', runner=None):
+        def cut_pool(video, jobs, ffmpeg, small, workers=0, scratch='', runner=None, budget=0):
             seen['clips'] = [p for _, p in jobs]
             return {p: None for _, p in jobs}
         with mock.patch.object(night.gt_post, 'run_sheets', run_sheets), mock.patch.object(night.gt_post, 'cut_pool', cut_pool), \
@@ -396,6 +397,29 @@ class CollectPostTests(Base):
         self.assertNotIn('pending_media', summary)
         self.assertIn('sheets (wait)', n.budget.phases)
         self.assertIn('failure clips', n.budget.phases)
+
+    def test_sheets_clips_and_pose_meter_share_one_budget(self):
+        n, rec = self.n_with('--post-workers', '24')
+        n.meter_job = SimpleNamespace(procs={'steps': None, 'auto': None}, windows=[], start_helper_reports=lambda p: [])
+        n.finish_pose_meter = lambda summary: None
+        seen = {}
+        clips_done = threading.Event()
+
+        def run_sheets(jobs, sd, workers=0, runner=None):
+            seen['sheets'] = workers
+            clips_done.wait(30)                                       # the sheets are still running when the clips start
+            return {j['sheet']: 'ok' for j in jobs}, None
+
+        def cut_pool(video, jobs, ffmpeg, small, workers=0, scratch='', runner=None, budget=0):
+            seen['clips'], seen['clip_budget'] = workers, budget
+            clips_done.set()
+            return {p: None for _, p in jobs}
+        with mock.patch.object(night.gt_post, 'run_sheets', run_sheets), mock.patch.object(night.gt_post, 'cut_pool', cut_pool), \
+                mock.patch('os.cpu_count', return_value=32):
+            n.collect(rec, {'runs': []})
+        meter = 2 + len(night.gp.HELPER_REPORTS)
+        self.assertLessEqual(seen['clips'], seen['clip_budget'])
+        self.assertLessEqual(meter + seen['sheets'] + seen['clip_budget'], 16)
 
     def test_no_sheets_still_gives_the_clips_their_clock(self):
         n, rec = self.n_with('--no-sheets')

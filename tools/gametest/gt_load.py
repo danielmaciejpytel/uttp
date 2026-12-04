@@ -3,7 +3,8 @@ not comparable with one measured on a quiet machine (frame budget lines such as 
 
 LoadSampler runs in a background thread from start() to stop(): total CPU load every `period` s and, every `proc_every`
 samples, the compiler / build processes that are running (names in COMPILER_NAMES). Method: psutil when it can be imported, else
-`typeperf` for the CPU load and `tasklist` for the processes. Report only: HIGH_CPU_PERCENT is the mean load above which the
+the Windows system times (GetSystemTimes, independent of the display language) for the CPU load, with `typeperf` (English counter
+names only) where those are not available, and `tasklist` for the processes. Report only: HIGH_CPU_PERCENT is the mean load above which the
 record carries a warning, it is printed with the result and never changes a verdict.
 """
 from __future__ import annotations
@@ -28,8 +29,62 @@ def _have_psutil():
         return False
 
 
+def system_times() -> tuple[int, int, int] | None:
+    """(idle, kernel, user) processor time of the whole machine since start-up from GetSystemTimes (100 ns units, summed over
+    the processors; kernel includes idle). None where the call is not available or fails."""
+    try:
+        import ctypes
+        from ctypes import wintypes
+        idle, kernel, user = wintypes.FILETIME(), wintypes.FILETIME(), wintypes.FILETIME()
+        if not ctypes.windll.kernel32.GetSystemTimes(ctypes.byref(idle), ctypes.byref(kernel), ctypes.byref(user)):
+            return None
+        return tuple((t.dwHighDateTime << 32) | t.dwLowDateTime for t in (idle, kernel, user))
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def busy_percent(before, after) -> float | None:
+    """Total CPU load between two system_times() readings; None when either is missing or no time has passed."""
+    if before is None or after is None:
+        return None
+    idle, kernel, user = (b - a for a, b in zip(before, after))
+    total = kernel + user
+    if total <= 0:
+        return None
+    return max(0.0, min(100.0, 100.0 * (total - idle) / total))
+
+
+class SystemCpu:
+    """CPU load since the previous call (the first reading is taken when the object is made)."""
+
+    def __init__(self, reader=system_times):
+        self.reader = reader
+        self.last = reader()
+
+    @property
+    def available(self) -> bool:
+        return self.last is not None
+
+    def __call__(self) -> float | None:
+        now = self.reader()
+        pct = busy_percent(self.last, now)
+        if pct is not None or self.last is None:       # no time passed yet: keep the older reading for a longer interval
+            self.last = now
+        return pct
+
+
+def cpu_percent_system(sample_s: float = 0.5, reader=system_times) -> float | None:
+    """Total CPU load over the next `sample_s` seconds from the system times."""
+    cpu = SystemCpu(reader)
+    if not cpu.available:
+        return None
+    time.sleep(sample_s)
+    return cpu()
+
+
 def cpu_percent_typeperf(runner=subprocess.run) -> float | None:
-    """Total CPU load through `typeperf` (one sample): the fallback when psutil is not importable."""
+    """Total CPU load through `typeperf` (one sample): the last fallback. The counter name is the English one, so this gives
+    nothing on a Windows with another display language."""
     try:
         out = runner(['typeperf', r'\Processor(_Total)\% Processor Time', '-sc', '1'], capture_output=True, text=True, timeout=15)
         for line in (out.stdout or '').splitlines():
@@ -44,11 +99,14 @@ def cpu_percent_typeperf(runner=subprocess.run) -> float | None:
     return None
 
 
-def compilers_tasklist(runner=subprocess.run) -> list[str]:
+def compilers_tasklist(runner=subprocess.run) -> list[str] | None:
+    """Compiler / build processes that are running; None when the process list could not be read."""
     try:
-        out = runner(['tasklist', '/FO', 'CSV', '/NH'], capture_output=True, text=True, timeout=20)
+        out = runner(['tasklist', '/FO', 'CSV', '/NH'], capture_output=True, text=True, errors='replace', timeout=20)
     except Exception:  # noqa: BLE001
-        return []
+        return None
+    if getattr(out, 'returncode', 0) != 0:
+        return None
     names = []
     for line in (out.stdout or '').splitlines():
         n = line.split('","')[0].strip('"').lower()
@@ -71,6 +129,11 @@ class LoadSampler:
         self.compilers_max = 0
         self.compiler_names: set[str] = set()
         self.cores = None
+        self.process_lists_failed = 0
+        self._system: SystemCpu | None = None
+        if not cpu_probe and not self.use_psutil:
+            self._system = SystemCpu()
+            self.cores = os.cpu_count()
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self.t0 = self.t1 = None
@@ -82,9 +145,11 @@ class LoadSampler:
         if self.use_psutil:
             import psutil
             return float(psutil.cpu_percent(interval=None))
+        if self._system is not None and self._system.available:
+            return self._system()
         return cpu_percent_typeperf()
 
-    def _procs(self) -> list[str]:
+    def _procs(self) -> list[str] | None:
         if self.proc_probe:
             return list(self.proc_probe())
         if self.use_psutil:
@@ -99,6 +164,9 @@ class LoadSampler:
             self.cpu.append(v)
         if n % self.proc_every == 0:
             names = self._procs()
+            if names is None:
+                self.process_lists_failed += 1
+                return
             self.compilers_max = max(self.compilers_max, len(names))
             self.compiler_names.update(names)
 
@@ -108,6 +176,8 @@ class LoadSampler:
             import psutil
             psutil.cpu_percent(interval=None)     # primes the counter
             self.cores = psutil.cpu_count()
+        if self._system is not None:
+            self._system = SystemCpu(self._system.reader)    # the first interval starts now
         self.t0 = time.time()
         self._stop.clear()
 
@@ -133,11 +203,18 @@ class LoadSampler:
     def result(self) -> dict:
         cpu = sorted(self.cpu)
         mean = sum(cpu) / len(cpu) if cpu else None
-        res = {'method': 'psutil' if self.use_psutil and not self.cpu_probe else ('typeperf/tasklist' if not self.cpu_probe else 'probe'),
+        if self.cpu_probe:
+            method = 'probe'
+        elif self.use_psutil:
+            method = 'psutil'
+        else:
+            method = ('GetSystemTimes' if self._system is not None and self._system.available else 'typeperf') + '/tasklist'
+        res = {'method': method,
                'samples': len(cpu), 'cpu_mean_pct': None if mean is None else round(mean, 1),
                'cpu_p95_pct': None if not cpu else round(cpu[min(len(cpu) - 1, int(0.95 * len(cpu)))], 1),
                'cpu_max_pct': None if not cpu else round(cpu[-1], 1), 'cores': self.cores,
                'compiler_processes_max': self.compilers_max, 'compiler_names': sorted(self.compiler_names),
+               'process_lists_failed': self.process_lists_failed,
                'high_cpu_threshold_pct': self.high_cpu,
                'seconds': None if self.t0 is None or self.t1 is None else round(self.t1 - self.t0, 1)}
         res['high'] = bool((mean is not None and mean >= self.high_cpu) or self.compilers_max > 0)
@@ -235,10 +312,12 @@ class OthersIdler:
 
 def format_load(res: dict) -> str:
     if not res or not res.get('samples'):
-        return 'machine load: no samples'
+        return 'machine load: no samples (the load of this run is unknown: do not read its timing numbers as from a quiet machine)'
     s = (f'machine load over the scenarios: CPU mean {res["cpu_mean_pct"]} % (p95 {res["cpu_p95_pct"]}, max {res["cpu_max_pct"]}; '
          f'{res["samples"]} samples, {res["method"]}), compiler processes seen: max {res["compiler_processes_max"]}'
          + (f' ({", ".join(res["compiler_names"])})' if res['compiler_names'] else ''))
+    if res.get('process_lists_failed'):
+        s += f', {res["process_lists_failed"]} process lists could not be read'
     if res.get('high'):
         s += (f' - WARNING: busy machine (CPU mean >= {res["high_cpu_threshold_pct"]:.0f} % or a compiler running): '
               'frame budget and timing numbers of this run are not comparable with a quiet machine')

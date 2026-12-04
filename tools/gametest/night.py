@@ -70,7 +70,7 @@ Speed (gt_flow.py, gt_post.py, gt_budget.py):
    clock) is quick and the full decode runs in a background thread after the quit. ExitGame is given --quit-timeout (60 s) after its
    echo before any taskkill.
  - contact sheets (the "full" sheet cut into one-sheet parts) and failure clips run in a pool of processes sized to the idle cores
-   (--post-workers, at most 24, below-normal priority); at most --clips-per-cause (6) clips of each failure cause; --fast makes
+   (--post-workers, at most 16 shared with the pose meter, below-normal priority); at most --clips-per-cause (6) clips of each failure cause; --fast makes
    neither and lists them in summary.json ("pending_media": names, video seconds, the commands that make them later:
    gt_post.py sheets <run>, failure_clips.py <run> --per-cause 0 [--name <text>] [--list]).
  - early stop (--early-stop N, 2): the first N walking scenarios invalid for one cause (V cannot move although the stick is
@@ -5230,15 +5230,17 @@ class Night:
                                    os.path.join(self.cycle_dir, 'sheets'), self.args.keep_sheet_frames,
                                    phases=gn.phase_windows_of(self.cycle.get('scenarios', [])))
 
-    def start_sheets(self, jobs: list[dict]):
-        """The contact sheets in a thread that drives the process pool; returns (thread, result dict filled when it ends)."""
+    def start_sheets(self, jobs: list[dict], share: int = 0):
+        """The contact sheets in a thread that drives the process pool, at most `share` processes (0 = no own limit);
+        returns (thread, result dict filled when it ends)."""
         import threading
         out: dict = {}
         sd = os.path.join(self.cycle_dir, 'sheets')
 
         def work():
             try:
-                res, timing = gt_post.run_sheets(jobs, sd, self.post_workers(len(jobs)))
+                w = self.post_workers(len(jobs))
+                res, timing = gt_post.run_sheets(jobs, sd, min(w, share) if share else w)
                 out.update(result=res, timing=timing)
             except Exception as e:  # noqa: BLE001
                 out.update(result={'error': repr(e)}, timing=None)
@@ -5329,13 +5331,17 @@ class Night:
                                     'stop_seconds': rec.get('stop_seconds'), 'check': rec.get('check')}
         # contact sheets: they need the recording clock and the log copy only, so they start now and run while the rest goes on
         sheets_th, sheets_out, sheet_jobs = None, {}, None
+        # the pose meter, the sheets and the clips run at the same time: they split one thread budget (the helper reports
+        # of the meter start further down and are counted from the start)
+        meter = (len(getattr(self.meter_job, 'procs', ())) + len(gp.HELPER_REPORTS)) if self.meter_job is not None else 0
+        sheet_share, clip_share = gt_post.post_shares(meter, clips=not fast and not self.args.no_failure_clips)
         if rec and rec.get('clock') and utpp_copy:
             if rec.get('duration_source') in ('progress', 'wall time'):
                 self.finish_deep_check(rec)          # the length was only estimated: the decoded one first
             summary['clock'] = rec['clock']
             if not self.args.no_sheets and not fast:
                 sheet_jobs = self.sheet_plan(rec, utpp_copy)
-                sheets_th, sheets_out = self.start_sheets(sheet_jobs)
+                sheets_th, sheets_out = self.start_sheets(sheet_jobs, sheet_share)
         # harness analysis (run.py)
         harness_steps: list = []
         judged_runs = self.judged_runs(plan['runs'])
@@ -5408,9 +5414,12 @@ class Night:
 
             def cutter(video, jobs):
                 t0 = time.monotonic()
-                w = self.post_workers(len(jobs))
+                share = clip_share
+                if sheets_th is None or not sheets_th.is_alive():
+                    share = gt_post.post_shares(meter, clips=False)[0]
+                w = max(1, min(self.post_workers(len(jobs)), share, len(jobs)))
                 res = gt_post.cut_pool(video, jobs, self.args.ffmpeg, True, w,
-                                       scratch=os.path.join(self.cycle_dir, '_tmp', 'clips'))
+                                       scratch=os.path.join(self.cycle_dir, '_tmp', 'clips'), budget=share)
                 clip_info.update(workers=w, jobs=len(jobs), seconds=round(time.monotonic() - t0, 1))
                 return res
             with self.budget.phase('failure clips'):
@@ -6493,7 +6502,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument('--no-sheets', action='store_true')
     p.add_argument('--post-workers', type=int, default=0,
                    help='processes for the contact sheets and the failure clips after the game is closed (0 = from the cores '
-                        'that are idle then, at most 24; 1 = one by one)')
+                        'that are idle then; at most 16, shared with the pose meter; 1 = one by one)')
     p.add_argument('--keep-sheet-frames', action=argparse.BooleanOptionalAction, default=False,
                    help='keep sheets\\<name>\\frames (per-frame images, intermediate files of video_sheets.py); '
                         'default: deleted once the sheets exist')
