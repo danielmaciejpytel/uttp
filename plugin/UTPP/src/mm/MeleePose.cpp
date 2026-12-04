@@ -50,6 +50,9 @@ const uint64_t kFistsHash = integ::CNameHash("w_melee_fists");
 // detour-side state (single entrant via g_busy)
 std::atomic_flag g_busy = ATOMIC_FLAG_INIT;
 core::State g_state;
+core::GuardIdleState g_guardIdle; // guard idle loop between strikes (detour side, owned through g_busy)
+std::atomic<float> g_lastIdle{0.0f};
+std::atomic<uint64_t> g_clipSteps{0}, g_corrSteps{0};
 core::SwitchBlendState g_upper; // switch blend of the arms and the spine above the layer (detour side, owned through g_busy)
 int32_t g_stateBody = -1;
 int64_t g_lastTicks = 0;
@@ -142,6 +145,7 @@ void HardReset()
     {
     }
     g_state = core::State{};
+    g_guardIdle = core::GuardIdleState{};
     g_upper = core::SwitchBlendState{};
     g_stateBody = -1;
     g_lastTicks = 0;
@@ -311,6 +315,8 @@ void BorderTail(uint8_t* aBones, uint32_t aCount, void* aRig, int64_t aNowTicks)
         g_planted.fetch_add(1, std::memory_order_relaxed);
     if (bi.stepStarted)
         g_steps.fetch_add(1, std::memory_order_relaxed);
+    g_clipSteps.fetch_add(uint64_t(bi.clipSteps), std::memory_order_relaxed);
+    g_corrSteps.fetch_add(uint64_t(bi.corrSteps), std::memory_order_relaxed);
     if (bi.hipsLimited)
         g_hipsLimited.fetch_add(1, std::memory_order_relaxed);
     if (bi.hingeLegs > 0)
@@ -332,6 +338,7 @@ void Apply(uint8_t* aBones, uint32_t aCount, void* aRig, float aLowerScale, int6
         if (g_lastTicks != 0 && !g_busy.test_and_set(std::memory_order_acquire))
         {
             g_state = core::State{}; // the standing gate / switch closed: the next episode starts clean
+            g_guardIdle = core::GuardIdleState{};
             g_upper = core::SwitchBlendState{};
             g_lastTicks = 0;
             g_busy.clear(std::memory_order_release);
@@ -372,6 +379,7 @@ void Apply(uint8_t* aBones, uint32_t aCount, void* aRig, float aLowerScale, int6
     if (g_stateBody != body || (g_lastTicks != 0 && !(Age(aNowTicks, g_lastTicks) <= mm::meleebase::kMaxGapSeconds)))
     {
         g_state = core::State{};
+        g_guardIdle = core::GuardIdleState{};
         g_upper = core::SwitchBlendState{};
         g_stateBody = body;
         g_lastTicks = 0;
@@ -396,12 +404,16 @@ void Apply(uint8_t* aBones, uint32_t aCount, void* aRig, float aLowerScale, int6
     const int32_t clipBefore = g_state.clip; // a relock with a running clock is a clip switch
     const float w = core::Step(g_state, t, weapon, haveKeys ? key : nullptr, 1.0f, dt, pose, &si,
                                HoldState(g_meleeState.load(std::memory_order_relaxed)));
-    // the full-body fade multiplies the write (the state keeps easing on its own timeline)
-    const float wEff = w * fade;
-    core::LowerModel pre;
     // standing guard legs: the full-body fade blends the guard stance of the game pose in Idle; the borders take it as a write of
     // the fade's weight, so the feet are planted at its start and step into the stance (and back out of it with the return)
     const bool guardHold = g_guardLegs.load(std::memory_order_relaxed) && g_meleeState.load(std::memory_order_relaxed) == kMeleeIdle;
+    // between strikes the guard's own idle loop moves the legs (bounce, weight shift) instead of the strike's frozen last row
+    const float idleW = core::GuardIdleStep(g_guardIdle, g_state, t, weapon,
+                                            guardHold && !(g_capsuleSpeed.load(std::memory_order_relaxed) > core::kCapsuleMoveSpeed), dt, pose);
+    g_lastIdle.store(idleW, std::memory_order_relaxed);
+    // the full-body fade multiplies the write (the state keeps easing on its own timeline)
+    const float wEff = w * fade;
+    core::LowerModel pre;
     const bool havePre = (wEff > 0.0f || guardHold) && !g_border.active && core::ComputeLowerModel(aBones, aCount, rm.lower, pre);
     bool wrote = false;
     if (wEff > 0.0f && core::WriteLower(aBones, aCount, rm.lower, pose, wEff))
@@ -434,6 +446,8 @@ void Apply(uint8_t* aBones, uint32_t aCount, void* aRig, float aLowerScale, int6
                 g_planted.fetch_add(1, std::memory_order_relaxed);
             if (bi.stepStarted)
                 g_steps.fetch_add(1, std::memory_order_relaxed);
+            g_clipSteps.fetch_add(uint64_t(bi.clipSteps), std::memory_order_relaxed);
+            g_corrSteps.fetch_add(uint64_t(bi.corrSteps), std::memory_order_relaxed);
             if (bi.hipsLimited)
                 g_hipsLimited.fetch_add(1, std::memory_order_relaxed);
             if (bi.hingeLegs > 0)
@@ -530,7 +544,8 @@ bool FormatLogLine(char* aBuf, size_t aLen)
         aBuf, aLen,
         "UTPP MELEEPOSE calls=%llu written=%llu held=%llu relocks=%llu frozen=%llu toBase=%llu busy=%llu noTable=%llu noWeapon=%llu "
         "border=%llu tail=%llu planted=%llu steps=%llu hipsLimited=%llu guardCalls=%llu guardReplaced=%llu guardPassed=%llu "
-        "guardBusy=%llu w=%.2f state=%d kneeHinge=%llu girdleHeld=%llu girdlePassed=%llu kneeClamp=%llu kneeRate=%llu",
+        "guardBusy=%llu w=%.2f state=%d kneeHinge=%llu girdleHeld=%llu girdlePassed=%llu kneeClamp=%llu kneeRate=%llu clipSteps=%llu "
+        "corrSteps=%llu idle=%.2f",
         static_cast<unsigned long long>(c.calls), static_cast<unsigned long long>(c.written), static_cast<unsigned long long>(c.held),
         static_cast<unsigned long long>(c.relocks), static_cast<unsigned long long>(c.frozen), static_cast<unsigned long long>(c.toBase),
         static_cast<unsigned long long>(c.busy), static_cast<unsigned long long>(c.noTable), static_cast<unsigned long long>(c.noWeapon),
@@ -541,7 +556,8 @@ bool FormatLogLine(char* aBuf, size_t aLen)
         static_cast<unsigned long long>(c.guardBusy), static_cast<double>(g_lastWeight.load()), g_meleeState.load(),
         static_cast<unsigned long long>(c.kneeHinge), static_cast<unsigned long long>(c.girdleHeld),
         static_cast<unsigned long long>(c.girdlePassed), static_cast<unsigned long long>(c.kneeClamps),
-        static_cast<unsigned long long>(c.kneeRate));
+        static_cast<unsigned long long>(c.kneeRate), static_cast<unsigned long long>(g_clipSteps.load(std::memory_order_relaxed)),
+        static_cast<unsigned long long>(g_corrSteps.load(std::memory_order_relaxed)), static_cast<double>(g_lastIdle.load(std::memory_order_relaxed)));
     return n > 0 && size_t(n) < aLen;
 }
 
