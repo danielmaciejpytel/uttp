@@ -202,9 +202,10 @@ def resolve_site(choice: str, body: str | None, sites: dict | None, body_saves: 
         return 'legacy'
     pg = (sites or {}).get('playground') or {}
     save = body_saves.get(body) if body else None
+    on_floor = [s for s in [pg.get('save')] + list(pg.get('other_saves') or []) if s]
     if choice == 'playground':
-        return 'legacy' if save and pg.get('save') and save != pg.get('save') else 'playground'
-    return 'playground' if save and save == pg.get('save') else 'legacy'
+        return 'legacy' if save and on_floor and save not in on_floor else 'playground'
+    return 'playground' if save and save in on_floor else 'legacy'
 
 
 def layout_path(site: dict, root: str) -> str:

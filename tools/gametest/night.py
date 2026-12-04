@@ -6556,7 +6556,7 @@ def build_parser() -> argparse.ArgumentParser:
                         'user-abort keys stay active. Needs --cmd-channel file or auto (picked automatically when none is given); '
                         '--min-idle defaults to 0 and the window recorder is used; only Pause stops the run')
     p.set_defaults(cmd_channel_explicit=False)
-    p.add_argument('--body', default='keep', choices=list(gt_session.BODY_CHOICES),
+    p.add_argument('--body', default=gt_session.DEFAULT_BODY, choices=list(gt_session.BODY_CHOICES),
                    help='the body the game starts with: female / male = that body\'s save is made the newest one (select_save.py: '
                         'times only, with a backup) while the game is closed and put back exactly after the run on every exit '
                         'path; both = one launch per body and one summary with both side by side; keep = the game\'s own choice '

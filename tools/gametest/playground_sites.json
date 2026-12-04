@@ -2,7 +2,8 @@
  "note": "Test sites of night.py --site. Coordinates are world positions (m); yaw in degrees, 0 = +Y, counter-clockwise. layout is relative to the project folder; its boxes are relative to anchor. facing: how V is turned when she is put back at home before a scenario: camera (V faces the camera), camera+N / camera-N (camera yaw + N deg, counter-clockwise; camera+180 = V faces the camera itself), keep (V keeps her yaw, only the position is reset); a macro part is looked up first, then its macro, then default.",
  "sites": {
   "playground": {
-   "save": "ManualSave-116",
+   "save": "ManualSave-117",
+   "other_saves": ["ManualSave-116"],
    "anchor": [1588.8, 2164.1, 377.1],
    "layout": "Build/work/playground-20261124/full_layout.json",
    "home": [1550.8, 2205.1, 377.1],

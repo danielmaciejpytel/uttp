@@ -7,6 +7,7 @@ import shutil
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -144,7 +145,9 @@ class HeadingChoice(unittest.TestCase):
 class SitesFile(unittest.TestCase):
     def test_the_shipped_file_is_valid_and_points_at_the_playground_save(self):
         sites = gp.load_sites()
-        self.assertEqual(sites['playground']['save'], gt_session.BODY_SAVES['female'])
+        self.assertEqual(sites['playground']['save'], gt_session.BODY_SAVES['male'])
+        for body in ('female', 'male'):
+            self.assertEqual(gp.resolve_site('auto', body, sites, gt_session.BODY_SAVES), 'playground', body)
         self.assertFalse(os.path.isabs(sites['playground']['layout']))
 
     def test_validation(self):
@@ -231,6 +234,12 @@ def pos(x, y, cf=(0.0, 1.0), weapon=False, mounted=False):
 
 
 class NightSite(unittest.TestCase):
+    def setUp(self):
+        # both shipped body saves stand on the playground; these tests use a male save without it for the legacy paths
+        patch = mock.patch.dict(gt_session.BODY_SAVES, {'male': 'ManualSave-106'})
+        patch.start()
+        self.addCleanup(patch.stop)
+
     def make(self, body='female', site='auto', layout=True):
         tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)

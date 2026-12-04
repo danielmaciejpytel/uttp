@@ -46,7 +46,7 @@ class ArgsTests(unittest.TestCase):
         a = night.build_parser().parse_args([])
         self.assertEqual((a.quit_timeout, a.recorder_grace), (60.0, 8.0))
         self.assertEqual((a.post_workers, a.clips_per_cause, a.fast, a.early_stop), (0, 6, False, 2))
-        self.assertEqual((a.body, a.graphics, a.min_idle, a.cmd_channel_explicit), ('keep', 'test', None, False))
+        self.assertEqual((a.body, a.graphics, a.min_idle, a.cmd_channel_explicit), ('male', 'test', None, False))
 
     def test_background_without_a_channel_uses_auto_and_needs_no_idle_time(self):
         a = self.parse('--background')
@@ -432,7 +432,7 @@ class MainBodyTests(unittest.TestCase):
         out_root = os.path.join(d, 'night')
         events = []
         saves = os.path.join(d, 'saves')
-        for name in ('ManualSave-106', 'ManualSave-116'):
+        for name in ('ManualSave-117', 'ManualSave-116'):
             os.makedirs(os.path.join(saves, name))
             with open(os.path.join(saves, name, 'sav.dat'), 'wb') as f:
                 f.write(b'x')
@@ -471,7 +471,7 @@ class MainBodyTests(unittest.TestCase):
         with open(os.path.join(out_root, files[-1]), encoding='utf-8') as f:
             results = json.load(f)
         self.assertEqual([r['body'] for r in results], ['female', 'male'])
-        for r, save in zip(results, ('ManualSave-116', 'ManualSave-106')):
+        for r, save in zip(results, ('ManualSave-116', 'ManualSave-117')):
             self.assertEqual(r['saves']['select']['save'], save)
             self.assertEqual((r['saves']['restore']['code'], r['saves']['restore']['restored']), (0, True))
 
@@ -591,15 +591,15 @@ class BodyCheckTests(PoseBaselineBodyTests):
                               'body_mismatch': None, 'saves': {'select': {'save': 'ManualSave-116'},
                                                                'restore': {'code': 0, 'restored': True, 'lines': []}}},
                    'male': {'run': 'r2', 'result': 'ok', 'pose_body': 'woman', 'scenarios': {}, 'perf': None, 'skipped': None,
-                            'body_mismatch': 'x', 'saves': {'select': {'save': 'ManualSave-106'},
+                            'body_mismatch': 'x', 'saves': {'select': {'save': 'ManualSave-117'},
                                                             'restore': {'code': 3, 'restored': True,
-                                                                        'lines': ['ManualSave-106  changed by the game since it was selected']}}}}
+                                                                        'lines': ['ManualSave-117  changed by the game since it was selected']}}}}
         text = chr(10).join(gsn.side_by_side_lines(digests))
         self.assertIn('male: !!! BODY MISMATCH', text)
         self.assertNotIn('female: !!! BODY MISMATCH', text)
         self.assertIn('female: save ManualSave-116 selected; restore code 0, restored=True', text)
-        self.assertIn('male: save ManualSave-106 selected; restore code 3', text)
-        self.assertIn('!!! ManualSave-106  changed by the game since it was selected', text)
+        self.assertIn('male: save ManualSave-117 selected; restore code 3', text)
+        self.assertIn('!!! ManualSave-117  changed by the game since it was selected', text)
 
 
 class GraphicsHookTests(Base):

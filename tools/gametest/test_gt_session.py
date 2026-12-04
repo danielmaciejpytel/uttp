@@ -34,7 +34,7 @@ class SavesBase(unittest.TestCase):
         self.lines: list[str] = []
         self.running: list[int] = []
         base = 1_700_000_000 * 10 ** 9
-        for i, name in enumerate(('ManualSave-106', 'ManualSave-114', 'ManualSave-115', 'ManualSave-116')):
+        for i, name in enumerate(('ManualSave-117', 'ManualSave-114', 'ManualSave-115', 'ManualSave-116')):
             d = os.path.join(self.saves, name)
             os.makedirs(d)
             for fn in ('sav.dat', 'metadata.9.json', 'screenshot.png'):
@@ -72,7 +72,7 @@ class BodyTests(unittest.TestCase):
         self.assertEqual(gs.bodies_of('both'), ['female', 'male'])
         with self.assertRaises(gs.SessionError):
             gs.bodies_of('child')
-        self.assertEqual(gs.BODY_SAVES, {'female': 'ManualSave-116', 'male': 'ManualSave-106'})
+        self.assertEqual(gs.BODY_SAVES, {'female': 'ManualSave-116', 'male': 'ManualSave-117'})
 
     def test_min_idle_default_follows_background(self):
         self.assertEqual(gs.effective_min_idle(SimpleNamespace(min_idle=None, background=False)), 120.0)
@@ -86,7 +86,7 @@ class SaveSessionTests(SavesBase):
         self.assertEqual(self.newest(), 'ManualSave-116')
         s = self.session()
         s.select('male')
-        self.assertEqual(self.newest(), 'ManualSave-106')                      # the male save is now the newest
+        self.assertEqual(self.newest(), 'ManualSave-117')                      # the male save is now the newest
         self.assertTrue(os.path.isfile(s.marker) and os.path.isfile(self.state))
         self.assertTrue(os.path.isdir(self.backups))                          # the backup copy exists
         res = s.restore()
@@ -97,7 +97,7 @@ class SaveSessionTests(SavesBase):
 
     def test_both_bodies_one_after_the_other_each_restored(self):
         s = self.session()
-        for body, save in (('female', 'ManualSave-116'), ('male', 'ManualSave-106')):
+        for body, save in (('female', 'ManualSave-116'), ('male', 'ManualSave-117')):
             s.select(body)
             self.assertEqual(self.newest(), save)
             s.restore()
@@ -129,7 +129,7 @@ class SaveSessionTests(SavesBase):
         self.assertNotEqual(self.times(), self.before)
         later = self.session()
         text = later.restore_leftover()
-        self.assertIn('ManualSave-106', text)
+        self.assertIn('ManualSave-117', text)
         self.assertEqual(self.times(), self.before)
         self.assertIsNone(later.restore_leftover())                         # nothing left to do the second time
         self.assertTrue(any('restored first' in l for l in self.lines))

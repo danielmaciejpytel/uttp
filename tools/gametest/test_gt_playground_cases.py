@@ -17,6 +17,7 @@ import gt_night as gn  # noqa: E402
 import gt_playground as gpg  # noqa: E402
 import gt_playground_cases as pgc  # noqa: E402
 import gt_run_order as ro  # noqa: E402
+import gt_session  # noqa: E402
 import gt_settings as gs  # noqa: E402
 import night  # noqa: E402
 from gt_scenario import load_scenarios  # noqa: E402
@@ -506,6 +507,12 @@ def vpos(x, y, v=None, cf=(0.0, 1.0)):
 
 
 class PlaygroundNight(unittest.TestCase):
+    def setUp(self):
+        # both shipped body saves stand on the playground; these tests use a male save without it for the legacy paths
+        patch = mock.patch.dict(gt_session.BODY_SAVES, {'male': 'ManualSave-106'})
+        patch.start()
+        self.addCleanup(patch.stop)
+
     make = tgp.NightSite.make
 
     # ---- facing
