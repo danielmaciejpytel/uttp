@@ -7948,16 +7948,16 @@ void GetUpApplyLocked(const Bundle& b, integ::PoseSnapshot& aSnap)
     g_guLastApplyNs = nowNs;
     // 1. the limbs: a hand / foot / elbow / knee that the local-space blend swings below the floor is raised on its own chain (FloorCorrect);
     // 2. the rest (torso, head, shoulders, a limb out of reach) goes to the whole-body lift (3 m/s, at most 0.25 m in the blend, 0.10 m after it)
-    // (fingers under the floor alone also run the limb pass: its hand step owns them, rate limited through g_guHand; they never feed the lift.
+    // (the fingers are handled after the lift, step 3: the hand step owns them, rate limited through g_guHand; they never feed the lift.
     // The first apply after Begin has dtApply 0: the hand step gets one nominal 60 fps frame there, the lift none)
     const float dtHand = dtApply > 0.0f ? dtApply : 1.0f / 60.0f;
     int rawJ = -1, resJ = -1;
     const float raw = rag::FloorDeficit(shape, g_guOut.data(), b.guClips.bones, zGround, &rawJ);
     float residual = raw;
     resJ = rawJ;
-    if (raw > 0.002f || rag::FingerDeficit(shape, g_guOut.data(), b.guClips.bones, zGround) > 0.002f || g_guHand.Active())
+    if (raw > 0.002f)
     {
-        if (rag::FloorCorrect(shape, g_guOut.data(), b.guClips.bones, zGround, &g_guHand, dtHand) > 0)
+        if (rag::FloorCorrectLimbs(shape, g_guOut.data(), b.guClips.bones, zGround) > 0)
             ++g_guLift.limbFrames;
         residual = rag::FloorDeficit(shape, g_guOut.data(), b.guClips.bones, zGround, &resJ);
     }
@@ -7970,6 +7970,13 @@ void GetUpApplyLocked(const Bundle& b, integ::PoseSnapshot& aSnap)
     const float lift = g_guLift.Step(residual, dtApply, g_gu.Phase() == rag::GuPhase::Blend ? rag::kGuLiftMaxBlendM : rag::kGuLiftMaxM);
     if (lift > 0.0f)
         rag::AddLift(shape, lift, g_guOut.data());
+    // 3. the hands, against the lifted pose: the finger joints under the floor (or a hand step still easing back) run the hand step on what the
+    // limbs and the lift left, rate limited through g_guHand
+    if (rag::FingerDeficit(shape, g_guOut.data(), b.guClips.bones, zGround) > 0.002f || g_guHand.Active())
+    {
+        if (rag::FloorCorrectHands(shape, g_guOut.data(), b.guClips.bones, zGround, &g_guHand, dtHand) > 0)
+            ++g_guLift.limbFrames;
+    }
     std::memcpy(&aSnap.pose[size_t(kFirstBone) * 7], &g_guOut[size_t(kFirstBone) * 7], size_t(n - kFirstBone) * 7 * sizeof(float));
     aSnap.upperScale = 1.0f;
     aSnap.lowerScale = 1.0f; // melee full body (v1 fade in the reused snapshot) never reaches the get-up pose
