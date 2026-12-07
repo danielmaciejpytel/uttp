@@ -57,7 +57,7 @@ import tempfile
 import zipfile
 from pathlib import Path
 
-VERSION = "0.2.0"
+VERSION = "0.2.5"
 GAME_VERSION = "2.50"
 AUTHOR = "Daniel Maciej Pytel"
 # NVIDIA attribution in THIRD_PARTY_NOTICES (L3). MotionBricks clips are in the motion databases, in
@@ -123,8 +123,8 @@ OLD_SKIN_FOLDER = "helper_candidate"   # test-install name of the folder; refuse
 DATA = [
     (P_DLL + "data/utpp_base.utppmm", 176048992, "c4886150a1eb774cc3eed8c30e629ace20194d5fc101e6d6f4cd6f4b77ecb784"),
     (P_DLL + "data/utpp_base.airz", 29252, "89873c49674a31b33757db42c272427b8f33816e492037d189eac526d3cf82aa"),
-    (P_DATA + "utpp_motion_woman.utppmm", 187894912, "3e91a026f59a19a8af9734b94ed89f02a14e1a62ebfab0d8131e64e040d8d88a"),
-    (P_DATA + "utpp_motion_man.utppmm", 187894928, "932c2452d6a03957b1d275e3ea60503e18a521e01fbb749cd29adbf7c04f5e15"),
+    (P_DATA + "utpp_motion_woman.utppmm", 194926352, "00246ff4cfaac7088a8b9145ce856852f1b06b968702d71464d62af02ca871ff"),
+    (P_DATA + "utpp_motion_man.utppmm", 194926368, "7aecff1674047d95e880b0463f55cbd51a583b4c0bb43f14dfb29b4b3dad75e5"),
     (P_DATA + "utpp_overlays_woman.utppov", 3969280, "b22ce1e18c849270896ae78b858b42e103ef4290535cc592bfe076894d485271"),
     (P_DATA + "utpp_overlays_man.utppov", 3969280, "4a7401bba78b40db56a309a4ab59b2e625dc235460894201a059c47053d83f69"),
     (P_DATA + "utpp_lean_woman.bin", 98384, "408691ec73f9e7fe3cee3b69bb1f7bc2ecbf6d0e610400413afd78c0b32eb193"),
@@ -371,9 +371,10 @@ DAYOF_DATA = [
 # Re-pinned 2026-11-25 (fists strikes keep V's direction):
 #   utpp_melee.reds           aa3c1117... -> 67f18ca5...  FUNCTIONAL: with no live non-friendly NPC within 3 m the script marks fists
 #                                                           strikes as free, so the Locomotion heartbeat does not block on them
+#   utpp_melee.reds           67f18ca5... -> 00cbbf75...  FUNCTIONAL: the standing guard and fist strikes keep the legs smooth (no extra steps)
 DAYOF_CODE = [
     ("melee", P_REDS + "utpp_melee.reds", "scripts/utpp_melee.reds",
-     "67f18ca5e07e9ea9bab5cc63e84a834ffb14e85122cdabbe7f7b676a8d4ed57f"),
+     "00cbbf750c6c51290d850e5d21c20c07ba30835a1cc0b8f3069a00378e266321"),
     ("melee", P_ARC + "utpp_melee_tpp.archive.xl", "archive/utpp_melee_tpp.archive.xl",
      "e9d806ec607eb6145860992b235632a08020722a490f3adea3c4a0b0367dd57d"),
     ("car", P_REDS + "utpp_vehicle_approach.reds", "scripts/utpp_vehicle_approach.reds",
@@ -542,8 +543,10 @@ Steam version. TweakXL is not needed.
 Install: extract into the Cyberpunk 2077 folder (the one with bin, archive, r6 and red4ext), or install with Vortex.
 Settings: Mod Settings > Ultimate Third Person (or the UTPP tab of Native Settings UI when Mod Settings is not
 installed), or the CET console: GetMod('utpp_core').Set('key', value). Values set in either place are kept in sync.
-Updating from 0.1.x: at the first start of 0.2.0 the settings of the mod are reset to their defaults once, and a message
-on the screen says so (a new installation shows no message). The shoulder-switch key and controller button are not changed.
+Updating from 0.1.x: at the first start the settings of the mod are reset to their defaults once, and a message
+on the screen says so (a new installation shows no message). Updating from 0.2.0 keeps your settings; options that are new in
+0.2.5 start at their defaults, and the ragdoll switch is turned on once even if it was saved as off. The shoulder-switch key
+and controller button are not changed.
 Logs: red4ext\\logs\\utpp-*.log. The mod always writes a small basic log there; the detailed "Diagnostic logs" are off
 by default (see "How to report a problem" below).
 Shoulder switch: one key that the game itself does not use - L on the keyboard, right stick click held for 0.5 s on a
@@ -580,7 +583,7 @@ own reload, delete all of these files/folders together. Or choose the Game Anima
 
 Ragdoll after a vehicle hit (on by default): when a car or a motorcycle hits V, V falls as a physics ragdoll and then gets up with
 UTPP's own get-up animation, chosen by how V lies (face up, face down or on a side). If anything goes wrong the game's own knockdown
-plays. Switch it off: Mod Settings > Ultimate Third Person > Ragdoll > "Ragdoll when hit by a car" (the game's own knockdown plays
+plays. Switch it off: Mod Settings > Ultimate Third Person > Vehicles > "Ragdoll when hit by a vehicle" (the game's own knockdown plays
 then). The ragdoll uses archive\\pc\\mod\\utpp_ragdoll.archive (+ .archive.xl), which replaces the base-game player skeleton rigs
 (player_woman_skeleton.rig, player_man_skeleton.rig) and the player animation graphs player_base.animgraph and
 player_locomotion.animgraph, so it conflicts with other mods that replace these files (other skeleton, ragdoll or player animation

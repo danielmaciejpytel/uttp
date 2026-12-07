@@ -427,7 +427,7 @@ class RagdollShipping(unittest.TestCase):
     def test_texts_mention_the_feature_and_pass_the_scanner(self):
         r = mr.gen_readme().decode()
         n = mr.gen_notices([]).decode()
-        for s in ("utpp_ragdoll.archive", "player_woman_skeleton.rig", "player_base.animgraph", "Ragdoll when hit by a car", "conflicts"):
+        for s in ("utpp_ragdoll.archive", "player_woman_skeleton.rig", "player_base.animgraph", "Ragdoll when hit by a vehicle", "conflicts"):
             self.assertIn(s, r)
         for s in ("utpp_ragdoll.archive", "utpp_getup_man.utpptrav"):
             self.assertIn(s, n)
