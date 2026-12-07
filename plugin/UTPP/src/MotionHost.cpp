@@ -709,6 +709,7 @@ bool g_weaponUpperOn = false, g_weaponKnown = false, g_weaponHeld = false, g_wea
 uint32_t g_maskReasons = 0;             // last feed: kMaskState* bits holding the mask (0 = none)
 uint32_t g_maskCovered = 0;             // last feed: gate bits replaced by the mask
 // melee full body (2026-11-09, mm/MeleeFullBody.hpp): the lower-body bones fade to the game pose as well while standing in melee
+mm::melee::RagdollHold g_meleeRagdollHold; // ragdoll episode / native get-up (+ settle): guard and full body stay off
 bool g_meleeFullFlag = false;           // UTPPSetMeleeFullBody (script: UTPP third person on foot + covered melee weapon type)
 bool g_meleeFullSetting = true;         // UTPPSetMeleeFullBodySetting (user setting "Melee full body")
 mm::melee::Gate g_meleeFullGate;        // decision + speed hysteresis
@@ -1708,7 +1709,8 @@ const MotionSetFrame* MotionStepLocked(const FeedInput& aRaw, float aDt, float c
     //    body only; the driver keeps the lower body and applies the host's upper mask on its own bones.
     // The full-body decision and weight, the guard decision, the guard tail and the mask weight are the ones of the previous feed.
     const bool meleeWeaponState = g_meleeState >= kPsmMeleeWeaponIdle;
-    raw.meleeOwnsBody = meleeWeaponState && (g_meleeFullGate.OnWithoutOwner() || g_meleeFullBlend.Weight() > 0.0f);
+    raw.meleeOwnsBody = meleeWeaponState && !g_meleeRagdollHold.Held() &&
+                        (g_meleeFullGate.OnWithoutOwner() || g_meleeFullBlend.Weight() > 0.0f);
     g_motionMeleeYield = raw.meleeOwnsBody;
     raw.meleeUpperMasked = meleeWeaponState && !raw.meleeOwnsBody &&
                            (g_meleeActive || g_meleeGuardGate.OnWithoutOwner() || g_meleeGuardTail || g_maskBlend.Weight() > 0.0f);
@@ -1717,7 +1719,7 @@ const MotionSetFrame* MotionStepLocked(const FeedInput& aRaw, float aDt, float c
     raw.capsuleDeltaCurrent[0] = capX * aDt;
     raw.capsuleDeltaCurrent[1] = capY * aDt;
     raw.capsuleYawDelta = capYaw;
-    raw.meleeGuardFacing = g_meleeBlockHeld && !g_meleeBlockMoving && !raw.meleeOwnsBody;
+    raw.meleeGuardFacing = g_meleeBlockHeld && !g_meleeBlockMoving && !raw.meleeOwnsBody && !g_meleeRagdollHold.Held();
     raw.capsuleYawAhead = g_yawAhead; // the pose is drawn with the capsule turned by the coming tick's request
     raw.turnExit = g_turnExit.Active();
     if (!g_motion || !g_motion->step || !g_motion->step(raw, g_effGate, aDt)) // UTPP-MOTION SEAM
@@ -2661,6 +2663,7 @@ void ResetRuntimeLocked()
     g_exitLatchedPsm = 0; // CAR-1
     g_maskUpperFromGame = false;
     g_meleeSprintHold = false;
+    g_meleeRagdollHold.Reset();
     g_meleeFullGate.Reset(); // melee full body / aim tilt (flag and setting are settings: kept)
     g_meleeFullBlend.Reset();
     g_meleeAimBlend.Reset();
@@ -4171,6 +4174,16 @@ void Feed(const FeedInput& aRawIn)
     ++g_feedCalls;
     if (!aRawIn.synthetic)
         ragdoll::g_recoverWindow.Step(PsmDetailOf(aRawIn.psmBlock), aRawIn.dt); // section 5: opens when the knockdown detail ends
+    if (!aRawIn.synthetic)
+    {
+        // the standing guard and the melee full body must not take the legs while a ragdoll episode / the native get-up runs: the PSM
+        // melee state returns to Idle when the knockdown effect ends, before the get-up clip does (mm/MeleeFullBody.hpp RagdollHold)
+        const bool wasHeld = g_meleeRagdollHold.Held();
+        const bool held = g_meleeRagdollHold.Update(ragdoll::g_episode.State() != ragdoll::EpState::Idle || ragdoll::GetUpOwns(), aRawIn.dt);
+        if (held != wasHeld && g_trace && g_log)
+            g_log(held ? "UTPP MMMELEEFULL off why=ragdoll (melee guard and full body held until the get-up has ended)"
+                       : "UTPP MMMELEEFULL ragdoll hold released");
+    }
     if (!aRawIn.synthetic) // running pace after climbs: the hand-back from the game's climb / vault opens the window
         g_travExit.Feed((aRawIn.psmBlock & kPsmDetailed) != 0 && PsmIsClimbDetail(PsmDetailOf(aRawIn.psmBlock)), aRawIn.dt);
     g_motionHandbackFeed = false;
@@ -5726,6 +5739,7 @@ void Feed(const FeedInput& aRawIn)
     guardIn.vz = std::isfinite(aIn.velWorld[2]) ? aIn.velWorld[2] : 0.0f;
     guardIn.maxVertical = g_gateDebounceCfg.maxVertical;
     guardIn.dt = dt;
+    guardIn.ragdollHold = g_meleeRagdollHold.Held();
     const bool guardWanted = g_meleeGuardGate.Update(guardIn) == mm::melee::kGuardOn;
     mm::melee::DriverIn di;
     di.maskReasonsUpper = g_maskReasons != 0 && g_maskUpperFromGame;
@@ -5799,6 +5813,7 @@ void Feed(const FeedInput& aRawIn)
         fi.maxVertical = g_gateDebounceCfg.maxVertical;
         fi.planarSpeed = g_rawSpeed;
         fi.dt = dt;
+        fi.ragdollHold = g_meleeRagdollHold.Held();
         fi.guardTurned = g_meleeGuardTurn.Latched() && mm::melee::GuardTurnReleases(g_meleeState);
         g_meleeFullStick = fi.stickHeld;
         g_meleeFullGround = fi.haveAir ? (fi.onGround ? 1 : 0) : -1;

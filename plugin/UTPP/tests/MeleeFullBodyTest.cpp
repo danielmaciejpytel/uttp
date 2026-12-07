@@ -1871,8 +1871,84 @@ static void TestGuardTurn()
            !g.Update(in) && !g.OnWithoutOwner() && g.LastWhy() == melee::kWhyTurn && std::string(melee::WhyName(g.LastWhy())) == "turn");
 }
 
+// Ragdoll hold: after a hit the PSM melee state returns to Idle as soon as the knockdown effect ends, while the native get-up clip is
+// still playing. The guard and the full body must stay off until the get-up has ended (plus the settle time), then engage.
+static void TestRagdollHold()
+{
+    melee::GuardInput gi;
+    gi.flag = true;
+    gi.setting = true;
+    gi.maskOk = true;
+    gi.owner = true;
+    gi.gateOpen = true;
+    gi.meleeState = melee::kMwIdle;
+    gi.upperBody = 0;
+    gi.stance = melee::kStanceStand;
+    gi.psmDetail = -1;
+    gi.haveAir = true;
+    gi.onGround = true;
+    gi.dt = 1.0f / 60.0f;
+    melee::Input fi = StandingMelee();
+    fi.meleeMask = false;
+    fi.guard = true;
+    fi.allowedStates = 0x37FDE0u;
+    fi.meleeState = melee::kMwIdle;
+    fi.dt = gi.dt;
+    melee::GuardGate guard;
+    melee::Gate full;
+    melee::RagdollHold hold;
+
+    auto step = [&](bool aBusy, int aDetail) {
+        const bool held = hold.Update(aBusy, gi.dt);
+        gi.ragdollHold = fi.ragdollHold = held;
+        gi.psmDetail = fi.psmDetail = aDetail;
+        const bool g = guard.Update(gi) == melee::kGuardOn;
+        const bool f = full.Update(fi);
+        return std::pair<bool, bool>(g, f);
+    };
+
+    // standing guard engaged first (the opposite order: a hit arrives while the guard holds)
+    auto r = step(false, -1);
+    Expect("ragdoll hold: guard and full body engage with no ragdoll", r.first && r.second && !hold.Held());
+    r = step(true, 29); // knockdown detail, episode owns the body
+    Expect("ragdoll hold: episode hands the guard over (off)", !r.first && !r.second && guard.LastWhy() == melee::kGuardRagdoll);
+    for (int i = 0; i < 150; ++i)
+        r = step(true, -1); // get-up owns the body: detail removed, PSM melee back to Idle
+    Expect("ragdoll hold: guard stays off while the get-up runs with melee Idle and no knockdown detail", !r.first && !r.second);
+    Expect("ragdoll hold: the reasons are named ragdoll",
+           std::string(melee::GuardWhyName(guard.LastWhy())) == "ragdoll" && std::string(melee::WhyName(full.LastWhy())) == "ragdoll");
+    Expect("ragdoll hold: no leg takeover is announced to the motion driver (yield terms off)",
+           !guard.OnWithoutOwner() && !full.OnWithoutOwner());
+    int settleFeeds = 0;
+    r = step(false, -1);
+    while (!r.first && settleFeeds < 200)
+    {
+        ++settleFeeds;
+        r = step(false, -1);
+    }
+    const double settleS = settleFeeds * gi.dt;
+    Expect("ragdoll hold: the guard engages after the settle time, not before",
+           r.first && r.second && settleS >= melee::kRagdollSettleSeconds - 2.0 * gi.dt && settleS <= melee::kRagdollSettleSeconds + 2.0 * gi.dt,
+           Fmt("settle %.3f s", settleS));
+    // a weapon-less feed without the flag stays off whatever the hold says (flag is still the first reason)
+    gi.flag = false;
+    hold.Update(true, gi.dt);
+    gi.ragdollHold = true;
+    guard.Update(gi);
+    Expect("ragdoll hold: script flag off still reports flag", guard.LastWhy() == melee::kGuardFlag);
+    // a stalled clock never holds forever once the busy state ends and time passes
+    melee::RagdollHold h2;
+    h2.Update(true, 0.016f);
+    for (int i = 0; i < 40; ++i)
+        h2.Update(false, 0.016f);
+    Expect("ragdoll hold: released after the settle time", !h2.Held());
+    h2.Update(true, 0.016f);
+    Expect("ragdoll hold: Reset clears", (h2.Reset(), !h2.Held()));
+}
+
 int main()
 {
+    TestRagdollHold();
     TestGuardTurn();
     TestSprintHold();
     TestSprintLunge();
