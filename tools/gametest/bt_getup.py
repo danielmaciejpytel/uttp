@@ -3,6 +3,11 @@
   python -I bt_getup.py snap    --dir <game>\\red4ext\\logs [--wait 2]
         JSON on stdout: {"time", "files": {name: size}, "active": bool, "growing": [names]}. 'active' = a body-trace CSV grew
         during --wait (the continuous capture is already on, e.g. "Turn all logs on"): the caller must not switch it off afterwards.
+  python -I bt_getup.py run     --dir <game>\\red4ext\\logs --log <utpp-*.log> --out <folder> [--snap snap.json] [--metric <...>]
+        The metric on every case of a night.py run of the set "ragdoll" (gt_ragdoll.py): the log is cut at its '[night] RGRUN
+        case=<key>' marks, each window goes through 'collect' into <folder>\\<key>\\ and <folder>\\ragdoll_metric_summary.json lists
+        {"cases": {key: {"overall": PASS | FAIL | ERROR, "failed": [metrics], "exit": n}}}. Exit code: 0 = every case evaluated and
+        passed, 1 = at least one metric failed, 2 = a case could not be evaluated (no CSV / log window / episode) or no mark at all.
   python -I bt_getup.py collect --dir <game>\\red4ext\\logs --snap snap.json --out <folder> --log-window <log lines file>
         [--digest <harness digest.txt> ...] [--metric <...\\tools\\ragdoll\\getup_metric.py>] [--seq N] [--margin 0.5]
         Picks the CSV of this run (a file that is new or grew since the snapshot, posthelper files excluded, whose arm time lies
@@ -238,12 +243,68 @@ def cmd_collect(a):
     return 2 if r.returncode == 2 else 0
 
 
+def cmd_run(a):
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import gt_ragdoll as gr
+    try:
+        with open(a.log, 'r', encoding='utf-8', errors='replace') as f:
+            text = f.read()
+    except OSError as e:
+        print('bt_getup: log not readable: %s' % e, file=sys.stderr)
+        return 2
+    windows = gr.split_cases(text)
+    if not windows:
+        print('bt_getup: no "[night] %s case=" mark in %s (run of the set "ragdoll"?)' % (gr.RUN_TAG, a.log), file=sys.stderr)
+        return 2
+    os.makedirs(a.out, exist_ok=True)
+    cases = {}
+    worst = 0
+    for key, body in windows.items():
+        d = os.path.join(a.out, key)
+        os.makedirs(d, exist_ok=True)
+        win = os.path.join(d, 'log_window.txt')
+        with open(win, 'w', encoding='utf-8') as f:
+            f.write(body + '\n')
+        ns = argparse.Namespace(dir=a.dir, snap=a.snap, out=d, log_window=win, digest=None, metric=a.metric, seq=None,
+                                margin=a.margin, utc_offset_hours=a.utc_offset_hours)
+        print('bt_getup: === case %s' % key)
+        rc = cmd_collect(ns)
+        res = None
+        try:
+            with open(os.path.join(d, 'getup_metric.json'), 'r', encoding='utf-8') as f:
+                res = json.load(f)
+        except (OSError, ValueError):
+            pass
+        if rc != 0 or res is None:
+            cases[key] = {'overall': 'ERROR', 'failed': [], 'exit': 2}
+            worst = 2
+            continue
+        failed = sorted(m for m, v in res.get('metrics', {}).items() if not v.get('pass', False))
+        ok = bool(res.get('overall_pass'))
+        cases[key] = {'overall': 'PASS' if ok else 'FAIL', 'failed': failed, 'exit': 0 if ok else 1}
+        if not ok:
+            worst = max(worst, 1)
+    with open(os.path.join(a.out, 'ragdoll_metric_summary.json'), 'w', encoding='utf-8') as f:
+        json.dump({'cases': cases, 'log': os.path.basename(a.log)}, f, indent=1, sort_keys=True)
+    print('bt_getup: summary: ' + ', '.join('%s=%s' % (k, v['overall'] + ('(' + ','.join(v['failed']) + ')' if v['failed'] else ''))
+                                             for k, v in cases.items()))
+    return worst
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest='cmd', required=True)
     s = sub.add_parser('snap')
     s.add_argument('--dir', required=True)
     s.add_argument('--wait', type=float, default=2.0)
+    s = sub.add_parser('run')
+    s.add_argument('--dir', required=True)
+    s.add_argument('--log', required=True)
+    s.add_argument('--out', required=True)
+    s.add_argument('--snap', default='')
+    s.add_argument('--metric', default=DEFAULT_METRIC)
+    s.add_argument('--margin', type=float, default=0.5)
+    s.add_argument('--utc-offset-hours', type=float)
     s = sub.add_parser('collect')
     s.add_argument('--dir', required=True)
     s.add_argument('--snap', default='')
@@ -256,7 +317,7 @@ def main(argv=None):
     s.add_argument('--utc-offset-hours', type=float)
     a = ap.parse_args(argv)
     try:
-        return cmd_snap(a) if a.cmd == 'snap' else cmd_collect(a)
+        return cmd_snap(a) if a.cmd == 'snap' else cmd_run(a) if a.cmd == 'run' else cmd_collect(a)
     except (OSError, ValueError) as e:
         print('bt_getup: %s' % e, file=sys.stderr)
         return 2

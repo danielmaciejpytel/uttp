@@ -165,6 +165,7 @@ import gt_log  # noqa: E402
 import gt_melee_weapons as gw  # noqa: E402
 import gt_ranged_families as rf  # noqa: E402
 import gt_traversal as gtv  # noqa: E402
+import gt_ragdoll as gtr  # noqa: E402
 import gt_night as gn  # noqa: E402
 import gt_playground as gpg  # noqa: E402
 import gt_playground_cases as pgc  # noqa: E402
@@ -5107,6 +5108,8 @@ class Night:
                             limit = max(limit, 300.0)
                         if name == gtv.SET_NAME:
                             limit = max(limit, gtv.TIME_LIMIT_S)
+                        if name == gtr.SET_NAME:
+                            limit = max(limit, gtr.TIME_LIMIT_S)
                         if name in gw.WEAPON_SETS:
                             limit = max(limit, gw.time_limit_s(name))
                         if name in rf.SET_MEMBERS:
@@ -5138,6 +5141,8 @@ class Night:
                                 rec.update(self.enemy_macro(pad, guard, plan))
                             elif name == gtv.SET_NAME:
                                 gtv.run_traversal_macro(self, pad, guard, plan, rec)   # fills rec while it runs
+                            elif name == gtr.SET_NAME:
+                                gtr.run_ragdoll_macro(self, pad, guard, plan, rec)   # fills rec while it runs
                             elif name == 'shoulder_key':
                                 rec.update(self.shoulder_key_macro(pad, guard))
                             elif name == 'aim_probe':
@@ -5938,7 +5943,7 @@ def site_plan_lines(args, scenarios: dict, names: list) -> list[str]:
                       else '; scripted cars (vehicle vault macro): codeware spawn next to V')
                    + f'; ranged weapon '
                    f'{cfg["weapon"]["record"]} picked / given / holstered by script once per cycle before the weapon macros')
-        plain = [n for n in names if not pgc.is_case(n) and n not in ('vehicle_mount_exit', gtv.SET_NAME)]
+        plain = [n for n in names if not pgc.is_case(n) and n not in ('vehicle_mount_exit', gtv.SET_NAME, gtr.SET_NAME)]
         if plain:
             out.append('       facing per scenario (site default ' + str((cfg.get('facing') or {}).get('default', gpg.FACING_DEFAULT))
                        + '): ' + ', '.join(f'{n}={gpg.facing_of(cfg, [n])["spec"]}' for n in plain))
@@ -6104,6 +6109,9 @@ def dry_run(args) -> int:
         if n == gtv.SET_NAME:
             print(f'     {n}: vault and climb at the car (gt_traversal.py); scenario time limit {gtv.TIME_LIMIT_S:.0f} s:')
             print('\n'.join('       ' + ln for ln in gtv.dry_run_lines(scenarios)))
+        if n == gtr.SET_NAME:
+            print(f'     {n}: hit and get-up cases (gt_ragdoll.py); scenario time limit {gtr.TIME_LIMIT_S:.0f} s:')
+            print('\n'.join('       ' + ln for ln in gtr.dry_run_lines(scenarios)))
         if n in rf.SET_MEMBERS:
             try:
                 fams, recs = rf.options_of(args)
@@ -6559,6 +6567,11 @@ def build_parser() -> argparse.ArgumentParser:
                         'runs with the stored value)')
     p.add_argument('--reload-settle', type=float, default=20.0, metavar='S',
                    help='seconds after gameplay is back from an in-session reload before the next step (default 20)')
+    p.add_argument('--ragdoll-metric', action='store_true',
+                   help='set ragdoll: the continuous body trace is switched on around the cases (put back afterwards, only when '
+                        'the set switched it on) and the get-up metric (tools/ragdoll/getup_metric.py through bt_getup.py run) is '
+                        'run on every case window; the result is in the run folder (ragdoll_metric) and in the case record. '
+                        'The trace files are large: off by default')
     p.add_argument('--option', action='append', default=[], metavar='KEY=on|off|VALUE',
                    help='a boolean mod setting of the session for an A/B run (repeatable), e.g. --option traversal.keepFacing=on; set '
                         'through the ledger like the pinned values and put back before ExitGame')

@@ -86,6 +86,11 @@ SETS[_gtv.SET_NAME] = [_gtv.SET_NAME]
 # pillar sprint and three fists cases; plain scenarios of scenarios_playground.json (night.py merges it with scenarios.json)
 import gt_playground_cases as _pgc  # noqa: E402
 SETS.update(_pgc.SET_MEMBERS)
+# ragdoll set (gt_ragdoll.py; not in 'all'): V is hit by the test entry (or a queued car hit event) and stands up again; the macro
+# drives pad and console itself (no pad parts)
+import gt_ragdoll as _gtr  # noqa: E402
+MACROS[_gtr.SET_NAME] = list(_gtr.PARTS)
+SETS[_gtr.SET_NAME] = [_gtr.SET_NAME]
 
 
 def resolve_sets(spec: str) -> list[str]:
