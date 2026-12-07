@@ -363,8 +363,9 @@ def _csv_names(first_path, group_no, out_dir):
             os.path.join(out_dir, 'utpp-bodytrace-posthelper-%s%s.csv' % (stem, suffix)))
 
 
-def convert(inputs, out_dir=None, log=print):
-    """Converts the given files / folders / wildcards; returns the CSV paths written (legacy first, post-helper after it per group)."""
+def convert(inputs, out_dir=None, log=print, legacy_only=False):
+    """Converts the given files / folders / wildcards; returns the CSV paths written (legacy first, post-helper after it per group).
+    legacy_only skips the post-helper CSV (the get-up metric reads only the legacy one)."""
     files = _expand(inputs)
     loaded = []
     for p in files:
@@ -399,13 +400,14 @@ def convert(inputs, out_dir=None, log=print):
             legacy_path, post_path = _csv_names(path, group_no, out_dir)
             writers[STREAM_LEGACY] = CsvWriter(legacy_path, header, STREAM_LEGACY)
             written.append(legacy_path)
-            if STREAM_POST in header.streams:
+            if STREAM_POST in header.streams and not legacy_only:
                 writers[STREAM_POST] = CsvWriter(post_path, header, STREAM_POST)
                 written.append(post_path)
         for item in read_capture(path):
             if item[0] == 'block':
                 _, stream, meta, values = item
-                writers[stream].add_block(meta, values)
+                if stream in writers:
+                    writers[stream].add_block(meta, values)
             elif item[0] == 'trailer':
                 _, trailer, truncated = item
                 if trailer is None or truncated:
@@ -422,8 +424,9 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     ap.add_argument('inputs', nargs='+', help='.utpppose file(s), folder(s) or wildcard(s)')
     ap.add_argument('--out-dir', help='output folder (default: the folder of the first input)')
+    ap.add_argument('--legacy-only', action='store_true', help='skip the post-helper CSV')
     a = ap.parse_args(argv)
-    for p in convert(a.inputs, a.out_dir):
+    for p in convert(a.inputs, a.out_dir, legacy_only=a.legacy_only):
         print('wrote %s (%.1f MB)' % (p, os.path.getsize(p) / 1e6))
     return 0
 

@@ -23,6 +23,7 @@ import argparse
 import glob
 import json
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -42,9 +43,14 @@ def trace_files(d):
     return out
 
 
+def ring_files(d):
+    """The compact capture segments of the continuous body trace (utpp-pose-ring-*.utpppose, about one minute each)."""
+    return sorted(glob.glob(os.path.join(d, 'utpp-pose-ring-*.utpppose')))
+
+
 def sizes(d):
     r = {}
-    for p in trace_files(d):
+    for p in trace_files(d) + ring_files(d):
         try:
             r[os.path.basename(p)] = os.path.getsize(p)
         except OSError:
@@ -59,6 +65,36 @@ def cmd_snap(a):
     growing = sorted(n for n, v in s2.items() if v > s1.get(n, -1))
     print(json.dumps({'time': time.time(), 'files': s2, 'active': bool(growing), 'growing': growing}))
     return 0
+
+
+def ring_to_csv(src_dir, snap_file, tmp_dir):
+    """The continuous trace writes compact ring segments, not text CSV: converts the segments that are new or grew since the snapshot
+    (all of the run) into the text shape of the metric in tmp_dir. The CSV gets the time of the last segment as its modification time
+    (the pick in 'collect' compares it with the arm time). Returns the number of CSV files written (0 = no new segment)."""
+    snap = {'time': 0.0, 'files': {}}
+    if snap_file and os.path.isfile(snap_file):
+        with open(snap_file, 'r', encoding='utf-8') as f:
+            snap = json.load(f)
+    new = []
+    for p in ring_files(src_dir):
+        n = os.path.basename(p)
+        try:
+            sz, mt = os.path.getsize(p), os.path.getmtime(p)
+        except OSError:
+            continue
+        if n not in snap['files'] or sz > snap['files'][n] or mt >= snap['time'] - 5.0:
+            new.append((mt, p))
+    if not new:
+        return 0
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'analysis'))
+    import pose_capture_to_csv as pc  # noqa: E402
+    os.makedirs(tmp_dir, exist_ok=True)
+    last = max(mt for mt, _ in new)
+    written = pc.convert([p for _, p in sorted(new)], tmp_dir, log=lambda m: print('bt_getup: ' + m), legacy_only=True)
+    for w in written:
+        os.utime(w, (last, last))
+    print('bt_getup: %d ring segment(s) -> %d CSV in %s' % (len(new), len(written), tmp_dir))
+    return len(written)
 
 
 def load_metric(path):
@@ -257,6 +293,13 @@ def cmd_run(a):
         print('bt_getup: no "[night] %s case=" mark in %s (run of the set "ragdoll"?)' % (gr.RUN_TAG, a.log), file=sys.stderr)
         return 2
     os.makedirs(a.out, exist_ok=True)
+    trace_dir = a.dir
+    tmp = os.path.join(a.out, '_tmp')
+    try:
+        if ring_to_csv(a.dir, a.snap, tmp):
+            trace_dir = tmp
+    except (OSError, ValueError, ImportError) as e:
+        print('bt_getup: ring segments not converted: %s: %s' % (type(e).__name__, e), file=sys.stderr)
     cases = {}
     worst = 0
     for key, body in windows.items():
@@ -265,7 +308,7 @@ def cmd_run(a):
         win = os.path.join(d, 'log_window.txt')
         with open(win, 'w', encoding='utf-8') as f:
             f.write(body + '\n')
-        ns = argparse.Namespace(dir=a.dir, snap=a.snap, out=d, log_window=win, digest=None, metric=a.metric, seq=None,
+        ns = argparse.Namespace(dir=trace_dir, snap=a.snap, out=d, log_window=win, digest=None, metric=a.metric, seq=None,
                                 margin=a.margin, utc_offset_hours=a.utc_offset_hours)
         print('bt_getup: === case %s' % key)
         rc = cmd_collect(ns)
@@ -284,6 +327,8 @@ def cmd_run(a):
         cases[key] = {'overall': 'PASS' if ok else 'FAIL', 'failed': failed, 'exit': 0 if ok else 1}
         if not ok:
             worst = max(worst, 1)
+    if trace_dir == tmp:
+        shutil.rmtree(tmp, ignore_errors=True)       # the converted text capture is large; the case folders keep the trimmed windows
     with open(os.path.join(a.out, 'ragdoll_metric_summary.json'), 'w', encoding='utf-8') as f:
         json.dump({'cases': cases, 'log': os.path.basename(a.log)}, f, indent=1, sort_keys=True)
     print('bt_getup: summary: ' + ', '.join('%s=%s' % (k, v['overall'] + ('(' + ','.join(v['failed']) + ')' if v['failed'] else ''))
