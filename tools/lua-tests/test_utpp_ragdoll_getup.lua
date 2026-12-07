@@ -31,9 +31,18 @@ do -- registration
   local lv, grp = X.MenuPlacement("ragdoll.getUp")
   check("ragdoll.getUp: developer level, Vehicles group (next to ragdoll.getUpPush)", lv == "developer" and grp == "vehicles"
     and select(1, X.MenuPlacement("ragdoll.getUpPush")) == "developer", tostring(lv) .. "/" .. tostring(grp))
-  -- 2026-11-09 release 0.1.0 scope: ragdoll.enabled default OFF (no ragdoll archives shipped), developer level
-  check("ragdoll.getUp: old keys untouched (enabled default OFF since 0.1.0, getUpPush default ON)", X.Get("ragdoll.enabled") == false
+  -- ragdoll.enabled is a player option, default ON (the ragdoll ships; the vanilla knockdown plays when the files are missing)
+  check("ragdoll.getUp: old keys untouched (enabled default ON, getUpPush default ON)", X.Get("ragdoll.enabled") == true
     and X.Get("ragdoll.getUpPush") == true)
+  local ed = X.settings.defs["ragdoll.enabled"]
+  local elv, egrp = X.MenuPlacement("ragdoll.enabled")
+  check("ragdoll.enabled: registered bool, default ON, player level, Vehicles group, label and description name the fallback",
+    ed ~= nil and ed.type == "bool" and ed.default == true and elv == "player" and egrp == "vehicles"
+    and ed.label == "Ragdoll when hit by a vehicle" and ed.desc:find("knockdown", 1, true) ~= nil
+    and ed.desc:find("missing", 1, true) ~= nil, tostring(elv) .. "/" .. tostring(egrp))
+  check("ragdoll.enabled: the three tunables stay developer level",
+    select(1, X.MenuPlacement("ragdoll.impulseScale")) == "developer" and select(1, X.MenuPlacement("ragdoll.maxSeconds")) == "developer"
+    and select(1, X.MenuPlacement("ragdoll.getUpPush")) == "developer")
   check("ragdoll.getUp: Game == nil -> no call, no error, nothing acknowledged", X.rgu.calls == 0 and X.rgu.errors == 0 and X.rgu.sent == nil)
   X.Set("ragdoll.getUp", false)
   check("ragdoll.getUp: outside a session a Set does not call", X.rgu.calls == 0 and X.rgu.sent == nil and X.Get("ragdoll.getUp") == false)
@@ -98,6 +107,21 @@ do -- stored OFF at boot, round trip
   check("reset all: back to ON", Y.Get("ragdoll.getUp") == true)
 end
 
+do -- script side: default and fallback wiring (source text of utpp_ragdoll.reds)
+  local reds = UTPP_CORE_PATH:gsub("\\", "/"):gsub("cet/utpp_core/init%.lua$", "scripts/utpp_ragdoll.reds")
+  local f = io.open(reds, "rb")
+  local src = f and f:read("*a") or ""
+  if f then f:close() end
+  check("reds: the script-side default of the ragdoll flag matches the registry default (on)", src:find("public let m_enabled: Bool = true;", 1, true) ~= nil)
+  check("reds: option off -> not eligible, silently (vanilla knockdown, no log line)", src:find('!cfg.m_enabled', 1, true) ~= nil
+    and src:find('return "disabled";', 1, true) ~= nil and src:find('NotEquals(why, "disabled")', 1, true) ~= nil)
+  check("reds: ragdoll files missing -> logged once, vanilla knockdown", src:find('return "no RagdollComponent";', 1, true) ~= nil
+    and src:find('utppRgNoCompLogged', 1, true) ~= nil)
+  local flagUses = 0
+  for _ in src:gmatch("cfg%.m_enabled") do flagUses = flagUses + 1 end
+  check("reds: the flag is only read when a hit is judged (and in the status line), so a running fall is not cut short by the option", flagUses == 3, flagUses) -- the setter, the eligibility check, the status line
+end
+
 do -- the game call path
   local gCalls, cCalls = {}, {}
   Game = { UTPPLogLine = function() end,
@@ -109,7 +133,14 @@ do -- the game call path
   Z.CrosshairResync(0, true)
   check("game path: session edge -> Game.UTPPRagdollSetGetUpEnabled(true)", #gCalls == 1 and gCalls[1] == true and Z.rgu.sent == "true")
   check("game path: Game.UTPPRagdollSetConfig(enabled, scale, seconds, getUpPush) still called with four values", #cCalls == 1
-    and cCalls[1][1] == false and cCalls[1][2] == 1.0 and cCalls[1][3] == 2.5 and cCalls[1][4] == true)
+    and cCalls[1][1] == true and cCalls[1][2] == 1.0 and cCalls[1][3] == 2.5 and cCalls[1][4] == true)
+  -- switching the option off pushes enabled=false (the reds side then answers "disabled" at the next hit: vanilla knockdown;
+  -- a fall already running is not touched, the flag is only read when a hit is judged)
+  Z.Set("ragdoll.enabled", false)
+  check("game path: option off -> Game.UTPPRagdollSetConfig(false, ...) once, other values unchanged", #cCalls == 2
+    and cCalls[2][1] == false and cCalls[2][2] == 1.0 and cCalls[2][3] == 2.5 and cCalls[2][4] == true)
+  Z.Set("ragdoll.enabled", true)
+  check("game path: option back on -> pushed true", #cCalls == 3 and cCalls[3][1] == true)
   Game = { UTPPLogLine = function() end, UTPPRagdollSetConfig = function() return true end }
   local W = load()
   W.CrosshairResync(0, true)
