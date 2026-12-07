@@ -1,4 +1,4 @@
-"""Build the LOCAL TEST player skeleton rigs that carry the NPC ragdoll bodies (UTPP ragdoll PoC 'R1', Cyberpunk 2077 2.5).
+"""Build the player skeleton rigs that carry the NPC ragdoll bodies (UTPP ragdoll, Cyberpunk 2077 2.5).
 
 Why: NPCs get a physics ragdoll from the 22 `ragdollDesc` (physicsRagdollBodyInfo) + `ragdollNames` (physicsRagdollBodyNames) entries of
 their rig (woman_base.rig / man_base.rig). The player rigs player_woman_skeleton.rig / player_man_skeleton.rig (152 bones) have both
@@ -7,10 +7,10 @@ vanilla NPC base rig into the vanilla player skeleton rig. The player rig has th
 hands/toes, so ParentAnimIndex / ChildAnimIndex are re-mapped BY BONE NAME (ParentBodyIndex is an index into the body list itself and
 stays; the body order is kept).
 
-`.rig` resources cannot be patched by ArchiveXL, so the PoC ships FULL replacement rigs at the vanilla depot paths:
+`.rig` resources cannot be patched by ArchiveXL, so the ragdoll archive ships FULL replacement rigs at the vanilla depot paths:
   base\\characters\\entities\\player\\player_woman_skeleton.rig
   base\\characters\\entities\\player\\player_man_skeleton.rig
-LOCAL TEST ONLY (a full replacement is not mod-compatible and not for release).
+A full replacement is not compatible with other mods that replace the same rigs.
 
 Sources (read-only): Extracted\\game\\rig250\\... (binary rigs of the 2.5 game; their SHA-256 match a fresh unbundle of basegame_1_engine.archive).
 Steps per gender (w = woman, m = man):

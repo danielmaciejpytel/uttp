@@ -1,0 +1,22 @@
+# UTPP ragdoll: gives the player entities an engine ragdoll component.
+# The physics bodies come from the companion archive content: utpp_ragdoll.archive also holds replacement copies of
+# base\characters\entities\player\player_woman_skeleton.rig and player_man_skeleton.rig (the game's rigs with the 22 ragdoll bodies and
+# names added; .rig resources cannot be patched, so a full replacement is used) and the two player animation graphs player_base.animgraph
+# and player_locomotion.animgraph. The archive and this file belong together: delete both to remove the feature.
+# Replacing those rigs and graphs is not compatible with other mods that replace the same files.
+# Delivery: `resource: patch:` with props [components]; the patch resources are packed into utpp_ragdoll.archive.
+# Woman file -> wa entities, man file -> ma entities.
+resource:
+  patch:
+    utpp\ragdoll\utpp_ragdoll_wa.ent:
+      props:
+        - components
+      targets:
+        - base\characters\entities\player\player_wa_fpp.ent
+        - ep1\characters\entities\player\player_wa_fpp_ep1.ent
+    utpp\ragdoll\utpp_ragdoll_ma.ent:
+      props:
+        - components
+      targets:
+        - base\characters\entities\player\player_ma_fpp.ent
+        - ep1\characters\entities\player\player_ma_fpp_ep1.ent
