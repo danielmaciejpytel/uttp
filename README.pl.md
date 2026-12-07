@@ -8,7 +8,7 @@ Lokomocja oparta na Motion Matching, naturalne obroty ciała oraz precyzyjne cel
 <p align="center">
   <img src="https://img.shields.io/badge/Cyberpunk_2077-2.5-FCEE0A?style=for-the-badge&labelColor=1a1a1a" alt="Cyberpunk 2077 2.5">
   <img src="https://img.shields.io/badge/Phantom_Liberty-required-FF2A6D?style=for-the-badge&labelColor=1a1a1a" alt="Wymagane Phantom Liberty">
-  <img src="https://img.shields.io/badge/version-0.2.0-00E5FF?style=for-the-badge&labelColor=1a1a1a" alt="Wersja 0.2.0">
+  <img src="https://img.shields.io/badge/version-0.2.5-00E5FF?style=for-the-badge&labelColor=1a1a1a" alt="Wersja 0.2.5">
 </p>
 <p align="center">
   <img src="https://img.shields.io/badge/RED4ext-1.31.1-FCEE0A?style=flat-square&labelColor=1a1a1a" alt="RED4ext 1.31.1">
@@ -22,7 +22,7 @@ Lokomocja oparta na Motion Matching, naturalne obroty ciała oraz precyzyjne cel
 <p align="center">
   <b>Polski</b> · <a href="README.md">English</a> ·
   <a href="#szybki-start">Szybki start</a> ·
-  <a href="#co-nowego-w-020">Co nowego</a> ·
+  <a href="#co-nowego-w-025">Co nowego</a> ·
   <a href="#zobacz-różnicę">Zobacz różnicę</a> ·
   <a href="#funkcje">Funkcje</a> ·
   <a href="#wymagania">Wymagania</a> ·
@@ -36,49 +36,45 @@ Lokomocja oparta na Motion Matching, naturalne obroty ciała oraz precyzyjne cel
 ## Szybki start
 
 > [!NOTE]
-> Wersja 0.2.0 przerabia poruszanie się pieszo: sposób doboru i tempo animacji, ruszanie, zatrzymania, obroty i uniki, stawianie stóp na nierównym terenie, znacznie lżejsze pochylenie oraz zachowanie przy celowaniu i obrotach. Przy aktualizacji ustawienia moda są jednorazowo przywracane do nowych wartości domyślnych. To nadal wczesna wersja; zobacz [listę zmian](CHANGELOG.md). Prace nad 0.2.5, skupione na lokomocji i pokonywaniu przeszkód, już trwają. Uwagi są bardzo mile widziane.
+> Wersja 0.2.5 rozwija ruch z 0.2.0. Dodaje mądrzejsze przeskoki i wspinaczki, które nie przenikają już przez przeszkody, ślizg po masce, kamerę przyczepioną do V, losowe animacje postoju, stabilniejsze kolana i zatrzymania, brak T-pose po wczytaniu zapisu, szybsze prostowanie po zakrętach oraz ragdoll po potrąceniu przez pojazd. To nadal wczesna wersja; zobacz [listę zmian](CHANGELOG.md) i [znane problemy](#znane-problemy-w-025): garda oraz ciosy pięściami i ostrzami będą przebudowane w przyszłej wersji. Uwagi są bardzo mile widziane.
 
 1. Zainstaluj [wymagane komponenty](#wymagania): RED4ext, redscript, Cyber Engine Tweaks, Codeware, ArchiveXL i Input Loader.
 2. Zainstaluj UTPP przez Vortex (**Mod manager download**) albo rozpakuj archiwum do folderu gry.
 3. Uruchom grę i wczytaj zapis. V jest teraz widoczna w trzeciej osobie.
 4. Opcjonalnie dostosuj mod w **Mod Settings > Ultimate Third Person**.
 
-## Co nowego w 0.2.0
+## Co nowego w 0.2.5
 
-Bazy Motion Matching są takie same jak w 0.1.2. Wersja 0.2.0 zmienia sposób doboru, tempo i łączenie animacji oraz korekty stóp i celowania. Pełną listę zawiera [lista zmian](CHANGELOG.md).
+Bazy Motion Matching są takie same jak w 0.2.0, z dodanymi animacjami postoju. Wersja 0.2.5 zmienia głównie sposób, w jaki V radzi sobie z przeszkodami, nogami, kamerą i wczytywaniem, oraz dodaje ragdoll po potrąceniu. Pełną listę zawiera [lista zmian](CHANGELOG.md).
 
-- **Dobór animacji:** działa bliżej pełnego wzorca Motion Matching i ma więcej zabezpieczeń przed migotaniem między animacjami.
-- **Tempo animacji:** na ziemi animacje ruchu dopasowują się do rzeczywistej prędkości V, aby ograniczyć ślizganie stóp, a przewidywany ruch, według którego dobierane są animacje, jest kształtowany dla ruszania, zatrzymań, zmian chodu, obrotów, kroków w bok, kucania, celowania, schodów, skoków i lądowań.
-- **Dopasowanie kroku:** kroki V są skracane do jej prędkości w pętlach chodu, biegu i ruchu w kucki.
-- **Stopy:** postawione stopy mocniej trzymają się ziemi przy obrotach i zatrzymaniach i zachowują swój kierunek, a stopa, na której V obraca się w miejscu, zostaje na miejscu. Stopy są stawiane na zboczach, stopniach, schodach i krawężnikach, a biodra w razie potrzeby się obniżają. To opcje w menu, domyślnie włączone. **Fit steps to stairs** (krótsze, szybsze kroki przy tej samej prędkości) jest opcją dodatkową, domyślnie wyłączoną.
-- **Obroty, zatrzymania i uniki:** przy zawracaniu o 180 stopni w ruchu ciało V obraca się w tę samą stronę co animacja obrotu, kolana podążają za kierunkiem bioder, V mniej wybiega do przodu przy zatrzymaniu, a sprint w ścianę utrzymuje pozę bezczynną zamiast migotać między animacjami zwrotów. Kierunek uniku jest liczony względem postaci, a nie obróconej sylwetki, animacja uniku jest obracana w stronę ruchu (maksymalnie o 90 stopni), a korekta kierunku nie skręca już ciała V w jej trakcie.
-- **Kucanie:** ruch w kucki odtwarza się w rzeczywistym tempie V; zmienił się też wybór zatrzymania w kucki i ułożenie stóp na jego końcu.
-- **Pochylenie:** domyślnie znacznie lżejsze, działa teraz także z wyjętą bronią, przy celowaniu (tylko ciało) i w kucki. W trybie Shooter i podczas obrócenia w stronę celu zależy od bocznego przyspieszenia samej V, więc V nie przechyla się już względem złej osi.
-- **Chód i pad:** po włączeniu chodu V porusza się z prędkością 1,9 m/s. **Na padzie zmienia to prędkość poruszania:** domyślnie drążek wychylony mniej niż w około dwóch trzecich daje równy chód, dalej — pełny bieg, a w kucki zawsze używana jest pełna prędkość. Opcja **Follows the stick** przywraca płynną prędkość zależną od wychylenia.
-- **Celowanie:** lufa jest korygowana w stronę celownika także na boki, górna część ciała jest stabilniejsza podczas obrotów V i szarpnięć kamery, przy zmianie kierunku w ruchu z celowaniem animacja zwrotu może uruchomić się od mniejszego kąta, a krótkie stuknięcia w lewo i w prawo pozostają przy animacjach zwrotów ze stabilniejszymi stopami. Dłoń podtrzymująca zostaje na broni dwuręcznej i pistolecie, np. przy celowanym ślizgu lub w kucki. Ruch do przodu przy celowaniu jest szybszy (3,85 m/s, wcześniej 3,3), a ruch na boki i w tył jest do niego przeskalowany.
-- **Naturalny obrót ciała przy celowaniu w ruchu:** gdy V obróci się już w stronę celownika, jej nogi i biodra zachowują własny kierunek i obracają się razem z krokami, a górna część ciała i broń pozostają na celowniku.
-- **Głowa podąża za kamerą:** w trybie Shooter i przy ruchu bokiem bez celowania głowa i szyja V obracają się i pochylają w stronę, w którą patrzy kamera (do 45 stopni w bok), a dalej dołącza górna część ciała.
-- **Broń i tryb Shooter:** wyjęcie, schowanie lub zmiana rodzaju broni płynnie przechodzi do nowej pozy bez przestrzelenia; jeśli mod wstrzyma się, by chronić liczbę klatek, gdy V trzyma broń dystansową, poza broni zostaje zachowana. Tryb Shooter (nadal domyślnie wyłączony) utrzymuje każdą animację kierunku przez minimalny czas, aby ograniczyć przeskakiwanie tam i z powrotem.
-- **Kamera i windy:** krawężniki i stopnie nie powinny już przełączać kamery w tryb szybkiego opadania, a w windach i na ruchomych platformach V nie powinna już odtwarzać animacji skoku ani spadania; kamera i wysokość ciała powinny poruszać się razem z kabiną.
-- **Menu:** każda wartość na listach w Mod Settings powinna mieć teraz czytelną nazwę.
+- **Przeskoki i wspinaczki:** V przeskakuje i wspina się z nieco większej odległości (skok wciśnięty tuż za wcześnie czeka do 0,4 s), przeskakuje niską przeszkodę w przepaść i wspina się tuż po skoku tymi samymi animacjami co z ziemi. Jeśli wybrana animacja nie pasuje do przeszkody, wypróbowywane są inne, zanim zagra animacja gry. Animacje przeskoku i wspinaczki odtwarzają się do końca, dłoń podporowa spoczywa na krawędzi przeszkody, nogi i ciało V nie wchodzą w przeszkodę, a V zachowuje kierunek, w którym biegła, i szybko wraca do tempa biegu.
+- **Koniec z przenikaniem przez przeszkody:** gdy nie pasuje żaden płynny przeskok ani ślizg (np. blok zbyt głęboki do przeskoku), V wspina się na przeszkodę zamiast przez nią przechodzić. Niskie bloki, które gra uznaje za szerokie (np. przy biegu pod kątem), dostają przeskok z nogami prosto nad blokiem.
+- **Ślizg po masce:** przy zaparkowanym aucie mod wybiera między własnym ślizgiem po masce (nogi w stronę przodu auta z dowolnej strony), przeskokiem a wejściem na auto. Na razie ślizg jest wykonany dla V z kobiecym ciałem w sprincie z pustymi rękami lub pięściami; w pozostałych przypadkach zostaje ślizg gry.
+- **Kamera:** domyślnie jest przyczepiona do V, co ma zakończyć szarpanie V względem kamery przy długich klatkach. Unosi się też nad przeszkodą podczas przeskoku, przy ścianach i filarach najpierw przesuwa się z ramienia ku środkowi, zanim się przybliży, a stałe 4-stopniowe obrócenie rysowanego ciała zniknęło.
+- **Skoki i lądowania:** animacje skoku i lądowania zmieniają się rzadziej. Muśnięcie krawędzi nie odtwarza lądowania, spadek nie uruchamia nowej animacji skoku, a każde lądowanie odtwarza się raz.
+- **Zakręty:** gdy przestaniesz obracać myszą lub drążkiem podczas biegu, V od razu kończy zakręt i biegnie prosto.
+- **Animacje postoju:** po 3 sekundach stania lub kucania w miejscu V odtwarza krótką, losową animację postoju, np. przenosi ciężar ciała albo rozgląda się. Domyślnie **Neutral**; **Relaxed** to bardziej rozluźniona poza z własnym zestawem. Domyślnie odtwarzają się tylko z pustymi rękami; można też pozwolić im grać z wyjętą bronią albo kazać V najpierw ją schować.
+- **Kolana, zatrzymania i starty:** kolana zostają nad postawionymi stopami, zabezpieczenie nie pozwala im ostro skręcać, animacja zatrzymania jest dobierana tak, by zaczynała się na postawionej stopie, a V rusza do biegu z gardy bez dodatkowych kroków. Gdy V na stojąco wyjmuje, unosi, celuje, opuszcza lub chowa broń palną, jej stopy zostają na miejscu, a długości kości jej ciała są zachowane, gdy animacja gry rozciąga stawy.
+- **Wczytanie zapisu:** V stoi w rozluźnionej pozie, dopóki gra nie zacznie jej poruszać, zamiast pokazywać czasem T-pose, a jej poza płynnie trwa, gdy gra tuż po wczytaniu dodaje części do jej ciała.
+- **Pięści i garda:** bez wroga w odległości około 3 m V uderza we własnym kierunku zamiast obracać się do kamery, w gardzie nogi przyjmują postawę bojową, a garda unosi się wolniej. Te animacje nie są ostateczne; zobacz znane problemy.
+- **Ragdoll po potrąceniu przez pojazd** (domyślnie włączony): gdy samochód lub motocykl potrąci V, zostaje ona odrzucona jako ragdoll fizyczny i wstaje z animacją UTPP. Wymaga dodatkowych plików i podmienia pliki szkieletu gracza z gry; **jeśli używasz innych modów ze szkieletem, przeczytaj uwagi w sekcji [Zgodność z innymi modami](#zgodność-z-innymi-modami).**
+- **Kontrola plików:** UTPP sprawdza raz, czy jego pliki do siebie pasują. Jeśli nie (np. po częściowej aktualizacji), komunikat prosi o ponowną instalację całego moda.
+- **Menu:** „Restore defaults” w Mod Settings przywraca teraz także opcje, których wartość domyślna jest ujemna, np. wysokość kamery.
 
 ### Nowe i zmienione ustawienia
 
 W **Mod Settings > Ultimate Third Person**:
 
-- **General > Head follows the camera** — nowa, domyślnie włączona.
-- **Camera > Walk speed (m/s)** — prędkość po włączeniu chodu; domyślnie 1,9 (wcześniej 1,6).
-- **Camera > Stride matching** — nowa, domyślnie włączona.
-- **Camera > Firm feet in turns and stops** — nowa, domyślnie włączona.
-- **Camera > Feet on uneven ground** — nowa, domyślnie włączona.
-- **Camera > Fit steps to stairs** — nowa, domyślnie **wyłączona**; wymaga Feet on uneven ground i Stride matching.
-- **Camera > Planted feet keep their direction** — nowa, domyślnie włączona.
-- **Camera > Firm pivot foot in turns on the spot** — nowa, domyślnie włączona; wymaga Firm feet in turns and stops.
-- **Camera > Natural body turn while aiming on the move** — nowa, domyślnie włączona.
-- **Camera > Body lean** i **Head lean** — nowe na tej stronie; domyślnie po 0,2 (wcześniej siła pochylenia wynosiła 0,85 dla ciała i 0,9 dla głowy).
-- **Advanced > Gamepad stick speed** — nowa: Walk or run (domyślnie) albo Follows the stick (prędkość zmienia się płynnie z wychyleniem drążka, jak w podstawowej grze).
+- **Vehicles > Ragdoll when hit by a vehicle** — nowa, domyślnie włączona.
+- **Camera > Quick straighten after turns**, **Steadier jump and landing animations**, **Keep leg stance when drawing a gun**, **Keep V's body proportions**, **Keep V posed while loading**, **Knees over planted feet** i **Keep V's knees natural** — nowe, wszystkie domyślnie włączone.
+- **Camera > Idle animations** — nowa: Neutral (domyślnie), Relaxed albo Off. **Idle animations with a weapon**: Only with empty hands (domyślnie), Also with a weapon drawn albo Put the weapon away first.
+- **Camera > Camera rise over obstacles (m)** — nowa; domyślnie 0,6, 0 wyłącza. **Camera moves toward the centre near walls** — nowa, domyślnie włączona.
+- **Interactions** (opcje zaawansowane) — nowe, wszystkie domyślnie włączone: **Climbing straight after a jump**, **Try other climb animations**, **Vault and climb from farther away**, **Vault into a drop**, **Finish vault and climb animations**, **Hands and body stay on obstacles**, **Vault low blocks the game measures as wide**, **Finish the vault before a drop**, **Keep facing direction during vaults**, **Keep running pace after climbs**, **Climb instead of passing through** i **Hood slide by UTPP**. **Vault slide side**: Auto (domyślnie) albo Game.
+- **Combat > Melee guard stance** i **Fists: punch in your own direction** — nowe, domyślnie włączone.
 
-Wartości domyślne pozostałych opcji na tej stronie się nie zmieniły.
+Ustawienia „body yaw offset” i opcja kompensacji obrotu ciała na kamerze zostały usunięte; kompensacja jest zawsze włączona.
+
+Niektóre wartości domyślne zmieniają się jednorazowo przy aktualizacji z 0.2.0; zobacz [Aktualizacja do 0.2.5](#instalacja). Pozostałe ustawienia zostają zachowane.
 
 ## Zobacz różnicę
 
@@ -94,7 +90,7 @@ Po lewej: oryginalne animacje gry. Po prawej: Ultimate Third Person Project. Nag
 |:---|:---|:---|
 | 🏃 **Motion Matching**<br>Animacje ruchu dobierane klatka po klatce z dużej bazy. | 🔄 **Obroty ciała**<br>V naturalnie obraca się wraz z kamerą i kierunkiem ruchu. | 🦶 **Stawianie stóp**<br>Blokowanie stóp oraz opcje stabilnych stóp, dopasowania kroku i nierównego terenu. |
 | 🎯 **Celowanie**<br>Najbardziej responsywne celowanie i strzelanie w trzeciej osobie w grze. | 🔫 **Odrzut i chwyt broni**<br>Odrzut z animacji broni w grze, lewa dłoń na łożu, kolba przy ramieniu. | 🥊 **Walka wręcz**<br>Pięści, noże, katany, broń obuchowa, pałki, Ostrza Modliszkowe i Ręce Goryla w trzeciej osobie, oparte na oryginalnych animacjach walki z gry. |
-| 🚗 **Pojazdy**<br>Wsiadanie do samochodów i na motocykle oraz wysiadanie w trzeciej osobie. | ↔️ **Zmiana ramienia kamery**<br>Jeden klawisz na klawiaturze i padzie, przypisywany w Mod Settings. | 🎞️ **Pakiet animacji**<br>Animacje UTPP lub oryginalne animacje gry, przełączane w menu. |
+| 🚗 **Pojazdy**<br>Wsiadanie do samochodów i na motocykle oraz wysiadanie w trzeciej osobie, a także ragdoll po potrąceniu. | ↔️ **Zmiana ramienia kamery**<br>Jeden klawisz na klawiaturze i padzie, przypisywany w Mod Settings. | 🎞️ **Pakiet animacji**<br>Animacje UTPP lub oryginalne animacje gry, przełączane w menu. |
 | 🩻 **Poprawki deformacji**<br>Skóra ciała przeliczana dla póz moda oraz dodatkowe korekty ramion i przedramion. | ✨ **Płynne przejścia**<br>Mniej nagłych przeskoków między animacjami. | 🧾 **Logi diagnostyczne**<br>Wbudowane logi i plik raportu ułatwiają zgłaszanie problemów. |
 
 <p align="center"><img src="docs/media/divider.svg" width="100%"></p>
@@ -109,6 +105,10 @@ Po lewej: oryginalne animacje gry. Po prawej: Ultimate Third Person Project. Nag
 - Dopasowanie kroku: kroki skracane do prędkości w chodzie, biegu i ruchu w kucki (opcja w menu)
 - Stopy stawiane na zboczach, stopniach, schodach i krawężnikach (opcja w menu); dopasowanie kroków do schodów trzeba włączyć
 - Animacje ruchu odtwarzane na ziemi w rzeczywistym tempie V
+- Losowe animacje postoju, gdy V stoi lub kuca w miejscu (Neutral albo Relaxed, wyłączane w menu)
+- Przeskoki i wspinaczki z większej odległości, w przepaść i po skoku, z dłonią i ciałem trzymanymi na przeszkodzie; V wspina się zamiast przenikać przez przeszkodę; ślizg po masce zaparkowanych aut (na razie V z kobiecym ciałem)
+- Kamera przyczepiona do V, unosząca się nad przeszkodami i przesuwająca się ku środkowi przy ścianach
+- Kolana trzymane nad postawionymi stopami, zabezpieczenie nóg i rozluźniona poza zamiast T-pose po wczytaniu zapisu
 - Głowa podąża za kamerą w trybie Shooter i przy ruchu bokiem bez celowania
 - Regulowane pochylenie ciała i głowy w zakrętach
 - Najbardziej responsywne celowanie i strzelanie w trzeciej osobie, jakie dotąd powstało dla Cyberpunk 2077
@@ -120,6 +120,8 @@ Po lewej: oryginalne animacje gry. Po prawej: Ultimate Third Person Project. Nag
 - Walka dwiema broniami (pierwsza wersja): pozy, celowanie i odrzut w trzeciej osobie dla dwóch broni jednoręcznych
 - Uniki na ziemi z własnymi animacjami, w kierunku wskazanym przez gracza
 - Wsiadanie do samochodów i na motocykle oraz wysiadanie w trzeciej osobie
+- Ragdoll po potrąceniu V przez samochód lub motocykl, a potem animacja wstawania (przełącznik w Mod Settings)
+- Kontrola, czy pliki moda do siebie pasują, z komunikatem o ponownej instalacji, gdy nie pasują
 - Klawisz zmiany ramienia kamery (klawiatura i pad, przypisywany w Mod Settings)
 - Ruch głowy: V obraca głowę i oczy w kierunku, w którym patrzy kamera, podczas stania lub chodzenia
 - Skóra obu wariantów ciała V przeliczana pod pozy moda, aby ograniczyć deformacje
@@ -178,7 +180,7 @@ Poniższe wymagania są potrzebne do poprawnego działania UTPP.
 - **Mod Settings** (zalecany, wersja 0.2.30) — strona Ultimate Third Person w ustawieniach gry.
 
 > [!WARNING]
-> UTPP 0.2.0 jest przeznaczony dla wersji podanych powyżej; wymagania są takie same jak w 0.1.2. Starsze nie będą działać z grą w wersji 2.5. Nowsze mogą działać, ale ich zgodność nie jest gwarantowana do czasu sprawdzenia.
+> UTPP 0.2.5 jest przeznaczony dla wersji podanych powyżej; wymagania są takie same jak w 0.2.0. Starsze nie będą działać z grą w wersji 2.5. Nowsze mogą działać, ale ich zgodność nie jest gwarantowana do czasu sprawdzenia.
 
 Zainstaluj i zaktualizuj wymagane frameworki przed zgłoszeniem problemu z UTPP.
 
@@ -214,7 +216,9 @@ Nie używaj przestarzałych, zdublowanych ani wymieszanych wersji wymaganych fra
 > [!CAUTION]
 > Przy aktualizacji UTPP usuwaj stare pliki wyłącznie wtedy, gdy nakazuje to opis wydania. Nie mieszaj plików z różnych wersji UTPP.
 
-**Aktualizacja do 0.2.0:** zainstaluj 0.2.0 na posiadaną wersję i pozwól zastąpić wszystkie pliki. Nie trzeba usuwać żadnego pliku ze starszej wersji. Przy przejściu z dowolnej wersji 0.1.x ustawienia moda zostaną przy pierwszym uruchomieniu jednorazowo przywrócone do domyślnych, ponieważ 0.2.0 zmienia ruch i jego wartości domyślne; poinformuje o tym komunikat na ekranie. Świeża instalacja nie wyświetla komunikatu. Dwa przypisania „Swap shoulder” pozostaną bez zmian. Dzieje się to tylko raz — później ustawienia są zachowywane jak wcześniej.
+**Aktualizacja do 0.2.5:** zainstaluj 0.2.5 na posiadaną wersję i pozwól zastąpić wszystkie pliki. Nie trzeba usuwać żadnego pliku ze starszej wersji. Nie mieszaj plików z różnych wersji UTPP; jeśli pliki do siebie nie pasują, komunikat na ekranie poprosi o ponowną instalację całego moda. Wersja 0.2.5 nie przywraca ustawień. Przy przejściu z 0.2.0 trzy wartości domyślne zmieniają się jednorazowo przy pierwszym uruchomieniu: włączane są **Melee guard stance** i **Ragdoll when hit by a vehicle**, a kamera zostaje przyczepiona do V (opcja deweloperska „Camera as a separate world object” jest wyłączana). Mod nie odróżni wartości zapisanej jako stara domyślna od wybranej przez Ciebie, więc jeśli miałeś wyłączony ragdoll, wyłącz go ponownie w Mod Settings > Vehicles. Przy przejściu z dowolnej wersji 0.1.x ustawienia moda są jednorazowo przywracane do domyślnych przy pierwszym uruchomieniu, jak w 0.2.0, a komunikat na ekranie o tym informuje. Świeża instalacja nie wyświetla komunikatu. Dwa przypisania „Swap shoulder” pozostaną bez zmian.
+
+**Pliki ragdolla:** wersja 0.2.5 dodaje `utpp_ragdoll.archive` i `utpp_ragdoll.archive.xl`, które podmieniają pliki szkieletu gracza z gry (zobacz [Zgodność z innymi modami](#zgodność-z-innymi-modami)). Aby obejść się bez ragdolla, wyłącz go w Mod Settings > Vehicles; oba pliki zostają zainstalowane.
 
 Przed instalacją lub aktualizacją UTPP zawsze zachowaj kopię swojej konfiguracji modów.
 
@@ -230,7 +234,7 @@ Przed instalacją lub aktualizacją UTPP zawsze zachowaj kopię swojej konfigura
 - Upewnij się, że Phantom Liberty jest zainstalowane.
 - Sprawdź, czy wszystkie wymagane frameworki są zainstalowane i włączone.
 - Upewnij się, że Vortex wdrożył zainstalowane mody.
-- Sprawdź, czy nie pozostały pliki starszych wersji UTPP.
+- Sprawdź, czy nie pozostały pliki starszych wersji UTPP. Jeśli komunikat na ekranie mówi, że pliki moda do siebie nie pasują, zainstaluj cały mod ponownie.
 - Po instalacji lub aktualizacji zależności uruchom grę ponownie.
 - Przy podejrzeniu konfliktu sprawdź UTPP bez innych modów zmieniających trzecią osobę, animacje lub walkę.
 
@@ -283,7 +287,11 @@ UTPP może oddziaływać z modami zmieniającymi:
 
 Nie można zagwarantować zgodności z każdym modem. Jeśli inny mod zmienia te same systemy co UTPP, tymczasowo go wyłącz i ponów test przed zgłoszeniem problemu.
 
-UTPP zastępuje trzy grafy animacji podstawowej gry: `player_melee.animgraph` (animacja po sparowaniu ciosu dobierana dla każdego ataku; plik `utpp_melee_parried_graph.archive`, nowy w 0.1.1) oraz `player_ranged.animgraph` i `weapon.animgraph` (opcjonalne autorskie przeładowanie pistoletu Nue; plik `utpp_nue_reload.archive`). Mody zastępujące te same grafy kolidują z tymi plikami.
+UTPP zastępuje niektóre pliki podstawowej gry.
+
+**Ragdoll (nowość w 0.2.5):** `utpp_ragdoll.archive` zastępuje pliki szkieletu gracza `player_woman_skeleton.rig` i `player_man_skeleton.rig` (z dodanymi bryłami ragdolla) oraz grafy animacji `player_base.animgraph` i `player_locomotion.animgraph`. Mod zastępujący te same pliki, zwłaszcza mod szkieletu lub ragdolla (np. `AMM_Props.archive`), koliduje z nim, a o tym, który zadziała, decyduje kolejność ładowania. Oba pliki są w jednym archiwum, żeby nie dało się zainstalować ich osobno. Jeśli potrzebujesz tamtego moda, usuń `utpp_ragdoll.archive` i `utpp_ragdoll.archive.xl`; ragdoll nie będzie wtedy działać, a zagra zwykła animacja przewrócenia z gry. Wyłączenie opcji w Mod Settings nie usuwa podmienionych plików.
+
+**Walka wręcz i przeładowanie:** UTPP zastępuje też trzy grafy animacji podstawowej gry: `player_melee.animgraph` (animacja po sparowaniu ciosu dobierana dla każdego ataku; plik `utpp_melee_parried_graph.archive`, nowy w 0.1.1) oraz `player_ranged.animgraph` i `weapon.animgraph` (opcjonalne autorskie przeładowanie pistoletu Nue; plik `utpp_nue_reload.archive`). Mody zastępujące te same grafy kolidują z tymi plikami.
 
 Na potrzeby diagnozy sprawdzaj UTPP z wymaganymi zależnościami, bez dodatkowych modów zmieniających trzecią osobę, animacje lub walkę. Po potwierdzeniu działania UTPP włączaj inne mody pojedynczo, aby znaleźć ewentualne konflikty.
 
@@ -294,7 +302,7 @@ Na potrzeby diagnozy sprawdzaj UTPP z wymaganymi zależnościami, bez dodatkowyc
 <details>
 <summary><b>Szczegóły</b></summary>
 
-Wersja 0.2.0 to czwarte publiczne wydanie UTPP i nadal wczesny etap projektu.
+Wersja 0.2.5 to piąte publiczne wydanie UTPP i nadal wczesny etap projektu.
 
 Niektóre pozy, rodzaje broni, stany ciała, animacje fabularne i przejścia wymagają dalszego dopracowania. Efekt może też zależeć od konfiguracji postaci, broni i animacji.
 
@@ -309,23 +317,30 @@ Nadal mogą wystąpić:
 - Broń dwuręczna: górna część ciała może nieznacznie pochylić się i przesunąć na początku lub końcu celowania
 - Zmiany działania animacji spowodowane innymi modami
 - Deformacje ramion i barków przy użyciu opcji Game Animations
-- Funkcje planowane na kolejne wydania, ale jeszcze niewdrożone w pełni (np. młoty, monostruna, finiszery i obalenia, które zachowują oryginalne animacje gry)
+- Funkcje planowane na kolejne wydania, ale jeszcze niewdrożone w pełni (np. garda i ciosy wręcz, młoty, monostruna, finiszery i obalenia, które zachowują oryginalne animacje gry)
 
 Projekt rozwija się etapami, ze stałym naciskiem na jakość ruchu, ciągłość animacji, deformacje ciała i integrację walki.
 
 </details>
 
-## Znane problemy w 0.2.0
+## Znane problemy w 0.2.5
 
 <details>
 <summary><b>Szczegóły</b></summary>
 
-Te problemy są znane w wersji 0.2.0 i planowane do poprawy w kolejnych aktualizacjach. Nie musisz ich zgłaszać. Zmiany od wersji 0.1.2 opisano na [liście zmian](CHANGELOG.md). Lista obejmuje znane problemy z 0.1.2, z których nie wszystkie zostały ponownie sprawdzone.
+Te problemy są znane w wersji 0.2.5 i planowane do poprawy w kolejnych aktualizacjach. Nie musisz ich zgłaszać. Zmiany od wersji 0.2.0 opisano na [liście zmian](CHANGELOG.md). Lista obejmuje znane problemy z 0.2.0, które nadal obowiązują; nie wszystkie zostały ponownie sprawdzone.
 
-- Wspinanie lub przeskok rozpoczęte tuż po skoku często nie zostaje wykonane
+- **Garda i ciosy wręcz:** postawa gardy oraz ciosy pięściami, Ostrzami Modliszkowymi i Rękami Goryla nie wyglądają jeszcze wystarczająco dobrze i zostaną przebudowane lub całkowicie zmienione w przyszłej wersji. Ruch nóg w gardzie i przy ruszaniu z niej został poprawiony, ale same animacje zostają bez zmian
+- Ragdoll po potrąceniu przez pojazd: sprawdzony w grze tylko z męskim ciałem V i samochodem. V z kobiecym ciałem i motocykle nie były sprawdzane w grze. Podczas wstawania dłoń lub palec może na chwilę zapaść się w podłogę o około 1 cm, najwyraźniej w dwóch z ośmiu zmierzonych upadków; w pierwszych chwilach wstawania palec może przejść pod podłogę
+- Ragdoll: archiwum zastępuje szkielet gracza i dwa grafy animacji, więc może kolidować z innymi modami szkieletu lub ragdolla (zobacz [Zgodność z innymi modami](#zgodność-z-innymi-modami)); o tym, który zadziała, decyduje kolejność ładowania
+- Ślizg po masce: własny ślizg moda istnieje tylko dla V z kobiecym ciałem w sprincie z pustymi rękami lub pięściami. We wszystkich pozostałych przypadkach (męskie ciało, broń w ręku, inne prędkości) odtwarza się ślizg gry
+- Przeskoki i wspinaczki: te opcje są nowe i sprawdzano je głównie na planszy testowej. Przy niektórych przeszkodach, kątach lub prędkościach nadal może zagrać przeskok lub wspinaczka gry, a z wyjętą bronią dłoń może nie spoczywać na krawędzi przeszkody. Po przeskoku lub wspinaczce w sprincie albo chodzie ciało może lekko się ślizgać, gdy biegniesz dalej
+- Animacje postoju: kilka animacji może lekko zdeformować szyję lub bark
+- Kolana: zabezpieczenia ograniczają ostre skręty kolan, ale kolano może nadal mocno się zgiąć w pojedynczych klatkach, np. przy schodzeniu po schodach
+- Szybkie prostowanie po zakrętach: w niektórych stanach może nieco zwiększyć deformację łokcia lub barku
 - Celowanie: przy szarpnięciach kamery i szybkich obrotach lufa może nieco bardziej zostawać za celownikiem, ponieważ celowanie jest wygładzane
 - Głowa podążająca za kamerą: szyja V może się bardziej deformować, głównie u V z męskim ciałem (opcję można wyłączyć); pochylenie działające w większej liczbie stanów nieznacznie to powiększa
-- Stopy: przy schodzeniu po schodach kolano może w pojedynczych klatkach mocno się zgiąć; przy ruszaniu V może częściej zmieniać nogę prowadzącą; przy części obrotów i krótkich stuknięciach w bok podczas celowania mogą pojawić się większe korekty lub ślizganie stóp, głównie u V z męskim ciałem
+- Stopy: przy ruszaniu V może częściej zmieniać nogę prowadzącą; przy części obrotów i krótkich stuknięciach w bok podczas celowania mogą pojawić się większe korekty lub ślizganie stóp, głównie u V z męskim ciałem
 - Stabilne stopy przy zwrotach i zatrzymaniach: obrót V z męskim ciałem w biegu może wyglądać nieco gorzej
 - Naturalny obrót ciała przy celowaniu w ruchu: przy niektórych ruszeniach stopy mogą bardziej się ślizgać, a część dużych zmian kierunku wypada gorzej
 - Rzadki crash kilka sekund po wczytaniu zapisu, w którym V siedzi w pojeździe; ponowne wczytanie działa
@@ -335,13 +350,13 @@ Te problemy są znane w wersji 0.2.0 i planowane do poprawy w kolejnych aktualiz
 - Walka dwiema broniami jest w pierwszej wersji: przeładowanie korzysta z podstawowej animacji, a postawa wymaga dopracowania
 - Kobieca sylwetka: widać ją, gdy V z kobiecym ciałem stoi i porusza się bez broni. Z wyjętą bronią, podczas wspinania i przeskoków oraz w animacjach odtwarzanych przez samą grę używana jest poprzednia sylwetka; przejście między nimi trwa ćwierć sekundy
 - Karabiny snajperskie: celowanie przez lunetę korzysta z widoku pierwszoosobowego; po zakończeniu celowania ten widok utrzymuje się jeszcze przez około sekundę, a kamera wraca do trzeciej osoby przez ciało V
-- Broń dwuręczna: V mocno pochyla się do przodu w ruchu, a kolby niektórych karabinów nie sięgają ramienia
+- Broń dwuręczna: V mocno pochyla się do przodu w ruchu, a kolby niektórych karabinów nie sięgają ramienia; górna część ciała może nieznacznie pochylić się i przesunąć na początku lub końcu celowania
 - Strzelby, karabiny snajperskie i precyzyjne oraz ciężkie karabiny maszynowe nie mają jeszcze animacji odrzutu UTPP
 - Przeładowanie: w niektórych animacjach karabinów łokieć ręki podtrzymującej broń może gwałtownie przeskoczyć na jedną klatkę
 - Ruch głowy: gdy kamera jest daleko za ramieniem V, głowa obraca się blisko granicy zakresu i może wyglądać sztywno
 - Dash podczas sprintu korzysta z krótkich animacji uników i może wyglądać sztywno
 - Stopnie terenu wyższe niż około 30 cm mogą na chwilę przerwać bieg
-- Przeskok lub ślizg przez maskę samochodu z wyciągniętą bronią: górna część ciała może odchylić się do tyłu
+- Ślizg po masce samochodu z wyciągniętą bronią (ślizg gry): górna część ciała może odchylić się do tyłu
 - Pojazdy: przy wysiadaniu z niektórych samochodów dolna część nogi może wejść w próg, a poza na chwilę się przesunąć
 - Motocykl w kamerze pierwszoosobowej: ramiona i tułów mogą wyglądać na zniekształcone
 - Sceny i dialogi domyślnie pozostają w trzeciej osobie i odtwarzają oryginalne animacje gry przeznaczone do widoku pierwszoosobowego: w części z nich ciało V może być zniekształcone. Włącz „First person in scenes and dialogues”, aby oglądać je w pierwszej osobie

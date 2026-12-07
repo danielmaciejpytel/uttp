@@ -2,6 +2,67 @@
 
 Changes of Ultimate Third Person Project, newest version first.
 
+## 0.2.5 - 2026-12-07
+
+For Cyberpunk 2077 2.5 with Phantom Liberty. The requirements are the same as for 0.2.0: RED4ext 1.31.1, redscript 0.5.32, Cyber Engine Tweaks 1.38.1, Codeware 1.21.4, ArchiveXL 1.28.8, Input Loader 0.2.6 and Mod Settings 0.2.30.
+
+**Updating:** install 0.2.5 over the version you have and let it replace every file. No file of an older version has to be removed. 0.2.5 does not reset your settings. Coming from 0.2.0, three defaults change once at the first start (see Changed). Coming from any 0.1.x version, the settings are reset once to their defaults, as in 0.2.0. The new ragdoll replaces the player skeleton files of the game; see Notes.
+
+### Added
+
+- **Ragdoll when hit by a vehicle** (Vehicles, on): when a car or a motorcycle hits V, she is thrown as a physics ragdoll and gets up with a UTPP animation. Without the ragdoll files, or with the option off, the game's own knockdown plays. Files: `utpp_ragdoll.archive`, `utpp_ragdoll.archive.xl` and the get-up data.
+- **Idle animations** (on, Neutral): after V has stood or crouched still for 3 seconds she plays a short random idle animation. **Idle animations** can be Neutral, Relaxed (a more relaxed standing pose with its own set) or Off. **Idle animations with a weapon**: Only with empty hands (default), Also with a weapon drawn, or Put the weapon away first (V puts the weapon away after 3 seconds of standing still, not in combat, in a vehicle or in a scene, and never draws it again by herself).
+- **Hood slide by UTPP** (on): over a parked car the mod decides between its own slide over the hood (legs toward the car's front from either side), a hurdle and a climb onto the car. The mod's slide exists for female V sprinting with empty hands or fists; otherwise the game's slide stays.
+- **Climb instead of passing through** (on): when no smooth vault or slide fits an obstacle, V climbs onto it instead of passing through it.
+- **Vault and climb from farther away** (on): a jump pressed at a low obstacle that is still a little too far waits up to 0.4 s so that the game can vault or climb it.
+- **Vault into a drop** (on) and **Finish the vault before a drop** (on): V vaults a low obstacle with no floor behind it, and the vault animation plays on until her legs have cleared the obstacle.
+- **Climbing straight after a jump** (on) and **Try other climb animations** (on): a climb or vault right after a jump uses the same animations as one from the ground, and other animations are tried before the game's own plays.
+- **Finish vault and climb animations** (on): the whole animation plays until V has landed, also when the game ends the move early. Jumping, turning away, using a weapon, a slide, a dodge, crouching and a long fall still end it.
+- **Hands and body stay on obstacles** (on): the supporting hand rests on the obstacle's edge and V's legs and body are kept out of it. The foot may move up to 25 cm and the leg swing is limited to 36 degrees for this.
+- **Vault low blocks the game measures as wide** (on): a hurdle with the legs straight over the block.
+- **Keep facing direction during vaults** (on) and **Keep running pace after climbs** (on).
+- **Vault slide side** (Auto): the game's slide is mirrored when the legs would swing into a wall beside the obstacle.
+- **Camera rise over obstacles (m)** (0.6): the camera rises while V vaults an obstacle, about twice as much into a drop; 0 switches it off. **Camera moves toward the centre near walls** (on).
+- **Quick straighten after turns** (on): when you stop turning with the mouse or stick while V runs, she finishes the turn at once and runs straight.
+- **Steadier jump and landing animations** (on): brushing the edge of a ledge plays no landing, a fall does not start a new jump animation, each landing plays once, and the move after a vault or climb is not cut short.
+- **Knees over planted feet** (on) and **Keep V's knees natural** (on): the knee stays over the planted foot, and a safeguard limits how far a knee turns beyond the animation.
+- **Keep V posed while loading** (on): after a save loads, V stands in a relaxed idle pose until the game starts moving her, and her pose continues when the game adds parts to her body right after loading.
+- **Keep V's body proportions** (on): the bone lengths of the spine, neck, head, legs and arms are not stretched when a game animation pulls V's joints apart.
+- **Keep leg stance when drawing a gun** (on): while V stands still, her feet stay put when she draws, raises, aims, lowers or holsters a gun.
+- **Melee guard stance** (on) and **Fists: punch in your own direction** (on).
+- **File check:** UTPP.dll, the game scripts and the Cyber Engine Tweaks files carry one shared id. If they do not match, or the DLL did not load, a message asks you to reinstall the whole mod (a different message appears when only the game scripts did not load).
+
+### Changed
+
+- **Camera attached to V** by default: the camera is no longer a separate world object, which ends V jerking against the camera on long frames. The turn of V's body is always taken out of the camera; the switch for that compensation was removed. "Camera as a separate world object" is a developer option and is now off by default.
+- The constant turn of V's drawn body against the camera (4 degrees for female V) was removed, together with its settings.
+- **Stops:** the stop animation is picked so that it starts on the planted foot, and a fresh foot lock follows a toe that is still sliding.
+- **Fists and guard:** with no enemy within about 3 m V punches in her own direction; near an enemy she turns toward them. While V blocks and turns the camera she steps in place. The guard raises over 0.45 s (was 0.25 s). In the standing guard the legs take the fighting stance and V steps into and out of it. Starting to run from the guard releases a step that is still on its way.
+- **Camera:** the trigger of the move toward the centre scales with the length of the camera boom; near a wall at a sprint the camera moves in earlier. The camera rises more over a vault into a drop.
+- The shadow stand-in mesh of the hairstyle is switched off while the third-person head is worn.
+- Mod Settings "Restore defaults" restores options whose default is a negative number (for example the camera height).
+- **Defaults changed once** when you update from 0.2.0 (only if the saved value is still the old default): Melee guard stance on, Ragdoll when hit by a vehicle on, the camera attached to V.
+
+### Fixed
+
+- **Loading a save:** V no longer shows the T-pose for a moment after loading.
+- **Knees:** the knee of a planted foot no longer turns inwards when V stops or stands, and the knee turn is limited when a guard foot is released.
+- **Legs in the guard:** the legs no longer take extra steps or twist the knee between a standing strike and the guard.
+- **Jumps:** a one-frame jump of V against the camera and pose drops on out-of-order frame stamps were removed.
+- **Vaults:** running toward the camera over a low obstacle no longer sends the obstacle scan behind V; a climb after a jump that stops at a wall is planned with the approach speed; the take-off clip is kept when a running jump stops at a wall.
+- **Ragdoll:** the hands stay above the floor while the get-up blends from the ragdoll pose, and the melee guard and the idle animations stay off while V gets up after a knockdown.
+
+### Notes
+
+- The ragdoll files replace four game files: the player skeleton files `player_woman_skeleton.rig` and `player_man_skeleton.rig` and the animation graphs `player_base.animgraph` and `player_locomotion.animgraph`. They can conflict with other skeleton, ragdoll or player animation mods (for example `AMM_Props.archive`). The archive and its `.xl` file ship together. To use such a mod, remove both files; the game's own knockdown then plays. The option in Mod Settings does not remove them.
+- A saved "ragdoll off" cannot be told from the old default, so it is switched to "on" once. Switch it off again in Mod Settings > Vehicles if you want it off.
+- The motion-matching databases are those of 0.2.0 with the idle animations added. New data files: the ragdoll get-up data, the hood slide data.
+- The settings of 0.2.0 are kept. The "Swap shoulder" controls are not changed.
+
+### Known issues
+
+See [Known issues](README.md#known-issues-in-025) in the readme.
+
 ## 0.2.0 - 2026-11-25
 
 For Cyberpunk 2077 2.5 with Phantom Liberty. The requirements are the same as for 0.1.2: RED4ext 1.31.1, redscript 0.5.32, Cyber Engine Tweaks 1.38.1, Codeware 1.21.4, ArchiveXL 1.28.8, Input Loader 0.2.6 and Mod Settings 0.2.30.

@@ -8,7 +8,7 @@ Motion Matching locomotion, natural body rotation and sharp third-person aiming 
 <p align="center">
   <img src="https://img.shields.io/badge/Cyberpunk_2077-2.5-FCEE0A?style=for-the-badge&labelColor=1a1a1a" alt="Cyberpunk 2077 2.5">
   <img src="https://img.shields.io/badge/Phantom_Liberty-required-FF2A6D?style=for-the-badge&labelColor=1a1a1a" alt="Phantom Liberty required">
-  <img src="https://img.shields.io/badge/version-0.2.0-00E5FF?style=for-the-badge&labelColor=1a1a1a" alt="Version 0.2.0">
+  <img src="https://img.shields.io/badge/version-0.2.5-00E5FF?style=for-the-badge&labelColor=1a1a1a" alt="Version 0.2.5">
 </p>
 <p align="center">
   <img src="https://img.shields.io/badge/RED4ext-1.31.1-FCEE0A?style=flat-square&labelColor=1a1a1a" alt="RED4ext 1.31.1">
@@ -22,7 +22,7 @@ Motion Matching locomotion, natural body rotation and sharp third-person aiming 
 <p align="center">
   <a href="README.pl.md">Polski</a> · <b>English</b> ·
   <a href="#quick-start">Quick start</a> ·
-  <a href="#whats-new-in-020">What's new</a> ·
+  <a href="#whats-new-in-025">What's new</a> ·
   <a href="#see-the-difference">See the difference</a> ·
   <a href="#features">Features</a> ·
   <a href="#requirements">Requirements</a> ·
@@ -36,49 +36,45 @@ Motion Matching locomotion, natural body rotation and sharp third-person aiming 
 ## Quick start
 
 > [!NOTE]
-> Version 0.2.0 reworks the on-foot movement: how animations are picked and timed, starts, stops, turns and dodges, feet placed on uneven ground, a much lighter lean, and aiming and turning behaviour. The settings of the mod are reset to their new defaults once when you update. It is still an early version; see the [changelog](CHANGELOG.md). Work on 0.2.5, focused on locomotion and traversal, is already under way. Feedback is very welcome.
+> Version 0.2.5 builds on the 0.2.0 movement. It adds smarter vaults and climbs that no longer pass through obstacles, a hood slide, a camera that stays attached to V, random idle animations, steadier knees and stops, no more T-pose after loading a save, a quicker straightening after turns, and a ragdoll when a vehicle hits V. It is still an early version; see the [changelog](CHANGELOG.md) and the [known issues](#known-issues-in-025): the melee guard and the fist and blade strikes look to be rebuilt in a future version. Feedback is very welcome.
 
 1. Install the [requirements](#requirements): RED4ext, redscript, Cyber Engine Tweaks, Codeware, ArchiveXL and Input Loader.
 2. Install UTPP with Vortex (**Mod manager download**) or extract the archive into the game folder.
 3. Start the game and load a save. V is now in third person.
 4. Optional: tune it in **Mod Settings > Ultimate Third Person**.
 
-## What's new in 0.2.0
+## What's new in 0.2.5
 
-The motion-matching databases are the same as in 0.1.2. Version 0.2.0 changes how the animations are picked, timed and blended, and how the feet and the aim are corrected. The full list is in the [changelog](CHANGELOG.md).
+The motion-matching databases are those of 0.2.0 with the idle animations added. Version 0.2.5 mostly changes how V deals with obstacles, legs, camera and loading, and adds the vehicle ragdoll. The full list is in the [changelog](CHANGELOG.md).
 
-- **Animation selection:** it behaves more like a full motion-matching reference, with more protection against animations flickering between each other.
-- **Playback speed:** on the ground the movement animations follow V's actual speed to reduce foot sliding, and the movement predicted for picking animations is shaped for starts, stops, gait changes, turns, strafing, crouching, aiming, stairs, jumps and landings.
-- **Stride matching:** V's steps are shortened to her speed in the walking, running and crouched movement loops.
-- **Feet:** planted feet are held more firmly in turns and stops and keep their direction, and the pivot foot stays in place in turns on the spot. Feet are placed on slopes, steps, stairs and curbs, with the hips lowered as needed. These are menu options, on by default. **Fit steps to stairs** (shorter, quicker steps at the same speed) is opt-in and off by default.
-- **Turns, stops and dodges:** in 180-degree turns on the move V's body turns the same way as the turn animation, the knees follow the direction of the hips, stops overshoot less, and sprinting into a wall holds the idle pose instead of flickering between turn animations. Dodges take their direction relative to the character rather than the turned body, the dodge animation is turned towards the travel direction (up to 90 degrees) and the direction warping no longer twists V's body during it.
-- **Crouch:** crouched movement plays at V's actual speed, with changes to the choice of the crouched stop and to the feet at the end of it.
-- **Lean:** much lighter by default, now also with a weapon drawn, while aiming (body only) and while crouched. In Shooter mode and while facing the aim it follows V's own sideways acceleration, so she no longer rolls along the wrong axis.
-- **Walking and gamepad:** the walk toggle moves V at 1.9 m/s. **On a gamepad this changes how fast V moves:** by default, a stick pushed less than about two thirds of the way gives a steady walk, further gives a full run, and crouching always uses the full crouch speed. Choose **Follows the stick** to get the analog speed back.
-- **Aiming:** the barrel is also corrected sideways towards the crosshair, the upper body is steadier while V turns and during camera jerks, a change of direction while aiming and moving can play a turn animation from a smaller angle, and quick left and right taps stay on turn-step animations with firmer feet. The supporting hand stays on two-handed weapons and the pistol, for example in an aimed slide or while crouched. Moving forward while aiming is faster (3.85 m/s, was 3.3), with sideways and backwards movement scaled to it.
-- **Natural body turn while aiming on the move:** after V has turned to the crosshair, her legs and hips keep their own direction and turn with her steps, while the upper body and the weapon stay on the crosshair.
-- **Head follows the camera:** in Shooter mode and while strafing without aiming, V's head and neck turn and tilt towards where the camera looks (up to 45 degrees to the side), then the upper body follows.
-- **Weapons and Shooter mode:** drawing, holstering or changing the weapon type blends into the new weapon pose without overshooting; if the mod pauses itself to protect the frame rate while a ranged weapon is drawn, the weapon pose is kept. Shooter mode (still off by default) holds each direction animation for a minimum time, to reduce back-and-forth changes.
-- **Camera and elevators:** curbs and stair steps should no longer switch the camera into its fast-fall mode, and in elevators and on moving platforms V should no longer play jump or fall animations, and the camera and body height should ride with the cabin.
-- **Menu:** the lists in Mod Settings should now show a readable label for every value.
+- **Vaults and climbs:** V vaults and climbs from a little farther away (a jump pressed just too early waits up to 0.4 s), vaults over a low obstacle into a drop, and climbs straight after a jump with the same animations as from the ground. If the chosen animation does not fit an obstacle, other ones are tried before the game's own plays. Vault and climb animations play to the end, the supporting hand rests on the obstacle's edge, V's legs and body are kept out of the obstacle, and she keeps facing the way she ran and quickly returns to running pace afterwards.
+- **No more passing through obstacles:** when no smooth vault or slide fits (for example a block too deep to vault), V climbs onto the obstacle instead of passing through it. Low blocks that the game reports as wide, for example when you run at them at an angle, get a hurdle with the legs straight over the block.
+- **Hood slide:** over a parked car the mod decides between its own slide over the hood (legs toward the car's front from either side), a hurdle and a climb onto the car. For now the slide is made for female V sprinting with empty hands or fists; in the other cases the game's own slide stays.
+- **Camera:** the camera is attached to V by default, which should end V jerking against the camera on long frames. It also rises over obstacles while V vaults them, moves from her shoulder toward the centre near walls and pillars before coming closer, and the constant 4 degree turn of the drawn body is gone.
+- **Jumps and landings:** the jump and landing animations change less often. Brushing the edge of a ledge plays no landing, a fall does not start a new jump animation, and each landing plays once.
+- **Turns:** when you stop turning with the mouse or stick while V runs, she finishes the turn at once and runs straight.
+- **Idle animations:** after standing or crouching still for 3 seconds V plays a short random idle animation, such as shifting her weight or looking around. **Neutral** is the default; **Relaxed** is a more relaxed stance with its own set. By default they play only with empty hands; you can also let them play with a weapon out, or have V put the weapon away first.
+- **Knees, stops and starts:** knees stay over planted feet, a safeguard keeps them from turning sharply, the stop animation is picked so that it starts on the planted foot, and V starts running from the guard without extra steps. When V draws, raises, aims or holsters a gun while standing, her feet stay where they are, and the bone lengths of her body are kept when a game animation pulls her joints apart.
+- **Loading a save:** V stands in a relaxed idle pose until the game starts moving her, instead of the T-pose that sometimes appeared, and her pose continues when the game adds parts to her body right after loading.
+- **Fists and the guard:** with no enemy within about 3 m V punches in her own direction instead of turning to the camera, the legs take the fighting stance in the guard, and the guard raises more slowly. These animations are not final; see the known issues.
+- **Ragdoll when hit by a vehicle** (on by default): when a car or a motorcycle hits V, she is thrown as a physics ragdoll and gets up with a UTPP animation. It needs extra files and replaces the player skeleton files of the game; **read the [compatibility](#compatibility) notes if you use other skeleton mods.**
+- **File check:** UTPP checks once that its files belong together. If they do not (for example after a partial update), a message asks you to reinstall the whole mod.
+- **Menu:** Mod Settings "Restore defaults" now also restores options whose default is a negative number, such as the camera height.
 
 ### New and changed settings
 
 In **Mod Settings > Ultimate Third Person**:
 
-- **General > Head follows the camera** - new, on by default.
-- **Camera > Walk speed (m/s)** - speed with the walk toggle; default 1.9 (was 1.6).
-- **Camera > Stride matching** - new, on by default.
-- **Camera > Firm feet in turns and stops** - new, on by default.
-- **Camera > Feet on uneven ground** - new, on by default.
-- **Camera > Fit steps to stairs** - new, **off** by default; needs Feet on uneven ground and Stride matching.
-- **Camera > Planted feet keep their direction** - new, on by default.
-- **Camera > Firm pivot foot in turns on the spot** - new, on by default; needs Firm feet in turns and stops.
-- **Camera > Natural body turn while aiming on the move** - new, on by default.
-- **Camera > Body lean** and **Head lean** - new on this page; default 0.2 each (the lean strength was 0.85 for the body and 0.9 for the head before).
-- **Advanced > Gamepad stick speed** - new: Walk or run (default) or Follows the stick (the speed changes smoothly with the stick, as in the base game).
+- **Vehicles > Ragdoll when hit by a vehicle** - new, on by default.
+- **Camera > Quick straighten after turns**, **Steadier jump and landing animations**, **Keep leg stance when drawing a gun**, **Keep V's body proportions**, **Keep V posed while loading**, **Knees over planted feet** and **Keep V's knees natural** - new, all on by default.
+- **Camera > Idle animations** - new: Neutral (default), Relaxed or Off. **Idle animations with a weapon**: Only with empty hands (default), Also with a weapon drawn or Put the weapon away first.
+- **Camera > Camera rise over obstacles (m)** - new; default 0.6, 0 switches it off. **Camera moves toward the centre near walls** - new, on by default.
+- **Interactions** (advanced options) - new, all on by default: **Climbing straight after a jump**, **Try other climb animations**, **Vault and climb from farther away**, **Vault into a drop**, **Finish vault and climb animations**, **Hands and body stay on obstacles**, **Vault low blocks the game measures as wide**, **Finish the vault before a drop**, **Keep facing direction during vaults**, **Keep running pace after climbs**, **Climb instead of passing through** and **Hood slide by UTPP**. **Vault slide side**: Auto (default) or Game.
+- **Combat > Melee guard stance** and **Fists: punch in your own direction** - new, on by default.
 
-The defaults of the other options on this page are unchanged.
+The "body yaw offset" settings and the option to compensate the body turn on the camera were removed; the compensation is always on.
+
+Some defaults change once when you update from 0.2.0; see [Updating to 0.2.5](#installation-instructions). Everything else keeps your settings.
 
 ## See the difference
 
@@ -94,7 +90,7 @@ Left: the game's own animations. Right: Ultimate Third Person Project. Real-time
 |:---|:---|:---|
 | 🏃 **Motion Matching**<br>Locomotion picked frame by frame from a large animation database. | 🔄 **Body rotation**<br>V turns naturally with the camera and the movement direction. | 🦶 **Foot placement**<br>Foot locking, plus options for firm feet, stride matching and uneven ground. |
 | 🎯 **Aiming**<br>The most responsive third-person aiming and shooting in the game. | 🔫 **Recoil and grip**<br>Recoil from the game's weapon animations, left hand on the handguard, stock at the shoulder. | 🥊 **Melee**<br>Fists, knives, katanas, blunt weapons, batons, Mantis Blades and Gorilla Arms in third person, built from the game's own combat animations. |
-| 🚗 **Vehicles**<br>Third-person entering and leaving of cars and motorcycles. | ↔️ **Shoulder swap**<br>One key on keyboard and controller, assignable in Mod Settings. | 🎞️ **Animation pack**<br>UTPP animations or the game's own, switchable in the menu. |
+| 🚗 **Vehicles**<br>Third-person entering and leaving of cars and motorcycles, and a ragdoll when a vehicle hits V. | ↔️ **Shoulder swap**<br>One key on keyboard and controller, assignable in Mod Settings. | 🎞️ **Animation pack**<br>UTPP animations or the game's own, switchable in the menu. |
 | 🩻 **Deformation fixes**<br>Body skin recalculated for the mod's poses, plus targeted corrections for arms and forearms. | ✨ **Smooth transitions**<br>Less snapping and popping between animations. | 🧾 **Diagnostic logs**<br>Built-in logs and a report file for easy problem reports. |
 
 <p align="center"><img src="docs/media/divider.svg" width="100%"></p>
@@ -109,6 +105,10 @@ Left: the game's own animations. Right: Ultimate Third Person Project. Real-time
 - Stride matching: steps shortened to the movement speed in walking, running and crouched movement (menu option)
 - Feet placed on slopes, steps, stairs and curbs (menu option); fitting the steps to stairs is opt-in
 - Movement animations played at V's actual speed on the ground
+- Random idle animations while V stands or crouches still (Neutral or Relaxed, off in the menu)
+- Vaults and climbs from a farther distance, into a drop and after a jump, with the hand and body kept on the obstacle; V climbs instead of passing through an obstacle; hood slide over parked cars (female V for now)
+- Camera attached to V, rising over obstacles and moving toward the centre near walls
+- Knees kept over planted feet, a leg safeguard, and a relaxed idle pose instead of a T-pose after loading a save
 - Head follows the camera in Shooter mode and while strafing without aiming
 - Adjustable body and head lean into turns
 - The most responsive third-person aiming and shooting behavior in Cyberpunk 2077 ever created
@@ -120,6 +120,8 @@ Left: the game's own animations. Right: Ultimate Third Person Project. Real-time
 - Dual wield (first version): third-person poses, aiming and recoil for two one-handed weapons
 - Ground dodges with their own animations, in the direction you press
 - Third-person entering and leaving of cars and motorcycles
+- Ragdoll when a car or a motorcycle hits V, then a get-up animation (switch in Mod Settings)
+- A check that the files of the mod belong together, with a message asking to reinstall when they do not
 - A shoulder swap key (keyboard and controller, assignable in Mod Settings)
 - Head look: V turns her head and eyes towards where the camera looks while standing or walking
 - Body skin recalculated for the mod's poses on both V bodies instead of deforming
@@ -178,7 +180,7 @@ The following requirements are needed for UTPP to work correctly.
 - **Mod Settings** (recommended, version 0.2.30) - the Ultimate Third Person page of the game's settings screen.
 
 > [!WARNING]
-> UTPP 0.2.0 is made for the versions listed above; the requirements are the same as for 0.1.2. Older versions will not work with game version 2.5. Newer versions may work, but compatibility is not guaranteed until tested.
+> UTPP 0.2.5 is made for the versions listed above; the requirements are the same as for 0.2.0. Older versions will not work with game version 2.5. Newer versions may work, but compatibility is not guaranteed until tested.
 
 Please install and update the required frameworks before reporting an issue with UTPP.
 
@@ -214,7 +216,9 @@ Do not use outdated, duplicate or mixed versions of the required frameworks. If 
 > [!CAUTION]
 > When updating UTPP, remove obsolete files only when instructed by the release notes. Do not mix files from different UTPP versions.
 
-**Updating to 0.2.0:** install 0.2.0 over the version you have and let it replace every file. No file of an older version has to be removed. Coming from any 0.1.x version, the settings of the mod are reset to their defaults once at the first start, because 0.2.0 changes the movement and its defaults; a message on the screen tells you when it happened. A fresh install shows no message. The two "Swap shoulder" controls are not changed. This happens once: afterwards your settings are kept as before.
+**Updating to 0.2.5:** install 0.2.5 over the version you have and let it replace every file. No file of an older version has to be removed. Do not mix files of different UTPP versions; if the files do not match, a message on the screen asks you to reinstall the whole mod. 0.2.5 does not reset your settings. Coming from 0.2.0, three defaults change once, at the first start: **Melee guard stance** and **Ragdoll when hit by a vehicle** are switched on, and the camera is attached to V (the developer option "Camera as a separate world object" is switched off). The mod cannot tell a value saved as the old default from one you chose, so if you had switched the ragdoll off, switch it off again in Mod Settings > Vehicles. Coming from any 0.1.x version, the settings of the mod are reset to their defaults once at the first start, as described for 0.2.0, and a message on the screen tells you when it happened. A fresh install shows no message. The two "Swap shoulder" controls are not changed.
+
+**Ragdoll files:** 0.2.5 adds `utpp_ragdoll.archive` and `utpp_ragdoll.archive.xl`, which replace the player skeleton files of the game (see [Compatibility](#compatibility)). To go without the ragdoll, switch it off in Mod Settings > Vehicles; the two files stay installed.
 
 Always keep a backup of your mod setup before installing or updating UTPP.
 
@@ -230,7 +234,7 @@ Always keep a backup of your mod setup before installing or updating UTPP.
 - Make sure Phantom Liberty is installed.
 - Check that all required frameworks are installed and enabled.
 - Make sure Vortex has deployed the installed mods.
-- Check that no older UTPP files remain from a previous version.
+- Check that no older UTPP files remain from a previous version. If a message on the screen says that the mod files do not match, reinstall the whole mod over the old one.
 - Restart the game after installing or updating dependencies.
 - Test UTPP without other third-person, animation or combat-overhaul mods if you suspect a conflict.
 
@@ -283,7 +287,11 @@ UTPP may interact with other mods that modify:
 
 Compatibility with every existing mod cannot be guaranteed. If another mod changes the same systems as UTPP, disable it temporarily and test again before reporting an issue.
 
-UTPP replaces three animation graphs of the base game: `player_melee.animgraph` (the parried clip is picked per attack; file `utpp_melee_parried_graph.archive`, new in 0.1.1) and `player_ranged.animgraph` and `weapon.animgraph` (the optional authored reload of the Nue pistol; file `utpp_nue_reload.archive`). Mods that replace the same graphs conflict with these files.
+UTPP replaces some files of the base game.
+
+**Ragdoll (new in 0.2.5):** `utpp_ragdoll.archive` replaces the player skeleton files `player_woman_skeleton.rig` and `player_man_skeleton.rig` (with ragdoll bodies added) and the animation graphs `player_base.animgraph` and `player_locomotion.animgraph`. A mod that replaces the same files, in particular a skeleton or ragdoll mod (for example `AMM_Props.archive`), conflicts with it, and which of them wins depends on the load order. Both files are in the archive so that they cannot be installed apart. If you need the other mod, remove `utpp_ragdoll.archive` and `utpp_ragdoll.archive.xl`; the ragdoll then does not work and the game's own knockdown plays. Switching the option off in Mod Settings does not remove the replaced files.
+
+**Melee and reload:** UTPP also replaces three animation graphs of the base game: `player_melee.animgraph` (the parried clip is picked per attack; file `utpp_melee_parried_graph.archive`, new in 0.1.1) and `player_ranged.animgraph` and `weapon.animgraph` (the optional authored reload of the Nue pistol; file `utpp_nue_reload.archive`). Mods that replace the same graphs conflict with these files.
 
 For the best troubleshooting results, test UTPP with the required dependencies and without additional third-person, animation or combat-overhaul mods. After confirming that UTPP works correctly, re-enable other mods one at a time to identify possible conflicts.
 
@@ -294,7 +302,7 @@ For the best troubleshooting results, test UTPP with the required dependencies a
 <details>
 <summary><b>Details</b></summary>
 
-Version 0.2.0 is the fourth public release of UTPP and still an early version of the project.
+Version 0.2.5 is the fifth public release of UTPP and still an early version of the project.
 
 Some poses, weapons, body states, story animations and transitions require further refinement. Results may also vary depending on the installed character, weapon and animation setup.
 
@@ -309,23 +317,30 @@ You may still encounter:
 - Two-handed weapons: the upper body can lean and shift slightly when aiming starts or ends
 - Animation behavior affected by other installed mods
 - Arm and shoulder deformation when the Game Animations option is used
-- Features planned for future releases but not yet fully implemented (for example hammers, the monowire, finishers and takedowns, which keep the game's animations)
+- Features planned for future releases but not yet fully implemented (for example the melee guard and strikes, hammers, the monowire, finishers and takedowns, which keep the game's animations)
 
 The project is being developed in stages, with continued focus on movement quality, animation continuity, body deformation and combat integration.
 
 </details>
 
-## Known issues in 0.2.0
+## Known issues in 0.2.5
 
 <details>
 <summary><b>Details</b></summary>
 
-These problems are known in version 0.2.0 and are planned to be fixed in the next updates. You do not need to report them. Changes since 0.1.2 are listed in the [changelog](CHANGELOG.md). The list includes the known issues of 0.1.2, which have not all been checked again.
+These problems are known in version 0.2.5 and are planned to be fixed in the next updates. You do not need to report them. Changes since 0.2.0 are listed in the [changelog](CHANGELOG.md). The list includes the known issues of 0.2.0 that still apply; they have not all been checked again.
 
-- Climbing or vaulting started right after a jump is often not performed
+- **Melee guard and strikes:** the guard stance and the strikes with fists, Mantis Blades and Gorilla Arms do not look good enough yet and are to be rebuilt, or changed completely, in a future version. Leg movement in the guard and when starting to run from it was improved, but the animations themselves stay as they are
+- Ragdoll when hit by a vehicle: tested in the game only with male V and a car. Female V and motorcycles have not been tested in the game. While V gets up, a hand or finger can briefly sink about 1 cm into the floor, most visibly in two of the eight falls that were measured; in the first moments of getting up a finger can pass under the floor
+- Ragdoll: the archive replaces the player skeleton and two animation graphs, so it can conflict with other skeleton or ragdoll mods (see [Compatibility](#compatibility)); the load order decides which one works
+- Hood slide: the mod's own slide exists only for female V, sprinting with empty hands or fists. In all other cases (male V, a weapon in hand, other speeds) the game's own slide over the car plays
+- Vaults and climbs: these options are new and were checked mostly on a test board. On some obstacles, angles or speeds the game's own vault or climb can still play, and with a weapon drawn the hand may not rest on the obstacle's edge. After a vault or climb in a sprint or a walk the body can slide a little when you run on
+- Idle animations: a few of the animations can deform the neck or the shoulder slightly
+- Knees: the safeguards reduce sharp knee turns, but a knee can still bend sharply for single frames, for example going down stairs
+- Quick straighten after turns: it can add a little deformation of the elbow or shoulder in some states
 - Aiming: during camera jerks and fast turns the muzzle can trail the crosshair a little more, because the aim is smoothed
 - Head follows the camera: V's neck can deform more, mainly with male V (the option can be switched off); the lean in more states adds a little to this
-- Feet: going down stairs a knee can bend sharply for single frames; V can change the leading leg more often when starting to move; some turns and quick aimed left and right taps can show larger foot corrections or sliding, mostly with male V
+- Feet: V can change the leading leg more often when starting to move; some turns and quick aimed left and right taps can show larger foot corrections or sliding, mostly with male V
 - Firm feet in turns and stops: male V's turn while running can look slightly worse
 - Natural body turn while aiming on the move: the feet can slide more on some starts, and some wide direction changes are handled less well
 - Rare game crash a few seconds after loading a save in which V sits on a vehicle; loading again works
@@ -335,13 +350,13 @@ These problems are known in version 0.2.0 and are planned to be fixed in the nex
 - Dual wield is a first version: the reload uses a basic animation and the stance still needs polish
 - Feminine figure: it shows while female V stands and moves without a weapon. With a weapon drawn, while climbing or vaulting and in the animations the game plays itself the previous figure is used; the change between the two takes a quarter of a second
 - Sniper rifles: aiming through the scope uses the first-person view; after you stop aiming the view stays in first person for about a second, and the camera passes through V's body on the way back
-- Two-handed weapons: V leans far forward while moving, and some rifle stocks do not reach the shoulder
+- Two-handed weapons: V leans far forward while moving, and some rifle stocks do not reach the shoulder; the upper body can lean and shift slightly when aiming starts or ends
 - Shotguns, sniper and precision rifles and heavy machine guns have no UTPP recoil animation yet
 - Reloads: in some rifle reloads the elbow of the supporting arm can swing sharply for a single frame
 - Head look: with the camera far behind V's shoulder the head turns close to its limit and can look stiff
 - Sprint dashes use short dodge animations and can look stiff
 - Steps in the terrain higher than about 30 cm can interrupt the run animation for a moment
-- Vaulting or sliding over a car hood with a weapon drawn: the upper body can lean back
+- Sliding over a car hood with a weapon drawn (the game's slide): the upper body can lean back
 - Vehicles: when leaving some cars the lower leg can dip into the door sill and the pose can shift briefly
 - Motorcycle in the first-person camera: the arms and torso can look distorted
 - Scenes and dialogues stay in third person by default and play the game's own animations, which were made for the first-person view: V's body can look distorted in some of them. Switch on "First person in scenes and dialogues" to see them in first person
