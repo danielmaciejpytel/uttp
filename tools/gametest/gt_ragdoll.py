@@ -24,7 +24,9 @@ import os
 import re
 import subprocess
 import sys
+import threading
 import time
+from contextlib import nullcontext
 from datetime import datetime
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -41,6 +43,7 @@ STAND_S = 3.0                      # after the end line, before V is put back: l
                                    # (getup_metric.WINDOW_POST_S + 0.1 + bt_getup margin 0.5), so the teleport is not in its rows
 CAR_QUEUE_S = 1.0                  # the hit event of the car case is queued this far ahead
 CAR_DIST_M = 6.0                   # the scripted car stands this far from V
+PAD_REFRESH_S = 0.1                # padd releases a non-neutral report that is not refreshed for 0.3 s (its watchdog)
 SPRINT_MIN_M = 6.0                 # V must have run this far before the hit of a sprint case
 TIME_LIMIT_S = 900.0
 RUN_TAG, HIT_TAG, STAT_TAG, CAR_TAG, GOD_TAG, BT_TAG = 'RGRUN', 'RGHIT', 'RGSTAT', 'RGCAR', 'RGGOD', 'RGBT'
@@ -329,16 +332,46 @@ def _frame(stick: float, l3: bool):
     return Frame(0.0, (0.0, stick), (0.0, 0.0), 0.0, 0.0, BUTTONS['LS'] if l3 else 0)
 
 
+def hold_frame(pad, guard, fr, seconds: float) -> None:
+    """The frame held for `seconds`, sent again every PAD_REFRESH_S: one report would be released by the pad daemon after 0.3 s
+    (the stick then drops back to neutral and V stops after a step)."""
+    for _ in range(max(1, round(seconds / PAD_REFRESH_S))):
+        pad.apply(fr)
+        guard.wait(PAD_REFRESH_S)
+
+
+class PadRefresh:
+    """Keeps sending one frame from a thread while the caller does something else (the hit command through the file channel,
+    sent without the pad so the console does not release it). Leaving the block stops the thread; the pad is not released here."""
+
+    def __init__(self, pad, fr):
+        self.pad, self.fr = pad, fr
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._run, daemon=True)
+
+    def _run(self) -> None:
+        while not self._stop.wait(PAD_REFRESH_S):
+            try:
+                self.pad.apply(self.fr)
+            except Exception:  # noqa: BLE001 - a refused report (guard, daemon): the caller's release / the watchdog end the input
+                return
+
+    def __enter__(self):
+        self._thread.start()
+        return self
+
+    def __exit__(self, *exc) -> None:
+        self._stop.set()
+        self._thread.join(timeout=1.0)
+
+
 def sprint_up(night, pad, guard) -> None:
     """The stick forward, then L3 held as the playground cases do it (the game's sprint entry needs V already moving), then the
-    stick alone: the sprint stays on. The pad is left as it is; the caller sends the hit command with pad=None so the console
-    does not release it, and releases the pad itself afterwards."""
-    pad.apply(_frame(1.0, False))
-    guard.wait(0.4)
-    pad.apply(_frame(1.0, True))
-    guard.wait(0.7)
-    pad.apply(_frame(1.0, False))
-    guard.wait(1.4)
+    stick alone: the sprint stays on. Every stage is refreshed (hold_frame). The pad is left as it is; the caller keeps refreshing
+    it (PadRefresh) while the hit command goes out with pad=None so the console does not release it, and releases it afterwards."""
+    hold_frame(pad, guard, _frame(1.0, False), 0.4)
+    hold_frame(pad, guard, _frame(1.0, True), 0.7)
+    hold_frame(pad, guard, _frame(1.0, False), 1.4)
 
 
 def timeout_class(night):
@@ -531,7 +564,8 @@ def _play_case(night, pad, guard, plan, c: dict, out: dict, ScenarioTimeout, gn)
                 cmd, tag = car_hit_cmd(key), CAR_TAG
             else:
                 cmd, tag = hit_cmd(key, c['dir']), HIT_TAG
-            text = night.console_verified(None if c['state'] == 'sprint' else pad, guard, cmd, lambda t, tag=tag: f'[night] {tag} ok=' in t, f'ragdoll/{key}')
+            with (PadRefresh(pad, _frame(1.0, False)) if c['state'] == 'sprint' else nullcontext()):
+                text = night.console_verified(None if c['state'] == 'sprint' else pad, guard, cmd, lambda t, tag=tag: f'[night] {tag} ok=' in t, f'ragdoll/{key}')
             if c['state'] == 'sprint':
                 pad.release()
             if c['kind'] == 'car':

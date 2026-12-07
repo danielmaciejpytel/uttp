@@ -101,6 +101,25 @@ class Judge(unittest.TestCase):
         self.assertIsNone(gr.moved_before_hit(pos_line(0, 0) + episode()))
         self.assertIsNone(gr.moved_before_hit(episode()))
 
+    def test_sprint_input_is_refreshed_inside_the_pad_watchdog(self):
+        # the pad daemon releases a report not refreshed for 0.3 s: one frame per stage left V walking in bursts of 0.3 s (0.6 m run-up)
+        pad, guard = FakePad(), FakeGuard()
+        gr.sprint_up(None, pad, guard)
+        frames = [f for f in pad.frames if f != 'release']
+        self.assertGreaterEqual(len(frames), 24)                                  # 2.5 s at one report per 0.1 s
+        self.assertTrue(all(f.ls == (0.0, 1.0) for f in frames))
+        self.assertEqual({bool(f.buttons) for f in frames}, {True, False})        # L3 held in the middle stage only
+        self.assertLessEqual(gr.PAD_REFRESH_S, 0.15)
+
+    def test_pad_refresh_sends_while_the_block_runs(self):
+        pad = FakePad()
+        with gr.PadRefresh(pad, gr._frame(1.0, False)):
+            time.sleep(0.35)
+        n = len(pad.frames)
+        self.assertGreaterEqual(n, 2)
+        time.sleep(0.25)
+        self.assertEqual(len(pad.frames), n)                                      # stopped on leaving the block
+
     def test_finished(self):
         self.assertFalse(gr.finished(episode(end=False)))
         self.assertTrue(gr.finished(episode()))
@@ -177,6 +196,28 @@ class MetricWindow(unittest.TestCase):
         # bt_getup collect trims the CSV to end + WINDOW_POST_S + 0.1 + margin; the put-back teleport must come after that
         # 0.5 = the default --margin of bt_getup.py collect / run
         self.assertGreater(gr.STAND_S, gm.WINDOW_POST_S + 0.1 + 0.5)
+
+
+class RingSegments(unittest.TestCase):
+    """The continuous body trace writes compact ring segments (utpp-pose-ring-*.utpppose); bt_getup converts the new ones."""
+
+    def test_snapshot_lists_ring_segments_and_sees_them_grow(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.assertEqual(bt_getup.sizes(d), {})
+            with open(os.path.join(d, 'utpp-pose-ring-2026-12-07-04-33-27.utpppose'), 'wb') as f:
+                f.write(b'x' * 10)
+            self.assertEqual(bt_getup.sizes(d), {'utpp-pose-ring-2026-12-07-04-33-27.utpppose': 10})
+
+    def test_no_new_segment_converts_nothing(self):
+        with tempfile.TemporaryDirectory() as d:
+            name = 'utpp-pose-ring-2026-12-07-04-33-27.utpppose'
+            p = os.path.join(d, name)
+            with open(p, 'wb') as f:
+                f.write(b'x' * 10)
+            snap = os.path.join(d, 'snap.json')
+            with open(snap, 'w', encoding='utf-8') as f:
+                json.dump({'time': os.path.getmtime(p) + 100.0, 'files': {name: 10}}, f)
+            self.assertEqual(bt_getup.ring_to_csv(d, snap, os.path.join(d, 'tmp')), 0)
 
 
 class FakeGuard:
