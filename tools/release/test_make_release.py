@@ -375,11 +375,66 @@ class ShipLists(unittest.TestCase):
             self.assertNotIn("utpp_bisect", p)
             self.assertNotIn("ragdoll_poc", p)
             self.assertNotIn("ragdoll_graph", p)
-            self.assertFalse(p.endswith("ragdoll.archive") or p.endswith("ragdoll.archive.xl"), p)
+            self.assertNotIn("ragdoll_probe", p)
         # the early pose write stage is built into the DLL: no early pose file of any name ships
         for p in self.all_paths():
             self.assertNotIn("early-pose", p)
             self.assertNotIn("early_pose", p)
+
+
+class RagdollShipping(unittest.TestCase):
+    ARC = mr.P_ARC + "utpp_ragdoll.archive"
+
+    def test_pinned_files_are_in_the_ship_lists(self):
+        data = {r: (s, h) for r, s, h in mr.DATA}
+        for rel in (self.ARC, mr.P_DATA + "utpp_getup_man.utpptrav", mr.P_DATA + "utpp_getup_woman.utpptrav"):
+            self.assertIn(rel, data)
+            size, sha = data[rel]
+            self.assertGreater(size, 0)
+            self.assertRegex(sha, r"^[0-9a-f]{64}$")
+        self.assertIn(self.ARC + ".xl", [r for r, _, _ in mr.CODE])
+        self.assertRegex(mr.CODE_EXPECT[self.ARC + ".xl"], r"^[0-9a-f]{64}$")
+        # sidecars of the get-up data stay out of the package
+        self.assertFalse([r for r in data if "contacts" in r or "getup_report" in r])
+
+    def test_xl_in_the_code_tree_matches_its_pin(self):
+        import hashlib
+        xl = HERE.parents[1] / "plugin" / "UTPP" / "archive" / "utpp_ragdoll.archive.xl"
+        self.assertEqual(hashlib.sha256(xl.read_bytes()).hexdigest(), mr.CODE_EXPECT[self.ARC + ".xl"])
+        text = xl.read_text(encoding="utf-8")
+        self.assertNotIn("NOT FOR RELEASE", text.upper())
+        self.assertNotIn("LOCAL TEST", text.upper())
+        for ent in ("player_wa_fpp.ent", "player_ma_fpp.ent", "player_wa_fpp_ep1.ent", "player_ma_fpp_ep1.ent"):
+            self.assertIn(ent, text)
+
+    def fails(self, rels):
+        F = mr.Findings()
+        mr.check_forbidden_names(rels, True, F)
+        return [i["check"] for i in F.items if i["level"] == "FAIL"]
+
+    def test_pair_and_names(self):
+        arc, xl = self.ARC, self.ARC + ".xl"
+        self.assertEqual(self.fails([arc, xl]), [])
+        self.assertEqual(self.fails([arc]), ["ragdoll-pair"])
+        self.assertEqual(self.fails([xl]), ["ragdoll-pair"])
+        self.assertEqual(self.fails([]), [])
+        for old in ("utpp_ragdoll_poc.archive", "utpp_ragdoll_poc.archive.xl", "utpp_ragdoll_graph.archive", "other_ragdoll.archive"):
+            self.assertIn("forbidden-file", self.fails([arc, xl, mr.P_ARC + old]), old)
+        self.assertIn("forbidden-file", self.fails([mr.P_ARC + "utpp_ragdoll_probe.archive"]))
+        self.assertIn("forbidden-file", self.fails([mr.P_CET + "utpp_ragdoll_probe/init.lua"]))
+        self.assertEqual(self.fails([mr.P_DATA + "utpp_getup_man.utpptrav"]), [])
+
+    def test_texts_mention_the_feature_and_pass_the_scanner(self):
+        r = mr.gen_readme().decode()
+        n = mr.gen_notices([]).decode()
+        for s in ("utpp_ragdoll.archive", "player_woman_skeleton.rig", "player_base.animgraph", "Ragdoll when hit by a car", "conflicts"):
+            self.assertIn(s, r)
+        for s in ("utpp_ragdoll.archive", "utpp_getup_man.utpptrav"):
+            self.assertIn(s, n)
+        F = mr.Findings()
+        mr.scan_text(mr.README_REL, r, F, True)
+        mr.scan_text(mr.NOTICES_REL, n, F, True)
+        self.assertEqual([i for i in F.items if i["level"] == "FAIL"], [])
 
 
 class FindSource(unittest.TestCase):

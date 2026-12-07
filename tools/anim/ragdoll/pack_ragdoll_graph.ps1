@@ -1,4 +1,4 @@
-# Build utpp_ragdoll_graph.archive: player_base.animgraph with the RagdollControl node (insert_ragdoll_control.py, R1j) and
+# Graph part of the ragdoll archive (standalone output utpp_ragdoll_graph.archive; tools\ragdoll\pack_ragdoll.ps1 merges the staged graphs into utpp_ragdoll.archive): player_base.animgraph with the RagdollControl node (insert_ragdoll_control.py, R1j) and
 # player_locomotion.animgraph with the ANY -> tpp_securitycam_hacking transition guarded by a WrapperValue condition on
 # utpp_foot_tpp (must not be set; disable_securitycam_entry.py keeps the vanilla feature name and isEnabled).
 # Inputs are the 2.5 game graphs unbundled into -RawRoot (read only). Every step is checked: unmodified round trip = original
@@ -11,7 +11,7 @@ param(
 )
 . (Join-Path $PSScriptRoot '..\..\utpp_paths.ps1')
 $root = Get-UtppProjectRoot
-if (-not $RawRoot) { $RawRoot = Join-Path $root 'Build\work\diag-20261103\crouch\raw25' }
+if (-not $RawRoot) { throw '-RawRoot is required: the unbundled game folder holding base\gameplay\anim_graphs\player_base.animgraph and player_locomotion.animgraph (tools\ragdoll\pack_ragdoll.ps1 unbundles them from the game)' }
 if (-not $OutRoot) { $OutRoot = Join-Path $root 'Build\work\ragdoll-graph' }
 $ErrorActionPreference = 'Stop'
 $tools = Split-Path -Parent $MyInvocation.MyCommand.Path

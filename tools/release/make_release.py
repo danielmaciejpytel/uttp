@@ -34,6 +34,9 @@ melee=ship|skip,car=ship|skip` (what did not pass the in-game test that day is l
 Parried graph (optional, melee group): utpp_melee_parried_graph.archive (modified copy of the game's player_melee.animgraph, pinned
 SHA below) ships only when a Parried-bit (32) line of the shipped utpp_melee.reds belongs to a weapon with per-strike parried clips
 (PARRIED_CLIPS, keyed by the pinned melee archive SHA); fists = generic only, so 0.1.0 does not include it. See parried_graph_rule.
+Ragdoll (core, always shipped): utpp_ragdoll.archive (+ .archive.xl, one archive: player rigs, entity patches and the two player graphs)
+and data\\utpp_getup_{man,woman}.utpptrav, pinned below; the archive is found by content (RELEASE_ASSET_ROOTS) and the pair is checked
+by check_forbidden_names. See tools\\ragdoll\\README.md.
 Pose write stage: the plugin writes the pose in the early mapping stage by default (built-in helper list); the DLL must contain that
 default (check_pose_stage). No early pose file of any name ships: red4ext\\plugins\\UTPP\\early-pose.txt is only an off switch for
 comparisons, so a packed one would turn the default off.
@@ -141,7 +144,17 @@ DATA = [
     # Vehicle archive utpp_vehicle_bike.archive (release build: motorcycle workspot override + 12 enter clips, no .xl),
     # checked in game on 2026-11-10 and pinned to that game copy.
     (P_ARC + "utpp_vehicle_bike.archive", 2105344, "9f6a1d1bdcbb89de14805dc9f4246601dc19f9f66d86912f0c3d65acb756746a"),
+    # Ragdoll after a vehicle hit (on by default; switch in Mod Settings). One archive holds the two player skeleton rigs with the ragdoll
+    # bodies, the two entity patches and the two player animation graphs (tools\ragdoll\pack_ragdoll.ps1, run-final of 2026-12-07; the six
+    # files are byte-identical to the separate rig and graph archives tested in game). It is found by content under RELEASE_ASSET_ROOTS.
+    # The archive and its .xl ship together; check_ragdoll_pair fails the run when only one is present.
+    (P_ARC + "utpp_ragdoll.archive", 143360, "fc03940f873574897ad90b5ababcf13e135e92a6a72feec3a9bf596ed7215607"),
+    # get-up clips, one file per body (tools\mmbake\getupbake.py -> Data\getup); contacts.json and the reports are offline sidecars and do not ship
+    (P_DATA + "utpp_getup_man.utpptrav", 1539311, "478b853a8cc6df0756e08615bed25812c310d143fac8091bef0e9544d4f4ab19"),
+    (P_DATA + "utpp_getup_woman.utpptrav", 1548507, "904919738d3ab7431d2a3fdd732eab91541b5607d7b40e48db96defac045d746"),
 ]
+# Folders searched by content in addition to the data roots, always (packed release assets kept outside the game folder; copy a new pack here)
+RELEASE_ASSET_ROOTS = [ROOT / "Data" / "release_assets"]
 # The car entry archive is a day-of-build item (DAYOF below), pinned to the game copy of 2026-11-09.
 # Files that ship only once pinned: (path, note). A dry run reports them as pending (WARN); a final run FAILS while any is
 # listed, so a release can neither ship an unpinned file nor silently leave it out. Empty while nothing is pending.
@@ -238,6 +251,7 @@ CODE = [
     (P_ARC + "utpp_camera.archive.xl", "archive/utpp_camera.archive.xl", "core"),
     (P_ARC + "utpp_vehicle_tpp.archive.xl", "archive/utpp_vehicle_tpp.archive.xl", "core"),
     (P_ARC + "utpp_foot_tpp.archive.xl", "archive/utpp_foot_tpp.archive.xl", "core"),
+    (P_ARC + "utpp_ragdoll.archive.xl", "archive/utpp_ragdoll.archive.xl", "core"),
     (P_INPUT + "utpp_shoulder.xml", "input/utpp_shoulder.xml", "core"),   # shoulder-swap key (Input Loader)
 ]
 CODE_NUE = [
@@ -250,6 +264,7 @@ CODE_NUE = [
 # tested game copy (083ab875...) only in one comment line (checked with a line diff of both files).
 CODE_EXPECT = {
     P_ARC + "utpp_camera.archive.xl": "6ccb18fe2d0a610be4b1a653ca0e46c9ac78d071737fdca7438469a553b44100",
+    P_ARC + "utpp_ragdoll.archive.xl": "96a6636427f545dde3d2e47455d6b0a1843e232b24f977c3fe924f57be2e2cbd",
 }
 
 # ---------------------------------------------------------------------------------------------- day-of-build groups
@@ -563,6 +578,15 @@ r6\\scripts\\UTPP\\utpp_reload_gate.reds and the CET mod utpp_reload_gate. The a
 player_ranged.animgraph and weapon.animgraph, so it conflicts with other mods that replace them. To go back to the game's
 own reload, delete all of these files/folders together. Or choose the Game Animations pack, which also uses the game's own reload.
 
+Ragdoll after a vehicle hit (on by default): when a car or a motorcycle hits V, V falls as a physics ragdoll and then gets up with
+UTPP's own get-up animation, chosen by how V lies (face up, face down or on a side). If anything goes wrong the game's own knockdown
+plays. Switch it off: Mod Settings > Ultimate Third Person > Ragdoll > "Ragdoll when hit by a car" (the game's own knockdown plays
+then). The ragdoll uses archive\\pc\\mod\\utpp_ragdoll.archive (+ .archive.xl), which replaces the base-game player skeleton rigs
+(player_woman_skeleton.rig, player_man_skeleton.rig) and the player animation graphs player_base.animgraph and
+player_locomotion.animgraph, so it conflicts with other mods that replace these files (other skeleton, ragdoll or player animation
+graph mods): install only one of them. The two files belong together; to remove the feature completely delete both. The get-up
+animation data is in red4ext\\plugins\\UTPP\\data (utpp_getup_man.utpptrav, utpp_getup_woman.utpptrav).
+
 Animation data. The motion-matching databases, overlays, traversal and lean tables shipped with UTPP are original work. They are based on licensed GASPALS 1.2 content by Polygon Hive, then heavily modified, extended, tuned and blended with the game's own animations for Cyberpunk 2077. The GASPALS content was used under a purchased license.
 Some animation, recoil and skin helper data is derived from Cyberpunk 2077 content (CD PROJEKT RED) and only works with a copy of the game.
 Skin helper data: red4ext\\plugins\\UTPP\\skin_helpers holds the data with which the plugin recomputes the muscle and shoulder helper bones
@@ -584,7 +608,13 @@ Animation data. The motion-matching databases, overlays, traversal and lean tabl
 Weapon recoil profiles, skin helper data (the muscle and shoulder helper bone data of the player body), and animation clips,
 animation graphs and resource patches built from or for the animations and
 resources of Cyberpunk 2077 and its Phantom Liberty expansion (c) CD PROJEKT RED, are derived from content of the game.
-They do not contain the game, work only together with a legitimate copy of it, and are not endorsed by CD PROJEKT RED.{graph}
+They do not contain the game, work only together with a legitimate copy of it, and are not endorsed by CD PROJEKT RED.
+
+utpp_ragdoll.archive holds modified copies of the game's own player skeleton rigs (player_woman_skeleton.rig and
+player_man_skeleton.rig, with the ragdoll bodies of the game's NPC skeleton added) and of the animation graphs
+player_base.animgraph and player_locomotion.animgraph, and entity patches (c) CD PROJEKT RED. The get-up clips in
+utpp_getup_man.utpptrav and utpp_getup_woman.utpptrav are built from the licensed GASPALS 1.2 get-up animations (see the
+animation data section above) for the bodies of the game.{graph}
 
 == Open-source code used in UTPP.dll ==
 The three libraries below are licensed under the MIT licence. Each full licence text follows unchanged.
@@ -798,7 +828,7 @@ def build_plan(args, errors):
             return False
         return True
 
-    extra_roots = [Path(r) for r in getattr(args, "data_roots", None) or [ROOT / "Data"]]
+    extra_roots = [Path(r) for r in getattr(args, "data_roots", None) or [ROOT / "Data"]] + list(RELEASE_ASSET_ROOTS)
 
     def src_for(rel, size, sha):
         """The file with the pinned content (find_source); when there is none, the package path in the game folder (reported missing)."""
@@ -1255,6 +1285,9 @@ def check_required(rel_to_text, F, names):
             F.add("FAIL", "forbidden-file", rel, "early pose files do not ship (the early pose write stage is built into the DLL)")
 
 
+RAGDOLL_ARCHIVE_RX = re.compile(r"(?<![\w.])utpp_ragdoll\.archive(?:\.xl)?$")
+
+
 def check_forbidden_names(rels, nue, F):
     """File names that must not be in the package (logs, databases, probes, ragdoll archives, the old skin helper folder name)."""
     for rel in rels:
@@ -1266,8 +1299,12 @@ def check_forbidden_names(rels, nue, F):
         if re.search(r"(deform|mount|reload|helper|ragdoll)_probe|utpp_probe|utpp_testcmd|utpp_bisect|local_test_profile|reload_phase"
                      r"|utpptesthost", low):
             F.add("FAIL", "forbidden-file", rel, "probe / bisect / test-profile file")
-        if re.search(r"utpp_ragdoll_(poc|graph)|ragdoll.*\.archive", low):
-            F.add("FAIL", "forbidden-file", rel, "ragdoll archive (not in 0.1.0, next version)")
+        if re.search(r"utpp_ragdoll_(poc|graph)", low) or (re.search(r"ragdoll.*\.archive", low) and not RAGDOLL_ARCHIVE_RX.search(low)):
+            F.add("FAIL", "forbidden-file", rel, "ragdoll archive under another name (only utpp_ragdoll.archive and its .xl ship)")
+    have = {RAGDOLL_ARCHIVE_RX.search(r.lower()).group(0) for r in rels if RAGDOLL_ARCHIVE_RX.search(r.lower())}
+    if have and have != {"utpp_ragdoll.archive", "utpp_ragdoll.archive.xl"}:
+        F.add("FAIL", "ragdoll-pair", "archive/pc/mod/utpp_ragdoll.archive",
+              "utpp_ragdoll.archive and utpp_ragdoll.archive.xl must ship together (found: %s)" % ", ".join(sorted(have)))
 
 
 def scan_text(rel, text, F, nue):

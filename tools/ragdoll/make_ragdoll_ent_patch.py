@@ -1,10 +1,10 @@
-"""Build the ArchiveXL entity patches that add an engine ragdoll component to the player entities (UTPP ragdoll PoC 'R1', LOCAL TEST).
+"""Build the ArchiveXL entity patches that add an engine ragdoll component to the player entities (UTPP ragdoll).
 
 NPCs get their ragdoll from base\\characters\\base_entities\\npc_base\\npc_base.ent: an entRagdollComponent named "RagdollComponent"
 with exactly the fields {id, isEnabled = 1, isReplicable = 0, name} (no control binding, no other data). The player entities
 player_{wa,ma}_fpp(.ent|_ep1.ent) have no such component (checked in the 2.5 data: the only 'ragdoll' text in them is the PlayerPuppet
 field allowVehicleCollisionRagdoll). This script authors utpp\\ragdoll\\utpp_ragdoll_wa.ent / utpp_ragdoll_ma.ent holding ONE such
-component each (CRUID ASCII "UTPPRGW1" / "UTPPRGM1"), delivered by utpp_ragdoll_poc.archive.xl as `resource: patch:` with
+component each (CRUID ASCII "UTPPRGW1" / "UTPPRGM1"), delivered by utpp_ragdoll.archive.xl as `resource: patch:` with
 props [components] (same delivery as the working bike animation-set patch, tools/anim/vehicle-entry/make_bike_ext_patch.py).
 
 The component is NOT hand-copied: it is read from the 2.5 game's own npc_base.ent (basegame_4_appearance.archive, unbundled READ-ONLY
