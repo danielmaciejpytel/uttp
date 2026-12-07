@@ -827,10 +827,14 @@ struct GuLift
 
 // Rate limit of the hand step (FloorCorrect): the applied wrist correction of each hand, a rotation in the hand's LOCAL frame (local = A * base
 // local; independent of the entity frame, so a teleport / a frame switch does not swing it). Each frame it turns toward the exact correction by at
-// most kGuHandRateRadS * dt, toward identity when no finger is low. Reset at Begin.
+// most kGuHandRateRadS * dt plus how far the exact correction itself moved since the previous frame (the crossfade swings a hand through the
+// floor faster than the plain rate; a first frame or a correction that returns to none gets the plain rate, so nothing snaps at the release),
+// toward identity when no finger is low. Reset at Begin.
 struct GuHandRate
 {
     gu::Q applied[2] = {gu::Q{0, 0, 0, 1}, gu::Q{0, 0, 0, 1}};
+    gu::Q target[2] = {gu::Q{0, 0, 0, 1}, gu::Q{0, 0, 0, 1}}; // the exact correction of the previous frame (valid while haveTarget)
+    bool haveTarget[2] = {false, false};
     void Reset() { *this = GuHandRate{}; }
     bool Active() const noexcept { return std::fabs(applied[0].w) < 0.99999f || std::fabs(applied[1].w) < 0.99999f; }
 };
@@ -862,10 +866,12 @@ inline gu::Q GuRotateToward(const gu::Q& a, const gu::Q& b, float aMaxAng)
 // capped at kFingerMaxAng / kFingerSwingM. Only the hand and its children move; the elbow, the wrist and the rest of the body do not.
 // aRate (optional, the live path): the hand step is applied through GuHandRate (at most kGuHandRateRadS * aDt per frame, no snap at the
 // release); nullptr = the exact correction at once (pre-check, offline probes).
-inline int FloorCorrect(const GuShape& aS, float* aPose, const GuBones& aBones, float aZGround, GuHandRate* aRate = nullptr, float aDt = 0.0f)
+// aLimbs / aHands select the stages: the live path runs the limbs first, then the whole-body lift, then the hand step against the lifted pose
+// (FloorCorrectHands), so a lift that already carries the wrist up is not asked of the fingers twice (see the hand step in the driver).
+inline int FloorCorrectParts(const GuShape& aS, float* aPose, const GuBones& aBones, float aZGround, bool aLimbs, bool aHands, GuHandRate* aRate, float aDt)
 {
 #if UTPP_GETUP_MUTATION == 3
-    (void)aS; (void)aPose; (void)aBones; (void)aZGround; (void)aRate; (void)aDt;
+    (void)aS; (void)aPose; (void)aBones; (void)aZGround; (void)aLimbs; (void)aHands; (void)aRate; (void)aDt;
     return 0; // mutation 3: no floor safety net
 #else
     if (aS.n == 0 || aS.n > kGuMaxBones)
@@ -918,29 +924,32 @@ inline int FloorCorrect(const GuShape& aS, float* aPose, const GuBones& aBones, 
         if (a < 0 || b < 0 || e < 0 || static_cast<uint32_t>(a) >= aS.n || static_cast<uint32_t>(b) >= aS.n || static_cast<uint32_t>(e) >= aS.n)
             continue;
         fk();
-        float d = aZGround + kGuClampRadius[radiusIdx[c][1]] - P[size_t(b) * 3 + 2];
-        if (d > kEps && raise(a, b, d, maxAng[0]))
+        if (aLimbs)
         {
-            ++acted;
-            fk();
-        }
-        d = aZGround + kGuClampRadius[radiusIdx[c][2]] - P[size_t(e) * 3 + 2];
-        if (d > kEps && raise(b, e, d, maxAng[1]))
-        {
-            ++acted;
-            fk();
-        }
-        if (t >= 0 && static_cast<uint32_t>(t) < aS.n)
-        {
-            d = aZGround + kGuClampRadius[radiusIdx[c][3]] - P[size_t(t) * 3 + 2];
-            if (d > kEps && raise(e, t, d, maxAng[2]))
+            float d = aZGround + kGuClampRadius[radiusIdx[c][1]] - P[size_t(b) * 3 + 2];
+            if (d > kEps && raise(a, b, d, maxAng[0]))
+            {
                 ++acted;
+                fk();
+            }
+            d = aZGround + kGuClampRadius[radiusIdx[c][2]] - P[size_t(e) * 3 + 2];
+            if (d > kEps && raise(b, e, d, maxAng[1]))
+            {
+                ++acted;
+                fk();
+            }
+            if (t >= 0 && static_cast<uint32_t>(t) < aS.n)
+            {
+                d = aZGround + kGuClampRadius[radiusIdx[c][3]] - P[size_t(t) * 3 + 2];
+                if (d > kEps && raise(e, t, d, maxAng[2]))
+                    ++acted;
+            }
         }
 #if UTPP_GETUP_MUTATION != 12 // mutation 12: no hand step (fingers stay under the floor)
-        if (c < 2 && aBones.fingerN[c] > 0)
+        if (aHands && c < 2 && aBones.fingerN[c] > 0)
         {
             // the hand step: lowest finger joint of this hand, rotate the Hand about the wrist; the cap is the total over the passes
-            constexpr float kFingerMaxAng = 1.2f, kFingerSwingM = 0.06f; // wrist flex (rad), horizontal travel of the finger joint (m)
+            constexpr float kFingerMaxAng = 1.7f, kFingerSwingM = 0.10f; // wrist flex (rad), horizontal travel of the finger joint (m)
             const gu::Q baseLocal = gu::Get(aPose + size_t(e) * 7 + 3);
             bool turned = false;
             float used = 0.0f;
@@ -975,7 +984,17 @@ inline int FloorCorrect(const GuShape& aS, float* aPose, const GuBones& aBones, 
                 const gu::Q exact = gu::Get(aPose + size_t(e) * 7 + 3);
                 const gu::Q target = gu::Normalize(gu::Mul(exact, gu::Q{-baseLocal.x, -baseLocal.y, -baseLocal.z, baseLocal.w}));
                 const float dt = (std::isfinite(aDt) && aDt > 0.0f) ? std::fmin(aDt, kGuMaxStepS) : 0.0f;
-                aRate->applied[c] = GuRotateToward(aRate->applied[c], target, kGuHandRateRadS * dt);
+                float step = kGuHandRateRadS * dt;
+                if (turned && aRate->haveTarget[c])
+                {
+                    const gu::Q& pt = aRate->target[c];
+                    const float dot = std::fabs(pt.x * target.x + pt.y * target.y + pt.z * target.z + pt.w * target.w);
+                    step += 2.0f * std::acos(std::fmin(1.0f, dot));
+                }
+                aRate->haveTarget[c] = turned;
+                if (turned)
+                    aRate->target[c] = target;
+                aRate->applied[c] = GuRotateToward(aRate->applied[c], target, step);
                 gu::Put(aPose + size_t(e) * 7 + 3, gu::Normalize(gu::Mul(aRate->applied[c], baseLocal)));
                 fk();
             }
@@ -984,6 +1003,24 @@ inline int FloorCorrect(const GuShape& aS, float* aPose, const GuBones& aBones, 
     }
     return acted;
 #endif
+}
+
+inline int FloorCorrect(const GuShape& aS, float* aPose, const GuBones& aBones, float aZGround, GuHandRate* aRate = nullptr, float aDt = 0.0f)
+{
+    return FloorCorrectParts(aS, aPose, aBones, aZGround, true, true, aRate, aDt);
+}
+
+inline int FloorCorrectLimbs(const GuShape& aS, float* aPose, const GuBones& aBones, float aZGround)
+{
+    return FloorCorrectParts(aS, aPose, aBones, aZGround, true, false, nullptr, 0.0f);
+}
+
+// The hand step alone, run on the pose AFTER the whole-body lift: the crossfade can swing a wrist far under the floor, the limb stage and the lift
+// carry it up, and what is left for the fingers is the residual of the lifted pose (a hand step judged before the lift sees the whole depth and its
+// swing cap leaves the finger joints under the floor).
+inline int FloorCorrectHands(const GuShape& aS, float* aPose, const GuBones& aBones, float aZGround, GuHandRate* aRate, float aDt)
+{
+    return FloorCorrectParts(aS, aPose, aBones, aZGround, false, true, aRate, aDt);
 }
 
 inline void AddLift(const GuShape& aS, float aLift, float* aPose)

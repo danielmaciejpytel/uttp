@@ -2263,6 +2263,116 @@ void TestBlendDeficitLift()
         }
 }
 
+// Ragdoll poses of three in-game releases into GetUp_F (Male, playground): the pose 1 ms before the release (data/getup_release_pose_*.inc). Metric M1:
+// from 0.07 s after the release (the rate-limited hand step has caught up) every clamp joint and finger joint stays within 1 cm of radius + floor.
+// The crossfade swings the wrists 24 cm under the floor at w ~0.5; the limb stage and the whole-body lift (0.2 m) carry them up, and the hand step
+// has to take the fingers the rest of the way against the LIFTED pose, at the speed the crossfade moves the hand: judged before the lift (the
+// whole depth, caps of 1.2 rad / 6 cm) and held to a fixed 6 rad/s it left the thumb joints 6 - 8 cm under the floor at ~0.3 s.
+const float kRelPoseBack[kN * 7] = {
+#include "data/getup_release_pose_back.inc"
+};
+const float kRelPoseLeft[kN * 7] = {
+#include "data/getup_release_pose_left.inc"
+};
+const float kRelPoseBackSprint[kN * 7] = {
+#include "data/getup_release_pose_back_sprint.inc"
+};
+
+void TestRealReleaseFloor(const std::string& aDir)
+{
+    std::ifstream in(aDir + "/utpp_getup_man.utpptrav", std::ios::binary);
+    if (!in)
+    {
+        std::printf("SKIP real release floor: no man file in %s\n", aDir.c_str());
+        return;
+    }
+    std::stringstream ss;
+    ss << in.rdbuf();
+    utpp::mm::traversal::TraversalFile f;
+    std::string err;
+    if (!utpp::mm::traversal::ParseTraversalText(ss.str(), f, err))
+        return;
+    GuClips c;
+    if (!BuildGetUpClips(f, "player_man_skeleton", kN, kFirst, Parents().data(), [](uint32_t i) { return std::string_view(kGetUpBoneNames[i]); }, c))
+        return;
+    const utpp::mm::traversal::TravMontage* m = f.Find(kGuClipNames[1]);
+    if (m == nullptr)
+        return;
+    const GuShape shape{kN, kFirst, Parents().data()};
+    // groundZ: the ray ground in the model frame of the entity before the teleport (ray ground 377.100 minus the entity z of the 'getup begin' line)
+    const struct { const char* name; const float* pose; float groundZ; } cases[] = {
+        {"back", kRelPoseBack, 377.1000f - 377.1823f}, {"left", kRelPoseLeft, 377.1000f - 377.2310f}, {"back_sprint", kRelPoseBackSprint, 377.1000f - 377.1815f}};
+    for (const auto& cs : cases)
+    {
+        const float kGroundZ = cs.groundZ;
+        const Pose rel = FromTable(cs.pose);
+        GuClipInfo clips[kGuClipCount];
+        for (int k = 0; k < kGuClipCount; ++k)
+            clips[k] = c.clip[k];
+        Scene s{{0.0f, 0.0f, kGroundZ}, 0.0, {0.0f, 0.0f, 0.0f}, 0.0};
+        const GuPlanOut plan = RunPlan(clips, rel, s, true, c.clip[0].standSign, kGroundZ);
+        Check(plan.code == 1, std::string("release floor ") + cs.name + ": the logged pose plans GetUp_F", std::to_string(plan.code));
+        if (plan.code != 1)
+            continue;
+        GuAnchor anchor;
+        std::memcpy(anchor.pos, plan.plan.anchor, sizeof anchor.pos);
+        anchor.pos[2] = kGroundZ;
+        anchor.yaw = plan.plan.yaw;
+        GuFrame live;
+        std::memcpy(live.cap, anchor.pos, sizeof live.cap);
+        live.yaw = anchor.yaw;
+        const float zg = anchor.pos[2] - live.cap[2];
+        const float blendS = std::clamp(plan.plan.blendInS, kGuBlendInS, kGuBlendMaxS);
+        for (const float fps : {30.0f, 60.0f})
+        {
+            const float dt = 1.0f / fps;
+            GuLift lift;
+            GuHandRate rate;
+            float clock = 0.0f, clip = 0.0f, worst = 1e9f, worstT = 0.0f, worstAll = 1e9f, maxLift = 0.0f, maxAng = 0.0f;
+            for (int i = 0; clock <= 1.2f; ++i)
+            {
+                const float dtHand = i == 0 ? 1.0f / 60.0f : dt;
+                Pose clipPose(size_t(kN) * 7), p(size_t(kN) * 7);
+                SampleGetUpPose(*m, f.poseBones.size(), c.poseMap, static_cast<double>(clip), clipPose.data());
+                const float w = gu::Smooth(clock / blendS);
+                ComposeBlend(shape, clipPose.data(), plan.snapLocal.data(), plan.snapRootWorld.data(), anchor, live, w, p.data());
+                const float raw = FloorDeficit(shape, p.data(), Bones(), zg);
+                if (raw > 0.002f)
+                    (void)FloorCorrectLimbs(shape, p.data(), Bones(), zg);
+                const float lf = lift.Step(FloorDeficit(shape, p.data(), Bones(), zg), i == 0 ? 0.0f : dt, clock < blendS ? kGuLiftMaxBlendM : kGuLiftMaxM);
+                AddLift(shape, lf, p.data());
+                if (FingerDeficit(shape, p.data(), Bones(), zg) > 0.002f || rate.Active())
+                    (void)FloorCorrectHands(shape, p.data(), Bones(), zg, &rate, dtHand);
+                maxLift = std::fmax(maxLift, lf);
+                for (int h = 0; h < 2; ++h)
+                    maxAng = std::fmax(maxAng, 2.0f * std::acos(std::fmin(1.0f, std::fabs(rate.applied[h].w))));
+                const Fk k = DoFk(p);
+                float mn = 1e9f;
+                for (int j = 0; j < kGuClampCount; ++j)
+                    if (Bones().clamp[j] >= 0)
+                        mn = std::fmin(mn, k.p[size_t(Bones().clamp[j]) * 3 + 2] - zg - kGuClampRadius[j]);
+                for (int h = 0; h < 2; ++h)
+                    for (int q = 0; q < Bones().fingerN[h]; ++q)
+                        mn = std::fmin(mn, k.p[size_t(Bones().finger[h][q]) * 3 + 2] - zg - kGuFingerRadius);
+                worstAll = std::fmin(worstAll, mn);
+                if (clock >= 0.07f - 1e-4f && mn < worst)
+                    worst = mn, worstT = clock;
+                const float inBlend = std::fmax(0.0f, std::fmin(dt, blendS - clock));
+                clip += inBlend * kGuBlendClipRate + (dt - inBlend);
+                clock += dt;
+            }
+            char what[96];
+            std::snprintf(what, sizeof what, "%s %.0f fps", cs.name, static_cast<double>(fps));
+            std::printf("INFO release floor %s: lowest margin from 0.07 s %.4f m at %.2f s (whole run %.4f), lift max %.3f m, hand turn max %.3f rad\n", what, static_cast<double>(worst), static_cast<double>(worstT),
+                        static_cast<double>(worstAll), static_cast<double>(maxLift), static_cast<double>(maxAng));
+            Check(worst >= -0.01f, std::string("release floor ") + what + ": from 0.07 s on every clamp and finger joint within 1 cm of radius + floor (M1)",
+                  F(worst, worstT, maxLift));
+            Check(worstAll >= -0.045f, std::string("release floor ") + what + ": the first frames keep the rate-limited hand step (ragdoll fingers at most 4.5 cm under)",
+                  F(worstAll));
+        }
+    }
+}
+
 int main(int argc, char** argv)
 {
     const std::string dataDir = argc > 1 ? argv[1] : "";
@@ -2279,6 +2389,7 @@ int main(int argc, char** argv)
     TestFingerFloor();
     TestBlendDeficitLift();
     TestRealFiles(realDir);
+    TestRealReleaseFloor(realDir);
     TestRecover();
     std::printf("%d passed, %d failed\n", g_pass, g_fail);
     return g_fail == 0 ? 0 : 1;
