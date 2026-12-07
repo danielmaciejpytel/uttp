@@ -95,10 +95,10 @@ public native func UTPPRagdollSetGetUp(enabled: Bool) -> Void
 
 // ---------------------------------------------------------------------------------------------------- settings (per session)
 // CET registry keys ragdoll.enabled / ragdoll.impulseScale / ragdoll.maxSeconds / ragdoll.getUpPush -> Game.UTPPRagdollSetConfig.
-// Without a push the defaults below apply (disabled: the ragdoll asset package is not part of the release; the CET key
-// ragdoll.enabled, developer level, turns it on for builds that carry the package).
+// Without a push the defaults below apply (enabled; the CET key ragdoll.enabled, a Mod Settings option in the Vehicles group,
+// switches it off; with the ragdoll files missing the vanilla knockdown plays).
 public class UTPPRagdollConfig extends ScriptableSystem {
-  public let m_enabled: Bool = false;
+  public let m_enabled: Bool = true;
   public let m_impulseScale: Float = 1.0;
   public let m_maxSeconds: Float = 2.5;
   public let m_getUpPush: Bool = true;

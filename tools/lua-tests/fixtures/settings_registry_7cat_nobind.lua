@@ -194,7 +194,7 @@ return {
     ["perspective.vehicleKeepTpp"] = "true",
     ["perspective.weaponDrawn"] = "\"tpp\"",
     ["perspective.workspot"] = "false",
-    ["ragdoll.enabled"] = "false",
+    ["ragdoll.enabled"] = "true",
     ["ragdoll.getUp"] = "true",
     ["ragdoll.getUpPush"] = "true",
     ["ragdoll.impulseScale"] = "1",
@@ -2439,7 +2439,7 @@ return {
       ["type"] = "bool"
     },
     ["ragdoll.enabled"] = {
-      ["default"] = "false",
+      ["default"] = "true",
       ["hasApply"] = true,
       ["hold"] = false,
       ["onOff"] = false,
@@ -2848,7 +2848,7 @@ return {
     ["perspective.vehicleKeepTpp"] = "true",
     ["perspective.weaponDrawn"] = "\"tpp\"",
     ["perspective.workspot"] = "false",
-    ["ragdoll.enabled"] = "false",
+    ["ragdoll.enabled"] = "true",
     ["ragdoll.getUp"] = "true",
     ["ragdoll.getUpPush"] = "true",
     ["ragdoll.impulseScale"] = "1",
@@ -3358,7 +3358,7 @@ return {
     "apply lootView.radius(1.8,\"ok\")",
     "apply crosshair.impl(true,\"ok\")",
     "apply crosshair.color(\"standard\",\"ok\")",
-    "apply ragdoll.enabled(false,\"ok\")",
+    "apply ragdoll.enabled(true,\"ok\")",
     "apply ragdoll.impulseScale(1,\"ok\")",
     "apply ragdoll.maxSeconds(2.5,\"ok\")",
     "apply ragdoll.getUpPush(true,\"ok\")",
@@ -3556,7 +3556,7 @@ return {
     "apply vehicle.jumpOutSidePush(true,\"ok\")"
   },
   ["resetFile"] = "# UTPP settings (utpp_core 0.5.5): key=value, delete a line to restore its default\r\
-core.defaultsRevision=10\r\
+core.defaultsRevision=11\r\
 core.settingsReset=2\r\
 core.log=true\r\
 core.diagnosticLogs=off\r\
@@ -3572,7 +3572,7 @@ lootView.zoom=0.9\r\
 lootView.radius=1.8\r\
 crosshair.impl=true\r\
 crosshair.color=standard\r\
-ragdoll.enabled=false\r\
+ragdoll.enabled=true\r\
 ragdoll.impulseScale=1\r\
 ragdoll.maxSeconds=2.5\r\
 ragdoll.getUpPush=true\r\
@@ -4237,7 +4237,7 @@ vehicle.jumpOutSidePush=true\r\
     ["perspective.vehicleKeepTpp"] = "true",
     ["perspective.weaponDrawn"] = "\"tpp\"",
     ["perspective.workspot"] = "false",
-    ["ragdoll.enabled"] = "false",
+    ["ragdoll.enabled"] = "true",
     ["ragdoll.getUp"] = "true",
     ["ragdoll.getUpPush"] = "true",
     ["ragdoll.impulseScale"] = "1",
@@ -4264,7 +4264,7 @@ vehicle.jumpOutSidePush=true\r\
     ["vehicle.safeTeleportExit"] = "true"
   },
   ["storedFile"] = "# UTPP settings (utpp_core 0.5.5): key=value, delete a line to restore its default\r\
-core.defaultsRevision=10\r\
+core.defaultsRevision=11\r\
 core.settingsReset=2\r\
 core.log=false\r\
 core.diagnosticLogs=off\r\
@@ -4280,7 +4280,7 @@ lootView.zoom=1.4\r\
 lootView.radius=3\r\
 crosshair.impl=true\r\
 crosshair.color=standard\r\
-ragdoll.enabled=false\r\
+ragdoll.enabled=true\r\
 ragdoll.impulseScale=1\r\
 ragdoll.maxSeconds=2.5\r\
 ragdoll.getUpPush=true\r\

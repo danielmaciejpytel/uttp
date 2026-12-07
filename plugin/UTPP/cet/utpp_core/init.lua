@@ -347,7 +347,7 @@ M.MIGRATED_KEYS = MIGRATED_KEYS
 -- default (it cannot be told from a value nobody chose); any other stored value is a choice and stays. Save writes the
 -- current revision, so the replacement happens once.
 M.DEFAULTS_REVISION_KEY = "core.defaultsRevision"
-M.DEFAULTS_REVISION = 10
+M.DEFAULTS_REVISION = 11
 M.DEFAULT_CHANGES = {
   { rev = 1, key = "melee.guard", from = false, to = true },
   { rev = 2, key = "body.shadowProxy", from = true, to = false },
@@ -366,6 +366,7 @@ M.DEFAULT_CHANGES = {
   { rev = 8, key = "mm.groundFeet", from = false, to = true },
   { rev = 9, key = "camera.worldCamera", from = true, to = false },
   { rev = 10, key = "melee.guardFullBody", from = false, to = true },
+  { rev = 11, key = "ragdoll.enabled", from = false, to = true },
 }
 S.fileRevision = nil
 
@@ -661,12 +662,11 @@ local LAYOUT = {
                            "traversal.keepFacing", "traversal.exitKeepPace", "traversal.slideSide",
                            "traversal.noClipVault", "traversal.hoodSlide" } },
   -- Vehicles (vehicle.safeTeleportExit: registered by utpp_vehiclecam)
-  --   Release scope: the ragdoll after a car hit is not part of the release (no ragdoll archives are shipped), so
-  -- ragdoll.enabled is developer level (not in Mod Settings) and defaults to off
-  { "player", "vehicles", { "perspective.vehicleKeepTpp", "vehicle.forceTppOnEnter" } },
+  --   ragdoll.enabled (ragdoll after a car or bike hit) is a player option, default on; the three tunables stay developer level
+  { "player", "vehicles", { "perspective.vehicleKeepTpp", "vehicle.forceTppOnEnter", "ragdoll.enabled" } },
   { "advanced", "vehicles", { "vehicle.keepTpp", "vehicle.pullOut", "vehicle.safeTeleportExit", "vehicle.rideWatchdog",
                               "vehicle.approachWalk", "vehicle.jumpOutSidePush" } },
-  { "developer", "vehicles", { "body.headGuard", "ragdoll.enabled", "ragdoll.impulseScale", "ragdoll.maxSeconds",
+  { "developer", "vehicles", { "body.headGuard", "ragdoll.impulseScale", "ragdoll.maxSeconds",
                                 "ragdoll.getUpPush", "ragdoll.getUp", "mm.helperZeroWeightWriters" } },
   -- Advanced
   { "advanced", "advanced", { "camera.mouseScale", "perspective.minGap", "camera.aim.range",
@@ -2520,8 +2520,8 @@ M.Register({ key = "crosshair.color", section = "crosshair", type = "choice", de
     .. "over enemies and friends like the game's own crosshair. White, Red, Green, Black: a fixed colour. With Black the "
     .. "shadow and the hit / kill marker turn white so they stay visible.",
   apply = applyCrosshairColor })
--- Ragdoll after a car hit (utpp_ragdoll.reds, needs the ragdoll asset package; without it the vanilla knockdown plays):
--- ragdoll.enabled (default OFF: no ragdoll archives in the release) and three developer tunables, pushed together as Game.UTPPRagdollSetConfig(enabled, impulseScale,
+-- Ragdoll after a car hit (utpp_ragdoll.reds, needs the ragdoll files of the mod; without them the vanilla knockdown plays):
+-- ragdoll.enabled (default ON; the vanilla knockdown plays when the ragdoll files are missing or the option is off) and three developer tunables, pushed together as Game.UTPPRagdollSetConfig(enabled, impulseScale,
 -- maxSeconds, getUpPush) with the same session rules as crosshair.impl (M.rg.sent = the acknowledged value signature;
 -- M.rg.api replaces the game call in offline tests).
 M.RegisterSection("ragdoll", "Ragdoll")
@@ -2551,9 +2551,10 @@ local function applyRagdoll()
   M.rg.sent = sig
   M.Log("UTPP ragdoll config -> " .. sig)
 end
-M.Register({ key = "ragdoll.enabled", section = "ragdoll", type = "bool", default = false, label = "Ragdoll when hit by a car",
-  desc = "Not part of this release (the ragdoll asset package is not shipped): the game's own knockdown animation always plays. "
-    .. "Developer option for builds that include the UTPP ragdoll asset package; there it throws V as a physics ragdoll after a car hit.",
+M.Register({ key = "ragdoll.enabled", section = "ragdoll", type = "bool", default = true, label = "Ragdoll when hit by a vehicle",
+  desc = "When a car or bike hits V, V is thrown as a physics ragdoll and then gets up with a UTPP animation. Needs the ragdoll files "
+    .. "of the mod; when they are missing, or this option is off, the game's own knockdown animation plays instead. "
+    .. "Turning it off during a fall lets that fall finish and applies from the next hit.",
   apply = function() applyRagdoll() end })
 M.Register({ key = "ragdoll.impulseScale", section = "ragdoll", type = "float", default = 1.0, min = 0.25, max = 2.0, step = 0.05,
   label = "Ragdoll hit strength", desc = "Scales how hard the car throws V (1 = tuned for the car speed).",

@@ -698,8 +698,8 @@ if not WRITE then
       .. placeOf("melee.guardFullBody") .. " " .. placeOf("melee.aimTilt") .. " " .. placeOf("perspective.shortScopeFpp"))
     check("layout: Vehicles = vehicle player options then the advanced vehicle options (running rank)",
       placeOf("perspective.vehicleKeepTpp") == "player/vehicles/10" and placeOf("vehicle.forceTppOnEnter") == "player/vehicles/20"
-      and placeOf("ragdoll.enabled") == "developer/vehicles/100"
-      and placeOf("vehicle.keepTpp") == "hidden/vehicles/30" and placeOf("vehicle.rideWatchdog") == "hidden/vehicles/60",
+      and placeOf("ragdoll.enabled") == "player/vehicles/30"
+      and placeOf("vehicle.keepTpp") == "hidden/vehicles/40" and placeOf("vehicle.rideWatchdog") == "hidden/vehicles/70",
       placeOf("ragdoll.enabled") .. " " .. placeOf("vehicle.keepTpp") .. " " .. placeOf("vehicle.rideWatchdog"))
     check("layout: Debug = aim occlusion (hidden in 0.1.0: no Debug category in the menu), the single logs diagnostic",
       placeOf("camera.aim.occlusion") == "hidden/debug/10" and placeOf("core.log") == "diagnostic/debug/20")
@@ -1087,8 +1087,8 @@ if not WRITE then
     local ns = newNS()
     core.BuildNativeSettings(ns)
     local s0 = table.concat(ns.subs(), ",")
-    -- core's own options: Animation pack and Diagnostic logs in General, mm.shinobiBonusReload in Combat, mm.headLead (Head follows turns, hidden: no Camera group from core alone), ragdoll.enabled is developer level since 0.1.0 (no Vehicles group from core alone); the rest of the frame group and advanced are created late
-    check("late: core only -> groups that have options", s0 == "g_start,g_combat,g_world,g_menu", s0)
+    -- core's own options: Animation pack and Diagnostic logs in General, mm.shinobiBonusReload in Combat, mm.headLead (Head follows turns, hidden: no Camera group from core alone), ragdoll.enabled is a player option (Vehicles group from core alone); the rest of the frame group and advanced are created late
+    check("late: core only -> groups that have options", s0 == "g_start,g_combat,g_world,g_vehicles,g_menu", s0)
     -- the other modules register after the build
     LOG = {}
     local mods = bootModules(core, { skip = { vehiclecam = true } })
@@ -1589,7 +1589,7 @@ do
 
   -- ---------------------------------------------------------------- defaults revision
   do
-    local REV = "core.defaultsRevision=" .. tostring(10)
+    local REV = "core.defaultsRevision=" .. tostring(11)
     local oldFile = bootWithFile("melee.guard=false\nmm.headLead=false\n")
     local onDisk = readFile(tmpSettings) or ""
     check("T03 defaults revision: the moved value is written back at once (with the revision) and the other keys stay in the file",
@@ -1601,7 +1601,7 @@ do
     local logged = ""
     for _, l in ipairs(coreLines) do if string.find(l, "settings defaults revision", 1, true) then logged = l end end
     check("T03 defaults revision: the log line names the revisions and the key",
-      string.find(logged, "0 -> 10", 1, true) ~= nil and string.find(logged, "melee.guard false -> true", 1, true) ~= nil, logged)
+      string.find(logged, "0 -> 11", 1, true) ~= nil and string.find(logged, "melee.guard false -> true", 1, true) ~= nil, logged)
     check("T03 defaults revision: another stored value of the same file is untouched", oldFile.Get("mm.headLead") == false)
     oldFile.Save(tmpSettings)
     local saved = readFile(tmpSettings)
@@ -1639,10 +1639,10 @@ do
       fresh.Get("melee.guard") == true and defaultsLines() == 0 and string.find(readFile(tmpSettings), REV, 1, true) ~= nil)
 
     -- a newer revision written by another build is kept
-    local newer = bootWithFile("core.defaultsRevision=10\nmelee.guard=false\n")
+    local newer = bootWithFile("core.defaultsRevision=12\nmelee.guard=false\n")
     newer.Save(tmpSettings)
     check("T03 defaults revision: a higher revision in the file is kept and no move happens", newer.Get("melee.guard") == false
-      and string.find(readFile(tmpSettings), "core.defaultsRevision=10", 1, true) ~= nil)
+      and string.find(readFile(tmpSettings), "core.defaultsRevision=12", 1, true) ~= nil)
     -- second entry (revision 2): body.shadowProxy true -> false; the same cases as for melee.guard (revision 1), per key
     local function loggedLine()
       local line = ""
@@ -1656,7 +1656,7 @@ do
       sp0.Get("body.shadowProxy") == false and sp0.settings.defs["body.shadowProxy"].default == false and defaultsLines() == 1,
       tostring(sp0.Get("body.shadowProxy")) .. " lines=" .. defaultsLines())
     check("T03 defaults revision (body.shadowProxy): the log line names the revisions and the key",
-      string.find(sp0Log, "0 -> 10", 1, true) ~= nil and string.find(sp0Log, "body.shadowProxy true -> false", 1, true) ~= nil, sp0Log)
+      string.find(sp0Log, "0 -> 11", 1, true) ~= nil and string.find(sp0Log, "body.shadowProxy true -> false", 1, true) ~= nil, sp0Log)
     check("T03 defaults revision (body.shadowProxy): the moved value is written back at once with the revision; another key stays",
       count(sp0Disk, REV) == 1 and string.find(sp0Disk, "body.shadowProxy=false", 1, true) ~= nil
       and string.find(sp0Disk, "body.shadowProxy=true", 1, true) == nil and string.find(sp0Disk, "mm.headLead=false", 1, true) ~= nil
@@ -1669,7 +1669,7 @@ do
     local sp1Log = loggedLine()
     check("T03 defaults revision (body.shadowProxy): a file of revision 1 with the old default stored moves it once; the revision-1 key is not moved again",
       sp1.Get("body.shadowProxy") == false and sp1.Get("melee.guard") == false and defaultsLines() == 1
-      and string.find(sp1Log, "1 -> 10", 1, true) ~= nil and string.find(sp1Log, "body.shadowProxy true -> false", 1, true) ~= nil
+      and string.find(sp1Log, "1 -> 11", 1, true) ~= nil and string.find(sp1Log, "body.shadowProxy true -> false", 1, true) ~= nil
       and string.find(sp1Log, "melee.guard", 1, true) == nil, sp1Log)
     check("T03 defaults revision (body.shadowProxy): the file of revision 1 is rewritten with the current revision",
       count(readFile(tmpSettings) or "", REV) == 1 and count(readFile(tmpSettings) or "", "core.defaultsRevision=1\n") == 0)
@@ -1690,7 +1690,7 @@ do
     local r3Disk = readFile(tmpSettings) or ""
     check("T03 defaults revision 3: a file of revision 2 with the three old defaults stored moves them once",
       r3.Get("bodyturn.meleeStrikeTurn") == true and r3.Get("mm.pelvisYawTrim") == 2
-      and r3.Get("mm.shinobiBonusReload") == true and defaultsLines() == 1 and string.find(r3Log, "2 -> 10", 1, true) ~= nil, r3Log)
+      and r3.Get("mm.shinobiBonusReload") == true and defaultsLines() == 1 and string.find(r3Log, "2 -> 11", 1, true) ~= nil, r3Log)
     check("T03 defaults revision 3: the registered defaults are the new values",
       r3.settings.defs["bodyturn.meleeStrikeTurn"].default == true
       and r3.settings.defs["mm.pelvisYawTrim"].default == 2 and r3.settings.defs["mm.shinobiBonusReload"].default == true)
@@ -1746,7 +1746,7 @@ do
     check("T03 defaults revision 4: a fresh install and the registered default have the head following the camera",
       r3Fresh.Get("mm.neutralAim") == true and r4.settings.defs["mm.neutralAim"].default == true)
     check("T03 defaults revision 4: a file of revision 3 with the old default stored moves it once",
-      r4.Get("mm.neutralAim") == true and defaultsLines() == 1 and string.find(r4Log, "3 -> 10", 1, true) ~= nil
+      r4.Get("mm.neutralAim") == true and defaultsLines() == 1 and string.find(r4Log, "3 -> 11", 1, true) ~= nil
       and string.find(r4Log, "mm.neutralAim false -> true", 1, true) ~= nil, r4Log)
     local r4Later = bootWithFile(REV .. "\nmm.neutralAim=false\n")
     check("T03 defaults revision 4: a file of revision 4 keeps the head with the body as a choice",
@@ -1760,7 +1760,7 @@ do
       and r3Fresh.Get("mm.overlayInertialSwitch") == true)
     check("T03 defaults revision 5: a file of revision 4 with the old defaults stored moves them once",
       r5.Get("mm.walkToggleSpeed") == 1.9 and r5.Get("bodyturn.aimJogSpeed") == 3.85 and r5.Get("mm.overlayInertialSwitch") == true
-      and defaultsLines() == 1 and string.find(r5Log, "4 -> 10", 1, true) ~= nil
+      and defaultsLines() == 1 and string.find(r5Log, "4 -> 11", 1, true) ~= nil
       and string.find(r5Log, "mm.walkToggleSpeed 1.6 -> 1.9", 1, true) ~= nil, r5Log)
     local r5Chosen = bootWithFile("core.defaultsRevision=4\nmm.walkSpeed=1.7\nbodyturn.aimJogSpeed=3.5\n")
     check("T03 defaults revision 5: other stored walk and aim jog speeds are choices and stay",
@@ -1776,7 +1776,7 @@ do
       and r6.settings.defs["mm.leanScale"].default == 0.2 and r6.settings.defs["mm.leanHeadScale"].default == 0.2)
     check("T03 defaults revision 6: a file of revision 5 with the old lean amounts stored moves them once",
       r6.Get("mm.leanScale") == 0.2 and r6.Get("mm.leanHeadScale") == 0.2
-      and defaultsLines() == 1 and string.find(r6Log, "5 -> 10", 1, true) ~= nil
+      and defaultsLines() == 1 and string.find(r6Log, "5 -> 11", 1, true) ~= nil
       and string.find(r6Log, "mm.leanScale 0.85 -> 0.2", 1, true) ~= nil
       and string.find(r6Log, "mm.leanHeadScale 0.9 -> 0.2", 1, true) ~= nil, r6Log)
     local r6Chosen = bootWithFile("core.defaultsRevision=5\nmm.leanScale=0.5\nmm.leanHeadScale=1\n")
@@ -1789,7 +1789,7 @@ do
     local r7Log = loggedLine()
     check("T03 defaults revision 7: aim rotation is on by default and a stored old default moves once",
       r3Fresh.Get("mm.aimRotation") == true and r7.settings.defs["mm.aimRotation"].default == true
-      and r7.Get("mm.aimRotation") == true and defaultsLines() == 1 and string.find(r7Log, "6 -> 10", 1, true) ~= nil
+      and r7.Get("mm.aimRotation") == true and defaultsLines() == 1 and string.find(r7Log, "6 -> 11", 1, true) ~= nil
       and string.find(r7Log, "mm.aimRotation false -> true", 1, true) ~= nil, r7Log)
     local r7Later = bootWithFile("core.defaultsRevision=7\nmm.aimRotation=false\n")
     check("T03 defaults revision 7: a file of revision 7 keeps aim rotation off as a choice",
@@ -1798,7 +1798,7 @@ do
     local r8Log = loggedLine()
     check("T03 defaults revision 8: feet on uneven ground is on by default and a stored old default moves once",
       r3Fresh.Get("mm.groundFeet") == true and r8.settings.defs["mm.groundFeet"].default == true
-      and r8.Get("mm.groundFeet") == true and defaultsLines() == 1 and string.find(r8Log, "7 -> 10", 1, true) ~= nil
+      and r8.Get("mm.groundFeet") == true and defaultsLines() == 1 and string.find(r8Log, "7 -> 11", 1, true) ~= nil
       and string.find(r8Log, "mm.groundFeet false -> true", 1, true) ~= nil, r8Log)
     local r8Later = bootWithFile("core.defaultsRevision=8\nmm.groundFeet=false\n")
     check("T03 defaults revision 8: a file of revision 8 keeps feet on uneven ground off as a choice",
@@ -1833,7 +1833,7 @@ do
     local r9Retired, r9Applied = retiredPredictLines(), predictApplied()
     check("T03 defaults revision 9: a file of revision 8 with the old world camera default stored moves it once",
       r9.Get("camera.worldCamera") == false and defaultsLines() == 1
-      and string.find(r9Log, "8 -> 10", 1, true) ~= nil
+      and string.find(r9Log, "8 -> 11", 1, true) ~= nil
       and string.find(r9Log, "camera.worldCamera true -> false", 1, true) ~= nil
       and string.find(r9Log, "camera.predictBodyTurn", 1, true) == nil, r9Log)
     check("T03 retired camera.predictBodyTurn: a stored false is dropped (not applied, no value, one retired line)",
@@ -1843,7 +1843,7 @@ do
     check("T03 defaults revision 9: no settings reset (other stored values kept, no reset line, no message note in the file)",
       r9.Get("mm.headLead") == false and resetLines() == 0 and r9.ResetNoticeTick(30, true) == false
       and string.find(r9Disk, r9.RESET_NOTICE_KEY, 1, true) == nil
-      and string.find(r9Disk, "core.defaultsRevision=10", 1, true) ~= nil, r9Disk)
+      and string.find(r9Disk, "core.defaultsRevision=11", 1, true) ~= nil, r9Disk)
     r9.Save(tmpSettings)
     local r9Saved = readFile(tmpSettings) or ""
     check("T03 retired camera.predictBodyTurn: Save does not write it back",
@@ -1866,12 +1866,29 @@ do
     local r10Disk = readFile(tmpSettings) or ""
     check("T03 defaults revision 10: a file of revision 9 with the old guard stance default stored moves it once, no reset",
       r10.Get("melee.guardFullBody") == true and defaultsLines() == 1 and resetLines() == 0
-      and string.find(r10Log, "9 -> 10", 1, true) ~= nil
+      and string.find(r10Log, "9 -> 11", 1, true) ~= nil
       and string.find(r10Log, "melee.guardFullBody false -> true", 1, true) ~= nil
-      and r10.Get("mm.headLead") == false and string.find(r10Disk, "core.defaultsRevision=10", 1, true) ~= nil, r10Log)
+      and r10.Get("mm.headLead") == false and string.find(r10Disk, "core.defaultsRevision=11", 1, true) ~= nil, r10Log)
     local r10Later = bootWithFile("core.defaultsRevision=10\nmelee.guardFullBody=false\n")
     check("T03 defaults revision 10: a file of revision 10 keeps the guard stance off as a choice",
       r10Later.Get("melee.guardFullBody") == false and defaultsLines() == 0)
+    -- revision 11: the ragdoll after a vehicle hit ships and is on by default (ragdoll.enabled false -> true), a player option
+    check("T03 defaults revision 11: the ragdoll is on by default (fresh install and registered default)",
+      r3Fresh.Get("ragdoll.enabled") == true and r3Fresh.settings.defs["ragdoll.enabled"].default == true)
+    local r11 = bootWithFile("core.defaultsRevision=10\nragdoll.enabled=false\nmm.headLead=false\n")
+    local r11Log = loggedLine()
+    local r11Disk = readFile(tmpSettings) or ""
+    check("T03 defaults revision 11: a file of revision 10 with the old ragdoll default stored moves it once, no reset",
+      r11.Get("ragdoll.enabled") == true and defaultsLines() == 1 and resetLines() == 0
+      and string.find(r11Log, "10 -> 11", 1, true) ~= nil and string.find(r11Log, "ragdoll.enabled false -> true", 1, true) ~= nil
+      and r11.Get("mm.headLead") == false and string.find(r11Disk, "core.defaultsRevision=11", 1, true) ~= nil
+      and string.find(r11Disk, "ragdoll.enabled=true", 1, true) ~= nil, r11Log)
+    local r11Later = bootWithFile("core.defaultsRevision=11\nragdoll.enabled=false\n")
+    check("T03 defaults revision 11: a file of revision 11 keeps the ragdoll off as a choice",
+      r11Later.Get("ragdoll.enabled") == false and defaultsLines() == 0)
+    local r11Absent = bootWithFile("core.defaultsRevision=10\nmm.headLead=false\n")
+    check("T03 defaults revision 11: a file without the key gets the new default, nothing logged",
+      r11Absent.Get("ragdoll.enabled") == true and defaultsLines() == 0)
 
     local sp2 = bootWithFile(REV .. "\nbody.shadowProxy=true\n")
     check("T03 defaults revision (body.shadowProxy): a file already at revision 2 keeps a stored true (a choice)",
@@ -1892,7 +1909,7 @@ do
     local spAbsent = bootWithFile("mm.headLead=false\n")
     check("T03 defaults revision (body.shadowProxy): key absent from an old file: the new default applies, nothing logged",
       spAbsent.Get("body.shadowProxy") == false and defaultsLines() == 0)
-    local spNewer = bootWithFile("core.defaultsRevision=10\nbody.shadowProxy=true\n")
+    local spNewer = bootWithFile("core.defaultsRevision=12\nbody.shadowProxy=true\n")
     check("T03 defaults revision (body.shadowProxy): a higher revision in the file keeps a stored true, no move",
       spNewer.Get("body.shadowProxy") == true and defaultsLines() == 0)
 
