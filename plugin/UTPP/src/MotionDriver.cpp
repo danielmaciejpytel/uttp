@@ -6174,7 +6174,7 @@ idlebreak::Inputs IdleBreakInputsLocked(const Bundle& b, const motion::ChooserSt
     in.moving = aCs.movementState == 1;
     in.inAir = aCs.movementMode != 0 || b.map.slideActive;
     in.turnInPlace = aCs.shouldTurnInPlace || aCs.stationaryAimTurn || aCs.stationaryShotTurn || aCs.restTurn;
-    in.busy = aBusy || aCs.dodge || g_aimingNow || g_reloadUpperWeight > 0.0f || g_release || aRaw.meleeOwnsBody || aRaw.meleeUpperMasked ||
+    in.busy = aBusy || rag::GetUpOwns() || g_guGraceLeft > 0.0f || aCs.dodge || g_aimingNow || g_reloadUpperWeight > 0.0f || g_release || aRaw.meleeOwnsBody || aRaw.meleeUpperMasked ||
               aRaw.meleeGuardFacing || g_dodgeSt.noContactLeft > 0.0f;
     // OverlayLocked() shows a drawn melee weapon (fists, arm cyberware) as Default between strikes: read the script's Game overlay instead
     const ov::PoseOverlay o = OverlayLocked();

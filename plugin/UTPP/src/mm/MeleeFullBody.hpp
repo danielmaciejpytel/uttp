@@ -114,6 +114,7 @@ enum Why : uint8_t
     kWhySpeed,   // stick held (same feed) or sustained capsule speed
     kWhyState,   // PSM.MeleeWeapon state without third-person clips (not in the allowed-state mask)
     kWhyTurn,    // block held and the capsule turned while V stands: the legs go back to motion matching (turn-in-place steps)
+    kWhyRagdoll, // a ragdoll episode or the native get-up (plus its settle time) owns the body
 };
 
 inline const char* WhyName(Why aWhy)
@@ -130,6 +131,7 @@ inline const char* WhyName(Why aWhy)
     case kWhySpeed: return "speed";
     case kWhyState: return "state";
     case kWhyTurn: return "turn";
+    case kWhyRagdoll: return "ragdoll";
     }
     return "?";
 }
@@ -152,6 +154,7 @@ struct Input
     float planarSpeed = 0.0f; // m/s capsule
     float dt = 0.0f;          // s since the previous feed (timers; capped at kMaxStepDt)
     bool guardTurned = false; // GuardTurn::Latched() on a held-block state (GuardTurnReleases): the planted block legs let go
+    bool ragdollHold = false; // RagdollHold::Held(): ragdoll episode / get-up running or just ended; keeps the layer off
 };
 
 // ------------------------------------------------------------------------------------------------ turning while blocking
@@ -261,6 +264,7 @@ public:
         // visible there when the flag, the melee mask, the state or the owner fails first): the chest base correction reads this
         m_standing = aIn.stance == kStanceStand && StandingDetail(aIn.psmDetail) && !air;
         m_why = !aIn.flag                        ? kWhyFlag
+                : aIn.ragdollHold                ? kWhyRagdoll
                 : !(aIn.meleeMask || aIn.guard)  ? kWhyMelee
                 : !stateOk                       ? kWhyState
                 : !aIn.owner                     ? kWhyOwner
@@ -273,7 +277,8 @@ public:
         // the same decision without the ownership term: whether the full body would take the body if the base pose owned it
         // (the motion driver yields on this, so the full-body layer can start while the driver runs)
         m_onWithoutOwner = aIn.flag && (aIn.meleeMask || aIn.guard) && stateOk && aIn.stance == kStanceStand &&
-                           StandingDetail(aIn.psmDetail) && !air && !(aIn.stickHeld || m_fastOff) && !aIn.guardTurned;
+                           StandingDetail(aIn.psmDetail) && !air && !(aIn.stickHeld || m_fastOff) && !aIn.guardTurned &&
+                           !aIn.ragdollHold;
         return m_why == kWhyOn;
     }
     bool OnWithoutOwner() const { return m_onWithoutOwner; }
@@ -303,6 +308,35 @@ inline float LegFadeOutSeconds(Why aWhy, bool aLongRelease)
     return (aLongRelease && (aWhy == kWhyState || aWhy == kWhyMelee)) ? kReleaseFadeSeconds : kFadeSeconds;
 }
 
+// ------------------------------------------------------------------------------------------------ ragdoll hold
+
+// After a ragdoll episode or the native get-up the standing guard / full body wait this long before they may engage, so the last
+// get-up frames and the hand-off are not shared with the guard legs.
+inline constexpr float kRagdollSettleSeconds = 0.30f;
+
+// The melee full body and the guard stay off while a ragdoll episode or the native get-up owns the body (PSM melee state can return
+// to Idle as soon as the knockdown effect ends, while the get-up clip is still playing) and for kRagdollSettleSeconds afterwards.
+class RagdollHold
+{
+public:
+    void Reset() { m_left = 0.0f; m_held = false; }
+    // Once per feed. aBusy = episode running / get-up owns the body. Returns whether the layers must stay off.
+    bool Update(bool aBusy, float aDt)
+    {
+        if (aBusy)
+            m_left = kRagdollSettleSeconds;
+        else
+            m_left = m_left > StepDt(aDt) ? m_left - StepDt(aDt) : 0.0f;
+        m_held = aBusy || m_left > 0.0f;
+        return m_held;
+    }
+    bool Held() const { return m_held; }
+
+private:
+    float m_left = 0.0f;
+    bool m_held = false;
+};
+
 // ------------------------------------------------------------------------------------------------ guard
 
 // PSM.MeleeWeapon states that keep the guard: Idle 2, Safe 3 (a friendly NPC in reach: the graph plays the lowered third-person
@@ -329,6 +363,7 @@ enum GuardWhy : uint8_t
     kGuardStance, // conditioned stance not Stand (crouch, sprint, unknown)
     kGuardDetail, // LocomotionDetailed not standing (sprint, crouch, slide, dodge, jump, fall, land...)
     kGuardAir,    // ungrounded (same rule as the full body)
+    kGuardRagdoll, // a ragdoll episode or the native get-up (plus its settle time) owns the body
 };
 
 // LocomotionDetailed values that end the guard for a SOFT reason: the player is still on the ground and the arms just belong to
@@ -355,6 +390,7 @@ inline const char* GuardWhyName(GuardWhy aWhy)
     case kGuardStance: return "stance";
     case kGuardDetail: return "detail";
     case kGuardAir: return "air";
+    case kGuardRagdoll: return "ragdoll";
     }
     return "?";
 }
@@ -375,6 +411,7 @@ struct GuardInput
     float vz = 0.0f;
     float maxVertical = 1.0f;
     float dt = 0.0f;
+    bool ragdollHold = false; // RagdollHold::Held()
 };
 
 class GuardGate
@@ -392,6 +429,7 @@ public:
     {
         const bool air = AirStep(aIn.haveAir, aIn.onGround, aIn.vz, aIn.maxVertical, StepDt(aIn.dt), m_airT);
         m_why = !(aIn.flag && aIn.setting)          ? kGuardFlag
+                : aIn.ragdollHold                   ? kGuardRagdoll
                 : !aIn.maskOk                       ? kGuardMask
                 : !aIn.owner                        ? kGuardOwner
                 : !aIn.gateOpen                     ? kGuardGate
@@ -405,7 +443,8 @@ public:
         // the same decision without the ownership term: whether the guard would hold the body if the base pose owned it (the
         // motion driver yields on this, so the guard can take the body without an ownership loop)
         m_onWithoutOwner = aIn.flag && aIn.setting && aIn.maskOk && aIn.gateOpen && GuardMeleeState(aIn.meleeState) &&
-                           GuardUpperBody(aIn.upperBody) && aIn.stance == kStanceStand && StandingDetail(aIn.psmDetail) && !air;
+                           GuardUpperBody(aIn.upperBody) && aIn.stance == kStanceStand && StandingDetail(aIn.psmDetail) && !air &&
+                           !aIn.ragdollHold;
         return m_why;
     }
     bool OnWithoutOwner() const { return m_onWithoutOwner; }

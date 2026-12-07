@@ -10,6 +10,7 @@
 // (mutation 24 resets it). Each mutation build must print a FAIL line.
 #define main UnusedIntegrationMain
 #include "MotionDriverIntegrationTest.cpp"
+#include "../src/ragdoll/RagdollEpisode.hpp" // g_getUpOwns
 #undef main
 
 namespace
@@ -271,6 +272,10 @@ struct MeleeRun
     int stanceGuardOn = 0, stanceGuardOff = 0, stanceFullOn = 0, stanceFullOff = 0, stanceFeeds = 0;
     int strikeGuardOn = 0, strikeGuardOff = 0;
     std::string stanceEnd, stanceHostEnd, strikeHostEnd;
+    // a ragdoll get-up running while PSM melee is Idle again (the knockdown effect ended first): the guard and the full body stay off,
+    // the driver does not yield (a yield ends the get-up with motion-yield), and the guard engages again after the settle time
+    int ragFeeds = 0, ragGuardFeeds = 0, ragFullFeeds = 0, ragYieldFeeds = 0, ragSettleFeeds = -1;
+    std::string ragHostEnd, ragHostBack;
 };
 
 MeleeRun MeleeScenario()
@@ -365,6 +370,24 @@ MeleeRun MeleeScenario()
             count(dummyOn, dummyOff, want("want="), fw);
         }
         r.strikeHostEnd = motionhost::MeleeFullBodyStatus();
+        utpp::ragdoll::g_getUpOwns.store(true);
+        for (int i = 0; i < 150; ++i)
+        {
+            const bool yielded = feed(idle) == "1";
+            ++r.ragFeeds;
+            r.ragGuardFeeds += want("guardWant=") ? 1 : 0;
+            r.ragFullFeeds += want("want=") ? 1 : 0;
+            r.ragYieldFeeds += yielded ? 1 : 0;
+        }
+        r.ragHostEnd = motionhost::MeleeFullBodyStatus();
+        utpp::ragdoll::g_getUpOwns.store(false);
+        for (int i = 0; i < 90 && r.ragSettleFeeds < 0; ++i)
+        {
+            feed(idle);
+            if (want("guardWant=")) r.ragSettleFeeds = i;
+        }
+        for (int i = 0; i < 60; ++i) feed(idle);
+        r.ragHostBack = motionhost::MeleeFullBodyStatus();
         motionhost::SetMeleeGuardFullSetting(false);
         motionhost::SetMeleeGuardSetting(false);
         motionhost::SetMeleeGuard(false);
@@ -694,6 +717,17 @@ int main(int argc, char** argv)
               "melee guard stance: the legs take the guard stance (full body on once, the driver yields for good)", gd);
         Check(m.strikeGuardOn <= 1 && m.strikeGuardOff <= 1 && StatusField(m.strikeHostEnd, "guardWant=") == "1",
               "melee guard stance: a strike from the guard and back changes the guard at most once each way", gd);
+        char rg[256];
+        std::snprintf(rg, sizeof rg, "get-up %d feeds: guard on %d, full on %d, driver yielded %d; guard back after %d feeds", m.ragFeeds,
+                      m.ragGuardFeeds, m.ragFullFeeds, m.ragYieldFeeds, m.ragSettleFeeds);
+        std::printf("INFO melee guard get-up: %s\n", rg);
+        std::printf("INFO melee guard get-up host: %s\n", m.ragHostEnd.c_str());
+        Check(m.ragFeeds == 150 && m.ragGuardFeeds <= 1 && m.ragFullFeeds <= 1 && m.ragYieldFeeds <= 1,
+              "melee guard get-up: the guard and the full body stay off while the get-up runs (no yield that would end the get-up)", rg);
+        Check(StatusField(m.ragHostEnd, "guardWant=") == "0" && StatusField(m.ragHostEnd, "want=") == "0",
+              "melee guard get-up: guard and full body are off at the end of the get-up", m.ragHostEnd.substr(0, 200));
+        Check(m.ragSettleFeeds >= 10 && m.ragSettleFeeds <= 40 && StatusField(m.ragHostBack, "guardWant=") == "1",
+              "melee guard get-up: after the get-up and a short settle the guard engages again", rg);
     }
 
     // review (A): a jump into a climb hands the weight over like a landing, without a reset on the first montage frame
