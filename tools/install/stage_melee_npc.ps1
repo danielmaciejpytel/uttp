@@ -10,9 +10,9 @@
 
   Staged (the files whose function differs from the installed melee pilot; other runtime files are only reported):
     red4ext\plugins\UTPP\UTPP.dll                               Build\UTPP\package (= Build\UTPP\UTPP.dll)
-    r6\scripts\UTPP\utpp_melee.reds, utpp_body.reds, utpp_modsettings.reds          Build\UTPP\package (= Source\plugin\UTPP\scripts)
+    red4ext\plugins\UTPP\scripts\utpp_melee.reds, utpp_body.reds, utpp_modsettings.reds          Build\UTPP\package (= Source\plugin\UTPP\scripts)
     bin\x64\plugins\cyber_engine_tweaks\mods\utpp_core\init.lua Build\UTPP\package (= Source\plugin\UTPP\cet)
-    r6\scripts\UTPP\utpp_manifest.reds, ...\mods\utpp_core\utpp_manifest.lua    compatibility manifest id (same sources)
+    red4ext\plugins\UTPP\scripts\utpp_manifest.reds, ...\mods\utpp_core\utpp_manifest.lua    compatibility manifest id (same sources)
     archive\pc\mod\utpp_melee.archive                           -Archive (default <PackDir>\packed\utpp_melee.archive)
     archive\pc\mod\utpp_melee_tpp.archive.xl                    -Xl (default <PackDir>\packed\utpp_melee_tpp.archive.xl)
     -ArchiveOnly: only the two archive files (no DLL / scripts / CET; the script / state-table checks below still read the package scripts)
@@ -153,10 +153,10 @@ if (!(Test-Path -LiteralPath $pkgDll) -or !(Test-Path -LiteralPath $buildDll)) {
     else { AddEntry 'red4ext\plugins\UTPP\UTPP.dll' $pkgDll $h; Info "UTPP.dll SHA-256 $h" }
 }
 $code = @(
-    @('r6\scripts\UTPP\utpp_melee.reds', 'scripts\utpp_melee.reds'),
-    @('r6\scripts\UTPP\utpp_body.reds', 'scripts\utpp_body.reds'),
-    @('r6\scripts\UTPP\utpp_modsettings.reds', 'scripts\utpp_modsettings.reds'),
-    @('r6\scripts\UTPP\utpp_manifest.reds', 'scripts\utpp_manifest.reds'),
+    @('red4ext\plugins\UTPP\scripts\utpp_melee.reds', 'scripts\utpp_melee.reds'),
+    @('red4ext\plugins\UTPP\scripts\utpp_body.reds', 'scripts\utpp_body.reds'),
+    @('red4ext\plugins\UTPP\scripts\utpp_modsettings.reds', 'scripts\utpp_modsettings.reds'),
+    @('red4ext\plugins\UTPP\scripts\utpp_manifest.reds', 'scripts\utpp_manifest.reds'),
     @('bin\x64\plugins\cyber_engine_tweaks\mods\utpp_core\utpp_manifest.lua', 'cet\utpp_core\utpp_manifest.lua'),
     @('bin\x64\plugins\cyber_engine_tweaks\mods\utpp_core\init.lua', 'cet\utpp_core\init.lua')
 )
@@ -172,7 +172,7 @@ foreach ($c in $code) {
 
 # ------------------------------------------------------------------ the staged melee script: coverage list, guard list, state table
 $covered = @(); $guardCovered = @(); $states = @{}
-$meleeReds = if ($MeleeReds) { $MeleeReds } else { Join-Path $pkg 'r6\scripts\UTPP\utpp_melee.reds' }
+$meleeReds = if ($MeleeReds) { $MeleeReds } else { Join-Path $pkg 'red4ext\plugins\UTPP\scripts\utpp_melee.reds' }
 if (Test-Path -LiteralPath $meleeReds) {
     $reds = Get-Content -Raw -LiteralPath $meleeReds
     $m = [regex]::Match($reds, '(?s)func\s+UTPPMeleeFullBodyCoveredName\(n:\s*CName\)\s*->\s*Bool\s*\{(.*?)\n\}')
@@ -467,7 +467,7 @@ foreach ($e in $entries) {
 # runtime files of the package that are not staged: report the ones that differ from the installed copy (read only)
 if (Test-Path -LiteralPath $game) {
     $rt = @()
-    if (Test-Path -LiteralPath (Join-Path $pkg 'r6\scripts\UTPP')) { $rt += @(Get-ChildItem -LiteralPath (Join-Path $pkg 'r6\scripts\UTPP') -Filter '*.reds' -File) }
+    if (Test-Path -LiteralPath (Join-Path $pkg 'red4ext\plugins\UTPP\scripts')) { $rt += @(Get-ChildItem -LiteralPath (Join-Path $pkg 'red4ext\plugins\UTPP\scripts') -Filter '*.reds' -File) }
     $cetPkg = Join-Path $pkg 'bin\x64\plugins\cyber_engine_tweaks\mods'
     if (Test-Path -LiteralPath $cetPkg) { $rt += @(Get-ChildItem -LiteralPath $cetPkg -Recurse -File -Filter '*.lua') }
     $other = @()

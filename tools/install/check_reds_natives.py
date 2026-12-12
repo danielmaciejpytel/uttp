@@ -8,8 +8,9 @@ script stack at the first call.
 
 The DLL side is read STATICALLY (no build, no game). Registration shapes understood (anything else is reported as
 UNRESOLVED and fails the gate - it never passes silently):
-  * `auto* f = CGlobalFunction::Create("X", "X", &fn);` or `f = Wrapper("X", &fn);` (a wrapper is any function
-    `CGlobalFunction* W(...)` defined in the same file, e.g. Make() in Locomotion.cpp / LootHead.cpp)
+  * `auto* f = CGlobalFunction::Create("X", "X", &fn);`, the plugin's helper `utpp::sdk::CreateGlobal("X", "X", &fn);`
+    (src/SdkCompat.hpp), or `f = Wrapper("X", &fn);` (a wrapper is any function `CGlobalFunction* W(...)` defined in
+    the same file, e.g. Make() in Locomotion.cpp / LootHead.cpp)
   * `f->AddParam("T", name[, isOut[, isOptional]])`, `f->SetReturnType("T")`, `rtti->RegisterFunction(f)`
   * `for (const char* p : {a, b, c}) f->AddParam("Float", p);` (also with a braced body): the call repeats once per element
   * struct-array tables: `const Row rows[] = {{"X", &fn}, ...}; for (const Row& b : rows) { Create(b.name, b.name, b.fn);
@@ -193,7 +194,8 @@ def find_sdk(root, explicit):
         cands.append(pathlib.Path(explicit))
     if os.environ.get("UTPP_RED4EXT_SDK_DIR"):
         cands.append(pathlib.Path(os.environ["UTPP_RED4EXT_SDK_DIR"]))
-    for base in [root, *root.parents]:  # the plugin's own default is <repo>/Tools/repos/RED4ext.SDK
+    for base in [root, *root.parents]:  # the plugin's own default (plugin/UTPP/CMakeLists.txt) first
+        cands.append(base / "Tools/repos/RED4ext.SDK-game251")
         cands.append(base / "Tools/repos/RED4ext.SDK")
         cands.append(base / "Source/compat-2.5/codeware/vendor/RED4ext.SDK")
     for c in cands:
@@ -308,7 +310,7 @@ def parse_cpp(src, objs, unresolved, types):
     wr = ("|" + "|".join(re.escape(w) for w in sorted(wrappers))) if wrappers else ""
     ev = re.compile(
         r"(?P<cls>\bCClass(?:Static)?Function\s*::\s*Create\b)"
-        r"|(?P<create>(?:\b(?P<var>\w+)\s*=\s*)?(?:\b(?P<cfn>(?:\w+::)*CGlobalFunction::Create)"
+        r"|(?P<create>(?:\b(?P<var>\w+)\s*=\s*)?(?:\b(?P<cfn>(?:\w+::)*(?:CGlobalFunction::Create|CreateGlobal))"
         + (r"|(?<![\w:.>])(?P<wfn>" + wr[1:] + r")" if wrappers else r"|(?P<wfn>(?!))")
         + r")\s*\()"
         r"|(?P<add>\b(?P<av>\w+)\s*->\s*AddParam\s*\()"

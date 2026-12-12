@@ -17,7 +17,7 @@ spec.loader.exec_module(mr)
 class ManifestGuard(unittest.TestCase):
     def test_default_is_not_the_protected_file(self):
         self.assertNotEqual(mr._norm(mr.DEFAULT_MANIFEST), mr._norm(mr.PROTECTED_MANIFEST))
-        self.assertTrue(mr.DEFAULT_MANIFEST.name.endswith("-game250.json"))
+        self.assertTrue(mr.DEFAULT_MANIFEST.name.endswith("-game251.json"))
         self.assertRegex(mr.DEFAULT_MANIFEST.name, r"^[A-Za-z0-9_-]+\.json$")  # the installer's -ManifestName rule
 
     def test_protected_refused_even_with_overwrite(self):
@@ -49,7 +49,7 @@ class GeneratedTexts(unittest.TestCase):
 
     def test_readme_content(self):
         r, _, _ = self.texts()
-        for s in ("utpp_interactrange.disable", "utpp_locomotion.disable", "Input Loader", "two-handed blunt weapons", "2.50"):
+        for s in ("utpp_interactrange.disable", "utpp_locomotion.disable", "Input Loader", "two-handed blunt weapons", "2.50", "2.51"):
             self.assertIn(s, r)
         self.assertNotIn("free-look", r.lower())
         self.assertNotIn("{", r)
@@ -91,14 +91,21 @@ class GeneratedTexts(unittest.TestCase):
 
 class ReadmeRequirements(unittest.TestCase):
     def test_tested_with_versions_and_input_loader(self):
-        r = mr.gen_readme().decode()
-        for s in ("RED4ext 1.31.1", "redscript 0.5.32", "Cyber Engine Tweaks 1.38.1", "Codeware 1.21.4", "ArchiveXL 1.28.8",
-                  "Input Loader 0.2.6", "Mod Settings 0.2.30"):
+        r = " ".join(mr.gen_readme().decode().split())
+        for s in ("Requires Cyberpunk 2077 2.51 (exe 3.0.88.65183)", "Game 2.50 (exe 3.0.88.46235) is still accepted",
+                  "redscript 0.5.32", "Cyber Engine Tweaks 1.39.0", "Codeware 1.22.0", "ArchiveXL 1.29.0",
+                  "a RED4ext version with support for 2.51", "Mod Settings 0.2.38 and Input Loader 0.2.6 are for 2.50",
+                  "Native Settings UI (tested with 1.96)", "the mod switches itself off and a message on the screen says so"):
             self.assertIn(s, r)
-        tested = r.split("Tested with", 1)[1].split("(versions installed", 1)[0]
-        self.assertIn("Mod Settings 0.2.30", tested)
-        self.assertIn("Requires RED4ext, redscript, Cyber Engine Tweaks, Codeware, ArchiveXL and Input Loader", r)
-        for old in ("1.30.0", "0.5.31", "1.37.1", "1.20.6", "1.27.5"):
+        tested = r.split("Tested on 2.51 with", 1)[1].split("Mod Settings and Input Loader", 1)[0]
+        for s in ("RED4ext built from its source", "redscript 0.5.32", "Cyber Engine Tweaks 1.39.0", "Codeware 1.22.0-beta.1",
+                  "ArchiveXL 1.29.0-beta.2"):
+            self.assertIn(s, tested)
+        self.assertNotIn("Mod Settings", tested)     # not tested on 2.51: no version for it exists
+        self.assertNotIn("Input Loader", tested)
+        self.assertIn("Requires RED4ext, redscript, Cyber Engine Tweaks, Codeware and ArchiveXL, each in a version made for your "
+                      "game version, and Input Loader for the shoulder-switch key", r)
+        for old in ("1.30.0", "0.5.31", "1.37.1", "1.20.6", "1.27.5", "1.38.1", "1.21.4", "1.28.8", "0.2.30", "2.50 exactly"):
             self.assertNotIn(old, r)
 
     def test_melee_line_follows_decision(self):
@@ -598,8 +605,9 @@ class ReleaseTexts(unittest.TestCase):
         self.assertNotIn("used with permission", r + n)
 
     def test_older_versions_sentence_follows_the_tested_frameworks(self):
-        r = mr.gen_readme().decode().replace("\r\n", "\n")
-        self.assertIn("(versions installed in the test game, 2.50).\nOlder versions will not work with game version 2.5.\n", r)
+        r = " ".join(mr.gen_readme().decode().split())
+        self.assertIn("or newer versions (RED4ext 1.31.1 and older do not run on 2.51). Tested on 2.51 with ", r)
+        self.assertIn(" ".join(mr.TESTED_251.split()) + ". Mod Settings and Input Loader had no version for game 2.51", r)
 
     def test_legacy_names_are_flagged_outside_the_licence_texts(self):
         F = mr.Findings()
@@ -944,6 +952,82 @@ class PoseWriteStage(unittest.TestCase):
             self.assertEqual(cm.exception.code, 2)
         finally:
             sys.argv = argv
+
+
+class ScriptLayout(unittest.TestCase):
+    """The scripts ship next to the DLL; the place where older versions kept them holds one file without code per script."""
+    DLL = b"\x00MZ..." + mr.SCRIPTS_MARKER + b"\\plugins\\UTPP\\scripts added to the script compilation\x00"
+
+    def plan(self, nue=True):
+        import argparse
+        a = argparse.Namespace(game=r"X:\nogame", code_tree=r"X:\notree", dll=r"X:\none.dll", dry_run=False, nue=nue, dayof={},
+                               data_roots=[r"X:\nodata"])
+        return mr.build_plan(a, [])
+
+    def test_places(self):
+        self.assertEqual(mr.P_REDS, "red4ext/plugins/UTPP/scripts/")
+        self.assertEqual(mr.P_REDS_OLD, "r6/scripts/UTPP/")
+        self.assertNotIn(b"native func", mr.SCRIPT_STUB)
+        self.assertNotIn(b"func ", mr.SCRIPT_STUB)
+        self.assertTrue(mr.SCRIPT_STUB.startswith(b"//"))
+        for line in mr.SCRIPT_STUB.splitlines():
+            self.assertTrue(line.startswith(b"//"), line)
+
+    def test_plan_has_one_empty_file_per_script(self):
+        for nue in (True, False):
+            ents = self.plan(nue)
+            scripts = {e.rel[len(mr.P_REDS):] for e in ents if e.rel.startswith(mr.P_REDS)}
+            old = {e.rel[len(mr.P_REDS_OLD):]: e for e in ents if e.rel.startswith(mr.P_REDS_OLD)}
+            self.assertIn("utpp.reds", scripts)
+            self.assertEqual("utpp_reload_gate.reds" in scripts, nue)
+            self.assertEqual(scripts, set(old))
+            for name, e in old.items():
+                self.assertEqual((e.kind, e.data), ("gen", mr.SCRIPT_STUB), name)
+            self.assertFalse([e.rel for e in ents if e.rel.lower().startswith("r6/scripts/") and not e.rel.startswith(mr.P_REDS_OLD)])
+            self.assertTrue(all(e.rel.endswith(".reds") for e in ents if e.rel.startswith(mr.P_REDS)))
+
+    def good(self):
+        return {mr.P_REDS + "utpp.reds": b"native func UTPPGetStatus() -> String;\n", mr.P_REDS + "utpp_body.reds": b"// body\n",
+                mr.P_REDS_OLD + "utpp.reds": mr.SCRIPT_STUB, mr.P_REDS_OLD + "utpp_body.reds": mr.SCRIPT_STUB}
+
+    def checks(self, files, dll=None):
+        F = mr.Findings()
+        mr.check_script_layout(files, self.DLL if dll is None else dll, F)
+        return [(i["level"], i["check"], i["file"]) for i in F.items]
+
+    def test_good_layout_passes(self):
+        self.assertEqual(self.checks(self.good()), [])
+
+    def test_dll_must_add_the_scripts(self):
+        F = mr.Findings()
+        mr.check_script_layout(self.good(), b"MZ an older build", F)
+        self.assertEqual([(i["level"], i["check"], i["file"]) for i in F.items], [("FAIL", "script-layout", mr.DLL_REL)])
+        F = mr.Findings()
+        mr.check_script_layout(self.good(), None, F)
+        self.assertEqual([(i["level"], i["check"], i["file"]) for i in F.items], [("FAIL", "script-layout", mr.DLL_REL)])
+
+    def test_missing_extra_and_wrong_files(self):
+        files = self.good()
+        del files[mr.P_REDS_OLD + "utpp_body.reds"]
+        self.assertEqual(self.checks(files), [("FAIL", "script-layout", mr.P_REDS_OLD + "utpp_body.reds")])
+        files = self.good()
+        files[mr.P_REDS_OLD + "utpp_old.reds"] = mr.SCRIPT_STUB
+        self.assertEqual(self.checks(files), [("FAIL", "script-layout", mr.P_REDS_OLD + "utpp_old.reds")])
+        files = self.good()
+        files[mr.P_REDS_OLD + "utpp.reds"] = b"native func UTPPGetStatus() -> String;\n"   # a real script at the old place
+        self.assertEqual(self.checks(files), [("FAIL", "script-layout", mr.P_REDS_OLD + "utpp.reds")])
+        files = self.good()
+        files["r6/scripts/other/x.reds"] = b"// x\n"
+        self.assertEqual(self.checks(files), [("FAIL", "script-layout", "r6/scripts/other/x.reds")])
+        self.assertEqual(self.checks({}), [("FAIL", "script-layout", mr.P_REDS)])
+
+    def test_readme_names_the_new_place(self):
+        text = " ".join(mr.gen_readme(True).decode().split())
+        self.assertIn("red4ext\\plugins\\UTPP\\scripts\\utpp_reload_gate.reds", text)
+        self.assertNotIn("r6\\scripts\\UTPP\\utpp_", text)   # no script is named at the old place
+        self.assertIn("The game scripts of the mod are in red4ext\\plugins\\UTPP\\scripts (older versions kept them in "
+                      "r6\\scripts\\UTPP; the files there are now empty and that folder may be deleted).", text)
+        self.assertIn("They are loaded only together with UTPP.dll", text)
 
 
 if __name__ == "__main__":

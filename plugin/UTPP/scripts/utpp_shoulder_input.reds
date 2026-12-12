@@ -1,5 +1,5 @@
 // UTPP - manual shoulder swap input.
-// Installed to r6\scripts\UTPP\utpp_shoulder_input.reds together with r6\input\utpp_shoulder.xml. Kept out of the
+// Installed with the other scripts of the mod (red4ext\plugins\UTPP\scripts) together with r6\input\utpp_shoulder.xml. Kept out of the
 // generated utpp_modsettings.reds on purpose. Script functions only, no natives.
 // Input Loader merges r6\input\utpp_shoulder.xml: UTPP_ShoulderSwap (keyboard / mouse, default L) and three controller
 // gestures (UTPP_ShoulderSwapPadR3 = right stick click held 0.5 s, UTPP_ShoulderSwapPadDown / Left = d-pad taps). The

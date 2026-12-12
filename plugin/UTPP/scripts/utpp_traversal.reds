@@ -359,13 +359,14 @@ public func UTPPNoClipVaultRefuses(const scriptInterface: ref<StateGameScriptInt
   if !IsDefined(scriptInterface) || !IsDefined(scriptInterface.owner) {
     return false;
   }
-  let game: GameInstance = scriptInterface.owner.GetGame();
+  let owner: ref<GameObject> = scriptInterface.owner;
+  let game: GameInstance = owner.GetGame();
   let glue: ref<UTPPMotionGlue> = UTPPMotionGetGlue(game);
   let state: ref<UTPPTraversalState> = UTPPTraversalStateOf(game);
   if !IsDefined(glue) || !glue.IsEnabled() || !IsDefined(state) {
     return false;
   }
-  let info: ref<PlayerClimbInfo> = scriptInterface.GetSpatialQueriesSystem().GetPlayerObstacleSystem().GetCurrentClimbInfo(scriptInterface.owner);
+  let info: ref<PlayerClimbInfo> = scriptInterface.GetSpatialQueriesSystem().GetPlayerObstacleSystem().GetCurrentClimbInfo(owner);
   if !IsDefined(info) || !IsDefined(info.descResult) {
     return false;
   }
@@ -373,7 +374,7 @@ public func UTPPNoClipVaultRefuses(const scriptInterface: ref<StateGameScriptInt
   let now: Float = UTPPObstacleNow(scriptInterface);
   let feetNow: Vector4 = DefaultTransition.GetPlayerPosition(scriptInterface);
   let speedNow: Float = UTPPMotionTraversalSpeed(scriptInterface);
-  let handsNow: Int32 = UTPPTraversalHandsKind(scriptInterface.owner);
+  let handsNow: Int32 = UTPPTraversalHandsKind(owner);
   let verdict: Int32 = state.KeptVaultVerdict(now, d.topPoint, feetNow, speedNow, airborne, handsNow);
   if verdict == -2 {
     UTPPTraversalSendHood(scriptInterface, info); // a vehicle with traversal.hoodSlide on: its axis and surface for this verdict
@@ -473,8 +474,9 @@ public func UTPPTraversalSendHood(const scriptInterface: ref<StateGameScriptInte
     depth = ClampF(Vector4.Dot(info.obstacleEnd - top, facing), UTPPHoodProbeMinDepthM(), UTPPHoodProbeMaxDepthM());
   }
   let sqs: ref<SpatialQueriesSystem> = scriptInterface.GetSpatialQueriesSystem();
+  let owner: ref<GameObject> = scriptInterface.owner;
   // station fractions of the depth: MotionTraversal kHoodStationFrac
-  UTPPFeedTraversalHood(veh.GetWorldForward(), UTPPTraversalHandsKind(scriptInterface.owner),
+  UTPPFeedTraversalHood(veh.GetWorldForward(), UTPPTraversalHandsKind(owner),
     UTPPHoodStation(sqs, top, facing, depth * 0.1), UTPPHoodStation(sqs, top, facing, depth * 0.3),
     UTPPHoodStation(sqs, top, facing, depth * 0.5), UTPPHoodStation(sqs, top, facing, depth * 0.7),
     UTPPHoodStation(sqs, top, facing, depth * 0.9));
@@ -852,11 +854,12 @@ public func UTPPObstacleGameTraversal(stateContext: ref<StateContext>, scriptInt
 // the game reports a vault whose data passes the script-visible parts of its fit test (behind floor, extent); the sweep over the
 // top is not visible here: when it fails, the climb is allowed one frame after V enters the vault reach.
 public func UTPPObstacleClimbWaitsForVault(const scriptInterface: ref<StateGameScriptInterface>) -> Bool {
-  let state: ref<UTPPTraversalState> = UTPPTraversalStateOf(scriptInterface.owner.GetGame());
+  let owner: ref<GameObject> = scriptInterface.owner;
+  let state: ref<UTPPTraversalState> = UTPPTraversalStateOf(owner.GetGame());
   if !IsDefined(state) || !state.ReachOn() || !state.Holding() || !state.HoldThin() {
     return false;
   }
-  let info: ref<PlayerClimbInfo> = scriptInterface.GetSpatialQueriesSystem().GetPlayerObstacleSystem().GetCurrentClimbInfo(scriptInterface.owner);
+  let info: ref<PlayerClimbInfo> = scriptInterface.GetSpatialQueriesSystem().GetPlayerObstacleSystem().GetCurrentClimbInfo(owner);
   if !IsDefined(info) || !info.vaultValid || !IsDefined(info.descResult) {
     return false;
   }

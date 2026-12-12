@@ -57,8 +57,8 @@ import tempfile
 import zipfile
 from pathlib import Path
 
-VERSION = "0.2.5"
-GAME_VERSION = "2.50"
+VERSION = "0.2.6"
+GAME_VERSION = "2.51"
 AUTHOR = "Daniel Maciej Pytel"
 # NVIDIA attribution in THIRD_PARTY_NOTICES (L3). MotionBricks clips are in the motion databases, in
 # utpp_vehicle_car.archive (day-of-build group "car", see DAYOF below) and in utpp_melee.archive (group "melee"). Set
@@ -95,7 +95,16 @@ OLD_DLL_SHA = "5a291a881071d5c2828519ea7026f6af5559f448ae9af5c286d283806137ab88"
 P_DLL = "red4ext/plugins/UTPP/"
 P_DATA = P_DLL + "data/"
 P_REC = P_DLL + "data/recoil/"
-P_REDS = "r6/scripts/UTPP/"
+# The game scripts lie next to the DLL: the DLL hands the folder to the script compilation after it registered its natives, so
+# without the DLL (or on a game build it cannot start on) the scripts are not compiled and the game runs without the mod.
+P_REDS = P_DLL + "scripts/"
+# Where older versions kept the scripts. Every script that ships also ships here as a file without code (SCRIPT_STUB), so that
+# an update extracted over an older installation replaces the old copy; the DLL leaves its own scripts out while it still
+# finds an old copy with code there (two copies would define everything twice).
+P_REDS_OLD = "r6/scripts/UTPP/"
+SCRIPT_STUB = (b"// Ultimate Third Person Project: this file is empty on purpose.\r\n"
+               b"// The scripts of the mod are in red4ext\\plugins\\UTPP\\scripts. This file replaces the copy that older versions kept here.\r\n")
+SCRIPTS_MARKER = b"UTPP scripts: red4ext"   # log text of the DLL code that adds the scripts folder to the script compilation
 P_INPUT = "r6/input/"
 P_CET = "bin/x64/plugins/cyber_engine_tweaks/mods/"
 P_ARC = "archive/pc/mod/"
@@ -529,24 +538,33 @@ LICENSE_REL = P_DLL + "LICENSE.txt"   # copy of <code tree>\LICENSE
 README_TXT = """\
 Ultimate Third Person Project (UTPP) {version} - by {author}
 
-Requires Cyberpunk 2077 2.50 exactly (exe 3.0.88.46235). On any other game version the native plugin disables itself.
-Requires RED4ext, redscript, Cyber Engine Tweaks, Codeware, ArchiveXL and Input Loader (Input Loader provides the
-shoulder-switch key). Tested with RED4ext 1.31.1, redscript 0.5.32, Cyber Engine Tweaks 1.38.1, Codeware 1.21.4,
-ArchiveXL 1.28.8, Input Loader 0.2.6 and Mod Settings 0.2.30 (versions installed in the test game, 2.50).
-Older versions will not work with game version 2.5.
+Requires Cyberpunk 2077 2.51 (exe 3.0.88.65183). Game 2.50 (exe 3.0.88.46235) is still accepted. On a game version that
+this version of the mod does not know, the mod switches itself off and a message on the screen says so: the game starts
+and runs without it.
+Requires RED4ext, redscript, Cyber Engine Tweaks, Codeware and ArchiveXL, each in a version made for your game version,
+and Input Loader for the shoulder-switch key. For game 2.51: Cyber Engine Tweaks 1.39.0, Codeware 1.22.0, ArchiveXL
+1.29.0 and a RED4ext version with support for 2.51, or newer versions (RED4ext 1.31.1 and older do not run on 2.51).
+Tested on 2.51 with {tested_251}.
+Mod Settings and Input Loader had no version for game 2.51 when this text was written (Mod Settings 0.2.38 and Input
+Loader 0.2.6 are for 2.50): on 2.51 use them only in a version their authors released for 2.51. Without Mod Settings the
+options of the mod are in Native Settings UI (tested with 1.96) or the CET console; without Input Loader the
+shoulder-switch key does nothing and everything else works.
 redscript 0.5.32 is the recommended version.
-Mod Settings is recommended (the Ultimate Third Person page of the game's Mod Settings screen); without it
-Native Settings UI 1.96 provides the in-game settings tab. The Microsoft Visual C++ 2015-2022 x64 runtime is required.
+Mod Settings is recommended where it runs (the Ultimate Third Person page of the game's Mod Settings screen). The
+Microsoft Visual C++ 2015-2022 x64 runtime is required.
 Requires the Phantom Liberty expansion (the weapon magazine fix archive uses its weapon resources). Tested with the
 Steam version. TweakXL is not needed.
 
 Install: extract into the Cyberpunk 2077 folder (the one with bin, archive, r6 and red4ext), or install with Vortex.
+The game scripts of the mod are in red4ext\\plugins\\UTPP\\scripts (older versions kept them in r6\\scripts\\UTPP; the files
+there are now empty and that folder may be deleted). They are loaded only together with UTPP.dll, so a game update that
+the mod does not support yet does not stop the game from starting.
 Settings: Mod Settings > Ultimate Third Person (or the UTPP tab of Native Settings UI when Mod Settings is not
 installed), or the CET console: GetMod('utpp_core').Set('key', value). Values set in either place are kept in sync.
 Updating from 0.1.x: at the first start the settings of the mod are reset to their defaults once, and a message
-on the screen says so (a new installation shows no message). Updating from 0.2.0 keeps your settings; options that are new in
-0.2.5 start at their defaults, and the ragdoll switch is turned on once even if it was saved as off. The shoulder-switch key
-and controller button are not changed.
+on the screen says so (a new installation shows no message). Updating from 0.2.0 or 0.2.5 keeps your settings; coming
+from 0.2.0, the options that were new in 0.2.5 start at their defaults and the ragdoll switch is turned on once even if it
+was saved as off. The shoulder-switch key and controller button are not changed.
 Logs: red4ext\\logs\\utpp-*.log. The mod always writes a small basic log there; the detailed "Diagnostic logs" are off
 by default (see "How to report a problem" below).
 Shoulder switch: one key that the game itself does not use - L on the keyboard, right stick click held for 0.5 s on a
@@ -577,7 +595,7 @@ Recoil: UTPP recoil profiles ship for the weapon families in data\\recoil; shotg
 and heavy machine guns have no UTPP recoil profile in this version.
 
 Optional authored reload (female V with the Nue pistol only): archive\\pc\\mod\\utpp_nue_reload.archive (+ .archive.xl),
-r6\\scripts\\UTPP\\utpp_reload_gate.reds and the CET mod utpp_reload_gate. The archive replaces the base-game animation graphs
+red4ext\\plugins\\UTPP\\scripts\\utpp_reload_gate.reds and the CET mod utpp_reload_gate. The archive replaces the base-game animation graphs
 player_ranged.animgraph and weapon.animgraph, so it conflicts with other mods that replace them. To go back to the game's
 own reload, delete all of these files/folders together. Or choose the Game Animations pack, which also uses the game's own reload.
 
@@ -907,6 +925,11 @@ def build_plan(args, errors):
     need(lic, "licence file")
     entries.append(Entry(LICENSE_REL, "code", src=lic, note="code tree LICENSE"))
     entries.append(Entry(NOTICES_REL, "gen", note="generated (MIT texts from Tools\\repos)"))
+    for e in [x for x in entries if x.rel.startswith(P_REDS) and x.rel.endswith(".reds")]:
+        stub = Entry(P_REDS_OLD + e.rel[len(P_REDS):], "gen", group=e.group,
+                     note="generated: file without code at the place where older versions kept this script")
+        stub.data = SCRIPT_STUB
+        entries.append(stub)
     return entries
 
 
@@ -964,10 +987,15 @@ GRAPH_README = ("\nMelee parrying: archive\\pc\\mod\\utpp_melee_parried_graph.ar
                 "graph. To go back to the game's own parry selection, delete this file.")
 
 
+# What the 2.51 line of the README names as tested: the versions in the game copy the release was tested in.
+TESTED_251 = ("RED4ext built from its source of 2026-12-09 (no release for 2.51 existed then), redscript 0.5.32, Cyber\n"
+              "Engine Tweaks 1.39.0, Codeware 1.22.0-beta.1 and ArchiveXL 1.29.0-beta.2 (the beta versions of 1.22.0 and 1.29.0)")
+
+
 def gen_readme(melee=True, graph=False):
     nv = " or NVIDIA" if nvidia_tools() else ""
     melee_line = MELEE_LINE[bool(melee)] + (GRAPH_README if (melee and graph) else "")
-    return README_TXT.format(version=VERSION, author=AUTHOR, nvidia_unaffiliated=nv,
+    return README_TXT.format(version=VERSION, author=AUTHOR, nvidia_unaffiliated=nv, tested_251=TESTED_251,
                              melee_line=melee_line).replace("\n", "\r\n").encode("utf-8")
 
 
@@ -1241,6 +1269,29 @@ def check_pose_stage(dll_bytes, F):
     elif POSE_STAGE_MARKER not in dll_bytes:
         F.add("FAIL", "pose-stage", DLL_REL, "the DLL has no built-in early pose write stage (older build: without early-pose.txt it "
               "writes the pose in the FK stage); rebuild it")
+
+
+def check_script_layout(rel_to_bytes, dll_bytes, F):
+    """The scripts ship next to the DLL and the DLL adds that folder to the script compilation (SCRIPTS_MARKER); the old script
+    folder holds one file without code per shipped script and nothing else. rel_to_bytes: {ship path: content} of the .reds files."""
+    if dll_bytes is None or SCRIPTS_MARKER not in dll_bytes:
+        F.add("FAIL", "script-layout", DLL_REL, "the DLL does not add its scripts folder to the script compilation (older build): "
+              "with it the scripts next to the DLL would never be compiled; rebuild it")
+    shipped = {r[len(P_REDS):] for r in rel_to_bytes if r.startswith(P_REDS)}
+    old = {r[len(P_REDS_OLD):] for r in rel_to_bytes if r.startswith(P_REDS_OLD)}
+    if not shipped:
+        F.add("FAIL", "script-layout", P_REDS, "no script next to the DLL")
+    for name in sorted(shipped - old):
+        F.add("FAIL", "script-layout", P_REDS_OLD + name, "no file without code for this script at the old place: an update over "
+              "an older installation would leave the old copy there")
+    for name in sorted(old - shipped):
+        F.add("FAIL", "script-layout", P_REDS_OLD + name, "file at the old script place without a shipped script of that name")
+    for name in sorted(old):
+        data = rel_to_bytes[P_REDS_OLD + name]
+        if data != SCRIPT_STUB or b"native func" in data:
+            F.add("FAIL", "script-layout", P_REDS_OLD + name, "the file at the old script place must be the file without code")
+    for rel in sorted(r for r in rel_to_bytes if r.lower().startswith("r6/scripts/") and not r.startswith(P_REDS_OLD)):
+        F.add("FAIL", "script-layout", rel, "script outside the folder next to the DLL")
 
 
 def load_manifest_generator(code_tree):
@@ -1681,6 +1732,7 @@ def main():
     mode_e = next((e for e in entries if e.rel == SKIN_MODE_REL), None)
     dll_e = next((e for e in entries if e.kind == "dll"), None)
     check_pose_stage(dll_e.data if dll_e else None, F)
+    check_script_layout({e.rel: e.data for e in entries if e.rel.lower().endswith(".reds")}, dll_e.data if dll_e else None, F)
     try:
         manifest_gen = load_manifest_generator(tree_root)
         check_manifest_parts(texts, dll_e.data if dll_e else None, F, manifest_gen, manifest_gen.compute())

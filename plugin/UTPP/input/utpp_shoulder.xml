@@ -3,7 +3,7 @@
   UTPP (Ultimate Third Person) - manual shoulder swap input. Packaged as r6\input\utpp_shoulder.xml.
   Requires Input Loader: it merges every r6\input\*.xml into r6\cache\inputContexts.xml / inputUserMappings.xml.
 
-  Actions (listened to by UTPPShoulderInput in r6\scripts\UTPP\utpp_shoulder_input.reds):
+  Actions (listened to by UTPPShoulderInput in utpp_shoulder_input.reds, one of the scripts of the mod):
     UTPP_ShoulderSwap         keyboard / mouse, default L. Rebindable in Mod Settings: the overridableUI id below must
                               equal the EInputKey field name utppShoulderSwapKey (Mod Settings replaces the key of the
                               button that carries this id). Fires on press.
