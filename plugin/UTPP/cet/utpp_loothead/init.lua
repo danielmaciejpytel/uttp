@@ -15,7 +15,7 @@
 --   GetMod("utpp_loothead").SetLootRange(true|false) / SetScale(1.2) / SetHeadGuard(true|false)
 --   GetMod("utpp_loothead").SetInteractRange(true|false) / SetInteractScale(1.2) / SetVehicleMode(0|1|2|3)
 
-local M = { VERSION = "0.2.5" }
+local M = { VERSION = "0.2.6" }
 local S = { lootOn = false, scale = 1.0, headOn = false, irOn = false, irScale = 1.0, applied = {}, nativeOk = nil, log = {} }
 
 -- no file system paths in the log: a Lua error text names the script file with its full path (user name included); a path in
