@@ -39,6 +39,7 @@
 #include <vector>
 
 #include "TestHostCore.hpp"
+#include "../src/SdkCompat.hpp"
 
 namespace
 {
@@ -652,12 +653,12 @@ void PostRegisterTypes()
 {
     auto* rtti = RED4ext::CRTTISystem::Get();
     const RED4ext::CBaseFunction::Flags flags = {.isNative = true, .isStatic = true};
-    auto* f1 = RED4ext::CGlobalFunction::Create("UTPPTestBackgroundInput", "UTPPTestBackgroundInput", &Native_BackgroundInput);
+    auto* f1 = utpp::sdk::CreateGlobal("UTPPTestBackgroundInput", "UTPPTestBackgroundInput", &Native_BackgroundInput);
     f1->flags = flags;
     f1->AddParam("Bool", "on");
     f1->SetReturnType("String");
     rtti->RegisterFunction(f1);
-    auto* f2 = RED4ext::CGlobalFunction::Create("UTPPTestBackgroundInputStatus", "UTPPTestBackgroundInputStatus",
+    auto* f2 = utpp::sdk::CreateGlobal("UTPPTestBackgroundInputStatus", "UTPPTestBackgroundInputStatus",
                                                 &Native_BackgroundInputStatus);
     f2->flags = flags;
     f2->SetReturnType("String");

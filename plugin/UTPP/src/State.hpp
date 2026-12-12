@@ -10,15 +10,10 @@
 
 namespace utpp
 {
-// Game exe facts (Cyberpunk2077.exe 2.50, file version 3.0.88.46235, imagebase 0x140000000; RVAs ported from 2.31).
-// Audit 2026-10-23: the bodies of FK (2.31 0x4B6968),
-// its caller (0x1D2DB8 -> 0x1B3E00, call at +0x478 in both) and the mapping fn (0x17DDB4) are instruction-identical
-// on 2.50 apart from call targets, so every displacement below is unchanged.
-constexpr uint32_t kRvaFK = 0x582B3C;       // void FK(PoseDesc* D, Rig* R)
-constexpr uint32_t kRvaFKCall = 0x1B4278;   // E8 rel32 -> FK, inside 0x1B3E00(K, ctx) (2.31: 0x1D2DB8)
-constexpr uint32_t kRvaMapping = 0x1B3C08;  // pose mapping fn (hooked read-only for the census / early pose)
+// Where the skeleton pass (FK), its call and the pose mapping function lie in each game build: CoreSites.hpp.
 
-// PoseDesc layout used by the detour (2.50 FK: mov r11,[rcx]; mov r8d,[rcx+0Ch]; bone index*48, rot +10h, scale +20h).
+// PoseDesc layout used by the detour, the same in the 2.50 and 2.51 builds (FK reads the bone buffer at [rcx], the count at
+// [rcx+0Ch]; records of 48 bytes: position, rotation +10h, scale +20h; the mapping function reads the tag at desc+18h).
 constexpr uint32_t kDescBonesOff = 0x00;  // bone buffer pointer
 constexpr uint32_t kDescCountOff = 0x0C;  // uint32 bone count
 constexpr uint32_t kDescTagOff = 0x18;    // desc[3] = output float-track buffer (mapping fn writes tracks there);

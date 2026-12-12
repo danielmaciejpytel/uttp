@@ -39,6 +39,7 @@
 #include "RdLastPose.hpp"
 #include "RagdollSlotProbe.hpp"
 #include "RdPoseTable.hpp"
+#include "../SdkCompat.hpp"
 
 // The owner EntityID is read at +0x48 of the entity the component's +0x50 points to; the SDK layout agrees.
 static_assert(offsetof(RED4ext::ent::Entity, entityID) == 0x48);
@@ -906,55 +907,55 @@ void RegisterNatives()
 {
     auto* rtti = RED4ext::CRTTISystem::Get();
     const RED4ext::CBaseFunction::Flags flags = {.isNative = true, .isStatic = true};
-    auto* f0 = RED4ext::CGlobalFunction::Create("UTPPRagdollSlotDump", "UTPPRagdollSlotDump", &Native_SlotDump);
+    auto* f0 = utpp::sdk::CreateGlobal("UTPPRagdollSlotDump", "UTPPRagdollSlotDump", &Native_SlotDump);
     f0->flags = flags;
     f0->AddParam("handle:IComponent", "comp");
     f0->SetReturnType("String");
     rtti->RegisterFunction(f0);
-    auto* f1 = RED4ext::CGlobalFunction::Create("UTPPRagdollEntityHash", "UTPPRagdollEntityHash", &Native_EntityHash);
+    auto* f1 = utpp::sdk::CreateGlobal("UTPPRagdollEntityHash", "UTPPRagdollEntityHash", &Native_EntityHash);
     f1->flags = flags;
     f1->AddParam("handle:IComponent", "comp");
     f1->AddParam("Int32", "other");
     f1->SetReturnType("Uint64");
     rtti->RegisterFunction(f1);
 
-    auto* p0 = RED4ext::CGlobalFunction::Create("UTPPRagdollSetPlayer", "UTPPRagdollSetPlayer", &Native_SetPlayer);
+    auto* p0 = utpp::sdk::CreateGlobal("UTPPRagdollSetPlayer", "UTPPRagdollSetPlayer", &Native_SetPlayer);
     p0->flags = flags;
     p0->AddParam("Uint64", "entityIdHash");
     rtti->RegisterFunction(p0);
-    auto* p1 = RED4ext::CGlobalFunction::Create("UTPPRagdollBegin", "UTPPRagdollBegin", &Native_Begin);
+    auto* p1 = utpp::sdk::CreateGlobal("UTPPRagdollBegin", "UTPPRagdollBegin", &Native_Begin);
     p1->flags = flags;
     p1->SetReturnType("Bool");
     rtti->RegisterFunction(p1);
-    auto* p2 = RED4ext::CGlobalFunction::Create("UTPPRagdollRelease", "UTPPRagdollRelease", &Native_Release);
+    auto* p2 = utpp::sdk::CreateGlobal("UTPPRagdollRelease", "UTPPRagdollRelease", &Native_Release);
     p2->flags = flags;
     rtti->RegisterFunction(p2);
-    auto* p3 = RED4ext::CGlobalFunction::Create("UTPPRagdollAbort", "UTPPRagdollAbort", &Native_Abort);
+    auto* p3 = utpp::sdk::CreateGlobal("UTPPRagdollAbort", "UTPPRagdollAbort", &Native_Abort);
     p3->flags = flags;
     rtti->RegisterFunction(p3);
-    auto* p4 = RED4ext::CGlobalFunction::Create("UTPPRagdollState", "UTPPRagdollState", &Native_State);
+    auto* p4 = utpp::sdk::CreateGlobal("UTPPRagdollState", "UTPPRagdollState", &Native_State);
     p4->flags = flags;
     p4->SetReturnType("Int32");
     rtti->RegisterFunction(p4);
-    auto* p5 = RED4ext::CGlobalFunction::Create("UTPPRagdollPelvis", "UTPPRagdollPelvis", &Native_Pelvis);
+    auto* p5 = utpp::sdk::CreateGlobal("UTPPRagdollPelvis", "UTPPRagdollPelvis", &Native_Pelvis);
     p5->flags = flags;
     p5->SetReturnType("Vector4");
     rtti->RegisterFunction(p5);
-    auto* p6 = RED4ext::CGlobalFunction::Create("UTPPRagdollPelvisSpeed", "UTPPRagdollPelvisSpeed", &Native_PelvisSpeed);
+    auto* p6 = utpp::sdk::CreateGlobal("UTPPRagdollPelvisSpeed", "UTPPRagdollPelvisSpeed", &Native_PelvisSpeed);
     p6->flags = flags;
     p6->SetReturnType("Float");
     rtti->RegisterFunction(p6);
-    auto* p7 = RED4ext::CGlobalFunction::Create("UTPPRagdollFaceUp", "UTPPRagdollFaceUp", &Native_FaceUp);
+    auto* p7 = utpp::sdk::CreateGlobal("UTPPRagdollFaceUp", "UTPPRagdollFaceUp", &Native_FaceUp);
     p7->flags = flags;
     p7->SetReturnType("Int32");
     rtti->RegisterFunction(p7);
-    auto* p8 = RED4ext::CGlobalFunction::Create("UTPPRagdollWorldSpeed", "UTPPRagdollWorldSpeed", &Native_WorldSpeed);
+    auto* p8 = utpp::sdk::CreateGlobal("UTPPRagdollWorldSpeed", "UTPPRagdollWorldSpeed", &Native_WorldSpeed);
     p8->flags = flags;
     p8->AddParam("Vector4", "entityPos");
     p8->AddParam("Quaternion", "entityRot");
     p8->SetReturnType("Float");
     rtti->RegisterFunction(p8);
-    auto* p9 = RED4ext::CGlobalFunction::Create("UTPPRagdollSettled", "UTPPRagdollSettled", &Native_Settled);
+    auto* p9 = utpp::sdk::CreateGlobal("UTPPRagdollSettled", "UTPPRagdollSettled", &Native_Settled);
     p9->flags = flags;
     p9->AddParam("Vector4", "entityPos");
     p9->AddParam("Quaternion", "entityRot");

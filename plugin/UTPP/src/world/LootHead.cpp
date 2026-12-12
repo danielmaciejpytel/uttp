@@ -22,6 +22,7 @@
 #include "LootHead.hpp"
 #include "LootHeadLog.hpp"
 #include "LootRange.hpp"
+#include "../SdkCompat.hpp"
 
 namespace utpp::loothead
 {
@@ -51,9 +52,9 @@ bool FileExists(const std::wstring& aDir, const wchar_t* aName)
 // Natives (all static global functions).
 
 template<typename T>
-RED4ext::CGlobalFunction* Make(const char* aName, RED4ext::ScriptingFunction_t<T> aFn)
+RED4ext::CGlobalFunction* Make(const char* aName, utpp::sdk::Native<T> aFn)
 {
-    auto* f = RED4ext::CGlobalFunction::Create(aName, aName, aFn);
+    auto* f = utpp::sdk::CreateGlobal(aName, aName, aFn);
     f->flags = {.isNative = true, .isStatic = true};
     return f;
 }

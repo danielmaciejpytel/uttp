@@ -70,6 +70,7 @@
 #include "Locomotion.hpp"
 #include "LocomotionCore.hpp"
 #include "NativeInputCore.hpp"
+#include "../SdkCompat.hpp"
 
 namespace utpp::locomotion
 {
@@ -456,7 +457,7 @@ bool ReadSlot(Handler_t* aTable, uint32_t aIndex, void*& aOut)
     }
 }
 
-constexpr uint32_t kHashHandlerTable = RED4ext::Detail::AddressHashes::CBaseFunction_Handlers; // 0x5A7D28A9
+constexpr uint32_t kHashHandlerTable = 0x5A7D28A9; // member-native handler table (the SDK names it CBaseFunction_Handlers or CBaseFunction_MemberHandlers)
 constexpr uint32_t kHashInternalCallNative = 0xA3961FF0; // rtti::Function::InternalCallNative (2744524784)
 constexpr size_t kDispatcherScanBytes = 0x130;
 
@@ -1300,9 +1301,9 @@ void N_ApproachTickInfo(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, RED
 }
 
 template<typename T>
-RED4ext::CGlobalFunction* Make(const char* aName, RED4ext::ScriptingFunction_t<T> aFn)
+RED4ext::CGlobalFunction* Make(const char* aName, utpp::sdk::Native<T> aFn)
 {
-    auto* f = RED4ext::CGlobalFunction::Create(aName, aName, aFn);
+    auto* f = utpp::sdk::CreateGlobal(aName, aName, aFn);
     f->flags = {.isNative = true, .isStatic = true};
     return f;
 }

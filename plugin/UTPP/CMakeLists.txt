@@ -114,6 +114,22 @@ set_target_properties(UTPP PROPERTIES OUTPUT_NAME "UTPP")
 add_executable(utpp_quat_selftest tests/QuatSelfTest.cpp)
 target_compile_options(utpp_quat_selftest PRIVATE ${UTPP_WARNINGS})
 enable_testing()
+
+# ---- game build identification and address anchors (src/GameBuild.hpp) ----
+# The offline site checks of every module read copies of the game executables (never the installed game). A check whose
+# executable copy is missing is skipped by its test, so a checkout without the copies still builds and tests.
+target_sources(UTPP PRIVATE src/GameBuild.cpp src/GameBuild.hpp)
+set(UTPP_EXE_COPY_250 "${CMAKE_CURRENT_SOURCE_DIR}/../../../Extracted/reverse/exe250/Cyberpunk2077.exe" CACHE FILEPATH
+    "Copy of the 2.50 game executable (offline site checks)")
+set(UTPP_EXE_COPY_251 "${CMAKE_CURRENT_SOURCE_DIR}/../../../Extracted/reverse/exe251/Cyberpunk2077.exe" CACHE FILEPATH
+    "Copy of the 2.51 game executable (offline site checks)")
+utpp_test_exe(utpp_gamebuild_test tests/GameBuildTest.cpp src/GameBuild.hpp)
+add_test(NAME utpp_gamebuild_test COMMAND utpp_gamebuild_test)
+# The pose pipeline places (src/CoreSites.hpp) on both executable copies: reference build, the same code under an unknown
+# version number through the address table, and refusals (no table, changed bytes, the other build's version number).
+target_sources(UTPP PRIVATE src/CoreSites.hpp src/SdkCompat.hpp src/SdkPreflight.hpp)
+utpp_test_exe(utpp_core_sites_test tests/CoreSitesTest.cpp src/CoreSites.hpp src/GameBuild.hpp tests/GameImage.hpp LIBS version)
+add_test(NAME utpp_core_sites_test COMMAND utpp_core_sites_test "${UTPP_EXE_COPY_250}" "${UTPP_EXE_COPY_251}")
 add_executable(utpp_native_reload_guide_turn_test tests/NativeReloadGuideTurnTest.cpp)
 target_include_directories(utpp_native_reload_guide_turn_test PRIVATE src)
 target_compile_options(utpp_native_reload_guide_turn_test PRIVATE ${UTPP_WARNINGS} /EHsc)
@@ -1237,6 +1253,12 @@ add_test(NAME utpp_manifest_files_mut_stale COMMAND "${UTPP_PYTHON}" -I -B "${CM
 add_test(NAME utpp_manifest_files_mut_changed COMMAND "${UTPP_PYTHON}" -I -B "${CMAKE_CURRENT_SOURCE_DIR}/../../tools/settings/gen_manifest.py" --check
          --extra-line "native UTPPAddedNative () -> Bool")
 set_tests_properties(utpp_manifest_files_mut_stale utpp_manifest_files_mut_changed PROPERTIES PASS_REGULAR_EXPRESSION "FAIL manifest")
+
+# RED4ext.SDK address hashes (src/SdkPreflight.hpp): every SDK hash that the built plugin DLL holds has to be in the list the
+# plugin looks up before it uses the SDK (a hash the running game does not know would otherwise end the game process).
+add_test(NAME utpp_sdk_hashes_listed COMMAND "${UTPP_PYTHON}" -I -B "${CMAKE_CURRENT_SOURCE_DIR}/../../tools/testing/check_sdk_hashes_in_dll.py"
+         --sdk-header "${UTPP_RED4EXT_SDK_DIR}/include/RED4ext/Detail/AddressHashes.hpp" --dll "$<TARGET_FILE:UTPP>"
+         --list "${CMAKE_CURRENT_SOURCE_DIR}/src/SdkPreflight.hpp")
 
 # ---- ctest labels (area / mutation / base / slow); keep this LAST so every test above is labelled ----
 include(${CMAKE_CURRENT_SOURCE_DIR}/tests/labels.cmake)

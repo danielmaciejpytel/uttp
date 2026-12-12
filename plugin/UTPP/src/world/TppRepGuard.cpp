@@ -53,6 +53,7 @@
 #include "../PluginLog.hpp"
 #include "TppRepGuard.hpp"
 #include "TppRepGuardCore.hpp"
+#include "../SdkCompat.hpp"
 
 namespace utpp::tpprepguard
 {
@@ -313,12 +314,12 @@ void RegisterNatives()
 {
     auto* rtti = RED4ext::CRTTISystem::Get();
     const RED4ext::CBaseFunction::Flags flags = {.isNative = true, .isStatic = true};
-    auto* f0 = RED4ext::CGlobalFunction::Create("UTPPSetVehicleExitRepGuard", "UTPPSetVehicleExitRepGuard", &Native_SetWindow);
+    auto* f0 = utpp::sdk::CreateGlobal("UTPPSetVehicleExitRepGuard", "UTPPSetVehicleExitRepGuard", &Native_SetWindow);
     f0->flags = flags;
     f0->AddParam("Bool", "on");
     f0->SetReturnType("Bool");
     rtti->RegisterFunction(f0);
-    auto* f1 = RED4ext::CGlobalFunction::Create("UTPPVehicleExitRepGuardStatus", "UTPPVehicleExitRepGuardStatus", &Native_Status);
+    auto* f1 = utpp::sdk::CreateGlobal("UTPPVehicleExitRepGuardStatus", "UTPPVehicleExitRepGuardStatus", &Native_Status);
     f1->flags = flags;
     f1->SetReturnType("String");
     rtti->RegisterFunction(f1);

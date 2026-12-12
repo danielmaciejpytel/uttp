@@ -29,6 +29,9 @@
 
 #include "Arming.hpp"
 #include "BodyHelperRuntime.hpp"
+#include "CoreSites.hpp"
+#include "GameBuild.hpp"
+#include "SdkPreflight.hpp"
 #include "EarlyPoseRuntime.hpp"
 #include "FkHook.hpp"
 #include "FaultReport.hpp"
@@ -63,6 +66,7 @@
 #include "world/LootHead.hpp"
 #include "world/TppRepGuard.hpp"
 #include "ragdoll/RagdollSlotProbe.hpp"
+#include "SdkCompat.hpp"
 
 namespace
 {
@@ -94,15 +98,7 @@ uint64_t g_bodyTracePostHelperFrames = 0;
 bool g_bodyTraceFailed = false;
 bool g_bodyTracePostHelperFailed = false;
 
-constexpr uint32_t kExpectedFileVerMS = (3u << 16) | 0u;     // 3.0
-constexpr uint32_t kExpectedFileVerLS = (88u << 16) | 46235u; // 88.46235 (2.50)
-
-constexpr uint8_t kFKPrologue[] = {0x40, 0x53, 0x48, 0x83, 0xEC, 0x40, 0x4C, 0x8B, 0x52, 0x10, 0x4C, 0x8B,
-                                   0xC9, 0x44, 0x8B, 0x41, 0x0C, 0x33, 0xD2, 0x0F, 0x29, 0x74, 0x24, 0x30};
-constexpr uint8_t kMappingPrologue[] = {0x48, 0x89, 0x5C, 0x24, 0x08, 0x4C, 0x89, 0x44, 0x24, 0x18, 0x55,
-                                        0x56, 0x57, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41, 0x57, 0x48,
-                                        0x83, 0xEC, 0x60, 0x48, 0x8B, 0x42, 0x38, 0x48, 0x8B, 0xF2};
-constexpr uint8_t kFKCall[] = {0xE8, 0xBF, 0xE8, 0x3C, 0x00};
+coresites::Addresses g_core; // the pose pipeline places of the running game (set by ValidateGame; g_coldMutex)
 
 // ---------------------------------------------------------------------------------------------
 // Logging (game thread / load only; never from the FK detour).
@@ -113,140 +109,24 @@ using pluginlog::LogError;
 // ---------------------------------------------------------------------------------------------
 // Validation.
 
-// SEH-only: copies module bytes at aRva if inside SizeOfImage. Returns false on fault/out of range.
-bool SehReadImage(const uint8_t* aBase, uint32_t aRva, uint8_t* aOut, uint32_t aLen)
-{
-    __try
-    {
-        auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(aBase);
-        if (dos->e_magic != IMAGE_DOS_SIGNATURE)
-            return false;
-        auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS64*>(aBase + dos->e_lfanew);
-        if (nt->Signature != IMAGE_NT_SIGNATURE)
-            return false;
-        const uint64_t size = nt->OptionalHeader.SizeOfImage;
-        if (static_cast<uint64_t>(aRva) + aLen > size)
-            return false;
-        std::memcpy(aOut, aBase + aRva, aLen);
-        return true;
-    }
-    __except (EXCEPTION_EXECUTE_HANDLER)
-    {
-        return false;
-    }
-}
-
-using util::HexBytes;
-
-bool CheckBytes(const uint8_t* aBase, uint32_t aRva, const uint8_t* aExpected, uint32_t aLen, const char* aWhat,
-                std::string& aReason)
-{
-    uint8_t actual[64] = {};
-    if (aLen > sizeof(actual) || !SehReadImage(aBase, aRva, actual, aLen))
-    {
-        aReason = std::string(aWhat) + ": unreadable";
-        return false;
-    }
-    if (std::memcmp(actual, aExpected, aLen) != 0)
-    {
-        aReason = std::string(aWhat) + ": byte mismatch, found [" + HexBytes(actual, aLen) + "]";
-        return false;
-    }
-    return true;
-}
-
-bool CheckExeFileVersion(std::string& aReason)
-{
-    wchar_t path[MAX_PATH * 2] = {};
-    const DWORD len = GetModuleFileNameW(nullptr, path, static_cast<DWORD>(std::size(path)));
-    if (len == 0 || len >= std::size(path))
-    {
-        aReason = "exe file version: GetModuleFileNameW failed";
-        return false;
-    }
-    DWORD dummy = 0;
-    const DWORD size = GetFileVersionInfoSizeW(path, &dummy);
-    if (size == 0)
-    {
-        aReason = "exe file version: no version resource";
-        return false;
-    }
-    std::vector<uint8_t> data(size);
-    if (!GetFileVersionInfoW(path, 0, size, data.data()))
-    {
-        aReason = "exe file version: GetFileVersionInfoW failed";
-        return false;
-    }
-    VS_FIXEDFILEINFO* ffi = nullptr;
-    UINT ffiLen = 0;
-    if (!VerQueryValueW(data.data(), L"\\", reinterpret_cast<void**>(&ffi), &ffiLen) || !ffi ||
-        ffiLen < sizeof(VS_FIXEDFILEINFO))
-    {
-        aReason = "exe file version: VerQueryValueW failed";
-        return false;
-    }
-    if (ffi->dwFileVersionMS != kExpectedFileVerMS || ffi->dwFileVersionLS != kExpectedFileVerLS)
-    {
-        char buf[160];
-        std::snprintf(buf, sizeof(buf), "exe file version %u.%u.%u.%u != 3.0.88.46235 (2.50)",
-                      HIWORD(ffi->dwFileVersionMS), LOWORD(ffi->dwFileVersionMS), HIWORD(ffi->dwFileVersionLS),
-                      LOWORD(ffi->dwFileVersionLS));
-        aReason = buf;
-        return false;
-    }
-    return true;
-}
-
-bool CheckRuntimeSemVer(std::string& aReason)
-{
-    if (!g_sdk || !g_sdk->runtime)
-    {
-        aReason = "sdk->runtime unavailable";
-        return false;
-    }
-    const auto& v = *g_sdk->runtime;
-    // RED4ext maps CDPR product versions as "2.50" -> 2.5.0 (see Api/v1/Runtime.hpp comment);
-    // 2.50.0 is accepted as the literal alternative encoding of the same product version.
-    const bool ok = v.major == 2 && ((v.minor == 5 && v.patch == 0) || (v.minor == 50 && v.patch == 0));
-    if (!ok)
-    {
-        char buf[128];
-        std::snprintf(buf, sizeof(buf), "runtime product version %u.%u.%u is not 2.50", static_cast<unsigned>(v.major),
-                      static_cast<unsigned>(v.minor), static_cast<unsigned>(v.patch));
-        aReason = buf;
-        return false;
-    }
-    return true;
-}
-
+// Chooses the code layout of the running game (GameBuild.hpp) by checking the pose pipeline places (CoreSites.hpp). A build
+// the plugin was checked against has to match its own layout. Any other build is accepted only when the address table of
+// the game leads to the same code as one of the known layouts.
 bool ValidateGame(std::string& aReason)
 {
-    if (!CheckRuntimeSemVer(aReason) || !CheckExeFileVersion(aReason))
-        return false;
-
-    const auto* base = reinterpret_cast<const uint8_t*>(GetModuleHandleW(nullptr));
-    if (!base)
+    const gamebuild::Env& env = gamebuild::Running();
+    coresites::Addresses found;
+    std::string detail;
+    const gamebuild::Selected sel = gamebuild::Select(
+        env, [&](gamebuild::Selected aCandidate) { return coresites::Check(env, aCandidate, found, detail); }, aReason);
+    if (!sel)
     {
-        aReason = "GetModuleHandle(nullptr) failed";
+        if (!detail.empty())
+            aReason += " (" + detail + ")";
         return false;
     }
-    if (!CheckBytes(base, kRvaFK, kFKPrologue, sizeof(kFKPrologue), "FK prologue @0x582B3C", aReason))
-        return false;
-    if (!CheckBytes(base, kRvaMapping, kMappingPrologue, sizeof(kMappingPrologue), "mapping prologue @0x1B3C08",
-                    aReason))
-        return false;
-    if (!CheckBytes(base, kRvaFKCall, kFKCall, sizeof(kFKCall), "FK call @0x1B4278", aReason))
-        return false;
-
-    // Redundant but explicit: the rel32 call target must resolve to FK.
-    int32_t rel = 0;
-    std::memcpy(&rel, kFKCall + 1, sizeof(rel));
-    const int64_t target = static_cast<int64_t>(kRvaFKCall) + 5 + rel;
-    if (target != static_cast<int64_t>(kRvaFK))
-    {
-        aReason = "FK call target does not resolve to 0x582B3C";
-        return false;
-    }
+    gamebuild::SetActive(sel);
+    g_core = found;
     return true;
 }
 
@@ -3485,70 +3365,70 @@ void PostRegisterTypes()
     auto* rtti = RED4ext::CRTTISystem::Get();
     const RED4ext::CBaseFunction::Flags flags = {.isNative = true, .isStatic = true};
 
-    auto* f1 = RED4ext::CGlobalFunction::Create("UTPPGetStatus", "UTPPGetStatus", &Native_GetStatus);
+    auto* f1 = utpp::sdk::CreateGlobal("UTPPGetStatus", "UTPPGetStatus", &Native_GetStatus);
     f1->flags = flags;
     f1->SetReturnType("String");
     rtti->RegisterFunction(f1);
-    auto* manifest = RED4ext::CGlobalFunction::Create("UTPPGetManifestId", "UTPPGetManifestId", &Native_GetManifestId);
+    auto* manifest = utpp::sdk::CreateGlobal("UTPPGetManifestId", "UTPPGetManifestId", &Native_GetManifestId);
     manifest->flags = flags;
     manifest->SetReturnType("String");
     rtti->RegisterFunction(manifest);
-    auto* bodyArm = RED4ext::CGlobalFunction::Create("UTPPBodyPoseTraceArm", "UTPPBodyPoseTraceArm", &Native_BodyTraceArm);
+    auto* bodyArm = utpp::sdk::CreateGlobal("UTPPBodyPoseTraceArm", "UTPPBodyPoseTraceArm", &Native_BodyTraceArm);
     bodyArm->flags = flags; bodyArm->AddParam("Int32", "frames"); bodyArm->SetReturnType("Bool");
     rtti->RegisterFunction(bodyArm);
-    auto* bodyFlush = RED4ext::CGlobalFunction::Create("UTPPBodyPoseTraceFlush", "UTPPBodyPoseTraceFlush", &Native_BodyTraceFlush);
+    auto* bodyFlush = utpp::sdk::CreateGlobal("UTPPBodyPoseTraceFlush", "UTPPBodyPoseTraceFlush", &Native_BodyTraceFlush);
     bodyFlush->flags = flags; bodyFlush->SetReturnType("Bool"); rtti->RegisterFunction(bodyFlush);
-    auto* bodyContinuous = RED4ext::CGlobalFunction::Create("UTPPBodyPoseTraceContinuous", "UTPPBodyPoseTraceContinuous", &Native_BodyTraceContinuous);
+    auto* bodyContinuous = utpp::sdk::CreateGlobal("UTPPBodyPoseTraceContinuous", "UTPPBodyPoseTraceContinuous", &Native_BodyTraceContinuous);
     bodyContinuous->flags = flags; bodyContinuous->AddParam("Bool", "on"); bodyContinuous->SetReturnType("Bool"); rtti->RegisterFunction(bodyContinuous);
-    auto* poseCaptureStart = RED4ext::CGlobalFunction::Create("UTPPPoseCaptureStart", "UTPPPoseCaptureStart", &Native_PoseCaptureStart);
+    auto* poseCaptureStart = utpp::sdk::CreateGlobal("UTPPPoseCaptureStart", "UTPPPoseCaptureStart", &Native_PoseCaptureStart);
     poseCaptureStart->flags = flags; poseCaptureStart->AddParam("Int32", "keepMinutes"); poseCaptureStart->SetReturnType("Bool"); rtti->RegisterFunction(poseCaptureStart);
-    auto* postHelperStream = RED4ext::CGlobalFunction::Create("UTPPSetPostHelperStream", "UTPPSetPostHelperStream", &Native_SetPostHelperStream);
+    auto* postHelperStream = utpp::sdk::CreateGlobal("UTPPSetPostHelperStream", "UTPPSetPostHelperStream", &Native_SetPostHelperStream);
     postHelperStream->flags = flags; postHelperStream->AddParam("Bool", "on"); postHelperStream->SetReturnType("Bool"); rtti->RegisterFunction(postHelperStream);
-    auto* poseCaptureStop = RED4ext::CGlobalFunction::Create("UTPPPoseCaptureStop", "UTPPPoseCaptureStop", &Native_PoseCaptureStop);
+    auto* poseCaptureStop = utpp::sdk::CreateGlobal("UTPPPoseCaptureStop", "UTPPPoseCaptureStop", &Native_PoseCaptureStop);
     poseCaptureStop->flags = flags; poseCaptureStop->SetReturnType("String"); rtti->RegisterFunction(poseCaptureStop);
-    auto* poseCaptureStatus = RED4ext::CGlobalFunction::Create("UTPPPoseCaptureStatus", "UTPPPoseCaptureStatus", &Native_PoseCaptureStatus);
+    auto* poseCaptureStatus = utpp::sdk::CreateGlobal("UTPPPoseCaptureStatus", "UTPPPoseCaptureStatus", &Native_PoseCaptureStatus);
     poseCaptureStatus->flags = flags; poseCaptureStatus->SetReturnType("String"); rtti->RegisterFunction(poseCaptureStatus);
-    auto* diagReport = RED4ext::CGlobalFunction::Create("UTPPDiagWriteReport", "UTPPDiagWriteReport", &Native_DiagWriteReport);
+    auto* diagReport = utpp::sdk::CreateGlobal("UTPPDiagWriteReport", "UTPPDiagWriteReport", &Native_DiagWriteReport);
     diagReport->flags = flags; diagReport->AddParam("String", "body"); diagReport->SetReturnType("String"); rtti->RegisterFunction(diagReport);
-    auto* bodyStatus = RED4ext::CGlobalFunction::Create("UTPPBodyPoseTraceStatus", "UTPPBodyPoseTraceStatus", &Native_BodyTraceStatus);
+    auto* bodyStatus = utpp::sdk::CreateGlobal("UTPPBodyPoseTraceStatus", "UTPPBodyPoseTraceStatus", &Native_BodyTraceStatus);
     bodyStatus->flags = flags; bodyStatus->SetReturnType("String"); rtti->RegisterFunction(bodyStatus);
-    auto* census = RED4ext::CGlobalFunction::Create("UTPPPoseCensus", "UTPPPoseCensus", &Native_PoseCensus);
+    auto* census = utpp::sdk::CreateGlobal("UTPPPoseCensus", "UTPPPoseCensus", &Native_PoseCensus);
     census->flags = flags; census->AddParam("Bool", "enabled"); census->SetReturnType("Bool"); rtti->RegisterFunction(census);
-    auto* censusDump = RED4ext::CGlobalFunction::Create("UTPPPoseCensusDump", "UTPPPoseCensusDump", &Native_PoseCensusDump);
+    auto* censusDump = utpp::sdk::CreateGlobal("UTPPPoseCensusDump", "UTPPPoseCensusDump", &Native_PoseCensusDump);
     censusDump->flags = flags; censusDump->SetReturnType("String"); rtti->RegisterFunction(censusDump);
-    auto* poseWriteTpp = RED4ext::CGlobalFunction::Create("UTPPSetPoseWriteTpp", "UTPPSetPoseWriteTpp", &Native_SetPoseWriteTpp);
+    auto* poseWriteTpp = utpp::sdk::CreateGlobal("UTPPSetPoseWriteTpp", "UTPPSetPoseWriteTpp", &Native_SetPoseWriteTpp);
     poseWriteTpp->flags = flags; poseWriteTpp->AddParam("Bool", "enabled");
     poseWriteTpp->SetReturnType("Bool"); rtti->RegisterFunction(poseWriteTpp);
     utpp::motiondriver::RegisterNatives(); // UTPP-MOTION SEAM: UTPPSetMotionEnabled / SetMMRigBody / SetMMOverlayInputs / GetMotionStatus
 
-    auto* f2 = RED4ext::CGlobalFunction::Create("UTPPSetEnabled", "UTPPSetEnabled", &Native_SetEnabled);
+    auto* f2 = utpp::sdk::CreateGlobal("UTPPSetEnabled", "UTPPSetEnabled", &Native_SetEnabled);
     f2->flags = flags;
     f2->AddParam("Bool", "enabled");
     rtti->RegisterFunction(f2);
 
-    auto* f3 = RED4ext::CGlobalFunction::Create("UTPPSetTestRotation", "UTPPSetTestRotation", &Native_SetTestRotation);
+    auto* f3 = utpp::sdk::CreateGlobal("UTPPSetTestRotation", "UTPPSetTestRotation", &Native_SetTestRotation);
     f3->flags = flags;
     f3->AddParam("Float", "degrees");
     rtti->RegisterFunction(f3);
 
-    auto* f4 = RED4ext::CGlobalFunction::Create("UTPPSetTestAxis", "UTPPSetTestAxis", &Native_SetTestAxis);
+    auto* f4 = utpp::sdk::CreateGlobal("UTPPSetTestAxis", "UTPPSetTestAxis", &Native_SetTestAxis);
     f4->flags = flags;
     f4->AddParam("Int32", "axis");
     rtti->RegisterFunction(f4);
 
-    auto* f5 = RED4ext::CGlobalFunction::Create("UTPPSetTestBone", "UTPPSetTestBone", &Native_SetTestBone);
+    auto* f5 = utpp::sdk::CreateGlobal("UTPPSetTestBone", "UTPPSetTestBone", &Native_SetTestBone);
     f5->flags = flags;
     f5->AddParam("String", "boneName");
     f5->SetReturnType("Bool");
     rtti->RegisterFunction(f5);
 
-    auto* fSpeed = RED4ext::CGlobalFunction::Create("UTPPSetMMSpeedMap", "UTPPSetMMSpeedMap", &Native_SetMMSpeedMap);
+    auto* fSpeed = utpp::sdk::CreateGlobal("UTPPSetMMSpeedMap", "UTPPSetMMSpeedMap", &Native_SetMMSpeedMap);
     fSpeed->flags = flags;
     for (const char* p : {"gameWalk", "gameRun", "dbWalk", "dbRun", "rateMin", "rateMax"})
         fSpeed->AddParam("Float", p);
     rtti->RegisterFunction(fSpeed);
 
-    auto* fSp = RED4ext::CGlobalFunction::Create("UTPPSetMMSpeedPoint", "UTPPSetMMSpeedPoint", &Native_SetMMSpeedPoint);
+    auto* fSp = utpp::sdk::CreateGlobal("UTPPSetMMSpeedPoint", "UTPPSetMMSpeedPoint", &Native_SetMMSpeedPoint);
     fSp->flags = flags;
     fSp->AddParam("Int32", "loco");
     fSp->AddParam("Int32", "index");
@@ -3556,40 +3436,40 @@ void PostRegisterTypes()
     fSp->AddParam("Float", "dbSpeed");
     rtti->RegisterFunction(fSp);
 
-    auto* fInp = RED4ext::CGlobalFunction::Create("UTPPSetMMInputDriven", "UTPPSetMMInputDriven", &Native_SetMMInputDriven);
+    auto* fInp = utpp::sdk::CreateGlobal("UTPPSetMMInputDriven", "UTPPSetMMInputDriven", &Native_SetMMInputDriven);
     fInp->flags = flags;
     fInp->AddParam("Bool", "on");
     rtti->RegisterFunction(fInp);
 
-    auto* fTc = RED4ext::CGlobalFunction::Create("UTPPSetMMTransitionCost", "UTPPSetMMTransitionCost", &Native_SetMMTransitionCost);
+    auto* fTc = utpp::sdk::CreateGlobal("UTPPSetMMTransitionCost", "UTPPSetMMTransitionCost", &Native_SetMMTransitionCost);
     fTc->flags = flags;
     fTc->AddParam("Float", "cost");
     rtti->RegisterFunction(fTc);
 
-    auto* fCam = RED4ext::CGlobalFunction::Create("UTPPSetMMInputCameraRelative", "UTPPSetMMInputCameraRelative",
+    auto* fCam = utpp::sdk::CreateGlobal("UTPPSetMMInputCameraRelative", "UTPPSetMMInputCameraRelative",
                                                   &Native_SetMMInputCameraRelative);
     fCam->flags = flags;
     fCam->AddParam("Bool", "on");
     rtti->RegisterFunction(fCam);
 
-    auto* fFoot = RED4ext::CGlobalFunction::Create("UTPPSetMMFootLock", "UTPPSetMMFootLock", &Native_SetMMFootLock);
+    auto* fFoot = utpp::sdk::CreateGlobal("UTPPSetMMFootLock", "UTPPSetMMFootLock", &Native_SetMMFootLock);
     fFoot->flags = flags;
     fFoot->AddParam("Bool", "on");
     rtti->RegisterFunction(fFoot);
 
     // Phase 5.3c-2 (0.3.6)
-    auto* d1 = RED4ext::CGlobalFunction::Create("UTPPSetMMCurationMoving", "UTPPSetMMCurationMoving", &Native_SetMMCurationMoving);
+    auto* d1 = utpp::sdk::CreateGlobal("UTPPSetMMCurationMoving", "UTPPSetMMCurationMoving", &Native_SetMMCurationMoving);
     d1->flags = flags;
     d1->AddParam("Bool", "on");
     rtti->RegisterFunction(d1);
 
-    auto* d2 = RED4ext::CGlobalFunction::Create("UTPPSetMMSteerGap", "UTPPSetMMSteerGap", &Native_SetMMSteerGap);
+    auto* d2 = utpp::sdk::CreateGlobal("UTPPSetMMSteerGap", "UTPPSetMMSteerGap", &Native_SetMMSteerGap);
     d2->flags = flags;
     d2->AddParam("Float", "gapDeg");
     d2->SetReturnType("Bool");
     rtti->RegisterFunction(d2);
 
-    auto* d3 = RED4ext::CGlobalFunction::Create("UTPPSetMMStanceGuard", "UTPPSetMMStanceGuard", &Native_SetMMStanceGuard);
+    auto* d3 = utpp::sdk::CreateGlobal("UTPPSetMMStanceGuard", "UTPPSetMMStanceGuard", &Native_SetMMStanceGuard);
     d3->flags = flags;
     d3->AddParam("Bool", "on");
     d3->AddParam("Float", "minHalfWidthCm");
@@ -3597,18 +3477,18 @@ void PostRegisterTypes()
     rtti->RegisterFunction(d3);
 
     // Phase 5.3e (0.3.9)
-    auto* k1 = RED4ext::CGlobalFunction::Create("UTPPSetMMSlowWalkLoop", "UTPPSetMMSlowWalkLoop", &Native_SetMMSlowWalkLoop);
+    auto* k1 = utpp::sdk::CreateGlobal("UTPPSetMMSlowWalkLoop", "UTPPSetMMSlowWalkLoop", &Native_SetMMSlowWalkLoop);
     k1->flags = flags;
     k1->AddParam("Bool", "on");
     rtti->RegisterFunction(k1);
 
-    auto* k2 = RED4ext::CGlobalFunction::Create("UTPPSetMMStanceSmooth", "UTPPSetMMStanceSmooth", &Native_SetMMStanceSmooth);
+    auto* k2 = utpp::sdk::CreateGlobal("UTPPSetMMStanceSmooth", "UTPPSetMMStanceSmooth", &Native_SetMMStanceSmooth);
     k2->flags = flags;
     k2->AddParam("Float", "smoothTime");
     k2->SetReturnType("Bool");
     rtti->RegisterFunction(k2);
 
-    auto* k3 = RED4ext::CGlobalFunction::Create("UTPPSetMMStanceTransitionWindow", "UTPPSetMMStanceTransitionWindow",
+    auto* k3 = utpp::sdk::CreateGlobal("UTPPSetMMStanceTransitionWindow", "UTPPSetMMStanceTransitionWindow",
                                                 &Native_SetMMStanceTransitionWindow); // 0.5.2
     k3->flags = flags;
     k3->AddParam("Float", "seconds");
@@ -3616,40 +3496,40 @@ void PostRegisterTypes()
     rtti->RegisterFunction(k3);
 
     // 0.5.3 locomotion kill switches
-    auto* l1 = RED4ext::CGlobalFunction::Create("UTPPSetMMStickFilter", "UTPPSetMMStickFilter", &Native_SetMMStickFilter);
+    auto* l1 = utpp::sdk::CreateGlobal("UTPPSetMMStickFilter", "UTPPSetMMStickFilter", &Native_SetMMStickFilter);
     l1->flags = flags;
     l1->AddParam("Bool", "on");
     rtti->RegisterFunction(l1);
-    auto* l2 = RED4ext::CGlobalFunction::Create("UTPPSetMMFamilyRate", "UTPPSetMMFamilyRate", &Native_SetMMFamilyRate);
+    auto* l2 = utpp::sdk::CreateGlobal("UTPPSetMMFamilyRate", "UTPPSetMMFamilyRate", &Native_SetMMFamilyRate);
     l2->flags = flags;
     l2->AddParam("Bool", "on");
     rtti->RegisterFunction(l2);
-    auto* l3 = RED4ext::CGlobalFunction::Create("UTPPSetMMStartRules", "UTPPSetMMStartRules", &Native_SetMMStartRules);
+    auto* l3 = utpp::sdk::CreateGlobal("UTPPSetMMStartRules", "UTPPSetMMStartRules", &Native_SetMMStartRules);
     l3->flags = flags;
     l3->AddParam("Bool", "on");
     rtti->RegisterFunction(l3);
     // 0.5.4
-    auto* l4 = RED4ext::CGlobalFunction::Create("UTPPSetMMSpeedBands", "UTPPSetMMSpeedBands", &Native_SetMMSpeedBands);
+    auto* l4 = utpp::sdk::CreateGlobal("UTPPSetMMSpeedBands", "UTPPSetMMSpeedBands", &Native_SetMMSpeedBands);
     l4->flags = flags;
     l4->AddParam("Bool", "on");
     rtti->RegisterFunction(l4);
     // 0.5.6
-    auto* l5 = RED4ext::CGlobalFunction::Create("UTPPSetMMGateDebounce", "UTPPSetMMGateDebounce", &Native_SetMMGateDebounce);
+    auto* l5 = utpp::sdk::CreateGlobal("UTPPSetMMGateDebounce", "UTPPSetMMGateDebounce", &Native_SetMMGateDebounce);
     l5->flags = flags;
     l5->AddParam("Float", "seconds");
     l5->SetReturnType("Bool");
     rtti->RegisterFunction(l5);
-    auto* l6 = RED4ext::CGlobalFunction::Create("UTPPSetMMCrouchRules", "UTPPSetMMCrouchRules", &Native_SetMMCrouchRules);
+    auto* l6 = utpp::sdk::CreateGlobal("UTPPSetMMCrouchRules", "UTPPSetMMCrouchRules", &Native_SetMMCrouchRules);
     l6->flags = flags;
     l6->AddParam("Bool", "on");
     rtti->RegisterFunction(l6);
     // 0.5.8 float switches
-    auto* l7 = RED4ext::CGlobalFunction::Create("UTPPSetMMSpeedCap", "UTPPSetMMSpeedCap", &Native_SetMMSpeedCap);
+    auto* l7 = utpp::sdk::CreateGlobal("UTPPSetMMSpeedCap", "UTPPSetMMSpeedCap", &Native_SetMMSpeedCap);
     l7->flags = flags;
     l7->AddParam("Float", "factor");
     l7->SetReturnType("Bool");
     rtti->RegisterFunction(l7);
-    auto* l8 = RED4ext::CGlobalFunction::Create("UTPPSetMMCostCap", "UTPPSetMMCostCap", &Native_SetMMCostCap);
+    auto* l8 = utpp::sdk::CreateGlobal("UTPPSetMMCostCap", "UTPPSetMMCostCap", &Native_SetMMCostCap);
     l8->flags = flags;
     l8->AddParam("Float", "cost");
     l8->SetReturnType("Bool");
@@ -3659,7 +3539,7 @@ void PostRegisterTypes()
         struct Bool057
         {
             const char* name;
-            RED4ext::ScriptingFunction_t<void*> fn;
+            utpp::sdk::Native<void*> fn;
         };
         const Bool057 fns[] = {{"UTPPSetMMCrouchDirTag", &Native_SetMMCrouchDirTag},
                                {"UTPPSetMMStanceOnce", &Native_SetMMStanceOnce},
@@ -3690,7 +3570,7 @@ void PostRegisterTypes()
                                {"UTPPSetMMHoldPose", &Native_SetMMHoldPose}};
         for (const Bool057& b : fns)
         {
-            auto* f = RED4ext::CGlobalFunction::Create(b.name, b.name, b.fn);
+            auto* f = utpp::sdk::CreateGlobal(b.name, b.name, b.fn);
             f->flags = flags;
             f->AddParam("Bool", "on");
             rtti->RegisterFunction(f);
@@ -3699,20 +3579,20 @@ void PostRegisterTypes()
 
     // 0.5.9
     {
-        auto* c1 = RED4ext::CGlobalFunction::Create("UTPPSetMMOffsetCatchupParams", "UTPPSetMMOffsetCatchupParams",
+        auto* c1 = utpp::sdk::CreateGlobal("UTPPSetMMOffsetCatchupParams", "UTPPSetMMOffsetCatchupParams",
                                                     &Native_SetMMOffsetCatchupParams);
         c1->flags = flags;
         for (const char* p : {"maxDistance", "catchupTime", "softDistance", "catchupHalflife"})
             c1->AddParam("Float", p);
         c1->SetReturnType("Bool");
         rtti->RegisterFunction(c1);
-        auto* c2 = RED4ext::CGlobalFunction::Create("UTPPSetMMFootSlipParams", "UTPPSetMMFootSlipParams", &Native_SetMMFootSlipParams);
+        auto* c2 = utpp::sdk::CreateGlobal("UTPPSetMMFootSlipParams", "UTPPSetMMFootSlipParams", &Native_SetMMFootSlipParams);
         c2->flags = flags;
         c2->AddParam("Float", "slipStart");
         c2->AddParam("Float", "slipHalflife");
         c2->SetReturnType("Bool");
         rtti->RegisterFunction(c2);
-        auto* c3 = RED4ext::CGlobalFunction::Create("UTPPMMDecelTarget", "UTPPMMDecelTarget", &Native_MMDecelTarget);
+        auto* c3 = utpp::sdk::CreateGlobal("UTPPMMDecelTarget", "UTPPMMDecelTarget", &Native_MMDecelTarget);
         c3->flags = flags;
         c3->AddParam("Float", "baseDecel");
         c3->AddParam("Float", "appliedMul");
@@ -3722,16 +3602,16 @@ void PostRegisterTypes()
 
     // 0.6.0
     {
-        auto* f060a = RED4ext::CGlobalFunction::Create("UTPPSetMMStanceClipMinSpeed", "UTPPSetMMStanceClipMinSpeed",
+        auto* f060a = utpp::sdk::CreateGlobal("UTPPSetMMStanceClipMinSpeed", "UTPPSetMMStanceClipMinSpeed",
                                                     &Native_SetMMStanceClipMinSpeed);
         f060a->flags = flags;
         f060a->AddParam("Float", "mps");
         f060a->SetReturnType("Bool");
         rtti->RegisterFunction(f060a);
-        auto* f060b = RED4ext::CGlobalFunction::Create("UTPPMMMountEvent", "UTPPMMMountEvent", &Native_MMMountEvent);
+        auto* f060b = utpp::sdk::CreateGlobal("UTPPMMMountEvent", "UTPPMMMountEvent", &Native_MMMountEvent);
         f060b->flags = flags;
         rtti->RegisterFunction(f060b);
-        auto* f060bk = RED4ext::CGlobalFunction::Create("UTPPMMMountEventKind", "UTPPMMMountEventKind", &Native_MMMountEventKind);
+        auto* f060bk = utpp::sdk::CreateGlobal("UTPPMMMountEventKind", "UTPPMMMountEventKind", &Native_MMMountEventKind);
         f060bk->flags = flags;
         f060bk->AddParam("Bool", "isCar");
         rtti->RegisterFunction(f060bk);
@@ -3739,7 +3619,7 @@ void PostRegisterTypes()
 
     // 0.6.2
     {
-        auto* f062a = RED4ext::CGlobalFunction::Create("UTPPSetMMUpperMaskStates", "UTPPSetMMUpperMaskStates",
+        auto* f062a = utpp::sdk::CreateGlobal("UTPPSetMMUpperMaskStates", "UTPPSetMMUpperMaskStates",
                                                     &Native_SetMMUpperMaskStates);
         f062a->flags = flags;
         f062a->AddParam("Int32", "bits");
@@ -3749,20 +3629,20 @@ void PostRegisterTypes()
 
     // 0.6.3 aim offset
     {
-        auto* a063a = RED4ext::CGlobalFunction::Create("UTPPSetAimTarget", "UTPPSetAimTarget", &Native_SetAimTarget);
+        auto* a063a = utpp::sdk::CreateGlobal("UTPPSetAimTarget", "UTPPSetAimTarget", &Native_SetAimTarget);
         a063a->flags = flags;
         a063a->AddParam("Vector4", "camPos");
         a063a->AddParam("Vector4", "camFwd");
         a063a->AddParam("Bool", "enabled");
         rtti->RegisterFunction(a063a);
         auto*cameraTarget =
-            RED4ext::CGlobalFunction::Create("UTPPSetCameraTarget", "UTPPSetCameraTarget", &Native_SetCameraTarget);
+            utpp::sdk::CreateGlobal("UTPPSetCameraTarget", "UTPPSetCameraTarget", &Native_SetCameraTarget);
         cameraTarget->flags = flags;
         cameraTarget->AddParam("Vector4", "camPos");
         cameraTarget->AddParam("Vector4", "camFwd");
         cameraTarget->AddParam("Bool", "enabled");
         rtti->RegisterFunction(cameraTarget);
-        auto* a063b = RED4ext::CGlobalFunction::Create("UTPPSetAimOffsetParams", "UTPPSetAimOffsetParams",
+        auto* a063b = utpp::sdk::CreateGlobal("UTPPSetAimOffsetParams", "UTPPSetAimOffsetParams",
                                                     &Native_SetAimOffsetParams);
         a063b->flags = flags;
         a063b->AddParam("Float", "maxYawDeg");
@@ -3770,12 +3650,12 @@ void PostRegisterTypes()
         a063b->AddParam("Float", "smoothHz");
         a063b->SetReturnType("Bool");
         rtti->RegisterFunction(a063b);
-        auto* a063c = RED4ext::CGlobalFunction::Create("UTPPSetAimOffsetAxis", "UTPPSetAimOffsetAxis", &Native_SetAimOffsetAxis);
+        auto* a063c = utpp::sdk::CreateGlobal("UTPPSetAimOffsetAxis", "UTPPSetAimOffsetAxis", &Native_SetAimOffsetAxis);
         a063c->flags = flags;
         a063c->AddParam("Int32", "axis");
         a063c->SetReturnType("Bool");
         rtti->RegisterFunction(a063c);
-        auto* a063d = RED4ext::CGlobalFunction::Create("UTPPAimOffsetStatus", "UTPPAimOffsetStatus", &Native_AimOffsetStatus);
+        auto* a063d = utpp::sdk::CreateGlobal("UTPPAimOffsetStatus", "UTPPAimOffsetStatus", &Native_AimOffsetStatus);
         a063d->flags = flags;
         a063d->SetReturnType("String");
         rtti->RegisterFunction(a063d);
@@ -3783,68 +3663,68 @@ void PostRegisterTypes()
 
     // melee full body + melee aim tilt (2026-11-09)
     {
-        auto* mfb = RED4ext::CGlobalFunction::Create("UTPPSetMeleeFullBody", "UTPPSetMeleeFullBody", &Native_SetMeleeFullBody);
+        auto* mfb = utpp::sdk::CreateGlobal("UTPPSetMeleeFullBody", "UTPPSetMeleeFullBody", &Native_SetMeleeFullBody);
         mfb->flags = flags;
         mfb->AddParam("Bool", "enabled");
         rtti->RegisterFunction(mfb);
-        auto* mfs = RED4ext::CGlobalFunction::Create("UTPPSetMeleeFullBodySetting", "UTPPSetMeleeFullBodySetting",
+        auto* mfs = utpp::sdk::CreateGlobal("UTPPSetMeleeFullBodySetting", "UTPPSetMeleeFullBodySetting",
                                                      &Native_SetMeleeFullBodySetting);
         mfs->flags = flags;
         mfs->AddParam("Bool", "on");
         rtti->RegisterFunction(mfs);
-        auto* mfp = RED4ext::CGlobalFunction::Create("UTPPSetMeleeFullPoseSetting", "UTPPSetMeleeFullPoseSetting",
+        auto* mfp = utpp::sdk::CreateGlobal("UTPPSetMeleeFullPoseSetting", "UTPPSetMeleeFullPoseSetting",
                                                      &Native_SetMeleeFullPoseSetting);
         mfp->flags = flags;
         mfp->AddParam("Bool", "on");
         rtti->RegisterFunction(mfp);
-        auto* mpw = RED4ext::CGlobalFunction::Create("UTPPSetMeleePoseWeapon", "UTPPSetMeleePoseWeapon", &Native_SetMeleePoseWeapon);
+        auto* mpw = utpp::sdk::CreateGlobal("UTPPSetMeleePoseWeapon", "UTPPSetMeleePoseWeapon", &Native_SetMeleePoseWeapon);
         mpw->flags = flags;
         mpw->AddParam("CName", "variable");
         rtti->RegisterFunction(mpw);
-        auto* map = RED4ext::CGlobalFunction::Create("UTPPSetMeleeAimParams", "UTPPSetMeleeAimParams", &Native_SetMeleeAimParams);
+        auto* map = utpp::sdk::CreateGlobal("UTPPSetMeleeAimParams", "UTPPSetMeleeAimParams", &Native_SetMeleeAimParams);
         map->flags = flags;
         map->AddParam("Float", "maxUpDeg");
         map->AddParam("Float", "maxDownDeg");
         map->AddParam("Float", "smoothHz");
         map->SetReturnType("Bool");
         rtti->RegisterFunction(map);
-        auto* mst = RED4ext::CGlobalFunction::Create("UTPPMeleeStatus", "UTPPMeleeStatus", &Native_MeleeStatus);
+        auto* mst = utpp::sdk::CreateGlobal("UTPPMeleeStatus", "UTPPMeleeStatus", &Native_MeleeStatus);
         mst->flags = flags;
         mst->SetReturnType("String");
         rtti->RegisterFunction(mst);
         // round 3 (2026-11-09): full-body allowed states, guard, melee aim target
-        auto* mfst = RED4ext::CGlobalFunction::Create("UTPPSetMeleeFullBodyStates", "UTPPSetMeleeFullBodyStates",
+        auto* mfst = utpp::sdk::CreateGlobal("UTPPSetMeleeFullBodyStates", "UTPPSetMeleeFullBodyStates",
                                                       &Native_SetMeleeFullBodyStates);
         mfst->flags = flags;
         mfst->AddParam("Int32", "mask");
         mfst->SetReturnType("Bool");
         rtti->RegisterFunction(mfst);
-        auto* mg = RED4ext::CGlobalFunction::Create("UTPPSetMeleeGuard", "UTPPSetMeleeGuard", &Native_SetMeleeGuard);
+        auto* mg = utpp::sdk::CreateGlobal("UTPPSetMeleeGuard", "UTPPSetMeleeGuard", &Native_SetMeleeGuard);
         mg->flags = flags;
         mg->AddParam("Bool", "enabled");
         rtti->RegisterFunction(mg);
-        auto* mgs = RED4ext::CGlobalFunction::Create("UTPPSetMeleeGuardSetting", "UTPPSetMeleeGuardSetting",
+        auto* mgs = utpp::sdk::CreateGlobal("UTPPSetMeleeGuardSetting", "UTPPSetMeleeGuardSetting",
                                                      &Native_SetMeleeGuardSetting);
         mgs->flags = flags;
         mgs->AddParam("Bool", "on");
         rtti->RegisterFunction(mgs);
-        auto* mgf = RED4ext::CGlobalFunction::Create("UTPPSetMeleeGuardFullSetting", "UTPPSetMeleeGuardFullSetting",
+        auto* mgf = utpp::sdk::CreateGlobal("UTPPSetMeleeGuardFullSetting", "UTPPSetMeleeGuardFullSetting",
                                                      &Native_SetMeleeGuardFullSetting);
         mgf->flags = flags;
         mgf->AddParam("Bool", "on");
         rtti->RegisterFunction(mgf);
-        auto* mgt = RED4ext::CGlobalFunction::Create("UTPPSetMeleeGuardAimTiltSetting", "UTPPSetMeleeGuardAimTiltSetting",
+        auto* mgt = utpp::sdk::CreateGlobal("UTPPSetMeleeGuardAimTiltSetting", "UTPPSetMeleeGuardAimTiltSetting",
                                                      &Native_SetMeleeGuardAimTiltSetting);
         mgt->flags = flags;
         mgt->AddParam("Bool", "on");
         rtti->RegisterFunction(mgt);
-        auto* mat = RED4ext::CGlobalFunction::Create("UTPPSetMeleeAimTarget", "UTPPSetMeleeAimTarget", &Native_SetMeleeAimTarget);
+        auto* mat = utpp::sdk::CreateGlobal("UTPPSetMeleeAimTarget", "UTPPSetMeleeAimTarget", &Native_SetMeleeAimTarget);
         mat->flags = flags;
         mat->AddParam("Vector4", "feet");
         mat->AddParam("Bool", "valid");
         rtti->RegisterFunction(mat);
         // head look layer: the decision of utpp_core (target, weight, mode, chest, maxYaw) and its status line
-        auto* hls = RED4ext::CGlobalFunction::Create("UTPPSetHeadLook", "UTPPSetHeadLook", &Native_SetHeadLook);
+        auto* hls = utpp::sdk::CreateGlobal("UTPPSetHeadLook", "UTPPSetHeadLook", &Native_SetHeadLook);
         hls->flags = flags;
         hls->AddParam("Vector4", "target");
         hls->AddParam("Float", "weight");
@@ -3853,7 +3733,7 @@ void PostRegisterTypes()
         hls->AddParam("Float", "maxYawDeg");
         hls->SetReturnType("Bool");
         rtti->RegisterFunction(hls);
-        auto* hlst = RED4ext::CGlobalFunction::Create("UTPPHeadLookStatus", "UTPPHeadLookStatus", &Native_HeadLookStatus);
+        auto* hlst = utpp::sdk::CreateGlobal("UTPPHeadLookStatus", "UTPPHeadLookStatus", &Native_HeadLookStatus);
         hlst->flags = flags;
         hlst->SetReturnType("String");
         rtti->RegisterFunction(hlst);
@@ -3861,18 +3741,18 @@ void PostRegisterTypes()
 
     // 0.6.4 turn rate
     {
-        auto* t064a = RED4ext::CGlobalFunction::Create("UTPPSetMMTurnRate", "UTPPSetMMTurnRate", &Native_SetMMTurnRate);
+        auto* t064a = utpp::sdk::CreateGlobal("UTPPSetMMTurnRate", "UTPPSetMMTurnRate", &Native_SetMMTurnRate);
         t064a->flags = flags;
         t064a->AddParam("Bool", "on");
         rtti->RegisterFunction(t064a);
-        auto* t064b = RED4ext::CGlobalFunction::Create("UTPPSetMMTurnRateParams", "UTPPSetMMTurnRateParams",
+        auto* t064b = utpp::sdk::CreateGlobal("UTPPSetMMTurnRateParams", "UTPPSetMMTurnRateParams",
                                                        &Native_SetMMTurnRateParams);
         t064b->flags = flags;
         t064b->AddParam("Float", "min");
         t064b->AddParam("Float", "max");
         t064b->SetReturnType("Bool");
         rtti->RegisterFunction(t064b);
-        auto* t064c = RED4ext::CGlobalFunction::Create("UTPPMMTurnRateStatus", "UTPPMMTurnRateStatus", &Native_MMTurnRateStatus);
+        auto* t064c = utpp::sdk::CreateGlobal("UTPPMMTurnRateStatus", "UTPPMMTurnRateStatus", &Native_MMTurnRateStatus);
         t064c->flags = flags;
         t064c->SetReturnType("String");
         rtti->RegisterFunction(t064c);
@@ -3880,34 +3760,34 @@ void PostRegisterTypes()
 
     // 0.6.4 item render plane
     {
-        auto* p064a = RED4ext::CGlobalFunction::Create("UTPPSetItemRenderPlane", "UTPPSetItemRenderPlane",
+        auto* p064a = utpp::sdk::CreateGlobal("UTPPSetItemRenderPlane", "UTPPSetItemRenderPlane",
                                                        &Native_SetItemRenderPlane);
         p064a->flags = flags;
         p064a->AddParam("handle:gameItemObject", "item");
         p064a->AddParam("Int32", "plane");
         p064a->SetReturnType("Bool");
         rtti->RegisterFunction(p064a);
-        auto* p064b = RED4ext::CGlobalFunction::Create("UTPPSetItemPlaneOverride", "UTPPSetItemPlaneOverride",
+        auto* p064b = utpp::sdk::CreateGlobal("UTPPSetItemPlaneOverride", "UTPPSetItemPlaneOverride",
                                                        &Native_SetItemPlaneOverride);
         p064b->flags = flags;
         p064b->AddParam("Bool", "on");
         p064b->SetReturnType("Bool");
         rtti->RegisterFunction(p064b);
-        auto* p064c = RED4ext::CGlobalFunction::Create("UTPPItemPlaneNativeStatus", "UTPPItemPlaneNativeStatus",
+        auto* p064c = utpp::sdk::CreateGlobal("UTPPItemPlaneNativeStatus", "UTPPItemPlaneNativeStatus",
                                                        &Native_ItemPlaneNativeStatus);
         p064c->flags = flags;
         p064c->SetReturnType("String");
         rtti->RegisterFunction(p064c);
-        auto* p064d = RED4ext::CGlobalFunction::Create("UTPPItemPlaneReapply", "UTPPItemPlaneReapply", &Native_ItemPlaneReapply);
+        auto* p064d = utpp::sdk::CreateGlobal("UTPPItemPlaneReapply", "UTPPItemPlaneReapply", &Native_ItemPlaneReapply);
         p064d->flags = flags;
         p064d->SetReturnType("Int32");
         rtti->RegisterFunction(p064d);
-        auto* p064e = RED4ext::CGlobalFunction::Create("UTPPItemPlaneDump", "UTPPItemPlaneDump", &Native_ItemPlaneDump);
+        auto* p064e = utpp::sdk::CreateGlobal("UTPPItemPlaneDump", "UTPPItemPlaneDump", &Native_ItemPlaneDump);
         p064e->flags = flags;
         p064e->AddParam("Int32", "max");
         p064e->SetReturnType("String");
         rtti->RegisterFunction(p064e);
-        auto* p064f = RED4ext::CGlobalFunction::Create("UTPPItemPlaneDumpPlayer", "UTPPItemPlaneDumpPlayer",
+        auto* p064f = utpp::sdk::CreateGlobal("UTPPItemPlaneDumpPlayer", "UTPPItemPlaneDumpPlayer",
                                                        &Native_ItemPlaneDumpPlayer);
         p064f->flags = flags;
         p064f->AddParam("Int32", "max");
@@ -3920,42 +3800,42 @@ void PostRegisterTypes()
 
     // 0.6.5 game look write
     {
-        auto* g065a = RED4ext::CGlobalFunction::Create("UTPPSetGameLook", "UTPPSetGameLook", &Native_SetGameLook);
+        auto* g065a = utpp::sdk::CreateGlobal("UTPPSetGameLook", "UTPPSetGameLook", &Native_SetGameLook);
         g065a->flags = flags;
         g065a->AddParam("Float", "worldYawDeg");
         g065a->AddParam("Float", "pitchDeg");
         g065a->AddParam("Float", "entityYawAheadDeg", false, true); // 0.6.5b, optional (2-argument callers keep working)
         g065a->SetReturnType("Bool");
         rtti->RegisterFunction(g065a);
-        auto* g065b = RED4ext::CGlobalFunction::Create("UTPPStopGameLook", "UTPPStopGameLook", &Native_StopGameLook);
+        auto* g065b = utpp::sdk::CreateGlobal("UTPPStopGameLook", "UTPPStopGameLook", &Native_StopGameLook);
         g065b->flags = flags;
         g065b->SetReturnType("Bool");
         rtti->RegisterFunction(g065b);
-        auto* g065c = RED4ext::CGlobalFunction::Create("UTPPGameLookStatus", "UTPPGameLookStatus", &Native_GameLookStatus);
+        auto* g065c = utpp::sdk::CreateGlobal("UTPPGameLookStatus", "UTPPGameLookStatus", &Native_GameLookStatus);
         g065c->flags = flags;
         g065c->SetReturnType("String");
         rtti->RegisterFunction(g065c);
         // 2026-10-28 vehicle exit look zeroing (scripts/utpp_gamelook_exit.reds)
         auto* g065d =
-            RED4ext::CGlobalFunction::Create("UTPPGameLookVehicleExit", "UTPPGameLookVehicleExit", &Native_GameLookVehicleExit);
+            utpp::sdk::CreateGlobal("UTPPGameLookVehicleExit", "UTPPGameLookVehicleExit", &Native_GameLookVehicleExit);
         g065d->flags = flags;
         g065d->AddParam("Bool", "utppTpp");
         g065d->AddParam("Int32", "rideTpp");
         g065d->SetReturnType("Bool");
         rtti->RegisterFunction(g065d);
         // traversal look hold (traversal.keepFacing; scripts/utpp.reds)
-        auto* g065e = RED4ext::CGlobalFunction::Create("UTPPSetMMTraversalKeepFacing", "UTPPSetMMTraversalKeepFacing",
+        auto* g065e = utpp::sdk::CreateGlobal("UTPPSetMMTraversalKeepFacing", "UTPPSetMMTraversalKeepFacing",
                                                        &Native_SetMMTraversalKeepFacing);
         g065e->flags = flags;
         g065e->AddParam("Bool", "on");
         g065e->SetReturnType("Bool");
         rtti->RegisterFunction(g065e);
-        auto* g065f = RED4ext::CGlobalFunction::Create("UTPPMMTraversalKeepFacing", "UTPPMMTraversalKeepFacing",
+        auto* g065f = utpp::sdk::CreateGlobal("UTPPMMTraversalKeepFacing", "UTPPMMTraversalKeepFacing",
                                                        &Native_MMTraversalKeepFacing);
         g065f->flags = flags;
         g065f->SetReturnType("Bool");
         rtti->RegisterFunction(g065f);
-        auto* g065g = RED4ext::CGlobalFunction::Create("UTPPGameLookTraversalStart", "UTPPGameLookTraversalStart",
+        auto* g065g = utpp::sdk::CreateGlobal("UTPPGameLookTraversalStart", "UTPPGameLookTraversalStart",
                                                        &Native_GameLookTraversalStart);
         g065g->flags = flags;
         g065g->AddParam("Bool", "utppTpp");
@@ -3965,7 +3845,7 @@ void PostRegisterTypes()
 
     // loco P0 derived class data recompute
     {
-        auto* lp0 = RED4ext::CGlobalFunction::Create("UTPPSetMMDerivedRecompute", "UTPPSetMMDerivedRecompute",
+        auto* lp0 = utpp::sdk::CreateGlobal("UTPPSetMMDerivedRecompute", "UTPPSetMMDerivedRecompute",
                                                      &Native_SetMMDerivedRecompute);
         lp0->flags = flags;
         lp0->AddParam("Bool", "on");
@@ -3974,16 +3854,16 @@ void PostRegisterTypes()
 
     // loco C0 feet diagnostics / C1a crouch idle curation
     {
-        auto* lc0 = RED4ext::CGlobalFunction::Create("UTPPSetMMFeetDiag", "UTPPSetMMFeetDiag", &Native_SetMMFeetDiag);
+        auto* lc0 = utpp::sdk::CreateGlobal("UTPPSetMMFeetDiag", "UTPPSetMMFeetDiag", &Native_SetMMFeetDiag);
         lc0->flags = flags;
         lc0->AddParam("Bool", "on");
         rtti->RegisterFunction(lc0);
-        auto* lc1 = RED4ext::CGlobalFunction::Create("UTPPSetMMCrouchIdleExclude", "UTPPSetMMCrouchIdleExclude",
+        auto* lc1 = utpp::sdk::CreateGlobal("UTPPSetMMCrouchIdleExclude", "UTPPSetMMCrouchIdleExclude",
                                                      &Native_SetMMCrouchIdleExclude);
         lc1->flags = flags;
         lc1->AddParam("Bool", "on");
         rtti->RegisterFunction(lc1);
-        auto* lc2 = RED4ext::CGlobalFunction::Create("UTPPSetMMCrouchExcludeTags", "UTPPSetMMCrouchExcludeTags",
+        auto* lc2 = utpp::sdk::CreateGlobal("UTPPSetMMCrouchExcludeTags", "UTPPSetMMCrouchExcludeTags",
                                                      &Native_SetMMCrouchExcludeTags);
         lc2->flags = flags;
         lc2->AddParam("String", "tags");
@@ -3993,7 +3873,7 @@ void PostRegisterTypes()
 
     // stage standstill idle
     {
-        auto* ih = RED4ext::CGlobalFunction::Create("UTPPSetMMIdleHold", "UTPPSetMMIdleHold", &Native_SetMMIdleHold);
+        auto* ih = utpp::sdk::CreateGlobal("UTPPSetMMIdleHold", "UTPPSetMMIdleHold", &Native_SetMMIdleHold);
         ih->flags = flags;
         ih->AddParam("Bool", "on");
         rtti->RegisterFunction(ih);
@@ -4001,12 +3881,12 @@ void PostRegisterTypes()
 
     // loco C1b plant / replant
     {
-        auto* lr0 = RED4ext::CGlobalFunction::Create("UTPPSetMMFootReplant", "UTPPSetMMFootReplant", &Native_SetMMFootReplant);
+        auto* lr0 = utpp::sdk::CreateGlobal("UTPPSetMMFootReplant", "UTPPSetMMFootReplant", &Native_SetMMFootReplant);
         lr0->flags = flags;
         lr0->AddParam("Int32", "mask");
         lr0->SetReturnType("Bool");
         rtti->RegisterFunction(lr0);
-        auto* lr1 = RED4ext::CGlobalFunction::Create("UTPPSetMMFootReplantParams", "UTPPSetMMFootReplantParams",
+        auto* lr1 = utpp::sdk::CreateGlobal("UTPPSetMMFootReplantParams", "UTPPSetMMFootReplantParams",
                                                      &Native_SetMMFootReplantParams);
         lr1->flags = flags;
         lr1->AddParam("Float", "radius");
@@ -4021,7 +3901,7 @@ void PostRegisterTypes()
     }
     // batch 2 knee fix
     {
-        auto* kf = RED4ext::CGlobalFunction::Create("UTPPSetMMKneeFix", "UTPPSetMMKneeFix", &Native_SetMMKneeFix);
+        auto* kf = utpp::sdk::CreateGlobal("UTPPSetMMKneeFix", "UTPPSetMMKneeFix", &Native_SetMMKneeFix);
         kf->flags = flags;
         kf->AddParam("Int32", "mask");
         kf->SetReturnType("Bool");
@@ -4030,12 +3910,12 @@ void PostRegisterTypes()
 
     // opt-in head lead
     {
-        auto* hl = RED4ext::CGlobalFunction::Create("UTPPSetMMHeadLead", "UTPPSetMMHeadLead", &Native_SetMMHeadLead);
+        auto* hl = utpp::sdk::CreateGlobal("UTPPSetMMHeadLead", "UTPPSetMMHeadLead", &Native_SetMMHeadLead);
         hl->flags = flags;
         hl->AddParam("Bool", "on");
         hl->SetReturnType("Bool");
         rtti->RegisterFunction(hl);
-        auto* hp = RED4ext::CGlobalFunction::Create("UTPPSetMMHeadLeadParams", "UTPPSetMMHeadLeadParams", &Native_SetMMHeadLeadParams);
+        auto* hp = utpp::sdk::CreateGlobal("UTPPSetMMHeadLeadParams", "UTPPSetMMHeadLeadParams", &Native_SetMMHeadLeadParams);
         hp->flags = flags;
         hp->AddParam("Float", "leadDeg");
         hp->AddParam("Float", "maxDeg");
@@ -4045,7 +3925,7 @@ void PostRegisterTypes()
 
     // feminine figure switch
     {
-        auto* ff = RED4ext::CGlobalFunction::Create("UTPPSetMotionFeminineFigure", "UTPPSetMotionFeminineFigure", &Native_SetMotionFeminineFigure);
+        auto* ff = utpp::sdk::CreateGlobal("UTPPSetMotionFeminineFigure", "UTPPSetMotionFeminineFigure", &Native_SetMotionFeminineFigure);
         ff->flags = flags;
         ff->AddParam("Bool", "on");
         ff->SetReturnType("Bool");
@@ -4054,7 +3934,7 @@ void PostRegisterTypes()
 
     // feminine shoulder narrowing
     {
-        auto* sn = RED4ext::CGlobalFunction::Create("UTPPSetMotionShoulderNarrow", "UTPPSetMotionShoulderNarrow", &Native_SetMotionShoulderNarrow);
+        auto* sn = utpp::sdk::CreateGlobal("UTPPSetMotionShoulderNarrow", "UTPPSetMotionShoulderNarrow", &Native_SetMotionShoulderNarrow);
         sn->flags = flags;
         sn->AddParam("Float", "cm");
         sn->SetReturnType("Bool");
@@ -4063,7 +3943,7 @@ void PostRegisterTypes()
 
     // run pelvis yaw trim
     {
-        auto* pt = RED4ext::CGlobalFunction::Create("UTPPSetMotionPelvisYawTrim", "UTPPSetMotionPelvisYawTrim", &Native_SetMotionPelvisYawTrim);
+        auto* pt = utpp::sdk::CreateGlobal("UTPPSetMotionPelvisYawTrim", "UTPPSetMotionPelvisYawTrim", &Native_SetMotionPelvisYawTrim);
         pt->flags = flags;
         pt->AddParam("Float", "deg");
         pt->SetReturnType("Bool");
@@ -4072,12 +3952,12 @@ void PostRegisterTypes()
 
     // v2 barrel pitch loop + muzzle length
     {
-        auto* bl = RED4ext::CGlobalFunction::Create("UTPPSetMotionBarrelLoop", "UTPPSetMotionBarrelLoop", &Native_SetMotionBarrelLoop);
+        auto* bl = utpp::sdk::CreateGlobal("UTPPSetMotionBarrelLoop", "UTPPSetMotionBarrelLoop", &Native_SetMotionBarrelLoop);
         bl->flags = flags;
         bl->AddParam("Bool", "on");
         bl->SetReturnType("Bool");
         rtti->RegisterFunction(bl);
-        auto* bm = RED4ext::CGlobalFunction::Create("UTPPSetMotionBarrelMuzzle", "UTPPSetMotionBarrelMuzzle", &Native_SetMotionBarrelMuzzle);
+        auto* bm = utpp::sdk::CreateGlobal("UTPPSetMotionBarrelMuzzle", "UTPPSetMotionBarrelMuzzle", &Native_SetMotionBarrelMuzzle);
         bm->flags = flags;
         bm->AddParam("Float", "len");
         bm->SetReturnType("Bool");
@@ -4086,7 +3966,7 @@ void PostRegisterTypes()
 
     // v2 slide feed
     {
-        auto* sl = RED4ext::CGlobalFunction::Create("UTPPSetMotionSlide", "UTPPSetMotionSlide", &Native_SetMotionSlide);
+        auto* sl = utpp::sdk::CreateGlobal("UTPPSetMotionSlide", "UTPPSetMotionSlide", &Native_SetMotionSlide);
         sl->flags = flags;
         sl->AddParam("Bool", "on");
         sl->SetReturnType("Bool");
@@ -4096,7 +3976,7 @@ void PostRegisterTypes()
     // magazine top-up gesture (declaration: scripts/utpp_motion.reds UTPPFeedMotionMagTap; keep them in sync - a declared native without a
     // registration breaks the scripts)
     {
-        auto* mt = RED4ext::CGlobalFunction::Create("UTPPFeedMotionMagTap", "UTPPFeedMotionMagTap", &Native_FeedMotionMagTap);
+        auto* mt = utpp::sdk::CreateGlobal("UTPPFeedMotionMagTap", "UTPPFeedMotionMagTap", &Native_FeedMotionMagTap);
         mt->flags = flags;
         mt->SetReturnType("Bool");
         rtti->RegisterFunction(mt);
@@ -4105,29 +3985,29 @@ void PostRegisterTypes()
     // Shooter mode + H2 safeguard (declarations: scripts/utpp_motion.reds UTPPSetMotionShooterMode / UTPPSetMotionH2Guard / UTPPMotionShooterModeLive,
     // scripts/utpp.reds UTPPMotionShooterModeSpeedMul; keep them in sync - a declared native without a registration breaks the scripts)
     {
-        auto* fn = RED4ext::CGlobalFunction::Create("UTPPSetMotionShooterMode", "UTPPSetMotionShooterMode", &Native_SetMotionShooterMode);
+        auto* fn = utpp::sdk::CreateGlobal("UTPPSetMotionShooterMode", "UTPPSetMotionShooterMode", &Native_SetMotionShooterMode);
         fn->flags = flags;
         fn->AddParam("Bool", "on");
         fn->SetReturnType("Bool");
         rtti->RegisterFunction(fn);
-        auto* hg = RED4ext::CGlobalFunction::Create("UTPPSetMotionH2Guard", "UTPPSetMotionH2Guard", &Native_SetMotionH2Guard);
+        auto* hg = utpp::sdk::CreateGlobal("UTPPSetMotionH2Guard", "UTPPSetMotionH2Guard", &Native_SetMotionH2Guard);
         hg->flags = flags;
         hg->AddParam("Bool", "on");
         hg->SetReturnType("Bool");
         rtti->RegisterFunction(hg);
-        auto* hl = RED4ext::CGlobalFunction::Create("UTPPSetMotionHipLease", "UTPPSetMotionHipLease", &Native_SetMotionHipLease);
+        auto* hl = utpp::sdk::CreateGlobal("UTPPSetMotionHipLease", "UTPPSetMotionHipLease", &Native_SetMotionHipLease);
         hl->flags = flags;
         hl->AddParam("Bool", "on");
         hl->SetReturnType("Bool");
         rtti->RegisterFunction(hl);
-        auto* sm = RED4ext::CGlobalFunction::Create("UTPPMotionShooterModeSpeedMul", "UTPPMotionShooterModeSpeedMul", &Native_MotionShooterModeSpeedMul);
+        auto* sm = utpp::sdk::CreateGlobal("UTPPMotionShooterModeSpeedMul", "UTPPMotionShooterModeSpeedMul", &Native_MotionShooterModeSpeedMul);
         sm->flags = flags;
         sm->AddParam("Float", "moveX");
         sm->AddParam("Float", "moveY");
         sm->AddParam("Int32", "detailed");
         sm->SetReturnType("Float");
         rtti->RegisterFunction(sm);
-        auto* fl = RED4ext::CGlobalFunction::Create("UTPPMotionShooterModeLive", "UTPPMotionShooterModeLive", &Native_MotionShooterModeLive);
+        auto* fl = utpp::sdk::CreateGlobal("UTPPMotionShooterModeLive", "UTPPMotionShooterModeLive", &Native_MotionShooterModeLive);
         fl->flags = flags;
         fl->SetReturnType("Bool");
         rtti->RegisterFunction(fl);
@@ -4136,16 +4016,16 @@ void PostRegisterTypes()
     // Walk toggle speed + Tier2 Slow flag (declarations: scripts/utpp.reds UTPPSetMotionWalkSpeed / UTPPMotionWalkSpeedTarget / UTPPFeedMotionTier2Slow;
     // keep them in sync - a declared native without a registration breaks the scripts)
     {
-        auto* ws = RED4ext::CGlobalFunction::Create("UTPPSetMotionWalkSpeed", "UTPPSetMotionWalkSpeed", &Native_SetMotionWalkSpeed);
+        auto* ws = utpp::sdk::CreateGlobal("UTPPSetMotionWalkSpeed", "UTPPSetMotionWalkSpeed", &Native_SetMotionWalkSpeed);
         ws->flags = flags;
         ws->AddParam("Float", "metersPerSecond");
         ws->SetReturnType("Bool");
         rtti->RegisterFunction(ws);
-        auto* wt = RED4ext::CGlobalFunction::Create("UTPPMotionWalkSpeedTarget", "UTPPMotionWalkSpeedTarget", &Native_MotionWalkSpeedTarget);
+        auto* wt = utpp::sdk::CreateGlobal("UTPPMotionWalkSpeedTarget", "UTPPMotionWalkSpeedTarget", &Native_MotionWalkSpeedTarget);
         wt->flags = flags;
         wt->SetReturnType("Float");
         rtti->RegisterFunction(wt);
-        auto* t2 = RED4ext::CGlobalFunction::Create("UTPPFeedMotionTier2Slow", "UTPPFeedMotionTier2Slow", &Native_FeedMotionTier2Slow);
+        auto* t2 = utpp::sdk::CreateGlobal("UTPPFeedMotionTier2Slow", "UTPPFeedMotionTier2Slow", &Native_FeedMotionTier2Slow);
         t2->flags = flags;
         t2->AddParam("Bool", "slow");
         rtti->RegisterFunction(t2);
@@ -4154,12 +4034,12 @@ void PostRegisterTypes()
     // Minimum analog walk speed (declarations: scripts/utpp.reds UTPPSetMotionMinAnalogWalk / UTPPMotionAnalogFloorMul; keep them in sync - a
     // declared native without a registration breaks the scripts)
     {
-        auto* mw = RED4ext::CGlobalFunction::Create("UTPPSetMotionMinAnalogWalk", "UTPPSetMotionMinAnalogWalk", &Native_SetMotionMinAnalogWalk);
+        auto* mw = utpp::sdk::CreateGlobal("UTPPSetMotionMinAnalogWalk", "UTPPSetMotionMinAnalogWalk", &Native_SetMotionMinAnalogWalk);
         mw->flags = flags;
         mw->AddParam("Float", "metersPerSecond");
         mw->SetReturnType("Bool");
         rtti->RegisterFunction(mw);
-        auto* af = RED4ext::CGlobalFunction::Create("UTPPMotionAnalogFloorMul", "UTPPMotionAnalogFloorMul", &Native_MotionAnalogFloorMul);
+        auto* af = utpp::sdk::CreateGlobal("UTPPMotionAnalogFloorMul", "UTPPMotionAnalogFloorMul", &Native_MotionAnalogFloorMul);
         af->flags = flags;
         af->AddParam("Float", "moveX");
         af->AddParam("Float", "moveY");
@@ -4170,7 +4050,7 @@ void PostRegisterTypes()
     }
     // Stick speed model (declaration: scripts/utpp.reds UTPPSetMotionStickSpeedMode; keep in sync)
     {
-        auto* sm = RED4ext::CGlobalFunction::Create("UTPPSetMotionStickSpeedMode", "UTPPSetMotionStickSpeedMode", &Native_SetMotionStickSpeedMode);
+        auto* sm = utpp::sdk::CreateGlobal("UTPPSetMotionStickSpeedMode", "UTPPSetMotionStickSpeedMode", &Native_SetMotionStickSpeedMode);
         sm->flags = flags;
         sm->AddParam("Int32", "mode");
         sm->SetReturnType("Bool");
@@ -4179,7 +4059,7 @@ void PostRegisterTypes()
 
     // v2 slide camera (read-only getter; keep the declaration in scripts/utpp_motion.reds in sync)
     {
-        auto* so = RED4ext::CGlobalFunction::Create("UTPPSlideOwned", "UTPPSlideOwned", &Native_SlideOwned);
+        auto* so = utpp::sdk::CreateGlobal("UTPPSlideOwned", "UTPPSlideOwned", &Native_SlideOwned);
         so->flags = flags;
         so->SetReturnType("Bool");
         rtti->RegisterFunction(so);
@@ -4187,7 +4067,7 @@ void PostRegisterTypes()
 
     // v2 orientation warp
     {
-        auto* ow = RED4ext::CGlobalFunction::Create("UTPPSetMotionOrientWarp", "UTPPSetMotionOrientWarp", &Native_SetMotionOrientWarp);
+        auto* ow = utpp::sdk::CreateGlobal("UTPPSetMotionOrientWarp", "UTPPSetMotionOrientWarp", &Native_SetMotionOrientWarp);
         ow->flags = flags;
         ow->AddParam("Bool", "on");
         ow->SetReturnType("Bool");
@@ -4196,7 +4076,7 @@ void PostRegisterTypes()
 
     // v2 selection churn guards as a group
     {
-        auto* sg = RED4ext::CGlobalFunction::Create("UTPPSetMotionSelectionGuards", "UTPPSetMotionSelectionGuards", &Native_SetMotionSelectionGuards);
+        auto* sg = utpp::sdk::CreateGlobal("UTPPSetMotionSelectionGuards", "UTPPSetMotionSelectionGuards", &Native_SetMotionSelectionGuards);
         sg->flags = flags;
         sg->AddParam("Bool", "on");
         sg->SetReturnType("Bool");
@@ -4205,7 +4085,7 @@ void PostRegisterTypes()
 
     // skin helper recompute on the weight-0 writers' frames
     {
-        auto* hz = RED4ext::CGlobalFunction::Create("UTPPSetHelperZeroWeightWriters", "UTPPSetHelperZeroWeightWriters", &Native_SetHelperZeroWeightWriters);
+        auto* hz = utpp::sdk::CreateGlobal("UTPPSetHelperZeroWeightWriters", "UTPPSetHelperZeroWeightWriters", &Native_SetHelperZeroWeightWriters);
         hz->flags = flags;
         hz->AddParam("Bool", "on");
         hz->SetReturnType("Bool");
@@ -4213,7 +4093,7 @@ void PostRegisterTypes()
     }
     // rig length guard
     {
-        auto* rl = RED4ext::CGlobalFunction::Create("UTPPSetRigLengthGuard", "UTPPSetRigLengthGuard", &Native_SetRigLengthGuard);
+        auto* rl = utpp::sdk::CreateGlobal("UTPPSetRigLengthGuard", "UTPPSetRigLengthGuard", &Native_SetRigLengthGuard);
         rl->flags = flags;
         rl->AddParam("Bool", "on");
         rl->SetReturnType("Bool");
@@ -4221,12 +4101,12 @@ void PostRegisterTypes()
     }
     // load pose: setting + camera boot heartbeat
     {
-        auto* lp = RED4ext::CGlobalFunction::Create("UTPPSetMMLoadPose", "UTPPSetMMLoadPose", &Native_SetMMLoadPose);
+        auto* lp = utpp::sdk::CreateGlobal("UTPPSetMMLoadPose", "UTPPSetMMLoadPose", &Native_SetMMLoadPose);
         lp->flags = flags;
         lp->AddParam("Bool", "on");
         lp->SetReturnType("Bool");
         rtti->RegisterFunction(lp);
-        auto* bp = RED4ext::CGlobalFunction::Create("UTPPSetBootPose", "UTPPSetBootPose", &Native_SetBootPose);
+        auto* bp = utpp::sdk::CreateGlobal("UTPPSetBootPose", "UTPPSetBootPose", &Native_SetBootPose);
         bp->flags = flags;
         bp->AddParam("Int32", "mode");
         bp->SetReturnType("Bool");
@@ -4235,7 +4115,7 @@ void PostRegisterTypes()
 
     // melee full pose: switch blend at a clip switch
     {
-        auto* sb = RED4ext::CGlobalFunction::Create("UTPPSetMeleeSwitchBlend", "UTPPSetMeleeSwitchBlend", &Native_SetMeleeSwitchBlend);
+        auto* sb = utpp::sdk::CreateGlobal("UTPPSetMeleeSwitchBlend", "UTPPSetMeleeSwitchBlend", &Native_SetMeleeSwitchBlend);
         sb->flags = flags;
         sb->AddParam("Bool", "on");
         sb->SetReturnType("Bool");
@@ -4244,17 +4124,17 @@ void PostRegisterTypes()
 
     // v2 motion lean
     {
-        auto* ln = RED4ext::CGlobalFunction::Create("UTPPSetMotionLean", "UTPPSetMotionLean", &Native_SetMotionLean);
+        auto* ln = utpp::sdk::CreateGlobal("UTPPSetMotionLean", "UTPPSetMotionLean", &Native_SetMotionLean);
         ln->flags = flags;
         ln->AddParam("Bool", "on");
         ln->SetReturnType("Bool");
         rtti->RegisterFunction(ln);
-        auto* lh = RED4ext::CGlobalFunction::Create("UTPPSetMotionLeanHead", "UTPPSetMotionLeanHead", &Native_SetMotionLeanHead);
+        auto* lh = utpp::sdk::CreateGlobal("UTPPSetMotionLeanHead", "UTPPSetMotionLeanHead", &Native_SetMotionLeanHead);
         lh->flags = flags;
         lh->AddParam("Bool", "on");
         lh->SetReturnType("Bool");
         rtti->RegisterFunction(lh);
-        auto* lp = RED4ext::CGlobalFunction::Create("UTPPSetMotionLeanParams", "UTPPSetMotionLeanParams", &Native_SetMotionLeanParams);
+        auto* lp = utpp::sdk::CreateGlobal("UTPPSetMotionLeanParams", "UTPPSetMotionLeanParams", &Native_SetMotionLeanParams);
         lp->flags = flags;
         lp->AddParam("Float", "scale");
         lp->AddParam("Float", "headScale");
@@ -4264,11 +4144,11 @@ void PostRegisterTypes()
 
     // B2 strafe S1
     {
-        auto* sa = RED4ext::CGlobalFunction::Create("UTPPSetMMStrafe", "UTPPSetMMStrafe", &Native_SetMMStrafe);
+        auto* sa = utpp::sdk::CreateGlobal("UTPPSetMMStrafe", "UTPPSetMMStrafe", &Native_SetMMStrafe);
         sa->flags = flags;
         sa->AddParam("Bool", "on");
         rtti->RegisterFunction(sa);
-        auto* sb = RED4ext::CGlobalFunction::Create("UTPPSetMMStrafeParams", "UTPPSetMMStrafeParams", &Native_SetMMStrafeParams);
+        auto* sb = utpp::sdk::CreateGlobal("UTPPSetMMStrafeParams", "UTPPSetMMStrafeParams", &Native_SetMMStrafeParams);
         sb->flags = flags;
         sb->AddParam("Bool", "unarmed");
         sb->AddParam("Float", "rootTurnMaxDeg");
@@ -4281,7 +4161,7 @@ void PostRegisterTypes()
 
     // B2 strafe S4 jog while aiming
     {
-        auto* aj = RED4ext::CGlobalFunction::Create("UTPPMMAimJogTarget", "UTPPMMAimJogTarget", &Native_MMAimJogTarget);
+        auto* aj = utpp::sdk::CreateGlobal("UTPPMMAimJogTarget", "UTPPMMAimJogTarget", &Native_MMAimJogTarget);
         aj->flags = flags;
         aj->AddParam("Float", "moveX");
         aj->AddParam("Float", "moveY");
@@ -4291,11 +4171,11 @@ void PostRegisterTypes()
 
     // B2 strafe S2 chest align
     {
-        auto* ca = RED4ext::CGlobalFunction::Create("UTPPSetMMChestAlign", "UTPPSetMMChestAlign", &Native_SetMMChestAlign);
+        auto* ca = utpp::sdk::CreateGlobal("UTPPSetMMChestAlign", "UTPPSetMMChestAlign", &Native_SetMMChestAlign);
         ca->flags = flags;
         ca->AddParam("Bool", "on");
         rtti->RegisterFunction(ca);
-        auto* cb = RED4ext::CGlobalFunction::Create("UTPPSetMMChestAlignParams", "UTPPSetMMChestAlignParams", &Native_SetMMChestAlignParams);
+        auto* cb = utpp::sdk::CreateGlobal("UTPPSetMMChestAlignParams", "UTPPSetMMChestAlignParams", &Native_SetMMChestAlignParams);
         cb->flags = flags;
         cb->AddParam("Float", "swayKeep");
         cb->AddParam("Float", "chestMaxDeg");
@@ -4305,32 +4185,32 @@ void PostRegisterTypes()
 
     // AIR HOLD stage (2026-10-13)
     {
-        auto* a0 = RED4ext::CGlobalFunction::Create("UTPPFeedAir", "UTPPFeedAir", &Native_FeedAir);
+        auto* a0 = utpp::sdk::CreateGlobal("UTPPFeedAir", "UTPPFeedAir", &Native_FeedAir);
         a0->flags = flags;
         a0->AddParam("Bool", "onGround");
         a0->AddParam("Float", "distToGround");
         a0->AddParam("Int32", "fallState");
         rtti->RegisterFunction(a0);
         // moving platform flag (declaration: scripts/utpp.reds UTPPFeedMovingPlatform; keep them in sync)
-        auto* ap = RED4ext::CGlobalFunction::Create("UTPPFeedMovingPlatform", "UTPPFeedMovingPlatform", &Native_FeedMovingPlatform);
+        auto* ap = utpp::sdk::CreateGlobal("UTPPFeedMovingPlatform", "UTPPFeedMovingPlatform", &Native_FeedMovingPlatform);
         ap->flags = flags;
         ap->AddParam("Bool", "onPlatform");
         rtti->RegisterFunction(ap);
         // moving platform flag of the last feed, for the CET camera (declaration: scripts/utpp.reds UTPPMMOnMovingPlatform)
-        auto* apg = RED4ext::CGlobalFunction::Create("UTPPMMOnMovingPlatform", "UTPPMMOnMovingPlatform", &Native_MMOnMovingPlatform);
+        auto* apg = utpp::sdk::CreateGlobal("UTPPMMOnMovingPlatform", "UTPPMMOnMovingPlatform", &Native_MMOnMovingPlatform);
         apg->flags = flags;
         apg->SetReturnType("Bool");
         rtti->RegisterFunction(apg);
-        auto* a1 = RED4ext::CGlobalFunction::Create("UTPPMMAirWantsProbe", "UTPPMMAirWantsProbe", &Native_MMAirWantsProbe);
+        auto* a1 = utpp::sdk::CreateGlobal("UTPPMMAirWantsProbe", "UTPPMMAirWantsProbe", &Native_MMAirWantsProbe);
         a1->flags = flags;
         a1->SetReturnType("Bool");
         rtti->RegisterFunction(a1);
-        auto* a2 = RED4ext::CGlobalFunction::Create("UTPPSetMMAir", "UTPPSetMMAir", &Native_SetMMAir);
+        auto* a2 = utpp::sdk::CreateGlobal("UTPPSetMMAir", "UTPPSetMMAir", &Native_SetMMAir);
         a2->flags = flags;
         a2->AddParam("Int32", "mode");
         a2->SetReturnType("Bool");
         rtti->RegisterFunction(a2);
-        auto* a3 = RED4ext::CGlobalFunction::Create("UTPPSetMMAirParams", "UTPPSetMMAirParams", &Native_SetMMAirParams);
+        auto* a3 = utpp::sdk::CreateGlobal("UTPPSetMMAirParams", "UTPPSetMMAirParams", &Native_SetMMAirParams);
         a3->flags = flags;
         a3->AddParam("Int32", "takeoffLeadFrames");
         a3->AddParam("Float", "landLeadSeconds");
@@ -4342,19 +4222,19 @@ void PostRegisterTypes()
         a3->AddParam("Float", "heavyVz");
         a3->SetReturnType("Bool");
         rtti->RegisterFunction(a3);
-        auto* a4 = RED4ext::CGlobalFunction::Create("UTPPSetMMAirProbe", "UTPPSetMMAirProbe", &Native_SetMMAirProbe);
+        auto* a4 = utpp::sdk::CreateGlobal("UTPPSetMMAirProbe", "UTPPSetMMAirProbe", &Native_SetMMAirProbe);
         a4->flags = flags;
         a4->AddParam("Bool", "on");
         rtti->RegisterFunction(a4);
-        auto* a5 = RED4ext::CGlobalFunction::Create("UTPPSetMMAirSteer", "UTPPSetMMAirSteer", &Native_SetMMAirSteer);
+        auto* a5 = utpp::sdk::CreateGlobal("UTPPSetMMAirSteer", "UTPPSetMMAirSteer", &Native_SetMMAirSteer);
         a5->flags = flags;
         a5->AddParam("Bool", "on");
         rtti->RegisterFunction(a5);
-        auto* a5r = RED4ext::CGlobalFunction::Create("UTPPSetMMAirRobust", "UTPPSetMMAirRobust", &Native_SetMMAirRobust);
+        auto* a5r = utpp::sdk::CreateGlobal("UTPPSetMMAirRobust", "UTPPSetMMAirRobust", &Native_SetMMAirRobust);
         a5r->flags = flags;
         a5r->AddParam("Bool", "on");
         rtti->RegisterFunction(a5r);
-        auto* a6 = RED4ext::CGlobalFunction::Create("UTPPSetMMClimbRelease", "UTPPSetMMClimbRelease", &Native_SetMMClimbRelease);
+        auto* a6 = utpp::sdk::CreateGlobal("UTPPSetMMClimbRelease", "UTPPSetMMClimbRelease", &Native_SetMMClimbRelease);
         a6->flags = flags;
         a6->AddParam("Bool", "on");
         a6->SetReturnType("Bool");
@@ -4363,41 +4243,41 @@ void PostRegisterTypes()
 
     // batch 1b feed dump + extra feed fields (walk toggle, capsule position)
     {
-        auto* fd0 = RED4ext::CGlobalFunction::Create("UTPPFeedLocomotionExtra", "UTPPFeedLocomotionExtra", &Native_FeedLocomotionExtra);
+        auto* fd0 = utpp::sdk::CreateGlobal("UTPPFeedLocomotionExtra", "UTPPFeedLocomotionExtra", &Native_FeedLocomotionExtra);
         fd0->flags = flags;
         fd0->AddParam("Bool", "walkToggled");
         fd0->AddParam("Vector4", "capsulePos");
         rtti->RegisterFunction(fd0);
-        auto* fd1 = RED4ext::CGlobalFunction::Create("UTPPSetMMFeedDump", "UTPPSetMMFeedDump", &Native_SetMMFeedDump);
+        auto* fd1 = utpp::sdk::CreateGlobal("UTPPSetMMFeedDump", "UTPPSetMMFeedDump", &Native_SetMMFeedDump);
         fd1->flags = flags;
         fd1->AddParam("Bool", "on");
         fd1->SetReturnType("Bool");
         rtti->RegisterFunction(fd1);
-        auto* fd2 = RED4ext::CGlobalFunction::Create("UTPPMMFeedDumpStatus", "UTPPMMFeedDumpStatus", &Native_MMFeedDumpStatus);
+        auto* fd2 = utpp::sdk::CreateGlobal("UTPPMMFeedDumpStatus", "UTPPMMFeedDumpStatus", &Native_MMFeedDumpStatus);
         fd2->flags = flags;
         fd2->SetReturnType("String");
         rtti->RegisterFunction(fd2);
     }
 
     // Phase 5.3d (0.3.8)
-    auto* h1 = RED4ext::CGlobalFunction::Create("UTPPLogLine", "UTPPLogLine", &Native_LogLine);
+    auto* h1 = utpp::sdk::CreateGlobal("UTPPLogLine", "UTPPLogLine", &Native_LogLine);
     h1->flags = flags;
     h1->AddParam("String", "line");
     rtti->RegisterFunction(h1);
 
-    auto* h2 = RED4ext::CGlobalFunction::Create("UTPPSetMMLargeTurn", "UTPPSetMMLargeTurn", &Native_SetMMLargeTurn);
+    auto* h2 = utpp::sdk::CreateGlobal("UTPPSetMMLargeTurn", "UTPPSetMMLargeTurn", &Native_SetMMLargeTurn);
     h2->flags = flags;
     h2->AddParam("Bool", "on");
     rtti->RegisterFunction(h2);
 
-    auto* h3 = RED4ext::CGlobalFunction::Create("UTPPSetMMPivotAccel", "UTPPSetMMPivotAccel", &Native_SetMMPivotAccel);
+    auto* h3 = utpp::sdk::CreateGlobal("UTPPSetMMPivotAccel", "UTPPSetMMPivotAccel", &Native_SetMMPivotAccel);
     h3->flags = flags;
     for (const char* p : {"standAccel", "crouchAccel", "sprintAccel"})
         h3->AddParam("Float", p);
     h3->SetReturnType("Bool");
     rtti->RegisterFunction(h3);
 
-    auto* h4 = RED4ext::CGlobalFunction::Create("UTPPSetMMStanceParams", "UTPPSetMMStanceParams", &Native_SetMMStanceParams);
+    auto* h4 = utpp::sdk::CreateGlobal("UTPPSetMMStanceParams", "UTPPSetMMStanceParams", &Native_SetMMStanceParams);
     h4->flags = flags;
     h4->AddParam("Float", "minHalfWidthCm");
     h4->AddParam("Float", "minSeparationCm");
@@ -4406,37 +4286,37 @@ void PostRegisterTypes()
     rtti->RegisterFunction(h4);
 
     // Phase 5.3c-3 (0.3.7)
-    auto* e1 = RED4ext::CGlobalFunction::Create("UTPPSetMMRootWarp", "UTPPSetMMRootWarp", &Native_SetMMRootWarp);
+    auto* e1 = utpp::sdk::CreateGlobal("UTPPSetMMRootWarp", "UTPPSetMMRootWarp", &Native_SetMMRootWarp);
     e1->flags = flags;
     e1->AddParam("Bool", "on");
     e1->AddParam("Float", "maxDeg");
     e1->SetReturnType("Bool");
     rtti->RegisterFunction(e1);
 
-    auto* e2 = RED4ext::CGlobalFunction::Create("UTPPSetMMHeadingLean", "UTPPSetMMHeadingLean", &Native_SetMMHeadingLean);
+    auto* e2 = utpp::sdk::CreateGlobal("UTPPSetMMHeadingLean", "UTPPSetMMHeadingLean", &Native_SetMMHeadingLean);
     e2->flags = flags;
     e2->AddParam("Bool", "on");
     rtti->RegisterFunction(e2);
 
-    auto* e3 = RED4ext::CGlobalFunction::Create("UTPPSetMMStanceSwing", "UTPPSetMMStanceSwing", &Native_SetMMStanceSwing);
+    auto* e3 = utpp::sdk::CreateGlobal("UTPPSetMMStanceSwing", "UTPPSetMMStanceSwing", &Native_SetMMStanceSwing);
     e3->flags = flags;
     e3->AddParam("Bool", "on");
     rtti->RegisterFunction(e3);
 
     // Phase 5.3c (0.3.5)
-    auto* c1 = RED4ext::CGlobalFunction::Create("UTPPSetMMSteerFollow", "UTPPSetMMSteerFollow", &Native_SetMMSteerFollow);
+    auto* c1 = utpp::sdk::CreateGlobal("UTPPSetMMSteerFollow", "UTPPSetMMSteerFollow", &Native_SetMMSteerFollow);
     c1->flags = flags;
     c1->AddParam("Bool", "on");
     rtti->RegisterFunction(c1);
 
-    auto* c2 = RED4ext::CGlobalFunction::Create("UTPPSetMMSteerParams", "UTPPSetMMSteerParams", &Native_SetMMSteerParams);
+    auto* c2 = utpp::sdk::CreateGlobal("UTPPSetMMSteerParams", "UTPPSetMMSteerParams", &Native_SetMMSteerParams);
     c2->flags = flags;
     for (const char* p : {"enterDeg", "exitDeg", "followTime", "maxFollowRateDeg"})
         c2->AddParam("Float", p);
     c2->SetReturnType("Bool");
     rtti->RegisterFunction(c2);
 
-    auto* c3 = RED4ext::CGlobalFunction::Create("UTPPSetMMDwell", "UTPPSetMMDwell", &Native_SetMMDwell);
+    auto* c3 = utpp::sdk::CreateGlobal("UTPPSetMMDwell", "UTPPSetMMDwell", &Native_SetMMDwell);
     c3->flags = flags;
     c3->AddParam("Bool", "on");
     c3->AddParam("Float", "minDwell");
@@ -4444,45 +4324,45 @@ void PostRegisterTypes()
     c3->SetReturnType("Bool");
     rtti->RegisterFunction(c3);
 
-    auto* c4 = RED4ext::CGlobalFunction::Create("UTPPSetMMCuration", "UTPPSetMMCuration", &Native_SetMMCuration);
+    auto* c4 = utpp::sdk::CreateGlobal("UTPPSetMMCuration", "UTPPSetMMCuration", &Native_SetMMCuration);
     c4->flags = flags;
     c4->AddParam("Bool", "on");
     rtti->RegisterFunction(c4);
 
-    auto* c5 = RED4ext::CGlobalFunction::Create("UTPPSetMMSlowWalkCapsule", "UTPPSetMMSlowWalkCapsule",
+    auto* c5 = utpp::sdk::CreateGlobal("UTPPSetMMSlowWalkCapsule", "UTPPSetMMSlowWalkCapsule",
                                                 &Native_SetMMSlowWalkCapsule);
     c5->flags = flags;
     c5->AddParam("Bool", "on");
     rtti->RegisterFunction(c5);
 
     // Phase 5.3b (0.3.4)
-    auto* r1 = RED4ext::CGlobalFunction::Create("UTPPSetMMRootRate", "UTPPSetMMRootRate", &Native_SetMMRootRate);
+    auto* r1 = utpp::sdk::CreateGlobal("UTPPSetMMRootRate", "UTPPSetMMRootRate", &Native_SetMMRootRate);
     r1->flags = flags;
     r1->AddParam("Bool", "on");
     rtti->RegisterFunction(r1);
 
-    auto* r2 = RED4ext::CGlobalFunction::Create("UTPPSetMMRootRateParams", "UTPPSetMMRootRateParams", &Native_SetMMRootRateParams);
+    auto* r2 = utpp::sdk::CreateGlobal("UTPPSetMMRootRateParams", "UTPPSetMMRootRateParams", &Native_SetMMRootRateParams);
     r2->flags = flags;
     for (const char* p : {"rateMin", "rateMax", "epsilon", "halflife"})
         r2->AddParam("Float", p);
     r2->SetReturnType("Bool");
     rtti->RegisterFunction(r2);
 
-    auto* r3 = RED4ext::CGlobalFunction::Create("UTPPSetMMStopSync", "UTPPSetMMStopSync", &Native_SetMMStopSync);
+    auto* r3 = utpp::sdk::CreateGlobal("UTPPSetMMStopSync", "UTPPSetMMStopSync", &Native_SetMMStopSync);
     r3->flags = flags;
     r3->AddParam("Bool", "on");
     r3->AddParam("Float", "stopHalflife");
     r3->SetReturnType("Bool");
     rtti->RegisterFunction(r3);
 
-    auto* r4 = RED4ext::CGlobalFunction::Create("UTPPSetMMSlowWalk", "UTPPSetMMSlowWalk", &Native_SetMMSlowWalk);
+    auto* r4 = utpp::sdk::CreateGlobal("UTPPSetMMSlowWalk", "UTPPSetMMSlowWalk", &Native_SetMMSlowWalk);
     r4->flags = flags;
     r4->AddParam("Bool", "on");
     r4->AddParam("Float", "walkRateMin");
     r4->SetReturnType("Bool");
     rtti->RegisterFunction(r4);
 
-    auto* r5 = RED4ext::CGlobalFunction::Create("UTPPSetMMOffsetSaturation", "UTPPSetMMOffsetSaturation",
+    auto* r5 = utpp::sdk::CreateGlobal("UTPPSetMMOffsetSaturation", "UTPPSetMMOffsetSaturation",
                                                 &Native_SetMMOffsetSaturation);
     r5->flags = flags;
     r5->AddParam("Float", "seconds");
@@ -4490,23 +4370,23 @@ void PostRegisterTypes()
     r5->SetReturnType("Bool");
     rtti->RegisterFunction(r5);
 
-    auto* r6 = RED4ext::CGlobalFunction::Create("UTPPSetMMStartReface", "UTPPSetMMStartReface", &Native_SetMMStartReface);
+    auto* r6 = utpp::sdk::CreateGlobal("UTPPSetMMStartReface", "UTPPSetMMStartReface", &Native_SetMMStartReface);
     r6->flags = flags;
     r6->AddParam("Bool", "on");
     rtti->RegisterFunction(r6);
 
-    auto* r7 = RED4ext::CGlobalFunction::Create("UTPPSetMMExcludeLands", "UTPPSetMMExcludeLands", &Native_SetMMExcludeLands);
+    auto* r7 = utpp::sdk::CreateGlobal("UTPPSetMMExcludeLands", "UTPPSetMMExcludeLands", &Native_SetMMExcludeLands);
     r7->flags = flags;
     r7->AddParam("Bool", "on");
     rtti->RegisterFunction(r7);
 
     // Phase 5.3 (0.3.3)
-    auto* o1 = RED4ext::CGlobalFunction::Create("UTPPSetMMOffsetRoot", "UTPPSetMMOffsetRoot", &Native_SetMMOffsetRoot);
+    auto* o1 = utpp::sdk::CreateGlobal("UTPPSetMMOffsetRoot", "UTPPSetMMOffsetRoot", &Native_SetMMOffsetRoot);
     o1->flags = flags;
     o1->AddParam("Bool", "on");
     rtti->RegisterFunction(o1);
 
-    auto* o2 = RED4ext::CGlobalFunction::Create("UTPPSetMMOffsetRootParams", "UTPPSetMMOffsetRootParams",
+    auto* o2 = utpp::sdk::CreateGlobal("UTPPSetMMOffsetRootParams", "UTPPSetMMOffsetRootParams",
                                                 &Native_SetMMOffsetRootParams);
     o2->flags = flags;
     for (const char* p : {"translationHalflife", "rotationHalflife", "maxDistance", "maxYawDeg"})
@@ -4514,41 +4394,41 @@ void PostRegisterTypes()
     o2->SetReturnType("Bool");
     rtti->RegisterFunction(o2);
 
-    auto* a1 = RED4ext::CGlobalFunction::Create("UTPPSetMMAccelMatch", "UTPPSetMMAccelMatch", &Native_SetMMAccelMatch);
+    auto* a1 = utpp::sdk::CreateGlobal("UTPPSetMMAccelMatch", "UTPPSetMMAccelMatch", &Native_SetMMAccelMatch);
     a1->flags = flags;
     a1->AddParam("Bool", "on");
     rtti->RegisterFunction(a1);
 
-    auto* a2 = RED4ext::CGlobalFunction::Create("UTPPSetMMAccelParams", "UTPPSetMMAccelParams", &Native_SetMMAccelParams);
+    auto* a2 = utpp::sdk::CreateGlobal("UTPPSetMMAccelParams", "UTPPSetMMAccelParams", &Native_SetMMAccelParams);
     a2->flags = flags;
     for (const char* p : {"standAccel", "crouchAccel", "sprintAccel"})
         a2->AddParam("Float", p);
     a2->SetReturnType("Bool");
     rtti->RegisterFunction(a2);
 
-    auto* a3 = RED4ext::CGlobalFunction::Create("UTPPMMAccelTarget", "UTPPMMAccelTarget", &Native_MMAccelTarget);
+    auto* a3 = utpp::sdk::CreateGlobal("UTPPMMAccelTarget", "UTPPMMAccelTarget", &Native_MMAccelTarget);
     a3->flags = flags;
     a3->AddParam("Float", "baseAccel");
     a3->AddParam("Float", "appliedMul");
     a3->SetReturnType("Float");
     rtti->RegisterFunction(a3);
 
-    auto* fTrace = RED4ext::CGlobalFunction::Create("UTPPSetMMTrace", "UTPPSetMMTrace", &Native_SetMMTrace);
+    auto* fTrace = utpp::sdk::CreateGlobal("UTPPSetMMTrace", "UTPPSetMMTrace", &Native_SetMMTrace);
     fTrace->flags = flags;
     fTrace->AddParam("Bool", "on");
     rtti->RegisterFunction(fTrace);
 
-    auto* f7 = RED4ext::CGlobalFunction::Create("UTPPSetMatchMode", "UTPPSetMatchMode", &Native_SetMatchMode);
+    auto* f7 = utpp::sdk::CreateGlobal("UTPPSetMatchMode", "UTPPSetMatchMode", &Native_SetMatchMode);
     f7->flags = flags;
     f7->AddParam("Int32", "mode");
     rtti->RegisterFunction(f7);
 
-    auto* f6 = RED4ext::CGlobalFunction::Create("UTPPArm", "UTPPArm", &Native_Arm);
+    auto* f6 = utpp::sdk::CreateGlobal("UTPPArm", "UTPPArm", &Native_Arm);
     f6->flags = flags;
     f6->SetReturnType("Int32");
     rtti->RegisterFunction(f6);
 
-    auto* m1 = RED4ext::CGlobalFunction::Create("UTPPFeedLocomotion", "UTPPFeedLocomotion", &Native_FeedLocomotion);
+    auto* m1 = utpp::sdk::CreateGlobal("UTPPFeedLocomotion", "UTPPFeedLocomotion", &Native_FeedLocomotion);
     m1->flags = flags;
     m1->AddParam("Vector4", "velWorld");
     m1->AddParam("Vector2", "moveInput");
@@ -4562,83 +4442,83 @@ void PostRegisterTypes()
     m1->AddParam("Int32", "psmBlockMask");
     rtti->RegisterFunction(m1);
 
-    auto* g1 = RED4ext::CGlobalFunction::Create("UTPPSetMMGateFade", "UTPPSetMMGateFade", &Native_SetMMGateFade);
+    auto* g1 = utpp::sdk::CreateGlobal("UTPPSetMMGateFade", "UTPPSetMMGateFade", &Native_SetMMGateFade);
     g1->flags = flags;
     g1->AddParam("Float", "hardOutSeconds");
     g1->AddParam("Float", "reopenHoldSeconds");
     g1->SetReturnType("Bool");
     rtti->RegisterFunction(g1);
 
-    auto* b1 = RED4ext::CGlobalFunction::Create("UTPPSetMMBodyTurn", "UTPPSetMMBodyTurn", &Native_SetMMBodyTurn);
+    auto* b1 = utpp::sdk::CreateGlobal("UTPPSetMMBodyTurn", "UTPPSetMMBodyTurn", &Native_SetMMBodyTurn);
     b1->flags = flags;
     b1->AddParam("Bool", "on");
     rtti->RegisterFunction(b1);
 
-    auto* b2 = RED4ext::CGlobalFunction::Create("UTPPSetMMBodyTurnParams", "UTPPSetMMBodyTurnParams", &Native_SetMMBodyTurnParams);
+    auto* b2 = utpp::sdk::CreateGlobal("UTPPSetMMBodyTurnParams", "UTPPSetMMBodyTurnParams", &Native_SetMMBodyTurnParams);
     b2->flags = flags;
     for (const char* p : {"correctionTime", "minRateDeg", "maxCorrectionRateDeg", "maxRateDeg"})
         b2->AddParam("Float", p);
     b2->SetReturnType("Bool");
     rtti->RegisterFunction(b2);
 
-    auto* b3 = RED4ext::CGlobalFunction::Create("UTPPMMBodyTurnActive", "UTPPMMBodyTurnActive", &Native_MMBodyTurnActive);
+    auto* b3 = utpp::sdk::CreateGlobal("UTPPMMBodyTurnActive", "UTPPMMBodyTurnActive", &Native_MMBodyTurnActive);
     b3->flags = flags;
     b3->SetReturnType("Bool");
     rtti->RegisterFunction(b3);
 
-    auto* b4 = RED4ext::CGlobalFunction::Create("UTPPMMBodyYawCommand", "UTPPMMBodyYawCommand", &Native_MMBodyYawCommand);
+    auto* b4 = utpp::sdk::CreateGlobal("UTPPMMBodyYawCommand", "UTPPMMBodyYawCommand", &Native_MMBodyYawCommand);
     b4->flags = flags;
     b4->AddParam("Float", "currentYawDeg");
     b4->AddParam("Float", "baseYawDeg");
     b4->SetReturnType("Float");
     rtti->RegisterFunction(b4);
 
-    auto* m2 = RED4ext::CGlobalFunction::Create("UTPPSetMMEnabled", "UTPPSetMMEnabled", &Native_SetMMEnabled);
+    auto* m2 = utpp::sdk::CreateGlobal("UTPPSetMMEnabled", "UTPPSetMMEnabled", &Native_SetMMEnabled);
     m2->flags = flags;
     m2->AddParam("Bool", "enabled");
     rtti->RegisterFunction(m2);
 
-    auto* m3 = RED4ext::CGlobalFunction::Create("UTPPSetMMTagFilter", "UTPPSetMMTagFilter", &Native_SetMMTagFilter);
+    auto* m3 = utpp::sdk::CreateGlobal("UTPPSetMMTagFilter", "UTPPSetMMTagFilter", &Native_SetMMTagFilter);
     m3->flags = flags;
     m3->AddParam("String", "filter");
     m3->SetReturnType("Bool");
     rtti->RegisterFunction(m3);
 
-    auto* m4 = RED4ext::CGlobalFunction::Create("UTPPSetMMBlendTime", "UTPPSetMMBlendTime", &Native_SetMMBlendTime);
+    auto* m4 = utpp::sdk::CreateGlobal("UTPPSetMMBlendTime", "UTPPSetMMBlendTime", &Native_SetMMBlendTime);
     m4->flags = flags;
     m4->AddParam("Float", "seconds");
     rtti->RegisterFunction(m4);
 
-    auto* m5 = RED4ext::CGlobalFunction::Create("UTPPSetMMAllowedStates", "UTPPSetMMAllowedStates", &Native_SetMMAllowedStates);
+    auto* m5 = utpp::sdk::CreateGlobal("UTPPSetMMAllowedStates", "UTPPSetMMAllowedStates", &Native_SetMMAllowedStates);
     m5->flags = flags;
     m5->AddParam("Int32", "mask");
     rtti->RegisterFunction(m5);
 
-    auto* m6 = RED4ext::CGlobalFunction::Create("UTPPMMWantsFeed", "UTPPMMWantsFeed", &Native_MMWantsFeed);
+    auto* m6 = utpp::sdk::CreateGlobal("UTPPMMWantsFeed", "UTPPMMWantsFeed", &Native_MMWantsFeed);
     m6->flags = flags;
     m6->SetReturnType("Bool");
     rtti->RegisterFunction(m6);
 
-    auto* m7 = RED4ext::CGlobalFunction::Create("UTPPVehicleJumpOutEpoch", "UTPPVehicleJumpOutEpoch", &Native_VehicleJumpOutEpoch);
+    auto* m7 = utpp::sdk::CreateGlobal("UTPPVehicleJumpOutEpoch", "UTPPVehicleJumpOutEpoch", &Native_VehicleJumpOutEpoch);
     m7->flags = flags;
     m7->SetReturnType("Int32");
     rtti->RegisterFunction(m7);
 
     // 0.5.1 database switching
-    auto* db1 = RED4ext::CGlobalFunction::Create("UTPPListDatabases", "UTPPListDatabases", &Native_ListDatabases);
+    auto* db1 = utpp::sdk::CreateGlobal("UTPPListDatabases", "UTPPListDatabases", &Native_ListDatabases);
     db1->flags = flags;
     db1->SetReturnType("String");
     rtti->RegisterFunction(db1);
-    auto* db2 = RED4ext::CGlobalFunction::Create("UTPPLoadDatabase", "UTPPLoadDatabase", &Native_LoadDatabase);
+    auto* db2 = utpp::sdk::CreateGlobal("UTPPLoadDatabase", "UTPPLoadDatabase", &Native_LoadDatabase);
     db2->flags = flags;
     db2->AddParam("String", "name");
     db2->SetReturnType("Bool");
     rtti->RegisterFunction(db2);
-    auto* db3 = RED4ext::CGlobalFunction::Create("UTPPGetDatabaseName", "UTPPGetDatabaseName", &Native_GetDatabaseName);
+    auto* db3 = utpp::sdk::CreateGlobal("UTPPGetDatabaseName", "UTPPGetDatabaseName", &Native_GetDatabaseName);
     db3->flags = flags;
     db3->SetReturnType("String");
     rtti->RegisterFunction(db3);
-    auto* db4 = RED4ext::CGlobalFunction::Create("UTPPGetDatabaseSwitchStatus", "UTPPGetDatabaseSwitchStatus",
+    auto* db4 = utpp::sdk::CreateGlobal("UTPPGetDatabaseSwitchStatus", "UTPPGetDatabaseSwitchStatus",
                                                  &Native_GetDatabaseSwitchStatus);
     db4->flags = flags;
     db4->SetReturnType("String");
@@ -4722,8 +4602,9 @@ void OnLoad()
     // Ragdoll R1f probe (ragdoll/RagdollSlotProbe.cpp): read-only hook, own prologue check, fail-closed.
     utpp::ragdollslot::Install(g_sdk, g_handle);
 
-    auto* base = reinterpret_cast<uint8_t*>(GetModuleHandleW(nullptr));
-    g_fkTarget = base + kRvaFK;
+    const gamebuild::Selected build = gamebuild::Active();
+    const gamebuild::Env& game = gamebuild::Running();
+    g_fkTarget = reinterpret_cast<void*>(g_core.fk);
     if (!g_sdk->hooking ||
         !g_sdk->hooking->Attach(g_handle, g_fkTarget, reinterpret_cast<void*>(&FkDetour),
                                 reinterpret_cast<void**>(FkOriginalSlot())) ||
@@ -4732,13 +4613,13 @@ void OnLoad()
         g_inert = true;
         g_reason = "hooking->Attach failed";
         g_fkTarget = nullptr;
-        LogError("UTPP inert: hooking->Attach on FK @0x582B3C failed");
+        LogError("UTPP inert: hooking->Attach on the skeleton pass failed");
         return;
     }
     g_hooked = true;
     // Validate() already checked the mapping prologue. The mapping hook carries the early pose write stage (default) and the
     // read-only pose census (default OFF); without it every rig is written by the FK stage.
-    g_mappingTarget = base + kRvaMapping;
+    g_mappingTarget = reinterpret_cast<void*>(g_core.mapping);
     if (g_sdk->hooking->Attach(g_handle, g_mappingTarget, reinterpret_cast<void*>(&MappingDetour),
         reinterpret_cast<void**>(MappingOriginalSlot())) && *MappingOriginalSlot())
     {
@@ -4751,8 +4632,11 @@ void OnLoad()
         LogWarn("UTPP pose mapping hook unavailable; the FK stage writes the pose");
     }
     g_inert = false;
-    g_reason = "validated 2.50 (file 3.0.88.46235), prologues and call site match";
-    LogInfo("UTPP ready: FK hook attached @%p (RVA 0x582B3C)", g_fkTarget);
+    g_reason = "validated game " + gamebuild::Text(game.version) + ", code layout " + gamebuild::Name(build.layout) +
+               (build.exact ? "" : " (found through the address table)");
+    LogInfo("UTPP ready: FK hook attached @%p (RVA 0x%X); game %s, code layout %s%s", g_fkTarget,
+            gamebuild::Rva(game, g_core.fk), gamebuild::Text(game.version).c_str(), gamebuild::Name(build.layout),
+            build.exact ? "" : " (this build is not one the plugin was checked against: found through the address table)");
 
     if (g_sdk->gameStates && g_sdk->gameStates->Add(g_handle, RED4ext::EGameStateType::Running, &g_runningState))
         LogInfo("UTPP: Running-state auto-arm registered (<= 1 Hz)");
@@ -4800,6 +4684,14 @@ RED4EXT_C_EXPORT bool RED4EXT_CALL Main(RED4ext::v1::PluginHandle aHandle, RED4e
         g_handle = aHandle;
         g_sdk = aSdk;
         pluginlog::Bind(aSdk, aHandle); // one log sink for every module (PluginLog.hpp)
+        // Before anything of RED4ext.SDK that looks a game address up (SdkPreflight.hpp).
+        if (const char* missing = sdkpreflight::FirstMissingInGame())
+        {
+            LogError("UTPP not started: the game's address table does not list '%s' (game %s). This version of the mod "
+                     "does not support this game version.",
+                     missing, gamebuild::Text(gamebuild::ReadRunningVersion()).c_str());
+            return false;
+        }
         OnLoad();
         break;
     case RED4ext::v1::EMainReason::Unload:
@@ -4814,7 +4706,8 @@ RED4EXT_C_EXPORT void RED4EXT_CALL Query(RED4ext::v1::PluginInfo* aInfo)
     aInfo->name = L"UTPP";
     aInfo->author = L"Daniel Maciej Pytel";
     aInfo->version = RED4EXT_V1_SEMVER(UTPP_VERSION_MAJOR, UTPP_VERSION_MINOR, UTPP_VERSION_PATCH);
-    aInfo->runtime = RED4EXT_V1_RUNTIME_VERSION_2_50;
+    // The plugin checks the running game itself (ValidateGame) and stays passive on a build it does not recognise.
+    aInfo->runtime = RED4EXT_V1_RUNTIME_VERSION_INDEPENDENT;
     aInfo->sdk = RED4EXT_V1_SDK_VERSION_CURRENT;
 }
 
