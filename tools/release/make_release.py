@@ -539,8 +539,9 @@ README_TXT = """\
 Ultimate Third Person Project (UTPP) {version} - by {author}
 
 Requires Cyberpunk 2077 2.51 (exe 3.0.88.65183). Game 2.50 (exe 3.0.88.46235) is still accepted. On a game version that
-this version of the mod does not know, the mod switches itself off and a message on the screen says so: the game starts
-and runs without it.
+this version of the mod does not know, the mod looks up its code through the game's address table; what it cannot find
+or check stays switched off, and the game starts and runs without it. A message on the screen says so when Cyber Engine
+Tweaks runs on that game version (each Cyber Engine Tweaks version runs only on the game version it was made for).
 Requires RED4ext, redscript, Cyber Engine Tweaks, Codeware and ArchiveXL, each in a version made for your game version,
 and Input Loader for the shoulder-switch key. For game 2.51: Cyber Engine Tweaks 1.39.0, Codeware 1.22.0, ArchiveXL
 1.29.0 and a RED4ext version with support for 2.51, or newer versions (RED4ext 1.31.1 and older do not run on 2.51).
@@ -549,7 +550,8 @@ Mod Settings and Input Loader had no version for game 2.51 when this text was wr
 Loader 0.2.6 are for 2.50): on 2.51 use them only in a version their authors released for 2.51. Without Mod Settings the
 options of the mod are in Native Settings UI (tested with 1.96) or the CET console; without Input Loader the
 shoulder-switch key does nothing and everything else works.
-redscript 0.5.32 is the recommended version.
+redscript 0.5.32 is the recommended version (with redscript 1.0.5 the script compilation of the Codeware 1.22.0 beta
+failed on 2.51).
 Mod Settings is recommended where it runs (the Ultimate Third Person page of the game's Mod Settings screen). The
 Microsoft Visual C++ 2015-2022 x64 runtime is required.
 Requires the Phantom Liberty expansion (the weapon magazine fix archive uses its weapon resources). Tested with the

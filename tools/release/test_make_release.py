@@ -95,7 +95,9 @@ class ReadmeRequirements(unittest.TestCase):
         for s in ("Requires Cyberpunk 2077 2.51 (exe 3.0.88.65183)", "Game 2.50 (exe 3.0.88.46235) is still accepted",
                   "redscript 0.5.32", "Cyber Engine Tweaks 1.39.0", "Codeware 1.22.0", "ArchiveXL 1.29.0",
                   "a RED4ext version with support for 2.51", "Mod Settings 0.2.38 and Input Loader 0.2.6 are for 2.50",
-                  "Native Settings UI (tested with 1.96)", "the mod switches itself off and a message on the screen says so"):
+                  "Native Settings UI (tested with 1.96)", "the mod looks up its code through the game's address table",
+                  "the game starts and runs without it",
+                  "A message on the screen says so when Cyber Engine Tweaks runs on that game version"):
             self.assertIn(s, r)
         tested = r.split("Tested on 2.51 with", 1)[1].split("Mod Settings and Input Loader", 1)[0]
         for s in ("RED4ext built from its source", "redscript 0.5.32", "Cyber Engine Tweaks 1.39.0", "Codeware 1.22.0-beta.1",
