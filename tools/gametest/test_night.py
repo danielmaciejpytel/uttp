@@ -4267,5 +4267,49 @@ class CommandChannelNightTests(unittest.TestCase):
         self.assertEqual(len(mod.ran), before)
 
 
+class PadDismissTests(unittest.TestCase):
+    """--background: a game paused after the load is unpaused by pad A taps, at most two, stopping once it runs."""
+
+    class Pad:
+        closed = 0
+
+        def close(self):
+            self.closed += 1
+
+    def setUp(self):
+        self._open_pad = night.gt_run.open_pad
+        self.pad = self.Pad()
+        night.gt_run.open_pad = lambda args, guard: (self.pad, False)
+
+    def tearDown(self):
+        night.gt_run.open_pad = self._open_pad
+
+    def _night(self, flowing):
+        n = night.Night.__new__(night.Night)
+        n.args = type('A', (), {'pad_settle': 0.0})()
+        n.run_args = object()
+        n.logs, n.taps = [], []
+        n.log = n.logs.append
+        n.pad_tap = lambda pad, guard, button, hold=0.08: n.taps.append(button)
+        seq = iter(flowing)
+        n.trace_flowing = lambda guard, seconds=3.0: next(seq)
+        return n
+
+    def test_one_tap_when_the_game_runs_after_it(self):
+        n = self._night([True])
+        self.assertEqual(n.pad_dismiss(object()), {'taps': 1, 'running': True})
+        self.assertEqual(n.taps, ['A'])
+
+    def test_two_taps_at_most_when_the_game_stays_paused(self):
+        n = self._night([False, False, True])
+        self.assertEqual(n.pad_dismiss(object()), {'taps': 2, 'running': False})
+        self.assertEqual(n.taps, ['A', 'A'])
+        self.assertIn('still paused', n.logs[-1])
+
+    def test_the_pad_connection_is_closed_for_the_scenarios(self):
+        self._night([True]).pad_dismiss(object())
+        self.assertEqual(self.pad.closed, 1)
+
+
 if __name__ == '__main__':
     unittest.main()

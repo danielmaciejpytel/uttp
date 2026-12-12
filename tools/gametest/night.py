@@ -1466,6 +1466,8 @@ class Night:
                 except CycleError as e:
                     self.done(st, 'failed', error=str(e), **info)
                     raise
+                if info.get('trace_after_dismiss') is False:
+                    info['pad_dismiss'] = self.pad_dismiss(g)
         except GuardError as e:
             self.done(st, 'failed', error=str(e), **info)
             raise (StopNight if is_user_stop(str(e)) else CycleError)(str(e))
@@ -2010,6 +2012,27 @@ class Night:
                      f'sent {ev["closed_with"]} once')
         self.cycle.setdefault('recoveries', []).append(ev)
         return ev
+
+    def pad_dismiss(self, guard, taps: int = 2) -> dict:
+        """--background, game paused after the load (2.51: the "press to continue" screen at the end of loading, or the
+        "controller disconnected" dialog): Enter is keyboard input and refused, so tap pad A through the background pad
+        input (switched on before) while the trace stays stopped; never taps during gameplay."""
+        out = {'taps': 0, 'running': False}
+        pad, fresh = gt_run.open_pad(self.run_args, guard)
+        try:
+            if fresh:
+                guard.wait(self.args.pad_settle)
+            for _ in range(taps):
+                self.pad_tap(pad, guard, 'A')
+                out['taps'] += 1
+                if self.trace_flowing(guard):
+                    out['running'] = True
+                    break
+        finally:
+            pad.close()     # the padd daemon serves one connection at a time: the scenarios connect next
+        self.log(f'[arm] game paused after loading -> pad A x{out["taps"]}: '
+                 f'{"game running (new MMTRACE lines)" if out["running"] else "still paused"}')
+        return out
 
     def pad_tap(self, pad, guard, button: str, hold: float = 0.08) -> None:
         """One pad button tap through a one-step scenario (not recorded in the plan runs); the pad is neutral otherwise."""
