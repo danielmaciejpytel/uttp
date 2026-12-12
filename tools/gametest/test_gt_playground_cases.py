@@ -595,6 +595,20 @@ class PlaygroundNight(unittest.TestCase):
         with mock.patch.object(night, 'SUMMON_FIND_S', 0.0):
             self.assertIsNone(n.summon_teleport(None, Guard(), ep))
         self.assertIn('no summoned vehicle entity', ep['summon_teleport']['why'])
+        self.assertIn('Codeware car on the lane was not confirmed', ep['summon_teleport']['why'])
+        self.assertEqual([lab for lab, _ in n.sent][-1], 'spawn/codeware_lane')
+        n = self.make()                                   # accepted, no entity in time: the Codeware car on the lane is used
+        n.replies['summon_teleport'] = '[night] SPAWN summon ok=true r=true'
+        n.replies['summon_tp'] = '[night] VEHTP ok=true found=0'
+        n.replies['codeware_lane'] = '[night] SPAWN codeware ok=true 123'
+        n.args.spawn_wait = 0.0
+        n.answers = [vpos(110.0, 187.5, v=(110.3, 190.2, 50.0))]
+        ep = {'events': []}
+        with mock.patch.object(night, 'SUMMON_FIND_S', 0.0):
+            self.assertIsNotNone(n.summon_teleport(None, Guard(), ep))
+        rec = ep['summon_teleport']
+        self.assertEqual((rec['ok'], rec['codeware_car'], rec['reused'], rec['summon_entity_missing']), (True, True, False, True))
+        self.assertTrue(any('summon accepted but no summoned vehicle entity' in ln for ln in n.lines))
 
     def test_summon_teleport_refused_or_failed_summon(self):
         n = self.make()                                   # the command failed: no blackboard read at all

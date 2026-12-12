@@ -237,6 +237,9 @@ from utpp_paths import game_dir, project_root  # noqa: E402
 
 GAME_DIR = game_dir(required=False) or ''
 GAME_EXE_PATH = os.path.join(GAME_DIR, 'bin', 'x64', GAME_EXE)
+# --launch exe: extra arguments of the game process (environment variable UTPP_GAME_ARGS, split on spaces), e.g.
+# "-skipStartScreen" for a game folder without a mod that skips the start screen
+GAME_ARGS = os.environ.get('UTPP_GAME_ARGS', '').split()
 INSTALL_CET = os.path.join(PROJECT, 'Source', 'tools', 'install', 'install_cet_mods.py')
 STEAM_URL = 'steam://rungameid/1091500'
 QUIT_TIMEOUT_S = 60.0      # --quit-timeout default: a game that echoed ExitGame is given this long before the first kill
@@ -1281,7 +1284,7 @@ class Night:
             prev = gt_log.newest_log(self.args.log_dir)
             t_launch = datetime.now()
             if self.args.launch == 'exe':
-                subprocess.Popen([GAME_EXE_PATH], cwd=os.path.dirname(GAME_EXE_PATH), close_fds=True,
+                subprocess.Popen([GAME_EXE_PATH] + GAME_ARGS, cwd=os.path.dirname(GAME_EXE_PATH), close_fds=True,
                                  creationflags=0x00000008 | 0x00000200)  # DETACHED_PROCESS | NEW_PROCESS_GROUP
             else:
                 self.runner(['powershell', '-NoProfile', '-Command', f'Start-Process "{STEAM_URL}"'],
@@ -3756,20 +3759,25 @@ class Night:
                 fail(f'the teleport of the summoned vehicle failed: {tp["text"]}')
                 return None
             if time.monotonic() >= end:
+                # the game refused every summon variant and no earlier vehicle is there, or it accepted the summon but no
+                # entity reached the summon blackboard in time (the car is sent from far away and cannot drive into the
+                # walled playground): the player's active car record as a Codeware car straight on the lane
+                # (gn.spawn_codeware_at_cmd)
                 if summon['accepted']:
-                    fail(f'no summoned vehicle entity within {SUMMON_FIND_S:g} s ({polls} reads)')
-                    return None
-                # the game refused every summon variant and no earlier vehicle is there: the player's active car record as a
-                # Codeware car straight on the lane (gn.spawn_codeware_at_cmd)
+                    why = f'no summoned vehicle entity within {SUMMON_FIND_S:g} s ({polls} reads)'
+                    rec['summon_entity_missing'] = True
+                else:
+                    why = 'the summon was refused (accepted=false), no earlier vehicle on the summon blackboard'
                 text = self.console_verified(pad, guard, gn.spawn_codeware_at_cmd(lane, yaw),
                                              lambda t: '[night] SPAWN codeware ok=' in t, 'spawn/codeware_lane')
                 rec['codeware'] = (text or '').strip().splitlines()[-1][-160:] if text else None
                 if not text or '[night] SPAWN codeware ok=true' not in text:
-                    fail('the summon was refused (accepted=false), no earlier vehicle on the summon blackboard and the '
-                         'Codeware car on the lane was not confirmed' + (f' ({rec["codeware"]})' if text else ' (no echo)'))
+                    fail(why + ' and the Codeware car on the lane was not confirmed'
+                         + (f' ({rec["codeware"]})' if text else ' (no echo)'))
                     return None
-                self.log('[vehicle] summon_teleport: summon refused - the active car record spawned on the lane as a '
-                         'Codeware car instead')
+                self.log('[vehicle] summon_teleport: '
+                         + ('summon accepted but ' + why if summon['accepted'] else 'summon refused')
+                         + ' - the active car record spawned on the lane as a Codeware car instead')
                 codeware = True
                 guard.wait(self.args.spawn_wait)
                 break
