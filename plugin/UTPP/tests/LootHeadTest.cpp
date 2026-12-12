@@ -1555,7 +1555,7 @@ void TestHgReasons()
     Check(hg::WantPatched(in), "hg reasons: all good -> patched");
     hg::Inputs noSite = in;
     noSite.siteReady = false;
-    Check(!hg::WantPatched(noSite) && hg::Reasons(noSite) == hg::kNoSite, "hg reasons: 2.31 default (no site) -> inert");
+    Check(!hg::WantPatched(noSite) && hg::Reasons(noSite) == hg::kNoSite, "hg reasons: default (no site) -> inert");
     hg::Inputs fpp = in;
     fpp.tpp = false;
     Check(!hg::WantPatched(fpp), "hg reasons: FPP -> original threshold");

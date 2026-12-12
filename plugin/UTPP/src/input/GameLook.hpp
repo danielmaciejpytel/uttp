@@ -1,5 +1,5 @@
 // UTPP 0.6.5 game look write (input/GameLook.cpp): the game's FPP look (aim animation, shots, crosshair, Locomotion heading,
-// AimOffset reference) is driven to a given world yaw / pitch. See GameLook.cpp for the 2.31 evidence.
+// AimOffset reference) is driven to a given world yaw / pitch. See GameLook.cpp for the evidence.
 #pragma once
 
 #include <string>
@@ -8,9 +8,13 @@
 
 namespace utpp::gamelook
 {
-// Load time, only on a validated 2.31 game (code bytes checked again here; fail closed: no hook, natives return false).
+// Load time, only on a validated game build (the code places of the selected layout are checked here; fail closed: no hook,
+// natives return false).
 void Install(const RED4ext::v1::Sdk* aSdk, RED4ext::v1::PluginHandle aHandle);
 void Shutdown();
+// True when the write is ready on this game build: the apply group of places passed and the hook on the FPP look delta
+// apply is attached. The optional guard on the unmount turn (RotateEntityToCamera) is not part of it.
+bool Installed();
 
 // Game thread (script native). Wanted world yaw (deg, CCW positive: atan2(-x, y)) and pitch (deg, up positive) of the game's
 // look for the coming ticks (expires after 0.25 s without a new call). Validates the hook, the RTTI layout of

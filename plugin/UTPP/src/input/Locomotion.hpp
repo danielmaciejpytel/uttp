@@ -22,6 +22,15 @@ void OnPostRegister(bool aGameValidated);
 void OnRunning();
 // Main.cpp OnUnload: detaches the hook.
 void Shutdown();
+// True when the game-side part is ready on this game build: both handler slots swapped (the places and the code of the handler
+// table, its counter and the dispatcher passed) and the native input reader hooked (its places and code passed; the approach walk
+// needs it). The anim variable rewrite and the obstacle record mirror are optional parts and do not change the answer; their
+// state is in the status text. False before the first Running frame and after Shutdown. Thread-safe (atomics).
+bool Installed();
+// True when the native input reader hook is attached (part of Installed()). With Installed() false and this true nothing is
+// wrong; with the handler slots swapped but this false the module is partly active (the two handler detours run, the approach
+// walk is refused): a status text can report that as "partial" instead of "off". Thread-safe (atomic).
+bool ReaderHooked();
 // Read only (no behaviour): the LocomotionCore::Reasons bits (freemove::Reason) of this moment. The v2 driver uses them to tell why the native
 // body turn is off (H2 safeguard, MotionDriver SetLocomotionReasonsProbe). Thread-safe (atomics in the core).
 uint32_t CurrentReasons();

@@ -1,6 +1,6 @@
-// UTPP HeadGuard (Phase 5N step 5b), game side. See render/HeadGuardCore.hpp (mechanism, safety rules, 2.31 site).
-// Resolve() locates the built-in near-camera compare by our own signatures and
-// validation (fail-closed: status FAILED, nothing written); UTPPHeadGuardSetSite can still supply a candidate for
+// UTPP HeadGuard, game side. See render/HeadGuardCore.hpp (mechanism, safety rules, the near-camera site per code layout).
+// Resolve() locates the built-in near-camera compare of the selected layout by its signatures and validation
+// (fail-closed: status FAILED, nothing written); UTPPHeadGuardSetSite can still supply a candidate for
 // in-game experiments. Everything is game thread only.
 
 #ifndef WIN32_LEAN_AND_MEAN
@@ -15,6 +15,7 @@
 #include <cstring>
 #include <string>
 
+#include "../GameBuild.hpp"
 #include "../world/LootHeadLog.hpp"
 #include "HeadGuard.hpp"
 
@@ -43,6 +44,7 @@ struct State
     // Proven site.
     bool siteReady = false;
     bool builtin = false;
+    bool installed = false; // the built-in site of the selected layout was found, validated and armed
     Mode mode = Mode::None;
     hg::Site site{"", 0, 0.0f, hg::kDefaultTppValue};
     std::string siteWhy = "unset (Resolve not run)";
@@ -134,17 +136,6 @@ bool ReadFloatGuarded(const float* aAddr, float& aOut)
     }
 }
 
-// ImageView callback: aligned float inside a readable, non-executable section of the loaded image.
-bool ReadImageF32(void*, uint64_t aRva, float& aOut)
-{
-    const auto* p = reinterpret_cast<const float*>(ImageBase() + aRva);
-    Section sec;
-    if ((aRva & 3) != 0 || !FindSection(p, sec) || (sec.characteristics & IMAGE_SCN_MEM_EXECUTE) ||
-        !(sec.characteristics & IMAGE_SCN_MEM_READ) || reinterpret_cast<const uint8_t*>(p) + 4 > sec.begin + sec.size)
-        return false;
-    return ReadFloatGuarded(p, aOut);
-}
-
 // Returns the number of matches (0..2) in aHits; aFault on an access violation.
 size_t ScanGuarded(const Section& aText, const int16_t* aPat, size_t aN, size_t (&aHits)[2], bool& aFault)
 {
@@ -174,12 +165,13 @@ size_t CountRefsGuarded(const Section& aText, uint64_t aTextRva, uint64_t aTarge
     }
 }
 
-bool FindBuiltinGuarded(const hg::ImageView& aView, hg::NearSite& aOut, const char*& aWhy, bool& aFault)
+bool CheckGuarded(const gamebuild::Env& aEnv, gamebuild::Selected aSel, hg::Addresses& aOut, std::string& aWhy,
+                  bool& aFault)
 {
     aFault = false;
     __try
     {
-        return hg::FindNearCameraSite(aView, aOut, aWhy);
+        return hg::Check(aEnv, aSel, aOut, aWhy);
     }
     __except (EXCEPTION_EXECUTE_HANDLER)
     {
@@ -411,51 +403,44 @@ void Resolve(bool aGameValidated)
         LogF(1, "UTPP HeadGuard: %s; validated=%d", s.siteWhy.c_str(), aGameValidated ? 1 : 0);
         return;
     }
-    Section text;
-    auto* base = ImageBase();
-    if (!base || !FindSection(nullptr, text) || !(text.characteristics & IMAGE_SCN_MEM_EXECUTE))
-    {
-        s.siteWhy = "FAILED (.text not found)";
-        LogF(2, "UTPP HeadGuard: %s - inert", s.siteWhy.c_str());
-        return;
-    }
-    hg::ImageView view;
-    view.text = text.begin;
-    view.textSize = text.size;
-    view.textRva = static_cast<uint64_t>(text.begin - base);
-    view.readF32 = &ReadImageF32;
-    hg::NearSite ns;
-    const char* why = nullptr;
+    s.installed = false;
+    const gamebuild::Env& env = gamebuild::Running();
+    const gamebuild::Selected sel = gamebuild::Active();
+    const char* layout = gamebuild::Name(sel.layout);
+    hg::Addresses ad;
+    std::string why;
     bool fault = false;
     const ULONGLONG t0 = GetTickCount64();
-    const bool found = FindBuiltinGuarded(view, ns, why, fault);
+    const bool found = CheckGuarded(env, sel, ad, why, fault);
     const ULONGLONG ms = GetTickCount64() - t0;
     if (!found)
     {
-        s.siteWhy = std::string("FAILED (") + (why ? why : "?") + ")";
-        LogF(2, "UTPP HeadGuard: built-in near-camera site %s - inert, nothing patched (%llu ms)", s.siteWhy.c_str(),
-             static_cast<unsigned long long>(ms));
+        s.siteWhy = "FAILED (" + why + ")";
+        LogF(2, "UTPP HeadGuard: built-in near-camera site %s (layout %s) - inert, nothing patched (%llu ms)",
+             s.siteWhy.c_str(), layout, static_cast<unsigned long long>(ms));
         return;
     }
     hg::Site site;
-    site.pattern = std::string("builtin:") + hg::kNearSigs[ns.sig].name;
+    site.pattern = std::string("builtin:") + ad.sigName;
     site.insnOffset = 0;
     site.expected = hg::kNearSqExpected;
     site.value = s.site.value; // kDefaultTppValue unless UTPPHeadGuardSetValue ran earlier
-    uint8_t* insn = text.begin + ns.insnOff;
-    const auto* target = reinterpret_cast<const float*>(base + ns.constRva);
+    auto* insn = reinterpret_cast<uint8_t*>(ad.insn);
+    const auto* target = reinterpret_cast<const float*>(ad.constAddr);
     std::string armWhy;
-    if (!Arm(insn, ns.insn, target, ns.constRefs, site, true, armWhy))
+    if (!Arm(insn, ad.insnInfo, target, ad.constRefs, site, true, armWhy))
     {
         s.siteWhy = "FAILED (" + armWhy + ")";
-        LogF(2, "UTPP HeadGuard: built-in near-camera site %s - inert", s.siteWhy.c_str());
+        LogF(2, "UTPP HeadGuard: built-in near-camera site %s (layout %s) - inert", s.siteWhy.c_str(), layout);
         return;
     }
+    s.installed = true;
     char buf[240];
-    std::snprintf(buf, sizeof(buf), "builtin %s: compare at RVA 0x%llX, threshold RVA 0x%llX = %.6g (refs %zu), mode %s",
-                  hg::kNearSigs[ns.sig].name, static_cast<unsigned long long>(view.textRva + ns.insnOff),
-                  static_cast<unsigned long long>(ns.constRva), static_cast<double>(ns.constValue), ns.constRefs,
-                  ModeName(s.mode));
+    std::snprintf(buf, sizeof(buf),
+                  "builtin %s (layout %s): compare at RVA 0x%X, patched instruction at RVA 0x%X, threshold RVA 0x%X = %.6g "
+                  "(refs %zu), mode %s",
+                  ad.sigName, layout, gamebuild::Rva(env, ad.compare), gamebuild::Rva(env, ad.insn),
+                  gamebuild::Rva(env, ad.constAddr), static_cast<double>(ad.constValue), ad.constRefs, ModeName(s.mode));
     s.siteWhy = buf;
     LogF(1, "UTPP HeadGuard: site OK - %s; TPP value %.4f; validated=%d (%llu ms)", buf,
          static_cast<double>(s.site.value), aGameValidated ? 1 : 0, static_cast<unsigned long long>(ms));
@@ -612,6 +597,12 @@ void Kill()
 bool Active()
 {
     return S().patched;
+}
+
+bool Installed()
+{
+    const State& s = S();
+    return s.installed && s.validated;
 }
 
 uint32_t Reasons(bool aTpp)

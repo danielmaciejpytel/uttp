@@ -462,6 +462,38 @@ int main()
               d.orphan, d.plane);
     }
 
+    // 10. Store hooks (the 2.51 code layout): every plane stored by the hooked stores is an animation-parameter write, decided as
+    //     "inside a broadcast" without any depth counter; the event step reports the outside writes. Same rules as behind the setter.
+    for (int override = 0; override < 2; ++override)
+        for (int32_t plane = 0; plane <= 4; ++plane)
+        {
+            World w(1);
+            const SetterOutcome o = w.Set(0, true, override != 0, plane);
+            CHECK(o.plane == PlaneFor(override != 0, plane) && o.recorded && o.plane == (override && plane == kPlaneWeapon ? kPlaneScene : plane),
+                  "store hook: override %d requested %d decided %d (expected %d)", override, plane, o.plane,
+                  override && plane == kPlaneWeapon ? kPlaneScene : plane);
+        }
+    {
+        // Registered by a store hook, then an event step write of 2 (raw, outside) while forcing: the entry is protected from the
+        // re-apply, the stored plane is the raw one; an event step write that agrees with the policy hands it back.
+        World w(1);
+        w.Set(0, true, true, kPlaneWeapon); // store hook: requested 2, stored 0
+        const SetterOutcome o = w.Set(0, false, true, kPlaneWeapon); // event step, raw 2
+        const Entry* e = w.reg.Find(w.Inst(0), w.comps[0].refCnt);
+        CHECK(o.plane == kPlaneWeapon && o.weaponOutBc && !o.recorded && o.notedOutside && e && e->outsideLast && e->requested == kPlaneWeapon,
+              "event step observer: plane %d weaponOut %d recorded %d noted %d outside %d (expected 2, 1, 0, 1, 1)", o.plane,
+              o.weaponOutBc, o.recorded, o.notedOutside, e ? e->outsideLast : -1);
+        CHECK(w.Reapply(true) == 0 && w.comps[0].plane == kPlaneWeapon, "event step write survives the re-apply: plane %d",
+              w.comps[0].plane);
+        w.Set(0, false, true, kPlaneScene); // agrees with the policy (0 while forcing)
+        e = w.reg.Find(w.Inst(0), w.comps[0].refCnt);
+        CHECK(e && !e->outsideLast, "event step write that agrees with the policy kept the outside mark");
+        // an event step write to a component the store hooks never saw registers nothing
+        World v(1);
+        const SetterOutcome q = v.Set(0, false, true, kPlaneWeapon);
+        CHECK(!q.notedOutside && v.reg.Size() == 0 && q.plane == kPlaneWeapon, "event step write registered an unknown component");
+    }
+
     std::printf("ItemPlaneCore: %d PASS, %d FAIL\n", passed, failed);
     return failed ? 1 : 0;
 }

@@ -66,6 +66,18 @@
 //    the override.
 //  - Dump: ownerChain column (player / item:<slot>:<tdbid> / child:<slot>/<slot>:<tdbid> / other) and DumpPlayer (every visual,
 //    effect spawner and particles component of the player, the items in its attachment slots and their child items).
+//
+// Code layouts (src/GameBuild.hpp; the places and their expected bytes are in ItemPlaneSites.hpp):
+//  - 2.50: the setter is a function of its own. The detours above (setter, broadcast, the two handlers) are used as described.
+//  - 2.51: the setter is inlined into the skinned mesh handler, the morph target handler and the plane map. Each of them stores the
+//    plane with one instruction (`mov [component+0x138],plane`). A hook in the middle of the function is attached at that
+//    instruction (ItemPlaneThunk.asm): the thunk calls UtppItemPlaneDecide(component, plane) and puts the result into the plane
+//    register before the replaced store runs, so the game stores and compares the decided value exactly as it did behind the
+//    2.50 setter detour. Every plane written there comes from an animation parameter, so the decision is made "inside a
+//    broadcast" by construction and needs neither the broadcast nor the handler hooks. The writes of the event step (outside
+//    writes) are seen by an ordinary hook on its entry. The re-apply calls the event step through its trampoline, with a block
+//    that carries the plane and no name filter. The module installs completely or not at all.
+//  - Weak references that the registry holds are released through the SDK's own handle destructor.
 
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -90,35 +102,40 @@
 #include <RED4ext/Scripting/Utils.hpp>
 
 #include "../CommonUtil.hpp"
+#include "../GameBuild.hpp"
 #include "../PluginLog.hpp"
 #include "ItemPlane.hpp"
 #include "ItemPlaneCore.hpp"
+#include "ItemPlaneSites.hpp"
+
+// ItemPlaneThunk.asm: the hook thunks of the 2.51 code layout and their trampoline variables (filled by the hooking interface),
+// and the function the thunks call. The thunks are entered by a jump from the middle of a game function.
+extern "C"
+{
+void UtppItemPlaneThunkSkinned();
+void UtppItemPlaneThunkMorph();
+void UtppItemPlaneThunkMap();
+extern void* g_utppItemPlaneTrampSkinned;
+extern void* g_utppItemPlaneTrampMorph;
+extern void* g_utppItemPlaneTrampMap;
+// Plane to store for a write of aPlane into aComponent (an animation-parameter write). Never throws; returns aPlane when the
+// module is off or anything faults.
+int32_t UtppItemPlaneDecide(void* aComponent, int32_t aPlane) noexcept;
+}
 
 namespace utpp::itemplane
 {
 namespace
 {
-constexpr uint32_t kRvaBroadcast = 0x53C978; // FUN_14015decc, animation parameter broadcast body
-constexpr uint32_t kRvaSetPlane = 0x208E78;  // FUN_14015e874, IVisualComponent rendering plane setter
-constexpr uint8_t kBroadcastPrologue[] = {0x48, 0x89, 0x5C, 0x24, 0x18, 0x48, 0x89, 0x74, 0x24, 0x20, 0x55,
-                                          0x57, 0x41, 0x54, 0x41, 0x56, 0x41, 0x57, 0x48, 0x8B, 0xEC, 0x48,
-                                          0x83, 0xEC, 0x70, 0x83, 0xB9, 0x84, 0x02, 0x00, 0x00, 0x00};
-constexpr uint8_t kSetPlanePrologue[] = {0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x89, 0x74, 0x24, 0x10, 0x57,
-                                         0x48, 0x83, 0xEC, 0x20, 0x8B, 0xB1, 0x38, 0x01, 0x00, 0x00, 0x8B,
-                                         0xFA, 0x48, 0x8B, 0xD9, 0x83, 0xFE, 0x04, 0x74, 0x1F};
-// Round 2 (NG1): the two entAnimParamsEvent handlers that call the setter (see the header). 25 bytes each, through the load of the
-// renderingPlaneAnimationParam CName, so the check also pins which handler is hooked.
-constexpr uint32_t kRvaSkinnedHandler = 0x20A240; // SkinnedMesh / garment components, param CName at +0x238
-constexpr uint32_t kRvaMorphHandler = 0x209000;   // MorphTargetSkinnedMesh components, param CName at +0x2E8
-constexpr uint8_t kSkinnedHandlerPrologue[] = {0x48, 0x89, 0x5C, 0x24, 0x10, 0x57, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x8B, 0xFA,
-                                               0x4C, 0x8D, 0x44, 0x24, 0x30, 0x48, 0x8B, 0x91, 0x38, 0x02, 0x00, 0x00};
-constexpr uint8_t kMorphHandlerPrologue[] = {0x48, 0x89, 0x5C, 0x24, 0x10, 0x57, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x8B, 0xFA,
-                                             0x4C, 0x8D, 0x44, 0x24, 0x30, 0x48, 0x8B, 0x91, 0xE8, 0x02, 0x00, 0x00};
 // 2.50 (T2 audit 2026-10-23): broadcast (2.31 0x15DECC), setter (0x15E874) and the float -> plane map (0x15E760 ->
 // 0xB67788: < 0.5 scene, < 1.5 background, else weapon) are instruction-identical apart from call targets; the ItemObject
 // handler (2.31 0xC7C130) is found once on 2.50 at 0xA8469C with the same "mov eax,[rdx+40h]"; ERenderingPlane is unchanged.
 constexpr uint32_t kEventSize = 0x48;     // gameItemEventsPropagateRenderingPlane (RED4ext.SDK generated header; checked at runtime)
 constexpr uint32_t kEventPlaneOff = 0x40; // int32 read by the ItemObject handler (2.31 FUN_140c7c130, 2.50 RVA 0xA8469C)
+// The event step (2.51 entry hook, re-apply) reads the same int32 at +0x40 of its event-like object, and a qword at +0x48: 0 = no
+// name filter, otherwise the write is made only when it equals the component's name (+0x40).
+constexpr uint32_t kEventStepFilterOff = 0x48;
+constexpr size_t kEventStepBlockSize = 0x60; // readable bytes of the block the re-apply passes (the function reads up to +0x50)
 constexpr int32_t kPlaneScene = 0;
 constexpr int32_t kPlaneWeapon = 2;
 
@@ -130,14 +147,23 @@ const RED4ext::v1::Sdk* g_sdk = nullptr;
 RED4ext::v1::PluginHandle g_handle = nullptr;
 
 Broadcast_t g_origBroadcast = nullptr;
-SetPlane_t g_origSetPlane = nullptr;
+SetPlane_t g_origSetPlane = nullptr; // 2.50 only
 void* g_targetBroadcast = nullptr;
 void* g_targetSetPlane = nullptr;
 Handler_t g_origSkinnedHandler = nullptr;
 Handler_t g_origMorphHandler = nullptr;
 void* g_targetSkinnedHandler = nullptr;
 void* g_targetMorphHandler = nullptr;
-std::atomic<int> g_handlerHooks{0}; // 0..2 handler detours attached (Status gate= / handlerHooks=)
+// 2.51 only: the event step (entry hook; the trampoline is also how the re-apply calls it) and the three store hooks (their
+// trampolines are the variables of ItemPlaneThunk.asm).
+Handler_t g_origEventStep = nullptr;
+void* g_targetEventStep = nullptr;
+void* g_targetStoreSkinned = nullptr;
+void* g_targetStoreMorph = nullptr;
+void* g_targetStoreMap = nullptr;
+// Anim-param writers that are hooked (Status gate= / handlerHooks=): 2.50 the handler detours (0..2), 2.51 the store hooks (3).
+std::atomic<int> g_handlerHooks{0};
+std::atomic<bool> g_storeHooks{false}; // 2.51 code layout: the plane is decided at the stores
 
 std::atomic<bool> g_installed{false};
 std::atomic<bool> g_override{false};
@@ -160,6 +186,7 @@ std::atomic<uint64_t> g_reapplies{0};    // re-apply passes run
 std::atomic<uint64_t> g_handlerQueued{0}; // handler entries without a broadcast frame while the override was on (NG1 path)
 std::atomic<uint64_t> g_orphanSkipped{0}; // re-apply writes skipped: component without an owner (detached; the game setter would crash)
 std::atomic<uint64_t> g_orphanLogs{0};    // re-applies that skipped orphans (rate limit of the log line)
+std::atomic<uint64_t> g_decideFaults{0};  // faults caught in the store hooks or in the event step observer (2.51)
 
 constexpr uint32_t kOffPlane = 0x138; // int32 rendering plane of the visual component (read by the setter)
 constexpr uint32_t kOffName = 0x40;   // entIComponent name (CName)
@@ -178,20 +205,35 @@ std::string g_lastFail;
 thread_local int t_broadcastDepth = 0;
 thread_local int t_handlerDepth = 0; // > 0 inside the Skinned / MorphTarget entAnimParamsEvent handler (round 2, NG1)
 thread_local int t_reapplying = 0; // > 0 while the re-apply calls the trampoline: those writes are neither recorded nor counted
+thread_local bool t_regLockHeld = false; // this thread holds g_regLock (a fault under /EHsc skips the destructor: see AfterFault)
 
 struct RegLock
 {
     RegLock()
     {
         AcquireSRWLockExclusive(&g_regLock);
+        t_regLockHeld = true;
     }
     ~RegLock()
     {
+        t_regLockHeld = false;
         ReleaseSRWLockExclusive(&g_regLock);
     }
     RegLock(const RegLock&) = delete;
     RegLock& operator=(const RegLock&) = delete;
 };
+
+// Called from the handler of a caught fault (the destructors of the faulting frames did not run): releases the registry lock when
+// the fault happened while this thread held it, and counts the fault.
+void AfterFault()
+{
+    if (t_regLockHeld)
+    {
+        t_regLockHeld = false;
+        ReleaseSRWLockExclusive(&g_regLock);
+    }
+    g_decideFaults.fetch_add(1, std::memory_order_relaxed);
+}
 
 // The component's own weak reference (ISerializable::ref, set by the Handle ctor). Usable only when it points back at the
 // component; otherwise (never held by a Handle) the component is written as before but not registered.
@@ -310,11 +352,31 @@ const void* OwnerOf(const RED4ext::ISerializable* aComponent)
     return *reinterpret_cast<const void* const*>(reinterpret_cast<const uint8_t*>(aComponent) + kOffOwner);
 }
 
+// The game's own code that stores a plane and notifies the render side, called through a trampoline (so the detours do not see
+// it): the plane setter on 2.50; on 2.51, which has no setter, the event step with a block that carries the plane and no name
+// filter (the block is read up to +0x50; the function also resolves the sentinel plane 4, like the setter).
+bool CanApplyPlane()
+{
+    return g_origSetPlane != nullptr || g_origEventStep != nullptr;
+}
+
+void ApplyPlane(void* aComponent, int32_t aPlane)
+{
+    if (g_origSetPlane)
+    {
+        g_origSetPlane(aComponent, aPlane, nullptr, nullptr);
+        return;
+    }
+    alignas(16) uint8_t block[kEventStepBlockSize] = {};
+    *reinterpret_cast<int32_t*>(block + kEventPlaneOff) = aPlane; // the qword at +0x48 stays 0: no name filter
+    g_origEventStep(aComponent, block, nullptr, nullptr);
+}
+
 // Game thread only (script natives). Writes core::PlaneFor(override, requested) to every live registered component whose last
 // write came from a broadcast, through the trampoline (the real setter), only where the plane differs. Returns the writes.
 int32_t ReapplyNow()
 {
-    if (!g_installed.load(std::memory_order_acquire) || !g_origSetPlane)
+    if (!g_installed.load(std::memory_order_acquire) || !CanApplyPlane())
         return 0;
     const bool force = g_override.load(std::memory_order_relaxed);
     std::vector<Pinned> live;
@@ -337,7 +399,7 @@ int32_t ReapplyNow()
         }
         if (!step.write)
             continue;
-        g_origSetPlane(p.handle.instance, step.plane, nullptr, nullptr);
+        ApplyPlane(p.handle.instance, step.plane);
         ++written;
     }
     --t_reapplying;
@@ -395,17 +457,12 @@ uint64_t DetourMorphHandler(void* a1, void* a2, void* a3, void* a4)
     return r;
 }
 
-void DetourSetPlane(void* aComponent, int32_t aPlane, void* a3, void* a4)
+// The bookkeeping and the decision of one plane write, before the game stores it: the plane to store. aInBc = the write comes from
+// an animation parameter (2.50: core::InAnimParam of the setter detour; 2.51: the store hooks, true by construction); false for
+// an outside write (equip start plane, item events, quests), which is stored unchanged.
+int32_t DecidePlane(void* aComponent, int32_t aPlane, bool aInBc)
 {
-    if (t_reapplying > 0)
-    {
-        g_origSetPlane(aComponent, aPlane, a3, a4); // our own re-apply (incl. vfunc +0x280 propagation): untouched, unrecorded
-        return;
-    }
-    // The plane decision is core::DetourPlane (identical to 0.6.4: inside a broadcast, with the override on, 2 -> 0; everything
-    // else unchanged); the registry only observes. Round 2: "inside a broadcast" = core::InAnimParam (broadcast frame or one of
-    // the anim-param event handlers; the handler depth stays 0 when its hook is not installed).
-    const bool inBc = core::InAnimParam(t_broadcastDepth, t_handlerDepth);
+    const bool inBc = aInBc;
     const RefKey key = ReadRef(aComponent);
     core::SetterOutcome o;
     {
@@ -426,71 +483,212 @@ void DetourSetPlane(void* aComponent, int32_t aPlane, void* a3, void* a4)
         g_noRef.fetch_add(1, std::memory_order_relaxed);
     if (o.recorded && o.record == core::RecordResult::Dropped)
         g_regDropped.fetch_add(1, std::memory_order_relaxed);
-    g_origSetPlane(aComponent, o.plane, a3, a4);
+    return o.plane;
+}
+
+// 2.50: the detour of the plane setter.
+void DetourSetPlane(void* aComponent, int32_t aPlane, void* a3, void* a4)
+{
+    if (t_reapplying > 0)
+    {
+        g_origSetPlane(aComponent, aPlane, a3, a4); // our own re-apply (incl. vfunc +0x280 propagation): untouched, unrecorded
+        return;
+    }
+    // The plane decision is core::DetourPlane (identical to 0.6.4: inside a broadcast, with the override on, 2 -> 0; everything
+    // else unchanged); the registry only observes. Round 2: "inside a broadcast" = core::InAnimParam (broadcast frame or one of
+    // the anim-param event handlers; the handler depth stays 0 when its hook is not installed).
+    const bool inBc = core::InAnimParam(t_broadcastDepth, t_handlerDepth);
+    g_origSetPlane(aComponent, DecidePlane(aComponent, aPlane, inBc), a3, a4);
+}
+
+// 2.51: what the store hooks call (through UtppItemPlaneDecide). Every call is an animation-parameter write by construction, so
+// the write is decided "inside a broadcast". The module off (not installed or already unloading) and the module's own re-apply
+// leave the plane as it is.
+int32_t DecideStore(void* aComponent, int32_t aPlane)
+{
+    if (!g_installed.load(std::memory_order_acquire) || t_reapplying > 0)
+        return aPlane;
+    return DecidePlane(aComponent, aPlane, true);
+}
+
+// 2.51: the outside writes. The event step applies a deferred plane (event-like object: int32 plane at +0x40, qword name filter at
+// +0x48) to one component; the store is unconditional once the filter passes. The 2.50 setter detour saw such a write as a
+// call outside any animation-parameter frame with the raw plane in edx; this reports the same: the raw plane, not in a broadcast.
+// SEH only (plain reads): the arguments come straight from the game.
+bool ReadEventStep(const uint8_t* aComponent, const uint8_t* aEvent, int32_t& aPlane)
+{
+    __try
+    {
+        const uint64_t filter = *reinterpret_cast<const uint64_t*>(aEvent + kEventStepFilterOff);
+        if (filter != 0 && filter != *reinterpret_cast<const uint64_t*>(aComponent + kOffName))
+            return false; // the name filter does not pass: the function writes nothing
+        aPlane = *reinterpret_cast<const int32_t*>(aEvent + kEventPlaneOff);
+        return true;
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER)
+    {
+        return false;
+    }
+}
+
+__declspec(noinline) void ObserveEventStepWrite(void* aComponent, void* aEvent)
+{
+    int32_t plane = 0;
+    if (g_installed.load(std::memory_order_acquire) && t_reapplying == 0 &&
+        ReadEventStep(static_cast<const uint8_t*>(aComponent), static_cast<const uint8_t*>(aEvent), plane))
+        (void)DecidePlane(aComponent, plane, false); // bookkeeping only: the game stores the plane as it is
+}
+
+// No C++ objects here (a fault inside the bookkeeping must not leave the registry locked: AfterFault releases it).
+bool ObserveEventStepGuarded(void* aComponent, void* aEvent)
+{
+    __try
+    {
+        ObserveEventStepWrite(aComponent, aEvent);
+        return true;
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER)
+    {
+        AfterFault();
+        return false;
+    }
+}
+
+uint64_t DetourEventStep(void* a1, void* a2, void* a3, void* a4)
+{
+    ObserveEventStepGuarded(a1, a2);
+    if (!g_origEventStep) // only when a failed detach left the pointer cleared elsewhere; never expected
+        return 0;
+    return g_origEventStep(a1, a2, a3, a4);
 }
 
 using util::HexAt;
-using util::SehBytesEqual;
 using util::SehCopy;
 
-// Round 2 (NG1), called by Install under g_coldMutex after the broadcast and setter hooks are live. One optional handler hook:
-// prologue check, then Attach. Returns 1 when attached; on failure nothing is installed for it and aWhy gets the reason.
-int InstallHandler(uint8_t* aBase, uint32_t aRva, const uint8_t* aPrologue, size_t aLen, void* aDetour, Handler_t* aOrig,
-                   void** aTarget, const char* aName, std::string& aWhy)
+// 2.50, round 2 (NG1), called by Install under g_coldMutex after the broadcast and setter hooks are live. One optional handler
+// hook at the address the check found (0 = it did not match: aWhy already says why). Returns 1 when attached; on failure nothing is
+// installed for it and aWhy gets the reason.
+int InstallHandler(uint8_t* aTarget, void* aDetour, Handler_t* aOrig, void** aTargetOut, const char* aName, std::string& aWhy)
 {
-    uint8_t* target = aBase + aRva;
-    char head[96];
-    if (!SehBytesEqual(target, aPrologue, aLen))
-    {
-        std::snprintf(head, sizeof(head), "%s handler prologue @0x%X mismatch [", aName, aRva);
-        aWhy += (aWhy.empty() ? "" : "; ") + std::string(head) + HexAt(target, aLen) + "]";
+    if (!aTarget)
         return 0;
-    }
-    if (!g_sdk->hooking->Attach(g_handle, target, aDetour, reinterpret_cast<void**>(aOrig)) || !*aOrig)
+    if (!g_sdk->hooking->Attach(g_handle, aTarget, aDetour, reinterpret_cast<void**>(aOrig)) || !*aOrig)
     {
         *aOrig = nullptr;
-        std::snprintf(head, sizeof(head), "hooking->Attach failed on the %s handler @0x%X", aName, aRva);
+        char head[96];
+        std::snprintf(head, sizeof(head), "hooking->Attach failed on the %s handler @0x%X", aName,
+                      gamebuild::Rva(gamebuild::Running(), reinterpret_cast<uintptr_t>(aTarget)));
         aWhy += (aWhy.empty() ? "" : "; ") + std::string(head);
         return 0;
     }
-    *aTarget = target;
+    *aTargetOut = aTarget;
     return 1;
+}
+
+// Attaches one hook of the 2.51 code layout (the thunk at a store, or the event step entry). On failure aWhy says where.
+bool AttachHook(void* aTarget, void* aDetour, void** aTrampoline, const char* aWhat, std::string& aWhy)
+{
+    if (!g_sdk->hooking->Attach(g_handle, aTarget, aDetour, aTrampoline) || !*aTrampoline)
+    {
+        *aTrampoline = nullptr;
+        char buf[96];
+        std::snprintf(buf, sizeof(buf), "hooking->Attach failed on the %s @0x%X", aWhat,
+                      gamebuild::Rva(gamebuild::Running(), reinterpret_cast<uintptr_t>(aTarget)));
+        aWhy = buf;
+        return false;
+    }
+    return true;
+}
+
+// Detaches one hook of the 2.51 code layout. Only when the detach succeeded are the target and the trampoline cleared: after a
+// failed detach the detour stays live and still needs its trampoline (the thunk or the event step detour jumps through it).
+bool DetachHook(void*& aTarget, void** aTrampoline, const char* aWhat, const char* aContext)
+{
+    if (!aTarget)
+        return true;
+    const bool ok = g_sdk->hooking->Detach(g_handle, aTarget);
+    LogInfo("UTPP itemplane %s: %s detach %s", aContext, aWhat, ok ? "ok" : "FAILED");
+    if (ok)
+    {
+        if (aTrampoline)
+            *aTrampoline = nullptr;
+        aTarget = nullptr;
+    }
+    return ok;
+}
+
+// 2.51: all four hooks or none (what was attached is detached again).
+bool InstallStores(const itemplanesites::Addresses& aAddr, std::string& aWhy)
+{
+    if (!AttachHook(reinterpret_cast<void*>(aAddr.eventStep), reinterpret_cast<void*>(&DetourEventStep),
+                    reinterpret_cast<void**>(&g_origEventStep), "event step", aWhy))
+        return false;
+    g_targetEventStep = reinterpret_cast<void*>(aAddr.eventStep);
+    if (AttachHook(reinterpret_cast<void*>(aAddr.skinnedStore), reinterpret_cast<void*>(&UtppItemPlaneThunkSkinned),
+                   &g_utppItemPlaneTrampSkinned, "skinned handler plane store", aWhy))
+    {
+        g_targetStoreSkinned = reinterpret_cast<void*>(aAddr.skinnedStore);
+        if (AttachHook(reinterpret_cast<void*>(aAddr.morphStore), reinterpret_cast<void*>(&UtppItemPlaneThunkMorph),
+                       &g_utppItemPlaneTrampMorph, "morph handler plane store", aWhy))
+        {
+            g_targetStoreMorph = reinterpret_cast<void*>(aAddr.morphStore);
+            if (AttachHook(reinterpret_cast<void*>(aAddr.mapStore), reinterpret_cast<void*>(&UtppItemPlaneThunkMap),
+                           &g_utppItemPlaneTrampMap, "plane map store", aWhy))
+            {
+                g_targetStoreMap = reinterpret_cast<void*>(aAddr.mapStore);
+                return true;
+            }
+        }
+    }
+    // Roll back. The game is still loading, no thread runs these places yet.
+    DetachHook(g_targetStoreMap, &g_utppItemPlaneTrampMap, "plane map store", "install rollback");
+    DetachHook(g_targetStoreMorph, &g_utppItemPlaneTrampMorph, "morph handler plane store", "install rollback");
+    DetachHook(g_targetStoreSkinned, &g_utppItemPlaneTrampSkinned, "skinned handler plane store", "install rollback");
+    DetachHook(g_targetEventStep, reinterpret_cast<void**>(&g_origEventStep), "event step", "install rollback");
+    return false;
 }
 } // namespace
 
-void Install(const RED4ext::v1::Sdk* aSdk, RED4ext::v1::PluginHandle aHandle)
+} // namespace utpp::itemplane
+
+// The function the thunks of ItemPlaneThunk.asm call. A fault anywhere in the decision returns the plane unchanged (the game then
+// stores what it would have stored without the module).
+extern "C" int32_t UtppItemPlaneDecide(void* aComponent, int32_t aPlane) noexcept
 {
-    g_sdk = aSdk;
-    g_handle = aHandle;
-    std::lock_guard lock(g_coldMutex);
-    auto* base = reinterpret_cast<uint8_t*>(GetModuleHandleW(nullptr));
-    if (!base || !g_sdk || !g_sdk->hooking)
+    __try
     {
-        g_installWhy = "no image base / hooking API";
-        LogWarn("UTPP itemplane: hook not installed (%s); TPP weapon plane fix inert", g_installWhy.c_str());
-        return;
+        return utpp::itemplane::DecideStore(aComponent, aPlane);
     }
-    uint8_t* bc = base + kRvaBroadcast;
-    uint8_t* sp = base + kRvaSetPlane;
-    if (!SehBytesEqual(bc, kBroadcastPrologue, sizeof(kBroadcastPrologue)))
+    __except (EXCEPTION_EXECUTE_HANDLER)
     {
-        g_installWhy = "broadcast prologue @0x53C978 mismatch [" + HexAt(bc, sizeof(kBroadcastPrologue)) + "]";
-        LogWarn("UTPP itemplane: hook not installed (%s); TPP weapon plane fix inert", g_installWhy.c_str());
-        return;
+        utpp::itemplane::AfterFault();
+        return aPlane;
     }
-    if (!SehBytesEqual(sp, kSetPlanePrologue, sizeof(kSetPlanePrologue)))
-    {
-        g_installWhy = "plane setter prologue @0x208E78 mismatch [" + HexAt(sp, sizeof(kSetPlanePrologue)) + "]";
-        LogWarn("UTPP itemplane: hook not installed (%s); TPP weapon plane fix inert", g_installWhy.c_str());
-        return;
-    }
-    // Setter first: the broadcast detour alone changes nothing; a setter detour without the broadcast one never rewrites.
+}
+
+namespace utpp::itemplane
+{
+
+namespace
+{
+// Layout 2.50: the setter detour first (the broadcast detour alone changes nothing; a setter detour without the broadcast one
+// never rewrites), then the broadcast, then the two handlers, each optional (without one, that handler's writes keep the
+// broadcast-depth-only gate, exactly as before). Called by Install under g_coldMutex.
+void Install250(const itemplanesites::Addresses& aAddr)
+{
+    const gamebuild::Env& game = gamebuild::Running();
+    auto* bc = reinterpret_cast<uint8_t*>(aAddr.broadcast);
+    auto* sp = reinterpret_cast<uint8_t*>(aAddr.setPlane);
+    const uint32_t bcRva = gamebuild::Rva(game, aAddr.broadcast);
+    const uint32_t spRva = gamebuild::Rva(game, aAddr.setPlane);
+    char buf[160];
     if (!g_sdk->hooking->Attach(g_handle, sp, reinterpret_cast<void*>(&DetourSetPlane),
                                 reinterpret_cast<void**>(&g_origSetPlane)) ||
         !g_origSetPlane)
     {
         g_origSetPlane = nullptr;
-        g_installWhy = "hooking->Attach failed on the plane setter @0x208E78";
+        std::snprintf(buf, sizeof(buf), "hooking->Attach failed on the plane setter @0x%X", spRva);
+        g_installWhy = buf;
         LogWarn("UTPP itemplane: %s; TPP weapon plane fix inert", g_installWhy.c_str());
         return;
     }
@@ -500,26 +698,24 @@ void Install(const RED4ext::v1::Sdk* aSdk, RED4ext::v1::PluginHandle aHandle)
         !g_origBroadcast)
     {
         g_origBroadcast = nullptr;
-        g_installWhy = "hooking->Attach failed on the broadcast @0x53C978 (setter hook left as pass-through)";
+        std::snprintf(buf, sizeof(buf), "hooking->Attach failed on the broadcast @0x%X (setter hook left as pass-through)", bcRva);
+        g_installWhy = buf;
         LogWarn("UTPP itemplane: %s; TPP weapon plane fix inert", g_installWhy.c_str());
         return;
     }
     g_targetBroadcast = bc;
     g_installed.store(true, std::memory_order_release);
-    // Round 2 (NG1): the anim-param event handlers, each optional (without it that handler's writes keep the broadcast-depth-only
-    // gate, exactly as before).
-    std::string handlerWhy;
-    int hooks = InstallHandler(base, kRvaSkinnedHandler, kSkinnedHandlerPrologue, sizeof(kSkinnedHandlerPrologue),
-                               reinterpret_cast<void*>(&DetourSkinnedHandler), &g_origSkinnedHandler, &g_targetSkinnedHandler,
-                               "skinned", handlerWhy);
-    hooks += InstallHandler(base, kRvaMorphHandler, kMorphHandlerPrologue, sizeof(kMorphHandlerPrologue),
-                            reinterpret_cast<void*>(&DetourMorphHandler), &g_origMorphHandler, &g_targetMorphHandler, "morph",
-                            handlerWhy);
+    std::string handlerWhy = aAddr.handlerWhy; // why a handler did not match the expected code, if one did not
+    int hooks = InstallHandler(reinterpret_cast<uint8_t*>(aAddr.skinnedHandler), reinterpret_cast<void*>(&DetourSkinnedHandler),
+                               &g_origSkinnedHandler, &g_targetSkinnedHandler, "skinned", handlerWhy);
+    hooks += InstallHandler(reinterpret_cast<uint8_t*>(aAddr.morphHandler), reinterpret_cast<void*>(&DetourMorphHandler),
+                            &g_origMorphHandler, &g_targetMorphHandler, "morph", handlerWhy);
     g_handlerHooks.store(hooks, std::memory_order_release);
     char handlers[64];
     std::snprintf(handlers, sizeof(handlers), "anim-param handlers %d/2", hooks);
-    g_installWhy = std::string("installed (broadcast @0x53C978, plane setter @0x208E78, ") + handlers +
-                   (handlerWhy.empty() ? std::string(")") : ": " + handlerWhy + ")");
+    std::snprintf(buf, sizeof(buf), "installed (layout %s: broadcast @0x%X, plane setter @0x%X, ", gamebuild::Name(gamebuild::Layout::L250),
+                  bcRva, spRva);
+    g_installWhy = std::string(buf) + handlers + (handlerWhy.empty() ? std::string(")") : ": " + handlerWhy + ")");
     if (!handlerWhy.empty())
         LogWarn("UTPP itemplane: %s; those handler writes keep the broadcast-only gate", handlerWhy.c_str());
     LogInfo("UTPP itemplane: hooks attached (anim-param broadcast @%p, plane setter @%p, %s); override off until the script sets "
@@ -527,10 +723,73 @@ void Install(const RED4ext::v1::Sdk* aSdk, RED4ext::v1::PluginHandle aHandle)
             static_cast<void*>(bc), static_cast<void*>(sp), handlers);
 }
 
+// Layout 2.51: the three plane stores and the event step, all or nothing. Called by Install under g_coldMutex.
+void Install251(const itemplanesites::Addresses& aAddr)
+{
+    const gamebuild::Env& game = gamebuild::Running();
+    std::string why;
+    if (!InstallStores(aAddr, why))
+    {
+        g_installWhy = why + " (nothing hooked)";
+        LogWarn("UTPP itemplane: hook not installed (%s); TPP weapon plane fix inert", g_installWhy.c_str());
+        return;
+    }
+    g_storeHooks.store(true, std::memory_order_release);
+    g_handlerHooks.store(3, std::memory_order_release);
+    g_installed.store(true, std::memory_order_release);
+    char buf[200];
+    std::snprintf(buf, sizeof(buf),
+                  "installed (layout %s: plane stores in the skinned handler @0x%X, the morph handler @0x%X and the plane map @0x%X, "
+                  "event step @0x%X)",
+                  gamebuild::Name(gamebuild::Layout::L251), gamebuild::Rva(game, aAddr.skinnedStore),
+                  gamebuild::Rva(game, aAddr.morphStore), gamebuild::Rva(game, aAddr.mapStore),
+                  gamebuild::Rva(game, aAddr.eventStep));
+    g_installWhy = buf;
+    LogInfo("UTPP itemplane: %s; override off until the script sets it", g_installWhy.c_str());
+}
+
+// Status / dump token: which writers decide the plane.
+const char* GateName()
+{
+    if (g_storeHooks.load(std::memory_order_acquire))
+        return "stores";
+    const int hooks = g_handlerHooks.load(std::memory_order_acquire);
+    return hooks >= 2 ? "bc+handler" : (hooks == 1 ? "bc+partial" : "bc-only");
+}
+} // namespace
+
+void Install(const RED4ext::v1::Sdk* aSdk, RED4ext::v1::PluginHandle aHandle)
+{
+    g_sdk = aSdk;
+    g_handle = aHandle;
+    std::lock_guard lock(g_coldMutex);
+    const gamebuild::Env& game = gamebuild::Running();
+    if (!game.base || !g_sdk || !g_sdk->hooking)
+    {
+        g_installWhy = "no image base / hooking API";
+        LogWarn("UTPP itemplane: hook not installed (%s); TPP weapon plane fix inert", g_installWhy.c_str());
+        return;
+    }
+    const gamebuild::Selected sel = gamebuild::Active();
+    itemplanesites::Addresses addr;
+    std::string why;
+    if (!itemplanesites::Check(game, sel, addr, why))
+    {
+        g_installWhy = why;
+        LogWarn("UTPP itemplane: hook not installed (%s); TPP weapon plane fix inert", g_installWhy.c_str());
+        return;
+    }
+    if (sel.layout == gamebuild::Layout::L251)
+        Install251(addr);
+    else
+        Install250(addr);
+}
+
 void Shutdown()
 {
     std::lock_guard lock(g_coldMutex);
     g_override.store(false);
+    g_installed.store(false); // the thunks and the event step observer hand their input back from here on
     if (g_sdk && g_sdk->hooking)
     {
         if (g_targetSkinnedHandler)
@@ -545,13 +804,17 @@ void Shutdown()
         if (g_targetSetPlane)
             LogInfo("UTPP itemplane unload: plane setter detach %s",
                     g_sdk->hooking->Detach(g_handle, g_targetSetPlane) ? "ok" : "FAILED");
+        DetachHook(g_targetStoreSkinned, &g_utppItemPlaneTrampSkinned, "skinned handler plane store", "unload");
+        DetachHook(g_targetStoreMorph, &g_utppItemPlaneTrampMorph, "morph handler plane store", "unload");
+        DetachHook(g_targetStoreMap, &g_utppItemPlaneTrampMap, "plane map store", "unload");
+        DetachHook(g_targetEventStep, reinterpret_cast<void**>(&g_origEventStep), "event step", "unload");
     }
     g_targetBroadcast = nullptr;
     g_targetSetPlane = nullptr;
     g_targetSkinnedHandler = nullptr;
     g_targetMorphHandler = nullptr;
     g_handlerHooks.store(0);
-    g_installed.store(false);
+    g_storeHooks.store(false);
     // Hooks are gone; the weak references are deliberately leaked (no calls into the game's allocators at unload).
     RegLock regLock;
     g_reg.Forget();
@@ -946,12 +1209,11 @@ std::string DumpPlayer(int32_t aMax)
             lines.emplace_back(buf);
         }
     }
-    const int hooks = g_handlerHooks.load(std::memory_order_acquire);
     std::snprintf(buf, sizeof(buf),
                   "itemplane player dump: hook=%d override=%d gate=%s entities=%zu items=%zu children=%zu rows=%zu shown=%zu "
                   "tree=\"%s\"",
                   g_installed.load() ? 1 : 0, g_override.load() ? 1 : 0,
-                  hooks >= 2 ? "bc+handler" : (hooks == 1 ? "bc+partial" : "bc-only"), tree.nodes.size(), tree.items,
+                  GateName(), tree.nodes.size(), tree.items,
                   tree.children, rows, rows < max ? rows : max, tree.why.c_str());
     std::string out = buf;
     LogInfo("%s", buf);
@@ -1062,15 +1324,20 @@ std::string Status()
     // Existing keys keep their order; the registry keys follow eventFails; the round-2 keys (gate= handlerHooks= handlerQueued=
     // registryPeak=) follow reapplies=; install="..." stays last.
     // gate: bc+handler = both anim-param handler hooks live (NG1 closed); bc+partial = one of them (its reason is in install=);
-    // bc-only = none (the 0.6.4 broadcast-depth gate alone).
+    // bc-only = none (the 0.6.4 broadcast-depth gate alone); stores = the plane stores of the 2.51 code layout are hooked
+    // (handlerHooks=3; broadcastsOn= and handlerQueued= are not counted there; decideFaults= counts faults caught in the hooks).
     const int hooks = g_handlerHooks.load(std::memory_order_acquire);
-    const char* gate = hooks >= 2 ? "bc+handler" : (hooks == 1 ? "bc+partial" : "bc-only");
+    const char* gate = GateName();
+    // decideFaults= exists only on the 2.51 layout; the 2.50 text keeps its keys unchanged.
+    char faults[48] = "";
+    if (g_storeHooks.load(std::memory_order_acquire))
+        std::snprintf(faults, sizeof(faults), " decideFaults=%llu", static_cast<unsigned long long>(g_decideFaults.load()));
     char buf[1280];
     std::snprintf(buf, sizeof(buf),
                   "itemplane hook=%d override=%d broadcastsOn=%llu weaponInBroadcast=%llu forcedScene=%llu "
                   "eventsScene=%llu eventsWeapon=%llu eventsOther=%llu eventFails=%llu registry=%zu reapplied=%llu bgInBc=%llu "
                   "weaponOutBc=%llu regDropped=%llu noRef=%llu pruned=%llu reapplies=%llu orphanSkipped=%llu gate=%s "
-                  "handlerHooks=%d handlerQueued=%llu registryPeak=%zu install=\"%s\"",
+                  "handlerHooks=%d handlerQueued=%llu registryPeak=%zu%s install=\"%s\"",
                   g_installed.load() ? 1 : 0, g_override.load() ? 1 : 0,
                   static_cast<unsigned long long>(g_broadcasts.load()),
                   static_cast<unsigned long long>(g_weaponInBc.load()), static_cast<unsigned long long>(g_forced.load()),
@@ -1083,7 +1350,8 @@ std::string Status()
                   static_cast<unsigned long long>(g_noRef.load()), static_cast<unsigned long long>(g_pruned.load()),
                   static_cast<unsigned long long>(g_reapplies.load()),
                   static_cast<unsigned long long>(g_orphanSkipped.load()), gate, hooks,
-                  static_cast<unsigned long long>(g_handlerQueued.load()), peak, why.c_str());
+                  static_cast<unsigned long long>(g_handlerQueued.load()), peak,
+                  faults, why.c_str());
     return buf;
 }
 } // namespace utpp::itemplane

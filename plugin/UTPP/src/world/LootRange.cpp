@@ -1,5 +1,5 @@
-// UTPP LootRange (Phase 5N step 5a), game side. See world/LootRangeCore.hpp for the mechanism and the evidence.
-// Built from the 2.31 interaction descriptors (WolvenKit JSON export) and RED4ext.SDK.
+// UTPP LootRange, game side. See world/LootRangeCore.hpp for the mechanism and the evidence.
+// The loot descriptors are the game's interaction descriptor resources; the layouts walked are checked as RTTI properties.
 //
 // Flow (game thread only):
 //   Resolve (PostRegister): RTTI proof - LookAtPredicate and DistanceFromScreenCenterPredicate exist, both derive from
@@ -25,6 +25,7 @@
 #include <string>
 #include <vector>
 
+#include "../GameBuild.hpp"
 #include "LootHeadLog.hpp"
 #include "LootRange.hpp"
 
@@ -416,10 +417,20 @@ void Resolve(bool aGameValidated)
     s.resolved = ResolveRtti(why);
     s.resolveWhy = s.resolved ? "ok" : why;
     if (s.resolved)
-        LogF(0, "UTPP LootRange: resolved (LookAt vt 0x%llX, DistanceFromScreenCenter vt 0x%llX); default disabled",
-             static_cast<unsigned long long>(s.vt.lookAt), static_cast<unsigned long long>(s.vt.window));
+    {
+        const gamebuild::Env& env = gamebuild::Running();
+        LogF(0, "UTPP LootRange: resolved (layout %s; LookAt vt RVA 0x%X, DistanceFromScreenCenter vt RVA 0x%X); default disabled",
+             gamebuild::Name(gamebuild::Active().layout), gamebuild::Rva(env, static_cast<uintptr_t>(s.vt.lookAt)),
+             gamebuild::Rva(env, static_cast<uintptr_t>(s.vt.window)));
+    }
     else
         LogF(1, "UTPP LootRange not resolved: %s", why.c_str());
+}
+
+bool Installed()
+{
+    const State& s = S();
+    return s.resolved && s.validated;
 }
 
 void Tick(double aNow, bool aTpp)

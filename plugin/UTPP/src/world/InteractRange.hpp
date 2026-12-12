@@ -15,6 +15,7 @@ namespace utpp::interactrange
 {
 void Init(bool aKillFile);
 void Resolve(bool aGameValidated); // PostRegister: RTTI proof (classes, sizes, property offsets, vtables, evaluate code)
+bool Installed();                  // the RTTI proof passed on this game build (the morph itself runs on demand)
 void Tick(double aNow, bool aTpp); // game thread
 void Shutdown();                   // immediate revert of every slot
 

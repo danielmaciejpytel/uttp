@@ -1,10 +1,11 @@
-// UTPP vehicle exit guard of the player's TPP representation (2026-10-28, diag-20261028-c9 E2).
+// UTPP vehicle exit guard of the player's TPP representation.
 //
 // Symptom: ~0.47 s into every vehicle exit with the UTPP third-person body the player's TPP representation is deactivated
 // for ~0.1 s (TppHead slot tpp -> empty, the vehicle graph on its first-person branch for 6 frames). It follows the vehicle
 // camera's active perspective turning FPP (the exit camera is FPP); no script sends the deactivation.
 //
-// Evidence (static analysis of the 2.50 Cyberpunk2077.exe, 2.50; RVAs):
+// The code of the 2.50 build shows the following (RVAs of that build; the 2.51 code has the same structure, see the end of this
+// comment):
 //  1. TPPRepresentationComponent class registration (0x12A11B4) registers its event handlers; the handler for
 //     gameDeactivateTPPRepresentationEvent (class slot 0x3BC64D8, registration 0x171008C) is 0x2AA7794: it unequips the
 //     TPP items and sets the anim feature TPPRepresentation.IsActive = false (0x18A2EA8(comp, 0)). The feature setter is
@@ -14,7 +15,7 @@
 //     exactly five call sites: photo mode (0x2E50088, 0x2E551A0), the vehicle cinematic camera (0x21CB190, only undoes its
 //     own activation), the quest node "Player TPP Representation" (0x2CB8790) and the cold chunk 0x2542308 of
 //     0xC32D84 below.
-//  3. 0xC32D84 (kRvaSync): vehicle camera component sync of the representation: wanted byte +0x130, applied byte +0x131;
+//  3. 0xC32D84 (the sync): vehicle camera component sync of the representation: wanted byte +0x130, applied byte +0x131;
 //     if they differ and the check 0x193A240(this) does not defer: wanted != 0 -> ActivateTPPRepresentationEvent
 //     (0x192A3A8 -> ctor 0x21CC720, vtable GetType -> Activate slot 0x3BC6518), wanted == 0 -> je 0x2542308 ->
 //     factory 0x2BACF50 (Deactivate); the event is queued on [this+0x60]; then applied = wanted.
@@ -22,15 +23,20 @@
 //     decision 0xC33BBC (perspective mode from 0xC33DCC -> wanted 1 for the third-person modes, else 0 via the cold chunk
 //     0x2496B1C), and zeroed by the release path 0x2BAE644 (which then calls the sync). The per-frame update 0xC32B80
 //     calls the sync every frame.
-// So the exit drop is the vehicle camera's wanted 1 -> 0 at the end of its TPP -> FPP switch, sent by kRvaSync.
+// So the exit drop is the vehicle camera's wanted 1 -> 0 at the end of its TPP -> FPP switch, sent by the sync.
 //
-// Fix: detour kRvaSync. Only while the exit window is open (SetWindow, opened by CET utpp_body only while UTPP wants the
+// Fix: detour the sync. Only while the exit window is open (SetWindow, opened by CET utpp_body only while UTPP wants the
 // TPP body; hard cap kMaxWindowMs) and only where the game itself would send the deactivation now (wanted 0 != applied,
 // the vanilla defer check false), the detour does what the sync does minus the event: applied = wanted. The vehicle camera
 // then treats the representation as released (no pending deactivation fires after the window); a later wanted = 1
 // (next mount / TPP ride camera) activates again as usual. Every other call runs the game's sync unchanged.
-// Install is fail-closed: prologue, defer call, deactivation branch and factory call are checked; any mismatch = no hook.
+// Install is fail-closed: the places of the selected code layout (TppRepGuardCore.hpp, Check) are all checked, including what
+// every relative field of them points at; any mismatch = no hook.
 // Hot path: relaxed atomics, no locks, no allocation, no logging; field access under SEH.
+//
+// Code layout 2.51: the same sync (one function; the deactivation block and the defer check are inline code of it). The defer
+// check has no function of its own there: DeferInline repeats what the sync does inline (object at [this+0x150], its virtual
+// slot 0x1D8; the offsets are pinned by the checked bytes) and runs under the same SEH guard as the game's check on 2.50.
 
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -49,7 +55,7 @@
 #include <RED4ext/RED4ext.hpp>
 #include <RED4ext/Scripting/Stack.hpp>
 
-#include "../CommonUtil.hpp"
+#include "../GameBuild.hpp"
 #include "../PluginLog.hpp"
 #include "TppRepGuard.hpp"
 #include "TppRepGuardCore.hpp"
@@ -98,6 +104,12 @@ bool SehRead(const uint8_t* aThis, uint8_t& aWanted, uint8_t& aApplied)
     {
         return false;
     }
+}
+
+// DeferInline (TppRepGuardCore.hpp) with the function pointer type of the game's check; it runs inside SehDefer's guard.
+bool DeferInlineOf(void* aThis)
+{
+    return DeferInline(aThis);
 }
 
 bool SehDefer(void* aThis, bool& aDefer)
@@ -165,32 +177,6 @@ void DetourSync(void* aThis)
     g_origSync(aThis);
 }
 
-using util::SehBytesEqual;
-
-// rel32 branch / call at aAt (opcode bytes aOpLen) -> target RVA, or 0 when unreadable / opcode differs
-uint32_t SehRelTarget(const uint8_t* aBase, uint32_t aAt, const uint8_t* aOp, size_t aOpLen)
-{
-    __try
-    {
-        if (std::memcmp(aBase + aAt, aOp, aOpLen) != 0)
-            return 0;
-        int32_t rel = 0;
-        std::memcpy(&rel, aBase + aAt + aOpLen, 4);
-        return static_cast<uint32_t>(static_cast<int64_t>(aAt) + static_cast<int64_t>(aOpLen) + 4 + rel);
-    }
-    __except (EXCEPTION_EXECUTE_HANDLER)
-    {
-        return 0;
-    }
-}
-
-std::string Hex(uint32_t aV)
-{
-    char buf[16];
-    std::snprintf(buf, sizeof(buf), "0x%X", aV);
-    return buf;
-}
-
 void Native_SetWindow(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, bool* aOut, int64_t)
 {
     bool on = false;
@@ -208,28 +194,6 @@ void Native_Status(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, RED4ext:
         *aOut = RED4ext::CString(Status().c_str());
 }
 
-// Empty string = all sites match.
-std::string CheckSites(const uint8_t* aBase)
-{
-    static constexpr uint8_t kCall[] = {0xE8};
-    static constexpr uint8_t kJe[] = {0x0F, 0x84};
-    if (!SehBytesEqual(aBase + kRvaSync, kSyncPrologue, sizeof(kSyncPrologue)))
-        return "sync prologue @0xC32D84 mismatch";
-    uint32_t t = SehRelTarget(aBase, kRvaDeferCall, kCall, sizeof(kCall));
-    if (t != kRvaDefer)
-        return "defer call @0xC32DB7 -> " + Hex(t) + " (expected 0x193A240)";
-    if (!SehBytesEqual(aBase + kRvaDefer, kDeferPrologue, sizeof(kDeferPrologue)))
-        return "defer check prologue @0x193A240 mismatch";
-    if (!SehBytesEqual(aBase + kRvaDeactBranch, kDeactBranch, sizeof(kDeactBranch)))
-        return "deactivation branch @0xC32DC4 mismatch";
-    t = SehRelTarget(aBase, kRvaDeactBranch + 10, kJe, sizeof(kJe));
-    if (t != kRvaDeactChunk)
-        return "deactivation branch -> " + Hex(t) + " (expected 0x2542308)";
-    t = SehRelTarget(aBase, kRvaDeactChunk, kCall, sizeof(kCall));
-    if (t != kRvaDeactFactory)
-        return "deactivation chunk call -> " + Hex(t) + " (expected the Deactivate factory 0x2BACF50)";
-    return {};
-}
 } // namespace
 
 void Install(const RED4ext::v1::Sdk* aSdk, RED4ext::v1::PluginHandle aHandle)
@@ -237,36 +201,44 @@ void Install(const RED4ext::v1::Sdk* aSdk, RED4ext::v1::PluginHandle aHandle)
     g_sdk = aSdk;
     g_handle = aHandle;
     std::lock_guard lock(g_coldMutex);
-    auto* base = reinterpret_cast<uint8_t*>(GetModuleHandleW(nullptr));
-    if (!base || !g_sdk || !g_sdk->hooking)
+    const gamebuild::Env& env = gamebuild::Running();
+    const gamebuild::Selected build = gamebuild::Active();
+    if (!env.base || !build || !g_sdk || !g_sdk->hooking)
     {
-        g_installWhy = "no image base / hooking API";
+        g_installWhy = !build ? "no code layout selected" : "no image base / hooking API";
         LogWarn("UTPP tpprepguard: hook not installed (%s); vehicle exit guard inert", g_installWhy.c_str());
         return;
     }
-    const std::string bad = CheckSites(base);
-    if (!bad.empty())
+    Addresses places;
+    std::string bad;
+    if (!Check(env, build, places, bad))
     {
-        g_installWhy = bad;
+        g_installWhy = std::string("code layout ") + gamebuild::Name(build.layout) + ": " + bad;
         LogWarn("UTPP tpprepguard: hook not installed (%s); vehicle exit guard inert", g_installWhy.c_str());
         return;
     }
-    g_defer = reinterpret_cast<Defer_t>(base + kRvaDefer);
-    uint8_t* target = base + kRvaSync;
+    // 2.50: the game's own defer check; 2.51: no function of its own, the mod evaluates the same condition
+    g_defer = places.defer ? reinterpret_cast<Defer_t>(places.defer) : &DeferInlineOf;
+    void* const target = reinterpret_cast<void*>(places.sync);
     if (!g_sdk->hooking->Attach(g_handle, target, reinterpret_cast<void*>(&DetourSync),
                                 reinterpret_cast<void**>(&g_origSync)) ||
         !g_origSync)
     {
         g_origSync = nullptr;
-        g_installWhy = "hooking->Attach failed on the vehicle camera representation sync @0xC32D84";
+        char buf[160];
+        std::snprintf(buf, sizeof(buf), "hooking->Attach failed on the vehicle camera representation sync (layout %s, rva 0x%X)",
+                      gamebuild::Name(build.layout), gamebuild::Rva(env, places.sync));
+        g_installWhy = buf;
         LogWarn("UTPP tpprepguard: %s; vehicle exit guard inert", g_installWhy.c_str());
         return;
     }
     g_targetSync = target;
     g_installed.store(true, std::memory_order_release);
-    g_installWhy = "installed (vehicle camera representation sync @0xC32D84)";
-    LogInfo("UTPP tpprepguard: hook attached (vehicle camera representation sync @%p); window closed until the script opens it",
-            static_cast<void*>(target));
+    char buf[160];
+    std::snprintf(buf, sizeof(buf), "installed (vehicle camera representation sync, layout %s, rva 0x%X)",
+                  gamebuild::Name(build.layout), gamebuild::Rva(env, places.sync));
+    g_installWhy = buf;
+    LogInfo("UTPP tpprepguard: hook attached (%s); window closed until the script opens it", g_installWhy.c_str());
 }
 
 void Shutdown()

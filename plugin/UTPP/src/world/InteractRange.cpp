@@ -25,6 +25,7 @@
 #include <vector>
 
 #include "InteractRange.hpp"
+#include "../GameBuild.hpp"
 #include "LootHeadLog.hpp"
 
 namespace utpp::interactrange
@@ -170,7 +171,7 @@ bool SafeInc32(void* aAddr)
     }
 }
 
-// IAllocator::AllocAligned (vtable slot 1) of the allocator object {vtable}; the call 0x270174 makes for DynArray
+// IAllocator::AllocAligned (vtable slot 1) of the allocator object {vtable}; the engine's realloc call makes for DynArray
 // growth.
 uint64_t SafeAllocAligned(uint64_t aVtable, uint64_t aBytes, uint32_t aAlign)
 {
@@ -650,14 +651,24 @@ void Resolve(bool aGameValidated)
     s.resolved = ResolveRtti(why);
     s.resolveWhy = s.resolved ? "ok" : why;
     if (s.resolved)
+    {
+        const gamebuild::Env& env = gamebuild::Running();
         LogF(s.vt.alwaysSame ? 0 : 1,
-             "UTPP InteractRange: resolved (LookAt vt 0x%llX, window vt 0x%llX, AlwaysSame vt 0x%llX: %s; "
+             "UTPP InteractRange: resolved (layout %s; LookAt vt RVA 0x%X, window vt RVA 0x%X, AlwaysSame vt RVA 0x%X: %s; "
              "seat list patch: %s); default disabled",
-             static_cast<unsigned long long>(s.vt.lookAt), static_cast<unsigned long long>(s.vt.window),
-             static_cast<unsigned long long>(s.vt.alwaysSame),
+             gamebuild::Name(gamebuild::Active().layout), gamebuild::Rva(env, static_cast<uintptr_t>(s.vt.lookAt)),
+             gamebuild::Rva(env, static_cast<uintptr_t>(s.vt.window)),
+             gamebuild::Rva(env, static_cast<uintptr_t>(s.vt.alwaysSame)),
              s.vt.alwaysSame ? "vehicle proximity available" : s.alwaysSameWhy.c_str(), s.listWhy.c_str());
+    }
     else
         LogF(1, "UTPP InteractRange not resolved: %s", why.c_str());
+}
+
+bool Installed()
+{
+    const State& s = S();
+    return s.resolved && s.validated;
 }
 
 void Tick(double aNow, bool aTpp)

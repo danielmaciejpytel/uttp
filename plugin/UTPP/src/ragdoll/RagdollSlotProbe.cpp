@@ -1,8 +1,9 @@
-// UTPP ragdoll R1f probe (2026-11-03): read-only view of the animation system's per-ragdoll pose slots.
+// UTPP ragdoll pose slot probe: read-only view of the animation system's per-ragdoll pose slots.
 //
-// Evidence (static analysis of the 2.50 exe; RVAs):
-//  - 0x286EDC = per-index body of the job "Animation System - update ragdolls", called as (ctx, i, ...) with *ctx = the animation
-//    system A. R = *(A + 0xA6950 + i*8) is the i-th registered entRagdollComponent; its pose slot is S = A + 0x8A940 + i*0x30.
+// Layout of the game's data (the same in every supported code layout):
+//  - The hooked function is the per-index body of the job "Animation System - update ragdolls" (places: RagdollSites.hpp), called
+//    as (ctx, i, ...) with *ctx = the animation system A. R = *(A + 0xA6950 + i*8) is the i-th registered entRagdollComponent; its
+//    pose slot is S = A + 0x8A940 + i*0x30.
 //  - While R+0x1DB (collect request) or float R+0x1D0 > 0, the job copies S.entry1 (ptr S+0x10, cap S+0x18, count S+0x1C, 32-byte
 //    elements) into R's double pose buffer (R+0xD8 / R+0xE8). The activator needs both counts > 0. The animation side fills S.entry1;
 //    in game V's buffers stay empty (R1d/R1e), so this probe reads S for V and for every other registered ragdoll (NPCs).
@@ -38,7 +39,9 @@
 #include "RagdollGuards.hpp"
 #include "RdLastPose.hpp"
 #include "RagdollSlotProbe.hpp"
+#include "RagdollSites.hpp"
 #include "RdPoseTable.hpp"
+#include "../GameBuild.hpp"
 #include "../SdkCompat.hpp"
 
 // The owner EntityID is read at +0x48 of the entity the component's +0x50 points to; the SDK layout agrees.
@@ -48,10 +51,6 @@ namespace utpp::ragdollslot
 {
 namespace
 {
-constexpr uint32_t kRvaUpdateRagdoll = 0x286EDC;
-// mov rax,rsp; mov [rax+18h],r8; push rbp/rbx/rsi/rdi/r12..r15; lea rbp,[rax-5Fh]
-constexpr uint8_t kPrologue[] = {0x48, 0x8B, 0xC4, 0x4C, 0x89, 0x40, 0x18, 0x55, 0x53, 0x56, 0x57, 0x41,
-                                 0x54, 0x41, 0x55, 0x41, 0x56, 0x41, 0x57, 0x48, 0x8D, 0x68, 0xA1};
 constexpr size_t kComponentTable = 0xA6950; // A + i*8 -> entRagdollComponent*
 constexpr size_t kSlotTable = 0x8A940;      // A + i*0x30 -> pose slot
 constexpr size_t kSlotSize = 0x30;
@@ -230,8 +229,6 @@ uint64_t DetourUpdate(void* aCtx, uint64_t aIndex, uint64_t aA3, uint64_t aA4)
     TrackPlayerSlot(sys, i);
     return g_orig(aCtx, aIndex, aA3, aA4);
 }
-
-using util::SehBytesEqual;
 
 struct Slot
 {
@@ -803,14 +800,18 @@ __declspec(noinline) bool SehPelvisCandidate(const uint8_t* aDesc, void* aRig, u
 }
 
 // Bone-name table of a rig object whose DynArray<CName> sits at aOffset (MetaRig 0x20, anim::Rig 0x50; the layout of the rig FK
-// receives is probed, the one whose name count equals the descriptor's bone count wins).
-__declspec(noinline) bool SehResolveRigNames(const void* aRig, size_t aOffset, uint32_t aCount, const uint64_t (&aWanted)[4], int32_t (&aOut)[4])
+// receives is probed, the one whose name count equals the descriptor's bone count wins). The count is the value at +8, except in
+// code layout 2.51, where the size at +0xC is preferred (RagdollSites.hpp RigNameCount).
+__declspec(noinline) bool SehResolveRigNames(const void* aRig, size_t aOffset, uint32_t aCount, gamebuild::Layout aLayout,
+                                             const uint64_t (&aWanted)[4], int32_t (&aOut)[4])
 {
     __try
     {
         const uint8_t* base = static_cast<const uint8_t*>(aRig);
         const uint64_t* names = *reinterpret_cast<const uint64_t* const*>(base + aOffset);
-        const uint32_t n = *reinterpret_cast<const uint32_t*>(base + aOffset + 8);
+        uint32_t n = *reinterpret_cast<const uint32_t*>(base + aOffset + 8);
+        if (aLayout == gamebuild::Layout::L251)
+            n = ragdollsites::RigNameCount(aLayout, n, *reinterpret_cast<const uint32_t*>(base + aOffset + 0xC));
         if (!names || n != aCount)
             return false;
         return ragdoll::ResolvePelvisIndices(names, n, aWanted, aOut);
@@ -861,9 +862,11 @@ bool ReadPelvisBones(const uint8_t* aDesc, void* aRig, float (&aOut)[4][3])
     {
         static const uint64_t kWanted[4] = {RED4ext::CName("Hips").hash, RED4ext::CName("Spine").hash,
                                             RED4ext::CName("LeftUpLeg").hash, RED4ext::CName("RightUpLeg").hash};
+        const gamebuild::Layout layout = gamebuild::Active().layout;
         const auto resolve = [&](uint64_t aRigKey, uint32_t aCount, int32_t (&aIdx)[4]) {
             const void* rig = reinterpret_cast<const void*>(aRigKey);
-            return SehResolveRigNames(rig, 0x20, aCount, kWanted, aIdx) || SehResolveRigNames(rig, 0x50, aCount, kWanted, aIdx);
+            return SehResolveRigNames(rig, 0x20, aCount, layout, kWanted, aIdx) ||
+                   SehResolveRigNames(rig, 0x50, aCount, layout, kWanted, aIdx);
         };
         if (g_pelvisRigs.Lookup(reinterpret_cast<uint64_t>(aRig), count, resolve, idx) != ragdoll::PelvisRigCache::Result::Ok)
             return false;
@@ -968,31 +971,44 @@ void Install(const RED4ext::v1::Sdk* aSdk, RED4ext::v1::PluginHandle aHandle)
     g_sdk = aSdk;
     g_handle = aHandle;
     std::lock_guard lock(g_coldMutex);
-    auto* base = reinterpret_cast<uint8_t*>(GetModuleHandleW(nullptr));
-    if (!base || !g_sdk || !g_sdk->hooking)
+    const gamebuild::Env& env = gamebuild::Running();
+    const gamebuild::Selected sel = gamebuild::Active();
+    if (!env.base || !g_sdk || !g_sdk->hooking)
     {
         g_installWhy = "not installed (no image base / hooking API)";
         LogWarn("UTPP ragdollslot: %s", g_installWhy.c_str());
         return;
     }
-    uint8_t* target = base + kRvaUpdateRagdoll;
-    if (!SehBytesEqual(target, kPrologue, sizeof(kPrologue)))
+    ragdollsites::Addresses sites;
+    std::string why;
+    if (!ragdollsites::Check(env, sel, sites, why))
     {
-        g_installWhy = "not installed (update-ragdolls prologue mismatch @0x286EDC)";
+        g_installWhy = "not installed (" + why + "; code layout " + gamebuild::Name(sel.layout) + ")";
         LogWarn("UTPP ragdollslot: %s", g_installWhy.c_str());
         return;
     }
+    uint8_t* target = reinterpret_cast<uint8_t*>(sites.updateRagdolls);
     if (!g_sdk->hooking->Attach(g_handle, target, reinterpret_cast<void*>(&DetourUpdate), reinterpret_cast<void**>(&g_orig)) ||
         !g_orig)
     {
         g_orig = nullptr;
-        g_installWhy = "not installed (hooking->Attach failed @0x286EDC)";
+        char rva[16];
+        snprintf(rva, sizeof(rva), "%X", gamebuild::Rva(env, sites.updateRagdolls));
+        g_installWhy = std::string("not installed (hooking->Attach failed at RVA 0x") + rva + ", code layout " +
+                       gamebuild::Name(sel.layout) + ")";
         LogWarn("UTPP ragdollslot: %s", g_installWhy.c_str());
         return;
     }
     g_target = target;
     g_installWhy = "installed";
-    LogInfo("UTPP ragdollslot: read-only hook attached (update ragdolls job body @%p)", static_cast<void*>(target));
+    LogInfo("UTPP ragdollslot: read-only hook attached (update ragdolls job body @%p, RVA 0x%X, code layout %s)",
+            static_cast<void*>(target), gamebuild::Rva(env, sites.updateRagdolls), gamebuild::Name(sel.layout));
+}
+
+bool Installed()
+{
+    std::lock_guard lock(g_coldMutex);
+    return g_target != nullptr && g_orig != nullptr;
 }
 
 void Shutdown()

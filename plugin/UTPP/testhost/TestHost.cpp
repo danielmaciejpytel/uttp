@@ -4,8 +4,8 @@
 // input on or off at run time; UTPPTestBackgroundInputStatus() -> String reports the counters.
 //
 // While on:
-//   * the pad gate of the engine input update (TestHostCore.hpp) is a 2-byte nop, so the queued virtual / real pad
-//     events reach the game while another window is in front;
+//   * the pad gate of the engine input update (TestHostCore.hpp) is replaced by a 2-byte instruction that never skips, so
+//     the queued virtual / real pad events reach the game while another window is in front;
 //   * while the game window is NOT really the foreground window (the foreground window belongs to another process),
 //     the game's own imports that could touch the desktop are made harmless through its import table:
 //       ClipCursor(rect)      -> no-op (ClipCursor(NULL) always passes),
@@ -25,6 +25,12 @@
 //
 // Log: the plugin's own RED4ext log, every line prefixed "[bg-input]": state changes, every refusal reason, the first
 // blocked calls of each hook, foreground changes and a counter summary once per second while on.
+//
+// Start-up: the DLL declares no game version. Before it uses anything of RED4ext.SDK it checks that the game's address
+// table lists every hash the SDK may ask for and that the game's vtable for native functions has the shape the SDK assumes
+// (SdkPreflight.hpp), and selects the code layout of the running game by the pad gate code (gamebuild::Select with
+// TestHostCore.hpp's Check). When any of these fails it logs one line and does not load. Natives are registered only when the
+// game's handler table has room (checked once the game's own natives exist).
 
 #include <Windows.h>
 #include <intrin.h>
@@ -36,14 +42,16 @@
 #include <cstdio>
 #include <mutex>
 #include <string>
-#include <vector>
 
 #include "TestHostCore.hpp"
+#include "../src/GameBuild.hpp"
 #include "../src/SdkCompat.hpp"
+#include "../src/SdkPreflight.hpp"
 
 namespace
 {
 namespace th = utpp::testhost;
+namespace gb = utpp::gamebuild;
 
 const RED4ext::v1::Sdk* g_sdk = nullptr;
 RED4ext::v1::PluginHandle g_handle = nullptr;
@@ -68,6 +76,8 @@ std::mutex g_switchMutex;              // UTPPTestBackgroundInput / unload
 std::atomic<bool> g_on{false};         // read by every hook
 bool g_gatePatched = false;            // g_switchMutex
 uint8_t* g_gate = nullptr;             // g_switchMutex
+uintptr_t g_gateBlock = 0;             // g_switchMutex: start of the checked block
+size_t g_layout = 0;                   // g_switchMutex: gamebuild::Index of the layout the gate was checked under
 std::atomic<uint64_t> g_onSince{0};    // GetTickCount64 at switch-on
 std::atomic<uint64_t> g_nextSummary{0};
 std::atomic<int> g_lastFg{-1};         // 1 = game in front, 0 = another process, -1 = unknown
@@ -422,46 +432,6 @@ void RemoveHooks()
 }
 
 // ------------------------------------------------------------------------------------------------ gate patch
-bool ExeVersionOk(std::string& aWhy)
-{
-    wchar_t path[MAX_PATH * 2] = {};
-    const DWORD len = GetModuleFileNameW(nullptr, path, static_cast<DWORD>(std::size(path)));
-    if (len == 0 || len >= std::size(path))
-    {
-        aWhy = "GetModuleFileNameW failed";
-        return false;
-    }
-    DWORD dummy = 0;
-    const DWORD size = GetFileVersionInfoSizeW(path, &dummy);
-    std::vector<uint8_t> data(size ? size : 1);
-    VS_FIXEDFILEINFO* ffi = nullptr;
-    UINT ffiLen = 0;
-    if (!size || !GetFileVersionInfoW(path, 0, size, data.data()) ||
-        !VerQueryValueW(data.data(), L"\\", reinterpret_cast<void**>(&ffi), &ffiLen) || !ffi || ffiLen < sizeof(*ffi))
-    {
-        aWhy = "no readable exe version resource";
-        return false;
-    }
-    if (ffi->dwFileVersionMS != th::kExeFileVerMS || ffi->dwFileVersionLS != th::kExeFileVerLS)
-    {
-        char buf[128];
-        std::snprintf(buf, sizeof(buf), "exe file version %u.%u.%u.%u is not 3.0.88.46235 (2.50)", HIWORD(ffi->dwFileVersionMS),
-                      LOWORD(ffi->dwFileVersionMS), HIWORD(ffi->dwFileVersionLS), LOWORD(ffi->dwFileVersionLS));
-        aWhy = buf;
-        return false;
-    }
-    if (g_sdk && g_sdk->runtime)
-    {
-        const auto& v = *g_sdk->runtime;
-        if (!(v.major == 2 && ((v.minor == 5 && v.patch == 0) || (v.minor == 50 && v.patch == 0))))
-        {
-            aWhy = "runtime product version is not 2.50";
-            return false;
-        }
-    }
-    return true;
-}
-
 bool SetGate(uint8_t* aGate, const uint8_t* aBytes)
 {
     DWORD old = 0;
@@ -469,7 +439,7 @@ bool SetGate(uint8_t* aGate, const uint8_t* aBytes)
         return false;
     SHORT value = 0;
     std::memcpy(&value, aBytes, 2);
-    InterlockedExchange16(reinterpret_cast<SHORT volatile*>(aGate), value);   // RVA 0x20849C6 is 2-byte aligned
+    InterlockedExchange16(reinterpret_cast<SHORT volatile*>(aGate), value);   // the gate address is 2-byte aligned (checked)
     DWORD tmp = 0;
     VirtualProtect(aGate, 2, old, &tmp);
     FlushInstructionCache(GetCurrentProcess(), aGate, 2);
@@ -480,7 +450,7 @@ const char* GateText()
 {
     if (!g_gate)
         return "unchecked";
-    switch (th::ClassifyGate(g_gate - th::kGateOffset))
+    switch (th::ClassifyGate(gb::Running(), gb::Active(), g_gateBlock))
     {
     case th::GateState::Original:
         return "original";
@@ -551,37 +521,20 @@ std::string SwitchOn()
         Log(true, "switch-on refused: %s", aWhy.c_str());
         return "UTPPTestHost refused: " + aWhy;
     };
+    // The code layout was selected at load; the gate code is checked again now (the bytes may have been changed since).
+    const gb::Env& env = gb::Running();
+    const gb::Selected sel = gb::Active();
+    th::Addresses site;
     std::string why;
-    if (!ExeVersionOk(why))
+    if (!th::Check(env, sel, site, why))
         return refuse(why);
-    auto* base = reinterpret_cast<uint8_t*>(GetModuleHandleW(nullptr));
-    if (!base)
-        return refuse("no game module");
-    const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
-    const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS64*>(base + dos->e_lfanew);
-    const uint64_t imageSize = nt->OptionalHeader.SizeOfImage;
-    if (static_cast<uint64_t>(th::kGateBlockRva) + sizeof(th::kGateBlock) > imageSize)
-        return refuse("image smaller than the gate site");
-    uint8_t* block = base + th::kGateBlockRva;
-    const th::GateState state = th::ClassifyGate(block);
-    if (state == th::GateState::Unknown)
-    {
-        char hex[3 * sizeof(th::kGateBlock) + 1] = {};
-        for (size_t i = 0; i < sizeof(th::kGateBlock); ++i)
-            std::snprintf(hex + 3 * i, 4, "%02X ", block[i]);
-        return refuse(std::string("gate bytes at RVA 0x20849AA differ: ") + hex);
-    }
-    const uint32_t callSlot = th::RipCallSlot(block + th::kForegroundCallOffset, th::kGateBlockRva + th::kForegroundCallOffset);
-    const uint32_t importSlot = th::FindImportSlot(base, imageSize, "USER32.dll", "GetForegroundWindow");
-    if (callSlot != th::kForegroundSlotRva || importSlot != th::kForegroundSlotRva)
-    {
-        char buf[160];
-        std::snprintf(buf, sizeof(buf), "foreground call slot 0x%X / import slot 0x%X, expected 0x%X", callSlot, importSlot,
-                      th::kForegroundSlotRva);
-        return refuse(buf);
-    }
-    g_gate = block + th::kGateOffset;
-    g_gateReturn = reinterpret_cast<uintptr_t>(block + th::kForegroundCallOffset + 6);   // RVA 0x20849BF
+    const th::GateState state = site.state;
+    auto* base = const_cast<uint8_t*>(env.base);
+    const uint64_t imageSize = env.size;
+    g_layout = gb::Index(sel.layout);
+    g_gateBlock = site.block;
+    g_gate = reinterpret_cast<uint8_t*>(site.gate);
+    g_gateReturn = site.foregroundCall + 6;   // the address behind the gate's call [GetForegroundWindow]
     ResetCounters();
     const int hooks = InstallHooks(base, imageSize);
     POINT cursor{};
@@ -593,17 +546,17 @@ std::string SwitchOn()
     g_onSince = GetTickCount64();
     g_nextSummary = 0;
     g_on.store(true);
-    if (!SetGate(g_gate, th::kGatePatched))
+    if (!SetGate(g_gate, th::kGatePatched[g_layout]))
     {
         g_on.store(false);
         RemoveHooks();
         return refuse("gate write failed (error " + std::to_string(GetLastError()) + ")");
     }
     g_gatePatched = true;
-    Log(false, "switched ON: gate RVA 0x%X %02X %02X -> %02X %02X (was %s), %d/%d import hooks, game %s", th::kGateRva,
-        th::kGateOriginal[0], th::kGateOriginal[1], th::kGatePatched[0], th::kGatePatched[1],
-        state == th::GateState::Patched ? "already open" : "original", hooks, static_cast<int>(kHookCount),
-        ReallyForeground() ? "in front" : "behind another window");
+    Log(false, "switched ON: gate RVA 0x%X %02X %02X -> %02X %02X (was %s), %d/%d import hooks, code layout %s, game %s",
+        gb::Rva(env, site.gate), th::kGateOriginal[g_layout][0], th::kGateOriginal[g_layout][1], th::kGatePatched[g_layout][0],
+        th::kGatePatched[g_layout][1], state == th::GateState::Patched ? "already open" : "original", hooks,
+        static_cast<int>(kHookCount), gb::Name(sel.layout), ReallyForeground() ? "in front" : "behind another window");
     return "UTPPTestHost on " + Counters();
 }
 
@@ -616,13 +569,16 @@ std::string SwitchOff(const char* aWhy)
     bool restored = true;
     if (g_gatePatched && g_gate)
     {
-        restored = SetGate(g_gate, th::kGateOriginal);
+        restored = SetGate(g_gate, th::kGateOriginal[g_layout]);
         g_gatePatched = !restored;
     }
     g_on.store(false);
     RemoveHooks();
-    Log(!restored, "switched OFF (%s): gate %s; totals %s", aWhy, restored ? "restored to 75 0F" : "RESTORE FAILED",
-        last.c_str());
+    char restoredText[48] = "RESTORE FAILED";
+    if (restored)
+        std::snprintf(restoredText, sizeof(restoredText), "restored to %02X %02X", th::kGateOriginal[g_layout][0],
+                      th::kGateOriginal[g_layout][1]);
+    Log(!restored, "switched OFF (%s): gate %s; totals %s", aWhy, restoredText, last.c_str());
     return std::string(restored ? "UTPPTestHost off " : "UTPPTestHost off gate-restore-failed ") + last;
 }
 
@@ -651,6 +607,14 @@ void RegisterTypes()
 
 void PostRegisterTypes()
 {
+    // The game's own natives are registered by now: the handler table of native functions must still have room.
+    const utpp::sdkpreflight::Room room = utpp::sdkpreflight::HandlerRoom(gb::Running());
+    if (!room.ok)
+    {
+        Log(true, "natives NOT registered: %s (%u registered, table of %u)", room.why ? room.why : "unknown", room.count,
+            room.capacity);
+        return;
+    }
     auto* rtti = RED4ext::CRTTISystem::Get();
     const RED4ext::CBaseFunction::Flags flags = {.isNative = true, .isStatic = true};
     auto* f1 = utpp::sdk::CreateGlobal("UTPPTestBackgroundInput", "UTPPTestBackgroundInput", &Native_BackgroundInput);
@@ -676,6 +640,37 @@ RED4EXT_C_EXPORT bool RED4EXT_CALL Main(RED4ext::v1::PluginHandle aHandle, RED4e
     {
         g_handle = aHandle;
         g_sdk = aSdk;
+        // Before anything of RED4ext.SDK that looks a game address up (SdkPreflight.hpp).
+        if (const char* missing = utpp::sdkpreflight::FirstMissingInGame())
+        {
+            Log(true, "not started: the game's address table does not list '%s' (game %s)", missing,
+                gb::Text(gb::ReadRunningVersion()).c_str());
+            return false;
+        }
+        // The SDK builds a native's function object itself: its vtable slot and the handler table must have the shape it assumes.
+        if (const char* problem = utpp::sdkpreflight::VtableProblem(gb::Running()))
+        {
+            Log(true, "not started: %s (game %s)", problem, gb::Text(gb::Running().version).c_str());
+            return false;
+        }
+        // The code layout of the running game, selected by the pad gate code (own selection, not shared with the plugin).
+        {
+            const gb::Env& env = gb::Running();
+            th::Addresses site;
+            std::string detail, reason;
+            const gb::Selected sel = gb::Select(
+                env, [&](gb::Selected aCandidate) { return th::Check(env, aCandidate, site, detail); }, reason);
+            if (!sel)
+            {
+                if (!detail.empty())
+                    reason += " (" + detail + ")";
+                Log(true, "not started: %s", reason.c_str());
+                return false;
+            }
+            gb::SetActive(sel);
+            Log(false, "game %s, code layout %s%s", gb::Text(env.version).c_str(), gb::Name(sel.layout),
+                sel.exact ? "" : " (found through the address table)");
+        }
         InitHookTable();
         auto* rtti = RED4ext::CRTTISystem::Get();
         rtti->AddRegisterCallback(&RegisterTypes);
@@ -695,7 +690,8 @@ RED4EXT_C_EXPORT void RED4EXT_CALL Query(RED4ext::v1::PluginInfo* aInfo)
     aInfo->name = L"UTPPTestHost";
     aInfo->author = L"Daniel Maciej Pytel";
     aInfo->version = RED4EXT_V1_SEMVER(0, 1, 0);
-    aInfo->runtime = RED4EXT_V1_RUNTIME_VERSION_2_50;
+    // The plugin checks the running game itself (Main, Load) and does not load on a build it does not recognise.
+    aInfo->runtime = RED4EXT_V1_RUNTIME_VERSION_INDEPENDENT;
     aInfo->sdk = RED4EXT_V1_SDK_VERSION_CURRENT;
 }
 

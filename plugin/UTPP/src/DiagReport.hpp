@@ -5,7 +5,7 @@
 //
 //   UTPP diagnostic report
 //   mod: UTPP 0.1.0
-//   game: Cyberpunk 2077 runtime 2.5.0 (exe 3.0.88.46235)
+//   game: Cyberpunk 2077 runtime 2.5.1 (exe 3.0.88.65183), code layout 2.51
 //   date: 2026-11-11 04:20:11
 //
 //   <body from the script: settings, what the player did, ...>

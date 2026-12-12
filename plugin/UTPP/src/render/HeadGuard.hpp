@@ -1,4 +1,4 @@
-// UTPP HeadGuard (Phase 5N step 5b), game side. Internal to the loothead module (see world/LootHead.hpp).
+// UTPP HeadGuard, game side. Internal to the loothead module (see world/LootHead.hpp).
 #pragma once
 
 #include <cstdint>
@@ -10,6 +10,7 @@ namespace utpp::headguard
 {
 void Init(bool aKillFile);
 void Resolve(bool aGameValidated); // PostRegister: built-in near-camera site (signature + validation, fail-closed)
+bool Installed();                  // the built-in site of the selected layout is resolved and validated (patched on demand)
 void Tick(bool aTpp);              // game thread
 void Shutdown();                   // restores the original instruction
 

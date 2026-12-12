@@ -3,6 +3,14 @@
 # Included from plugin/UTPP/CMakeLists.txt (include(tests/itemplane.cmake OPTIONAL)); expects UTPP_WARNINGS.
 utpp_test_exe(utpp_itemplane_core_test tests/ItemPlaneCoreTest.cpp src/render/ItemPlaneCore.hpp)
 add_test(NAME utpp_itemplane_core_test COMMAND utpp_itemplane_core_test)
+# The places of the module in the game per code layout (src/render/ItemPlaneSites.hpp) on both executable copies.
+utpp_test_exe(utpp_itemplane_site_test tests/ItemPlaneSiteTest.cpp src/render/ItemPlaneSites.hpp src/GameBuild.hpp tests/GameImage.hpp
+    LIBS version)
+add_test(NAME utpp_itemplane_site_test COMMAND utpp_itemplane_site_test "${UTPP_EXE_COPY_250}" "${UTPP_EXE_COPY_251}")
+# The hook thunks (src/render/ItemPlaneThunk.asm) executed with a driver in assembly: every register, the flags and the stack
+# pointer after each thunk. The driver supplies the decide function, so the module's .cpp is not linked.
+utpp_test_exe(utpp_itemplane_thunk_test tests/ItemPlaneThunkTest.cpp src/render/ItemPlaneThunk.asm tests/ItemPlaneThunkDriver.asm)
+add_test(NAME utpp_itemplane_thunk_test COMMAND utpp_itemplane_thunk_test)
 # Mutations (UTPP_ITEMPLANE_MUTATION=N, list in ItemPlaneCore.hpp), each must fail its own check:
 #   1 = no policy gate; 2 = no inside-broadcast gate; 3 = forcing rewrites every plane; 4 = re-apply rewrites outside-written
 #   entries; 5 = prune keeps dead entries; 6 = cap + 1; 7 = registry keeps the written plane; 8 = broadcast write keeps the

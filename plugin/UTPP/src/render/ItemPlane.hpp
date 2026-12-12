@@ -8,7 +8,9 @@
 
 namespace utpp::itemplane
 {
-// Load time, only on a validated 2.50 game (prologue bytes checked here again, fail-closed: no hook, override inert).
+// Load time, only on a validated game (the code layout chosen by the core check, gamebuild::Active()). The module's own places are
+// checked here again (ItemPlaneSites.hpp), fail-closed: on any difference nothing is hooked and the override stays inert. On the
+// 2.51 code layout all hooks are attached or none.
 void Install(const RED4ext::v1::Sdk* aSdk, RED4ext::v1::PluginHandle aHandle);
 void Shutdown();
 
@@ -18,6 +20,8 @@ void Shutdown();
 // (script native): it calls the plane setter.
 bool SetOverride(bool aOn);
 bool OverrideOn();
+// True when the game-side part is ready on this game build: every required hook is attached (2.50: the plane setter and the
+// broadcast, the two handlers are optional; 2.51: the three plane stores and the event step).
 bool Installed();
 
 // Game thread only (script natives). Re-applies the current policy to every live component the broadcast has written

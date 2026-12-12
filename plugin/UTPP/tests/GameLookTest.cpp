@@ -1,9 +1,8 @@
 // Offline test for the game look write controller (src/input/GameLookCore.hpp; 0.6.5b feed-forward + low-gain feedback,
 // round 2: override ticks, release correction, measured ahead order, rate based divergence guard, re-arm policy)
-// and, with an argument, its code sites against a COPY of the game executable (CMake UTPP_EXE_COPY =
-// Extracted\reverse\exe250\Cyberpunk2077.exe, game 2.5: the kRva* sites in GameLookCore.hpp match 2.5 and fail on exe231, checked
-// 2026-10-23; never the installed game file). No game, no RED4ext, no Windows API.
-// Usage: utpp_gamelook_test [<Cyberpunk2077.exe copy>]
+// and, with arguments, its code sites (GameLookCore.hpp sites::) against COPIES of the game executables (never the installed
+// game file). No game, no RED4ext.
+// Usage: utpp_gamelook_test [<2.50 Cyberpunk2077.exe copy> [<2.51 copy>]]   (a missing copy is skipped)
 //   controller: yaw convention, wrap, pitch clamp, skips (not locked / 999 / NaN), first write = feedback only, exact
 //   feed-forward, entity turn ahead, lag hint never changes the command, ahead order residuals (after / before / late),
 //   override prediction (NoteApplied), release correction, yawMultiplier compensation, re-arm policy;
@@ -19,8 +18,11 @@
 //   ahead order "before" / "late" measured and used;
 //   divergence trip on a graph that ignores the delta / a wrong sign while the target moves slowly; no trip on a constant
 //   large error (clamp, the game pulling the look);
-//   sites: every byte pattern the plugin checks before attaching matches exactly once at its RVA, the apply call site
-//   targets the apply function, the refresh call targets the graph variable read.
+//   sites, for each executable copy present: the reference build passes with the known addresses (apply group and guard
+//   group); the same code under an unknown file version passes through the address table and finds the same places; no
+//   table, a missing or shifted anchor, one changed byte anywhere in a checked place, or the other layout's selection are
+//   refused (guard group only: the apply group stays on); the byte patterns are unique in the code section where they
+//   were; a relinked call (other rel32, function elsewhere) is accepted only when it reaches the function the table names.
 
 #include <cmath>
 #include <cstdio>
@@ -30,7 +32,12 @@
 #include <utility>
 #include <vector>
 
+#include <cstdint>
+#include <filesystem>
+#include <string>
+
 #include "../src/input/GameLookCore.hpp"
+#include "GameImage.hpp"
 
 using namespace utpp::gamelook;
 
@@ -905,132 +912,302 @@ void DivergenceTests()
     }
 }
 
-// ---- exe sites
-struct Sec
+// ---- exe sites (copies of the 2.50 and the 2.51 executable)
+namespace gb = utpp::gamebuild;
+namespace gi = utpp::gameimage;
+
+void CheckS(bool aOk, const std::string& aName)
 {
-    uint32_t va = 0, vsize = 0, raw = 0, rawSize = 0;
-};
-bool LoadImage(const char* aPath, std::vector<uint8_t>& aMem, uint32_t& aTextVa, uint32_t& aTextSize)
+    Check(aOk, aName.c_str());
+}
+
+// The anchors the table of the module uses (what the game's address table lists for them).
+const gb::Anchor* const kAnchors[] = {&sites::kFnApply,  &sites::kFnUpdate,    &sites::kFnGraphRead,
+                                      &sites::kFnLookRead, &sites::kFnRotate,  &sites::kFnEntityRot,
+                                      &sites::kFnQuatYaw,  &sites::kFnLookup,  &sites::kFnAfterBlend};
+
+void FillTable(const gi::Image& aImage, gb::Layout aLayout)
 {
-    std::ifstream in(aPath, std::ios::binary);
-    if (!in)
-        return false;
-    std::vector<uint8_t> f((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    if (f.size() < 0x400 || f[0] != 'M' || f[1] != 'Z')
-        return false;
-    auto rd32 = [&](size_t o) { uint32_t v = 0; if (o + 4 <= f.size()) std::memcpy(&v, f.data() + o, 4); return v; };
-    auto rd16 = [&](size_t o) { uint16_t v = 0; if (o + 2 <= f.size()) std::memcpy(&v, f.data() + o, 2); return v; };
-    const uint32_t pe = rd32(0x3C);
-    if (rd32(pe) != 0x00004550)
-        return false;
-    const uint16_t ns = rd16(pe + 6);
-    const uint16_t optSize = rd16(pe + 20);
-    aMem.assign(rd32(pe + 24 + 56), 0);
-    aTextVa = aTextSize = 0;
-    for (uint16_t i = 0; i < ns; ++i)
+    gi::Table().clear();
+    for (const gb::Anchor* a : kAnchors)
+        gi::Add(aImage, *a, aLayout);
+}
+
+// RVA of a place (the start of its checked bytes) in the reference build of the layout.
+uint32_t SpotRva(const sites::Spot& aSpot, size_t aLi)
+{
+    return aSpot.site.anchor.rva[aLi] + aSpot.site.offset[aLi];
+}
+
+// Is the anchor needed by the checks of the group in this layout (a place lies at it, or a call must reach it)?
+bool Uses(const sites::Spot* aSpots, size_t aCount, size_t aLi, const gb::Anchor& aAnchor)
+{
+    for (size_t i = 0; i < aCount; ++i)
     {
-        const size_t o = pe + 24 + optSize + 40u * i;
-        char name[9] = {};
-        std::memcpy(name, f.data() + o, 8);
-        Sec s;
-        s.vsize = rd32(o + 8);
-        s.va = rd32(o + 12);
-        s.rawSize = rd32(o + 16);
-        s.raw = rd32(o + 20);
-        size_t n = s.rawSize < s.vsize ? s.rawSize : s.vsize;
-        if (s.raw + n > f.size())
-            n = f.size() - s.raw;
-        if (s.va + n <= aMem.size())
-            std::memcpy(aMem.data() + s.va, f.data() + s.raw, n);
-        if (std::strcmp(name, ".text") == 0)
-        {
-            aTextVa = s.va;
-            aTextSize = s.vsize;
-        }
+        const sites::Spot& s = aSpots[i];
+        if (s.bytes[aLi].size == 0)
+            continue;
+        if (s.site.anchor.hash == aAnchor.hash)
+            return true;
+        if (s.call[aLi] >= 0 && s.target && s.target->hash == aAnchor.hash)
+            return true;
     }
-    return aTextSize != 0;
+    return false;
 }
 
-int CountIn(const std::vector<uint8_t>& aMem, uint32_t aVa, uint32_t aSize, const uint8_t* aPat, size_t aLen)
+struct Expect
 {
-    int n = 0;
-    for (uint32_t i = aVa; i + aLen <= aVa + aSize; ++i)
-        if (aMem[i] == aPat[0] && std::memcmp(aMem.data() + i, aPat, aLen) == 0)
-            ++n;
-    return n;
+    uint32_t apply, callSite, refresh;                                         // apply group (call instructions)
+    uint32_t rotateFn, readCall, readRet, blendStore, lookRead;                // guard group
+    uint32_t comissAt;                                                         // COMISS [RCX+0x4B8] inside the apply bytes
+    uint32_t rotateToBlend;                                                    // function start -> blend store
+};
+constexpr Expect kExpect[gb::kLayouts] = {
+    {0x39CD5C, 0x39CBE3, 0x39CAE0, 0x7E60E0, 0x7E613C, 0x7E6141, 0x7E6315, 0x5FD84C, 45, 0x235},
+    {0x20F3F00, 0x20F01CA, 0x20EF9E0, 0x20F4740, 0x20F47CE, 0x20F47D3, 0x20F4CE6, 0x20F51B0, 33, 0x5A6},
+};
+
+// Runs Check under the selection; true = the apply group passed.
+bool Run(const gb::Env& aEnv, gb::Selected aSel, sites::Addresses& aOut, std::string& aWhy)
+{
+    aWhy.clear();
+    return sites::Check(aEnv, aSel, aOut, aWhy);
 }
 
-int32_t Rel32(const std::vector<uint8_t>& aMem, uint32_t aRva)
+void TestImage(const char* aPath, gb::Layout aLayout)
 {
-    int32_t v = 0;
-    std::memcpy(&v, aMem.data() + aRva, 4);
-    return v;
-}
-
-void SiteTests(const char* aExe)
-{
-    std::vector<uint8_t> mem;
-    uint32_t tva = 0, tsz = 0;
-    if (!LoadImage(aExe, mem, tva, tsz))
+    const std::string tag = std::string("[") + gb::Name(aLayout) + "] ";
+    gi::Image img;
+    if (!gi::Load(aPath, img))
     {
-        Check(false, "exe copy loads (PE, .text)");
+        CheckS(false, tag + "the executable copy loads");
         return;
     }
-    struct S
+    const size_t li = gb::Index(aLayout);
+    const Expect& ex = kExpect[li];
+    const auto base = reinterpret_cast<uintptr_t>(img.Base());
+    CheckS(img.version == gb::kReference[li], tag + "the copy is the reference build of the layout (file version)");
+    if (!(img.version == gb::kReference[li]))
+        return; // the known RVAs below only make sense in the executable they were read from
+
+    // ---- the tables themselves
+    for (size_t i = 0; i < sites::kApplySpotCount + sites::kRotateSpotCount; ++i)
     {
-        uint32_t rva;
-        const uint8_t* bytes;
-        size_t len;
-        const char* name;
-        bool unique;
-    };
-    const S sites[] = {
-        {kRvaApply, kApplyPrologue, sizeof(kApplyPrologue), "apply prologue @0x39CD5C (unique in .text)", true},
-        {kRvaCallSite, kCallSite, sizeof(kCallSite), "apply call site @0x39CBD7 (unique in .text)", true},
-        {kRvaRefresh, kRefreshSite, sizeof(kRefreshSite), "YawInput/PitchInput refresh @0x39CAD2 (unique in .text)", true},
-        {kRvaReadVars, kReadVarsPrologue, sizeof(kReadVarsPrologue), "graph variable read @0x5FD7CC", false},
-        {kRvaEntityRot, kEntityRotHead, sizeof(kEntityRotHead), "entity orientation head @0x7C0C28", false},
-        {kRvaEntityRot + 0x12, kEntityRotRead, sizeof(kEntityRotRead), "entity orientation +0xF0 read @0x7C0C3A", false},
-    };
-    for (const S& s : sites)
-    {
-        const bool at = s.rva + s.len <= mem.size() && std::memcmp(mem.data() + s.rva, s.bytes, s.len) == 0;
-        Check(at, s.name);
-        if (s.unique)
-            Check(CountIn(mem, tva, tsz, s.bytes, s.len) == 1, s.name);
+        const bool apply = i < sites::kApplySpotCount;
+        const sites::Spot& s = apply ? sites::kApplySpots[i] : sites::kRotateSpots[i - sites::kApplySpotCount];
+        const gb::Bytes& b = s.bytes[li];
+        if (b.size == 0)
+            continue;
+        const std::string n = tag + s.what + ": ";
+        CheckS(b.size <= 128, n + "fits the compare buffer");
+        if (s.call[li] >= 0)
+        {
+            const size_t c = static_cast<size_t>(s.call[li]);
+            CheckS(c + 5 <= b.size && b.data[c] == 0xE8 && s.target != nullptr, n + "a call opcode at the call offset and a target");
+            bool maskOk = b.mask != nullptr;
+            for (size_t k = 0; maskOk && k < b.size; ++k)
+                maskOk = b.mask[k] == ((k > c && k <= c + 4) ? 0x00 : 0xFF);
+            CheckS(maskOk, n + "only the four bytes of the call's rel32 are masked");
+        }
+        else
+            CheckS(b.mask == nullptr, n + "no call: every byte compared");
     }
-    // CALL rel32 at kRvaCallSite + 12 -> apply; CALL at kRvaRefresh + 14 -> graph variable read
-    const uint32_t callAt = kRvaCallSite + 12;
-    Check(mem[callAt] == 0xE8 && callAt + 5 + Rel32(mem, callAt + 1) == kRvaApply, "apply call site targets 0x39CD5C");
-    const uint32_t refAt = kRvaRefresh + 14;
-    Check(mem[refAt] == 0xE8 && refAt + 5 + Rel32(mem, refAt + 1) == kRvaReadVars, "refresh call targets 0x5FD7CC");
-    // the apply prologue reads +0x4B8 (unlock blend gate) - same function as decompiled
-    Check(std::memcmp(kApplyPrologue + 45, "\x0F\x2F\xB9\xB8\x04\x00\x00", 7) == 0, "apply prologue contains COMISS [RCX+0x4B8]");
-    // round 3: RotateEntityToCamera and its look read (the guard's fail-closed install checks)
-    const S rot[] = {
-        {kRvaRotate, kRotateHead, sizeof(kRotateHead), "RotateEntityToCamera head @0x7E60E0 (unique in .text)", true},
-        {kRvaRotateReadSite, kRotateReadSite, sizeof(kRotateReadSite), "rotate look read call @0x7E6130", false},
-        {kRvaRotateUse, kRotateUse, sizeof(kRotateUse), "rotate YawInput use @0x7E615E", false},
-        {kRvaRotateBlend, kRotateBlend, sizeof(kRotateBlend), "rotate unlock blend 0.3 @0x7E6315 (unique in .text)", true},
-        {kRvaLookVars, kLookVarsHead, sizeof(kLookVarsHead), "graph look read head @0x5FD84C", false},
-        {kRvaLookVarsYaw, kLookVarsYaw, sizeof(kLookVarsYaw), "graph look read YawInput -> out+8 @0x5FD8D2", false},
-    };
-    for (const S& s : rot)
+
+    // ---- reference build with the address table of that build
+    FillTable(img, aLayout);
+    gb::Env env = gi::MakeEnv(img);
+    sites::Addresses a;
+    std::string why;
+    CheckS(Run(env, gb::Selected{aLayout, true}, a, why), tag + "reference build: the apply group passes (" + why + ")");
+    CheckS(a.apply == base + ex.apply && a.callSite == base + ex.callSite && a.refresh == base + ex.refresh,
+           tag + "apply, call site and refresh call at the known RVAs");
+    CheckS(a.rotate && a.rotateWhy.empty(), tag + "reference build: the guard group passes (" + a.rotateWhy + ")");
+    CheckS(a.rotateFn == base + ex.rotateFn && a.rotateReadCall == base + ex.readCall && a.rotateRet == base + ex.readRet &&
+               a.rotateBlendStore == base + ex.blendStore && a.lookRead == base + ex.lookRead,
+           tag + "guard places at the known RVAs");
+    CheckS(a.rotateRet == a.rotateReadCall + 5, tag + "the return address follows the 5-byte call of the look read");
+    CheckS(ex.blendStore - ex.rotateFn == ex.rotateToBlend, tag + "the unlock blend store lies at the known distance from the function");
     {
-        const bool at = s.rva + s.len <= mem.size() && std::memcmp(mem.data() + s.rva, s.bytes, s.len) == 0;
-        Check(at, s.name);
-        if (s.unique)
-            Check(CountIn(mem, tva, tsz, s.bytes, s.len) == 1, s.name);
+        // the unlock blend store itself: mov dword [comp+4B8h],0.3f (REX prefix only when the component is in r14)
+        static const uint8_t k250[] = {0x41, 0xC7, 0x86, 0xB8, 0x04, 0x00, 0x00, 0x9A, 0x99, 0x99, 0x3E};
+        static const uint8_t k251[] = {0xC7, 0x86, 0xB8, 0x04, 0x00, 0x00, 0x9A, 0x99, 0x99, 0x3E};
+        const uint8_t* want = li == 0 ? k250 : k251;
+        const size_t n = li == 0 ? sizeof(k250) : sizeof(k251);
+        // a.rotateBlendStore is 0 when a check above failed: report it instead of reading address 0
+        CheckS(a.rotateBlendStore != 0 && std::memcmp(reinterpret_cast<const void*>(a.rotateBlendStore), want, n) == 0,
+               tag + "the unlock blend store is the 0.3 s store into comp+0x4B8");
     }
-    const uint32_t rotCall = kRvaRotateReadSite + sizeof(kRotateReadSite) - 1;
-    Check(mem[rotCall] == 0xE8 && rotCall + 5 + Rel32(mem, rotCall + 1) == kRvaLookVars,
-          "rotate look read call targets 0x5FD84C");
-    Check(kRvaRotateReadRet == 0x7E6141 && kRvaRotateReadRet == rotCall + 5, "rotate look read return address 0x7E6141");
-    // the read's out pointer is [rbp-0x19] and the YawInput used is [rbp-0x11] = out + kLookVarsYawOffset
-    Check(kRotateReadSite[3] == 0xE7 && kRotateUse[4] == 0xEF && 0xEF - 0xE7 == static_cast<int>(kLookVarsYawOffset),
-          "rotate: the YawInput it uses is out+8");
-    // the blend store is inside the rotate function (between the head and the next function)
-    Check(kRvaRotateBlend > kRvaRotate && kRvaRotateBlend - kRvaRotate == 0x235, "rotate: blend store at +0x235");
+    // the apply reads the unlock blend gate first: COMISS [RCX+0x4B8] inside the apply bytes
+    {
+        const gb::Bytes& ab = sites::kApplySpots[sites::kApplyHead].bytes[li];
+        CheckS(ex.comissAt + 7 <= ab.size && std::memcmp(ab.data + ex.comissAt, "\x0F\x2F\xB9\xB8\x04\x00\x00", 7) == 0,
+               tag + "the apply bytes contain COMISS [RCX+0x4B8]");
+    }
+    // the YawInput the guard replaces is out+8: the look read's out pointer, the default store and the use agree
+    {
+        const uint8_t* rs = sites::kRotateSpots[sites::kRotateReadSite].bytes[li].data;
+        const uint8_t* use = sites::kRotateSpots[sites::kRotateUse].bytes[li].data;
+        const uint8_t* ys = sites::kRotateSpots[sites::kRotateLookReadYaw].bytes[li].data;
+        const int outDisp = li == 0 ? rs[3] : rs[4];               // lea rdx,[rbp-0x19] / lea rdx,[rsp+0x50]
+        const int storeDisp = li == 0 ? rs[11] : rs[61];           // movss [out+8],xmm0 (the 999.0 default)
+        const int useDisp = li == 0 ? use[4] : use[16];            // movss xmm6,[out+8] / addss xmm1,[out+8]
+        CheckS(storeDisp - outDisp == static_cast<int>(kLookVarsYawOffset) && useDisp == storeDisp,
+               tag + "rotate: the YawInput it stores a default to and uses is out+8");
+        CheckS(static_cast<uint32_t>(ys[3]) == kLookVarsYawOffset, tag + "graph look read: the YawInput variable goes to out+8");
+        if (li == 1)
+            CheckS(outDisp == 0x50 && storeDisp == 0x58 && useDisp == 0x58, tag + "rotate (2.51): out at rsp+0x50, YawInput at rsp+0x58");
+    }
+    // the inline orientation read of the rotate function lies at the return address of the look read (2.51)
+    if (li == 1)
+        CheckS(base + sites::kFnRotate.rva[li] + sites::kRotateSpots[sites::kRotateEntityRot].site.offset[li] == a.rotateRet,
+               tag + "the inline orientation read follows the look read call");
+
+    // ---- uniqueness in the code section
+    for (size_t i = 0; i < sites::kApplySpotCount + sites::kRotateSpotCount; ++i)
+    {
+        const sites::Spot& s = i < sites::kApplySpotCount ? sites::kApplySpots[i] : sites::kRotateSpots[i - sites::kApplySpotCount];
+        if (s.bytes[li].size == 0)
+            continue;
+        const int n = gi::CountInText(img, s.bytes[li]);
+        // 2.50: the entity orientation getter bytes and the 4-byte YawInput store also occur elsewhere (not used alone)
+        const bool shared = li == 0 && (i == sites::kApplyEntityRotHead || i == sites::kApplyEntityRotRead ||
+                                        i == sites::kApplySpotCount + sites::kRotateLookReadYaw);
+        CheckS(shared ? n >= 1 : n == 1, tag + s.what + ": unique in the code section (" + std::to_string(n) + ")");
+    }
+
+    // ---- reference build without the address table (not needed for a known build)
+    {
+        gb::Env noTable = gi::MakeEnv(img, false);
+        CheckS(Run(noTable, gb::Selected{aLayout, true}, a, why) && a.rotate, tag + "reference build without the address table is accepted");
+    }
+
+    // ---- the same code under a version number the plugin does not know: found through the address table
+    const gb::FileVersion other{3, 0, 99, 7};
+    gb::Env unknown = gi::MakeEnv(img, other);
+    sites::Addresses ref;
+    CheckS(Run(env, gb::Selected{aLayout, true}, ref, why), tag + "reference addresses read again");
+    CheckS(Run(unknown, gb::Selected{aLayout, false}, a, why) && a.rotate,
+           tag + "unknown version with the same code: both groups pass through the address table (" + why + ")");
+    CheckS(a.apply == ref.apply && a.callSite == ref.callSite && a.refresh == ref.refresh && a.lookRead == ref.lookRead &&
+               a.rotateFn == ref.rotateFn && a.rotateReadCall == ref.rotateReadCall && a.rotateRet == ref.rotateRet &&
+               a.rotateBlendStore == ref.rotateBlendStore,
+           tag + "unknown version: the same places as on the reference build");
+
+    // ---- unknown version without the table: refused
+    {
+        gb::Env unknownNoTable = gi::MakeEnv(img, other, false);
+        CheckS(!Run(unknownNoTable, gb::Selected{aLayout, false}, a, why) && a.apply == 0,
+               tag + "unknown version without the address table is refused");
+    }
+
+    // ---- unknown version, one anchor missing / one byte off in the table
+    for (const gb::Anchor* an : kAnchors)
+    {
+        const bool inApply = Uses(sites::kApplySpots, sites::kApplySpotCount, li, *an);
+        const bool inRotate = Uses(sites::kRotateSpots, sites::kRotateSpotCount, li, *an);
+        char hash[16];
+        std::snprintf(hash, sizeof(hash), "%08X", an->hash);
+        const std::string n = tag + "anchor " + hash + (inApply ? " (apply group)" : (inRotate ? " (guard group)" : " (unused)")) + ": ";
+        for (int variant = 0; variant < 2; ++variant)
+        {
+            FillTable(img, aLayout);
+            if (variant == 0)
+                gi::Table().erase(an->hash);
+            else if (gi::Table().count(an->hash))
+                gi::Table()[an->hash] += 1;
+            const bool applyOk = Run(unknown, gb::Selected{aLayout, false}, a, why);
+            const std::string what = variant == 0 ? "missing from the table: " : "one byte off in the table: ";
+            if (inApply)
+                CheckS(!applyOk && a.apply == 0, n + what + "the whole module is refused");
+            else if (inRotate)
+                CheckS(applyOk && !a.rotate && !a.rotateWhy.empty() && a.rotateRet == 0, n + what + "apply group on, guard group off (" + a.rotateWhy + ")");
+            else
+                CheckS(applyOk && a.rotate, n + what + "no effect");
+        }
+    }
+    FillTable(img, aLayout);
+
+    // ---- the other layout's selection on this code: refused
+    {
+        const gb::Layout otherLayout = aLayout == gb::Layout::L250 ? gb::Layout::L251 : gb::Layout::L250;
+        gb::Env ref2 = gi::MakeEnv(img, gb::kReference[gb::Index(otherLayout)]);
+        CheckS(!Run(ref2, gb::Selected{otherLayout, true}, a, why), tag + "the other layout on this code is refused (" + why + ")");
+    }
+
+    // ---- one changed byte at every checked place (every byte of every place): refused (apply group) / guard off
+    int flips = 0;
+    for (size_t i = 0; i < sites::kApplySpotCount + sites::kRotateSpotCount; ++i)
+    {
+        const bool apply = i < sites::kApplySpotCount;
+        const sites::Spot& s = apply ? sites::kApplySpots[i] : sites::kRotateSpots[i - sites::kApplySpotCount];
+        if (s.bytes[li].size == 0)
+            continue;
+        const uint32_t rva = SpotRva(s, li);
+        bool allRefused = true;
+        std::string firstBad;
+        for (uint32_t k = 0; k < s.bytes[li].size; ++k)
+        {
+            img.mem[rva + k] ^= 0x01;
+            env = gi::MakeEnv(img);
+            const bool applyOk = Run(env, gb::Selected{aLayout, true}, a, why);
+            const bool refused = apply ? !applyOk : (applyOk && !a.rotate && !a.rotateWhy.empty());
+            img.mem[rva + k] ^= 0x01;
+            ++flips;
+            if (!refused && allRefused)
+            {
+                allRefused = false;
+                firstBad = " (byte " + std::to_string(k) + ")";
+            }
+        }
+        CheckS(allRefused, tag + s.what + ": a changed byte anywhere in the place is refused" + firstBad);
+    }
+    env = gi::MakeEnv(img);
+    CheckS(Run(env, gb::Selected{aLayout, true}, a, why) && a.rotate, tag + "restored copy is accepted again (" + std::to_string(flips) + " byte changes tried)");
+
+    // ---- a new link of the same code: the call's rel32 differs, the called function lies elsewhere. Simulated by copying the
+    // apply head into a run of zero bytes of the image, pointing the call site there and moving the apply's table entry.
+    {
+        const sites::Spot& cs = sites::kApplySpots[sites::kApplyCallSite];
+        const uint32_t callRva = SpotRva(cs, li) + static_cast<uint32_t>(cs.call[li]);
+        int32_t oldRel = 0;
+        std::memcpy(&oldRel, img.mem.data() + callRva + 1, 4);
+        CheckS(callRva + 5 + static_cast<uint32_t>(oldRel) == ex.apply, tag + "the apply call site reaches the apply function");
+        const uint32_t headSize = sites::kApplySpots[sites::kApplyHead].bytes[li].size;
+        uint32_t filler = 0;
+        // a run of zero bytes inside the image (any place that Match can read will do for the copied head)
+        for (uint32_t i = img.textVa; i + 64 <= img.mem.size() && filler == 0; ++i)
+        {
+            if (img.mem[i] != 0 || i < img.textVa + img.textSize)
+                continue;
+            bool run = true;
+            for (uint32_t k = 0; k < 64 && run; ++k)
+                run = img.mem[i + k] == 0;
+            if (run)
+                filler = i;
+        }
+        if (filler == 0)
+            std::printf("note: %sno zero run in the image, relink simulation skipped\n", tag.c_str());
+        else
+        {
+            std::vector<uint8_t> saved(img.mem.begin() + filler, img.mem.begin() + filler + headSize);
+            std::memcpy(img.mem.data() + filler, img.mem.data() + ex.apply, headSize);
+            const int32_t newRel = static_cast<int32_t>(filler) - static_cast<int32_t>(callRva + 5);
+            std::memcpy(img.mem.data() + callRva + 1, &newRel, 4);
+            FillTable(img, aLayout);
+            gi::Table()[sites::kFnApply.hash] = base + filler;
+            env = gi::MakeEnv(img, other);
+            CheckS(Run(env, gb::Selected{aLayout, false}, a, why) && a.apply == base + filler && a.rotate,
+                   tag + "relinked call (other rel32, apply elsewhere): accepted, the hook target follows the table (" + why + ")");
+            gi::Table()[sites::kFnApply.hash] = base + ex.apply; // the table still says the old place
+            CheckS(!Run(env, gb::Selected{aLayout, false}, a, why),
+                   tag + "a call that does not reach the function the table names is refused");
+            std::memcpy(img.mem.data() + callRva + 1, &oldRel, 4);
+            std::memcpy(img.mem.data() + filler, saved.data(), headSize);
+        }
+    }
+    FillTable(img, aLayout);
+    env = gi::MakeEnv(img);
+    CheckS(Run(env, gb::Selected{aLayout, true}, a, why) && a.rotate, tag + "image restored after the relink simulation");
 }
 } // namespace
 
@@ -1792,10 +1969,17 @@ int main(int argc, char** argv)
     DivergenceTests();
     EdgeZeroTests();
     TravLookTests();
-    if (argc > 1)
-        SiteTests(argv[1]);
-    else
-        std::printf("note: no exe copy given, code site checks skipped\n");
+    // code sites: arguments are the 2.50 copy and the 2.51 copy of the executable (a missing one is skipped)
+    {
+        const gb::Layout layouts[] = {gb::Layout::L250, gb::Layout::L251};
+        for (int k = 0; k < 2; ++k)
+        {
+            if (argc > k + 1 && argv[k + 1][0] && std::filesystem::exists(argv[k + 1]))
+                TestImage(argv[k + 1], layouts[k]);
+            else
+                std::printf("SKIP: no copy of the %s executable, its code site checks are not run\n", gb::Name(layouts[k]));
+        }
+    }
     std::printf("gamelook test: %d passed, %d failed\n", g_pass, g_fail);
     return g_fail == 0 ? 0 : 1;
 }

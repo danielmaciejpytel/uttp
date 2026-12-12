@@ -1,4 +1,4 @@
-// UTPP LootRange (Phase 5N step 5a), game side. Internal to the loothead module (see world/LootHead.hpp).
+// UTPP LootRange, game side. Internal to the loothead module (see world/LootHead.hpp).
 #pragma once
 
 #include <cstdint>
@@ -10,6 +10,7 @@ namespace utpp::lootrange
 {
 void Init(bool aKillFile);
 void Resolve(bool aGameValidated); // PostRegister: RTTI proof (classes, sizes, property offsets, vtables)
+bool Installed();                  // the RTTI proof passed on this game build (the morph itself runs on demand)
 void Tick(double aNow, bool aTpp); // game thread
 void Shutdown();                   // immediate revert of every slot
 

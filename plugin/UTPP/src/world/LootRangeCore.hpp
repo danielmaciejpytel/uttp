@@ -1,6 +1,5 @@
-// UTPP LootRange core (Phase 5N step 5a): pure logic, no game / Windows dependencies (offline-tested in
-// tests/LootHeadTest.cpp). Designed from the game's own interaction descriptors
-// (WolvenKit export of 2.31 *.interaction) and RED4ext.SDK RTTI layouts.
+// UTPP LootRange core: pure logic, no game / Windows dependencies (offline-tested in
+// tests/LootHeadTest.cpp). Works on the game's interaction descriptors and the RED4ext.SDK RTTI layouts.
 //
 // Mechanism:
 //   The "Loot" layer of the container / NPC body descriptors gates the prompt with
@@ -489,7 +488,7 @@ enum Reason : uint32_t
     // bit 3 unused
     kNotTpp = 1u << 4,       // heartbeat stale or first person
     kKillFile = 1u << 5,     // utpp_lootrange.disable
-    kNotValidated = 1u << 6, // UTPP's 2.31 validation failed
+    kNotValidated = 1u << 6, // the game build was not validated
     kNoSlots = 1u << 7,      // no LookAt leaf captured (descriptors not loaded yet)
 };
 

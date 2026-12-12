@@ -3,7 +3,7 @@
 // (LootRangeCore.hpp: a LookAt predicate object of a loaded *.interaction descriptor is turned into another engine
 // predicate class of the same 0x40-byte storage while third person is active, original bytes restored otherwise).
 //
-// Evidence (2.31 WolvenKit export of the interaction layers):
+// Evidence (the interaction layers of the game's descriptor resources):
 //   vehicles  vehicle_device_interaction seat_front_left / seat_front_right / seat_back_left / seat_back_right,
 //             motorcycle_device_interaction seat_front_left, bike / driver / passenger* _interaction Mount:
 //                 ContainedInShapes(player, seat sphere r 1.0 .. 1.3 m) AND LookAt(Entity, Interaction)
@@ -18,7 +18,7 @@
 //
 // Morph targets:
 //   Vehicle  (default) gameinteractionsAlwaysSamePredicate (RTTI size 0x38, float priority at 0x30; its evaluate
-//            virtual returns this->priority: 2.5 code at vtable slot 28 = mov eax,[rcx+30h]; mov [rdx],eax;
+//            virtual returns this->priority: code at vtable slot 28 = mov eax,[rcx+30h]; mov [rdx],eax;
 //            mov rax,rdx; ret - checked again at runtime before use). The seat layer is then gated only by its vanilla
 //            seat sphere around V (no range increase). Fallback / option: the screen window below.
 //   Device, Talk  gameinteractionsDistanceFromScreenCenterPredicate with the vanilla loot drop window (0.65 x 0.65,
@@ -26,20 +26,20 @@
 // Payload while only the vtable is swapped (phase 1, <= minGap): the LookAt ints read as floats are 0 or denormals,
 // i.e. an empty window / priority ~0, same as LootRange.
 //
-// Load-time look-at classification (static analysis of the 2.5 Cyberpunk2077.exe; RVAs relative to the image base):
-//   InteractionDescriptorResource post-load (vtable 0x308d438 slot 5 = 0x8b1ab4) builds a refcounted "compiled" object
-//   (0xD0 bytes, 0x8b19f0) held at resource+0xF0, then runs a visitor (vtable 0x308d3b8) over its groups:
-//     compiled+0x00  DynArray<Handle<CLinkedLayersDefinition>> = copy of definition.layersDefinition (0x8b15a0
-//                    copies the handles with 0x1a9580: same instances, strong count +1)
+// Load-time look-at classification (layout of the interaction descriptor resource):
+//   InteractionDescriptorResource post-load builds a refcounted "compiled" object
+//   (0xD0 bytes) held at resource+0xF0, then runs a visitor over its groups:
+//     compiled+0x00  DynArray<Handle<CLinkedLayersDefinition>> = copy of definition.layersDefinition (the handles are
+//                    copied: same instances, strong count +1)
 //     compiled+0xB0  entry[0] = {qword key, DynArray<Handle<CLinkedLayersDefinition>> list @+0xB8}; entry count
-//                    at +0xC8 (always 1, 0x8b19f0). DynArray = {entries @0, capacity u32 @8, size u32 @0xC}; capacity 0 ->
+//                    at +0xC8 (always 1). DynArray = {entries @0, capacity u32 @8, size u32 @0xC}; capacity 0 ->
 //                    'entries' holds the allocator (its vtable pointer), otherwise the allocator qword follows the
-//                    elements at entries + align8(capacity * 16) (realloc 0x270174; same as RED4ext.SDK DynArray).
-//   Per group the visitor keeps a stack of {x = subtree contains a LookAtPredicate (GetType IsA, 0x8b00dc),
+//                    elements at entries + align8(capacity * 16) (same as RED4ext.SDK DynArray).
+//   Per group the visitor keeps a stack of {x = subtree contains a LookAtPredicate (type IsA test),
 //   y = subtree passes without the LookAt}; leaf y = !isLookAt, the CPredicateDefinition binary operator combines with
-//   AND / OR, unary operator 1 negates (pop / combine 0xf5fe04). Root of a layer's area-filter tree: flag = !x || y;
-//   the flag is reset per layer (0x8b0274), so the group's last layer decides. 0x8b02c0 appends the group handle to the
-//   visitor list when the flag is set; 0x8af0c8 stores a non-empty list into entry[0] with key = the compiled object.
+//   AND / OR, unary operator 1 negates. Root of a layer's area-filter tree: flag = !x || y;
+//   the flag is reset per layer, so the group's last layer decides. The group handle is appended to the
+//   visitor list when the flag is set; a non-empty list is stored into entry[0] with key = the compiled object.
 //   => list = groups that are NOT look-at gated. Vehicle seat / Mount descriptors have none (key 0, empty list);
 //   motorcycle_device_interaction lists PuppetClose / PuppetFar only.
 //   The hotspot registration (0x8adfcc) hands a SharedPtr to this shared compiled object to the interaction manager;
@@ -107,7 +107,7 @@ struct DescriptorSpec
     const char* tags[kMaxTags]; // nullptr-terminated when shorter
 };
 
-// Managed descriptors (depot paths as in the 2.31 / 2.5 archives) and the layers whose LookAt leaves are morphed.
+// Managed descriptors (depot paths as in the game archives) and the layers whose LookAt leaves are morphed.
 // Deliberately NOT managed: Loot (LootRange), Grapple / takedown layers (combat), vehicle trunk / hood (quest-gated
 // actions), default_puppet GenericTalk (vanilla already screen based).
 inline const DescriptorSpec* Descriptors(size_t& aCount)
@@ -167,7 +167,7 @@ inline uint64_t PriorityQ30(float aPriority, uint64_t aSavedQ30)
     return static_cast<uint64_t>(loot::FloatBits(aPriority)) | (aSavedQ30 & 0xFFFFFFFF00000000ull);
 }
 
-// Evaluate virtual of AlwaysSamePredicate on 2.5 (vtable slot kEvalSlot): returns the float at this+0x30.
+// Evaluate virtual of AlwaysSamePredicate (vtable slot kEvalSlot): returns the float at this+0x30.
 constexpr uint32_t kEvalSlot = 28;
 constexpr uint8_t kAlwaysSameEvalCode[9] = {0x8B, 0x41, 0x30, 0x89, 0x02, 0x48, 0x8B, 0xC2, 0xC3};
 
@@ -447,7 +447,7 @@ constexpr uint32_t kMaxListCapacity = 256;
 constexpr uint32_t kMaxListGrows = 8;    // per compiled object; each grow keeps the previous buffer alive
 
 inline uint64_t Align8(uint64_t aV) { return (aV + 7) & ~7ull; }
-// Buffer of a DynArray<Handle> with capacity aCap: elements, then the allocator qword (game realloc 0x270174 layout).
+// Buffer of a DynArray<Handle> with capacity aCap: elements, then the allocator qword (game realloc layout).
 inline uint64_t ListBufferBytes(uint32_t aCap) { return Align8(static_cast<uint64_t>(aCap) * kHandleSize) + 8; }
 inline uint64_t ListAllocatorSlot(uint64_t aData, uint32_t aCap)
 {

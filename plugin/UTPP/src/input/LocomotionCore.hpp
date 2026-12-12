@@ -535,12 +535,13 @@ struct InstallFacts
     bool tableProven = false; // handler table resolved in the image, writable, and read by the engine's dispatcher
 };
 
-// ---- Member-native handler table (2.31 exe == retail exe; see Locomotion.cpp header) ----
+// ---- Member-native handler table (see Locomotion.cpp header; the places per code layout are in NativeInputCore.hpp) ----
 // rtti::Function::InternalCallNative (address-library hash 0xA3961FF0) dispatches a non-static native as
 //   call qword ptr [imageBase + regIndex*8 + tableRva]
-// where tableRva is the address-library entry CBaseFunction_Handlers (0x5A7D28A9) itself - the ARRAY, not a pointer
-// to it. rtti::NativeMemberFunction's constructor fills slot (count + 0xFF) and increments the uint32 counter that
-// directly follows the 0x8000-entry array.
+// where tableRva is the address-library entry of the member handler table (0x5A7D28A9) itself - the ARRAY, not a pointer
+// to it. rtti::NativeMemberFunction's constructor fills slot (count + 0xFF) and increments the uint32 registration counter
+// (address-library hash 0xF4D5130C). The counter is shared with the static registrations; where it lies relative to the
+// 0x8000-entry array depends on the code layout, so it is never derived from the table address.
 constexpr uint32_t kHandlerTableEntries = 0x8000;
 constexpr uint32_t kFirstMemberReg = 0xFF;
 

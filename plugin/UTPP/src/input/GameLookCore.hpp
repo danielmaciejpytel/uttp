@@ -1,4 +1,5 @@
-// UTPP 0.6.5 game look write: pure math / controller (no game, no Windows API; offline tests in tests/GameLookTest.cpp).
+// UTPP 0.6.5 game look write: pure math / controller and the code sites of the game per layout (no calls into the game;
+// offline tests in tests/GameLookTest.cpp).
 //
 // The FPP look of 2.31 is not stored in gameFPPCameraComponent: each tick the component feeds yaw / pitch DELTAS (degrees)
 // into its AnimFeature_FPPCamera (deltaYaw / deltaPitch) and the animation graph integrates them; the graph outputs
@@ -59,54 +60,349 @@
 #pragma once
 
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
+#include <cstdio>
+#include <string>
+
+#include "../GameBuild.hpp"
 
 namespace utpp::gamelook
 {
-// 2.31 code sites checked before the hook is attached (also offline against the 2.31 exe by utpp_gamelook_test)
-inline constexpr uint32_t kRvaApply = 0x39CD5C;     // FUN_1404e0d88: (comp, dt, yawDelta, pitchDelta, extYaw, extPitch)
-inline constexpr uint32_t kRvaCallSite = 0x39CBD7;  // in FUN_1404e1638: MOV RAX,[RDI+0x360]; MOVSS [RAX+0x7C],XMM6; CALL apply
-inline constexpr uint32_t kRvaRefresh = 0x39CAD2;   // in FUN_1404e1638: LEA R8,[RCX+0x430]; LEA RDX,[RCX+0x42C]; CALL 0x5FD7CC
-inline constexpr uint32_t kRvaReadVars = 0x5FD7CC;  // FUN_1404e2968: graph variable source at +0x380
-inline constexpr uint32_t kRvaEntityRot = 0x7C0C28; // FUN_140520f84: entity world orientation = *(entity+0xB0)+0xF0
-inline constexpr uint8_t kApplyPrologue[] = {0x48, 0x8B, 0xC4, 0x48, 0x89, 0x58, 0x10, 0x48, 0x89, 0x78, 0x18, 0x55, 0x48,
-                                      0x8D, 0x68, 0xB1, 0x48, 0x81, 0xEC, 0xF0, 0x00, 0x00, 0x00, 0x0F, 0x29, 0x70,
-                                      0xE8, 0x48, 0x8B, 0xD9, 0x0F, 0x29, 0x78, 0xD8, 0x0F, 0x28, 0xF2, 0x44, 0x0F,
-                                      0x29, 0x40, 0xC8, 0x0F, 0x57, 0xFF, 0x0F, 0x2F, 0xB9, 0xB8, 0x04, 0x00, 0x00};
-inline constexpr uint8_t kCallSite[] = {0x48, 0x8B, 0x87, 0x60, 0x03, 0x00, 0x00, 0xF3, 0x0F,
-                                 0x11, 0x70, 0x7C, 0xE8, 0x74, 0x01, 0x00, 0x00};
-inline constexpr uint8_t kRefreshSite[] = {0x4C, 0x8D, 0x81, 0x30, 0x04, 0x00, 0x00, 0x48, 0x8D, 0x91,
-                                    0x2C, 0x04, 0x00, 0x00, 0xE8, 0xE7, 0x0C, 0x26, 0x00};
-inline constexpr uint8_t kReadVarsPrologue[] = {0x48, 0x8B, 0xC4, 0x48, 0x89, 0x58, 0x10, 0x48, 0x89, 0x68, 0x18, 0x48, 0x89, 0x70,
-                                         0x20, 0x57, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x8B, 0x99, 0x80, 0x03, 0x00, 0x00};
-inline constexpr uint8_t kEntityRotHead[] = {0x4C, 0x8B, 0x81, 0xB0, 0x00, 0x00, 0x00, 0x33, 0xC0, 0x4D, 0x85, 0xC0, 0x0F, 0x84};
-inline constexpr uint8_t kEntityRotRead[] = {0x41, 0x8B, 0x80, 0xF0, 0x00, 0x00, 0x00}; // at +0x12
+// ---- code sites of the game, per code layout (GameBuild.hpp) ----
+// Data and checks only: nothing here calls the game. tests/GameLookTest.cpp runs the same Check on copies of the executables.
+//
+// What the expected bytes pin (the hooks and the install rely on it):
+//   apply(comp, dt, yawDelta, pitchDelta, extYaw, extPitch)   rcx = camera component, xmm1..xmm3, two floats on the stack;
+//                                                            first action: skip while the unlock blend (comp+0x4B8) is > 0
+//   per-tick update                                          writes the feature's reset speeds (feature+0x78 / +0x7C) and
+//                                                            makes the only call of the apply; refreshes the graph outputs
+//                                                            into comp+0x42C (YawInput) / comp+0x430 (PitchInput)
+//   graph variable read(comp, &YawInput, &PitchInput)        graph variable source at comp+0x380
+//   entity orientation                                       owner (comp+0x50) -> transform component (+0xB0) -> orientation
+//                                                            quaternion (+0xF0): a function in 2.50, code inside the update and
+//                                                            inside RotateEntityToCamera in 2.51
+//   RotateEntityToCamera                                     calls the graph look read, turns the entity to entity yaw +
+//                                                            YawInput, stores YawInput at comp+0x470, sets the unlock blend
+//   graph look read(comp, out[4])                            out+0 PitchInput, +4 PitchRef, +8 YawInput, +0xC YawRef
+// The apply group is required; the guard group (RotateEntityToCamera and the look read) is optional: a failed guard group
+// leaves the apply hook on and the guard off (Addresses::rotateWhy says why).
+namespace sites
+{
+using gamebuild::Anchor;
+using gamebuild::Bytes;
+using gamebuild::Env;
+using gamebuild::kLayouts;
+using gamebuild::Selected;
+using gamebuild::Site;
 
-// 2026-10-28 round 3 (2.50 static analysis, capstone; same code as 2.31 FUN_14080404c / FUN_1404e32c8):
-// RotateEntityToCamera (unlock) @0x7E60E0, its only caller @0xB45269. At +0x48 it calls the graph look read @0x5FD84C
-// (comp, out): out+0 PitchInput, +4 PitchRef, +8 YawInput, +0xC YawRef (999 when missing); +0x7E it takes YawInput
-// (movss xmm6,[rbp-0x11] = out+8) as the entity turn (target yaw = entity yaw + YawInput) and later stores it as the
-// unlock blend start (+0x470) and sets the unlock blend +0x4B8 = 0.3 (@0x7E6315).
-inline constexpr uint32_t kRvaRotate = 0x7E60E0;
-inline constexpr uint8_t kRotateHead[] = {0x48, 0x8B, 0xC4, 0x55, 0x53, 0x56, 0x57, 0x41, 0x56, 0x48, 0x8D, 0x68,
-                                          0xA1, 0x48, 0x81, 0xEC, 0xC0, 0x00, 0x00, 0x00, 0x48, 0x8B, 0x51, 0x50,
-                                          0x4C, 0x8B, 0xF1, 0x48, 0x8D, 0x4D, 0x07, 0x0F, 0x29, 0x70, 0xC8};
-// lea rdx,[rbp-0x19] (out); mov rcx,r14 (comp); movss [rbp-0x11],xmm0 (out+8 = 999); call rel32 -> kRvaLookVars
-inline constexpr uint32_t kRvaRotateReadSite = 0x7E6130;
-inline constexpr uint8_t kRotateReadSite[] = {0x48, 0x8D, 0x55, 0xE7, 0x49, 0x8B, 0xCE, 0xF3, 0x0F, 0x11, 0x45, 0xEF, 0xE8};
-inline constexpr uint32_t kRvaRotateReadRet = kRvaRotateReadSite + sizeof(kRotateReadSite) + 4; // 0x7E6141
-// movss xmm6,[rbp-0x11] (YawInput); lea rdx,[rbp+0x17]; addss xmm0,xmm6 (entity yaw + YawInput)
-inline constexpr uint32_t kRvaRotateUse = 0x7E615E;
-inline constexpr uint8_t kRotateUse[] = {0xF3, 0x0F, 0x10, 0x75, 0xEF, 0x48, 0x8D, 0x55, 0x17, 0xF3, 0x0F, 0x58, 0xC6};
-// mov dword [r14+0x4B8], 0.3f (the unlock blend)
-inline constexpr uint32_t kRvaRotateBlend = 0x7E6315;
-inline constexpr uint8_t kRotateBlend[] = {0x41, 0xC7, 0x86, 0xB8, 0x04, 0x00, 0x00, 0x9A, 0x99, 0x99, 0x3E};
-inline constexpr uint32_t kRvaLookVars = 0x5FD84C;
-inline constexpr uint8_t kLookVarsHead[] = {0x48, 0x89, 0x5C, 0x24, 0x10, 0x48, 0x89, 0x74, 0x24, 0x18, 0x57, 0x48, 0x83, 0xEC,
-                                            0x20, 0x48, 0x8B, 0x99, 0x80, 0x03, 0x00, 0x00, 0x48, 0x8B, 0xF2, 0x48, 0x8B, 0xF9};
-// lea r8,[rsi+8] - the third variable (YawInput) goes to out+8
-inline constexpr uint32_t kRvaLookVarsYaw = 0x5FD8D2;
-inline constexpr uint8_t kLookVarsYaw[] = {0x4C, 0x8D, 0x46, 0x08};
+inline constexpr Anchor kFnApply{0xBF241135u, {0x39CD5C, 0x20F3F00}};       // FPP look delta apply (hooked)
+inline constexpr Anchor kFnUpdate{0x96DF1063u, {0x39CA70, 0x20EF960}};      // per-tick camera update
+inline constexpr Anchor kFnGraphRead{0x8EE714E8u, {0x5FD7CC, 0x20F5B40}};   // graph variable read
+inline constexpr Anchor kFnLookRead{0xA7D8195Cu, {0x5FD84C, 0x20F51B0}};    // graph look read (hooked by the guard)
+inline constexpr Anchor kFnRotate{0x301F13C6u, {0x7E60E0, 0x20F4740}};      // RotateEntityToCamera
+inline constexpr Anchor kFnEntityRot{0x30C813FEu, {0x7C0C28, 0}};           // entity orientation getter (2.50 only: inlined)
+inline constexpr Anchor kFnQuatYaw{0xC33B0B79u, {0x3B2CB0, 0x2E5520}};     // quaternion -> yaw degrees
+inline constexpr Anchor kFnLookup{0x07B616C7u, {0x5FD920, 0x183B7C0}};     // graph variable lookup (stores the default first)
+inline constexpr Anchor kFnAfterBlend{0xAC832FD7u, {0x7EB8DC, 0x20F6460}}; // the call that follows the unlock blend store
+
+// A mask that ignores the rel32 field of a call (a new link of the same code moves it).
+template <size_t N>
+struct RelMask
+{
+    uint8_t m[N];
+    constexpr explicit RelMask(size_t aField) : m{}
+    {
+        for (size_t i = 0; i < N; ++i)
+            m[i] = (i >= aField && i < aField + 4) ? 0x00 : 0xFF;
+    }
+};
+
+// ---- apply group, layout 2.50
+// mov rax,rsp; mov [rax+10h],rbx; mov [rax+18h],rdi; push rbp; lea rbp,[rax-4Fh]; sub rsp,0F0h; movaps [rax-18h],xmm6;
+// mov rbx,rcx; movaps [rax-28h],xmm7; movaps xmm6,xmm2; movaps [rax-38h],xmm8; xorps xmm7,xmm7; comiss xmm7,[rcx+4B8h]
+inline constexpr uint8_t kApplyHead250[] = {0x48, 0x8B, 0xC4, 0x48, 0x89, 0x58, 0x10, 0x48, 0x89, 0x78, 0x18, 0x55, 0x48,
+                                            0x8D, 0x68, 0xB1, 0x48, 0x81, 0xEC, 0xF0, 0x00, 0x00, 0x00, 0x0F, 0x29, 0x70,
+                                            0xE8, 0x48, 0x8B, 0xD9, 0x0F, 0x29, 0x78, 0xD8, 0x0F, 0x28, 0xF2, 0x44, 0x0F,
+                                            0x29, 0x40, 0xC8, 0x0F, 0x57, 0xFF, 0x0F, 0x2F, 0xB9, 0xB8, 0x04, 0x00, 0x00};
+// mov rax,[rdi+360h]; movss [rax+7Ch],xmm6; call apply
+inline constexpr uint8_t kCallSite250[] = {0x48, 0x8B, 0x87, 0x60, 0x03, 0x00, 0x00, 0xF3, 0x0F,
+                                           0x11, 0x70, 0x7C, 0xE8, 0x74, 0x01, 0x00, 0x00};
+inline constexpr RelMask<sizeof(kCallSite250)> kCallSiteMask250{13};
+// lea r8,[rcx+430h]; lea rdx,[rcx+42Ch]; call graph variable read
+inline constexpr uint8_t kRefreshSite250[] = {0x4C, 0x8D, 0x81, 0x30, 0x04, 0x00, 0x00, 0x48, 0x8D, 0x91,
+                                              0x2C, 0x04, 0x00, 0x00, 0xE8, 0xE7, 0x0C, 0x26, 0x00};
+inline constexpr RelMask<sizeof(kRefreshSite250)> kRefreshSiteMask250{15};
+// mov rax,rsp; mov [rax+10h],rbx; mov [rax+18h],rbp; mov [rax+20h],rsi; push rdi; sub rsp,20h; mov rbx,[rcx+380h]
+inline constexpr uint8_t kGraphReadHead250[] = {0x48, 0x8B, 0xC4, 0x48, 0x89, 0x58, 0x10, 0x48, 0x89, 0x68, 0x18, 0x48, 0x89, 0x70,
+                                                0x20, 0x57, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x8B, 0x99, 0x80, 0x03, 0x00, 0x00};
+// mov r8,[rcx+0B0h]; xor eax,eax; test r8,r8; je ...
+inline constexpr uint8_t kEntityRotHead250[] = {0x4C, 0x8B, 0x81, 0xB0, 0x00, 0x00, 0x00, 0x33, 0xC0, 0x4D, 0x85, 0xC0, 0x0F, 0x84};
+// mov eax,[r8+0F0h] (inside the getter, 12h after its start)
+inline constexpr uint8_t kEntityRotRead250[] = {0x41, 0x8B, 0x80, 0xF0, 0x00, 0x00, 0x00};
+
+// ---- apply group, layout 2.51
+// mov rax,rsp; push rbx; sub rsp,0F0h; movaps [rax-18h],xmm6; mov rbx,rcx; movaps [rax-28h],xmm7; movaps xmm6,xmm2;
+// movaps [rax-38h],xmm8; xorps xmm7,xmm7; comiss xmm7,[rcx+4B8h]; movaps [rax-78h],xmm12; movaps xmm8,xmm3; movaps xmm12,xmm1
+inline constexpr uint8_t kApplyHead251[] = {0x48, 0x8B, 0xC4, 0x53, 0x48, 0x81, 0xEC, 0xF0, 0x00, 0x00, 0x00, 0x0F, 0x29,
+                                            0x70, 0xE8, 0x48, 0x8B, 0xD9, 0x0F, 0x29, 0x78, 0xD8, 0x0F, 0x28, 0xF2, 0x44,
+                                            0x0F, 0x29, 0x40, 0xC8, 0x0F, 0x57, 0xFF, 0x0F, 0x2F, 0xB9, 0xB8, 0x04, 0x00,
+                                            0x00, 0x44, 0x0F, 0x29, 0x60, 0x88, 0x44, 0x0F, 0x28, 0xC3, 0x44, 0x0F, 0x28,
+                                            0xE1};
+// mov rax,[rdi+360h]; movaps xmm3,xmm12; movss [rsp+28h],xmm0; movaps xmm2,xmm11; movss [rsp+20h],xmm1; mov rcx,rdi;
+// movaps xmm1,xmm13; movss [rax+78h],xmm9; mov rax,[rdi+360h]; movss [rax+7Ch],xmm9; call apply
+inline constexpr uint8_t kCallSite251[] = {0x48, 0x8B, 0x87, 0x60, 0x03, 0x00, 0x00, 0x41, 0x0F, 0x28, 0xDC, 0xF3, 0x0F,
+                                           0x11, 0x44, 0x24, 0x28, 0x41, 0x0F, 0x28, 0xD3, 0xF3, 0x0F, 0x11, 0x4C, 0x24,
+                                           0x20, 0x48, 0x8B, 0xCF, 0x41, 0x0F, 0x28, 0xCD, 0xF3, 0x44, 0x0F, 0x11, 0x48,
+                                           0x78, 0x48, 0x8B, 0x87, 0x60, 0x03, 0x00, 0x00, 0xF3, 0x44, 0x0F, 0x11, 0x48,
+                                           0x7C, 0xE8, 0x31, 0x3D, 0x00, 0x00};
+inline constexpr RelMask<sizeof(kCallSite251)> kCallSiteMask251{54};
+// lea r8,[rcx+430h]; mov [rax+20h],rsi; lea rdx,[rcx+42Ch]; ... register saves of the prologue ...; mov [rcx+43Ch],r15d;
+// call graph variable read
+inline constexpr uint8_t kRefreshSite251[] = {0x4C, 0x8D, 0x81, 0x30, 0x04, 0x00, 0x00, 0x48, 0x89, 0x70, 0x20, 0x48, 0x8D,
+                                              0x91, 0x2C, 0x04, 0x00, 0x00, 0x4C, 0x89, 0x78, 0xE8, 0x45, 0x33, 0xFF, 0x0F,
+                                              0x29, 0x70, 0xD8, 0x44, 0x0F, 0x29, 0x48, 0xA8, 0x44, 0x0F, 0x29, 0x50, 0x98,
+                                              0x44, 0x0F, 0x29, 0x58, 0x88, 0x44, 0x0F, 0x29, 0xA0, 0x78, 0xFF, 0xFF, 0xFF,
+                                              0x44, 0x89, 0xB9, 0x3C, 0x04, 0x00, 0x00, 0xE8, 0x5B, 0x61, 0x00, 0x00};
+inline constexpr RelMask<sizeof(kRefreshSite251)> kRefreshSiteMask251{60};
+// mov [rsp+8],rbx; mov [rsp+10h],rbp; mov [rsp+18h],rsi; push rdi; push r14; push r15; sub rsp,30h; mov r14,[rcx+380h]
+inline constexpr uint8_t kGraphReadHead251[] = {0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x89, 0x6C, 0x24, 0x10, 0x48,
+                                                0x89, 0x74, 0x24, 0x18, 0x57, 0x41, 0x56, 0x41, 0x57, 0x48, 0x83,
+                                                0xEC, 0x30, 0x4C, 0x8B, 0xB1, 0x80, 0x03, 0x00, 0x00};
+// inside the per-tick update: mov rax,[rdi+50h] (owner); mov rcx,[rax+0B0h]; test rcx,rcx; je ...; movups xmm0,[rcx+0F0h]
+inline constexpr uint8_t kEntityRotUpdate251[] = {0x48, 0x8B, 0x47, 0x50, 0x48, 0x8B, 0x88, 0xB0, 0x00, 0x00, 0x00, 0x48,
+                                                  0x85, 0xC9, 0x74, 0x11, 0x0F, 0x10, 0x81, 0xF0, 0x00, 0x00, 0x00};
+// guard group, 2.51: inside RotateEntityToCamera, at the return address of the look read:
+// mov rax,[rbp-80h] (entity); mov rcx,[rax+0B0h]; test rcx,rcx; je ...; movups xmm0,[rcx+0F0h]; jmp ...
+inline constexpr uint8_t kEntityRotRotate251[] = {0x48, 0x8B, 0x45, 0x80, 0x48, 0x8B, 0x88, 0xB0, 0x00, 0x00, 0x00, 0x48, 0x85,
+                                                  0xC9, 0x74, 0x09, 0x0F, 0x10, 0x81, 0xF0, 0x00, 0x00, 0x00, 0xEB, 0x07};
+
+// ---- guard group, layout 2.50
+// mov rax,rsp; push rbp,rbx,rsi,rdi,r14; lea rbp,[rax-5Fh]; sub rsp,0C0h; mov rdx,[rcx+50h]; mov r14,rcx; lea rcx,[rbp+7]
+inline constexpr uint8_t kRotateHead250[] = {0x48, 0x8B, 0xC4, 0x55, 0x53, 0x56, 0x57, 0x41, 0x56, 0x48, 0x8D, 0x68,
+                                             0xA1, 0x48, 0x81, 0xEC, 0xC0, 0x00, 0x00, 0x00, 0x48, 0x8B, 0x51, 0x50,
+                                             0x4C, 0x8B, 0xF1, 0x48, 0x8D, 0x4D, 0x07, 0x0F, 0x29, 0x70, 0xC8};
+// lea rdx,[rbp-19h] (out); mov rcx,r14 (comp); movss [rbp-11h],xmm0 (out+8 = 999); call graph look read
+inline constexpr uint8_t kRotateReadSite250[] = {0x48, 0x8D, 0x55, 0xE7, 0x49, 0x8B, 0xCE, 0xF3, 0x0F,
+                                                 0x11, 0x45, 0xEF, 0xE8, 0x0B, 0x77, 0xE1, 0xFF};
+inline constexpr RelMask<sizeof(kRotateReadSite250)> kRotateReadSiteMask250{13};
+// movss xmm6,[rbp-11h] (YawInput); lea rdx,[rbp+17h]; addss xmm0,xmm6 (entity yaw + YawInput)
+inline constexpr uint8_t kRotateUse250[] = {0xF3, 0x0F, 0x10, 0x75, 0xEF, 0x48, 0x8D, 0x55, 0x17, 0xF3, 0x0F, 0x58, 0xC6};
+// mov dword [r14+4B8h],3E99999Ah (the unlock blend, 0.3 s)
+inline constexpr uint8_t kRotateBlend250[] = {0x41, 0xC7, 0x86, 0xB8, 0x04, 0x00, 0x00, 0x9A, 0x99, 0x99, 0x3E};
+// mov [rsp+10h],rbx; mov [rsp+18h],rsi; push rdi; sub rsp,20h; mov rbx,[rcx+380h]; mov rsi,rdx; mov rdi,rcx
+inline constexpr uint8_t kLookReadHead250[] = {0x48, 0x89, 0x5C, 0x24, 0x10, 0x48, 0x89, 0x74, 0x24, 0x18, 0x57, 0x48, 0x83, 0xEC,
+                                               0x20, 0x48, 0x8B, 0x99, 0x80, 0x03, 0x00, 0x00, 0x48, 0x8B, 0xF2, 0x48, 0x8B, 0xF9};
+// lea r8,[rsi+8]: the third variable (YawInput) goes to out+8
+inline constexpr uint8_t kLookReadYaw250[] = {0x4C, 0x8D, 0x46, 0x08};
+
+// ---- guard group, layout 2.51
+// push rbp; push rsi; lea rbp,[rsp-0D8h]; sub rsp,1D8h; mov rdx,[rcx+50h]; mov rsi,rcx; lea rcx,[rbp+80h]
+inline constexpr uint8_t kRotateHead251[] = {0x40, 0x55, 0x56, 0x48, 0x8D, 0xAC, 0x24, 0x28, 0xFF, 0xFF, 0xFF, 0x48, 0x81, 0xEC, 0xD8,
+                                             0x01, 0x00, 0x00, 0x48, 0x8B, 0x51, 0x50, 0x48, 0x8B, 0xF1, 0x48, 0x8D, 0x8D, 0x80, 0x00,
+                                             0x00, 0x00};
+// lea rdx,[rsp+50h] (out); ... register saves ...; mov rcx,rsi (comp); ... movss [rsp+58h],xmm0 (out+8 = 999);
+// call graph look read
+inline constexpr uint8_t kRotateReadSite251[] = {
+    0x48, 0x8D, 0x54, 0x24, 0x50, 0x48, 0x89, 0x9C, 0x24, 0x00, 0x02, 0x00, 0x00, 0x48, 0x8B, 0xCE, 0x48, 0x89, 0xBC,
+    0x24, 0x08, 0x02, 0x00, 0x00, 0x4C, 0x89, 0xA4, 0x24, 0xD0, 0x01, 0x00, 0x00, 0x4C, 0x89, 0xB4, 0x24, 0xC8, 0x01,
+    0x00, 0x00, 0x4C, 0x89, 0xBC, 0x24, 0xC0, 0x01, 0x00, 0x00, 0x0F, 0x29, 0xB4, 0x24, 0xB0, 0x01, 0x00, 0x00, 0xF3,
+    0x0F, 0x11, 0x44, 0x24, 0x58, 0xE8, 0xDD, 0x09, 0x00, 0x00};
+inline constexpr RelMask<sizeof(kRotateReadSite251)> kRotateReadSiteMask251{63};
+// call quaternion -> yaw; movaps xmm1,xmm0; xorps xmm0,xmm0; addss xmm1,[rsp+58h] (entity yaw + YawInput)
+inline constexpr uint8_t kRotateUse251[] = {0xE8, 0x20, 0x0D, 0x1F, 0xFE, 0x0F, 0x28, 0xC8, 0x0F,
+                                            0x57, 0xC0, 0xF3, 0x0F, 0x58, 0x4C, 0x24, 0x58};
+inline constexpr RelMask<sizeof(kRotateUse251)> kRotateUseMask251{1};
+// movss [rsi+470h],xmm0 (YawInput); mov byte [rsi+4C0h],1; mov dword [rsi+4B8h],3E99999Ah (unlock blend, 0.3 s); call
+inline constexpr uint8_t kRotateBlend251[] = {0xF3, 0x0F, 0x11, 0x86, 0x70, 0x04, 0x00, 0x00, 0xC6, 0x86, 0xC0, 0x04, 0x00, 0x00, 0x01,
+                                              0xC7, 0x86, 0xB8, 0x04, 0x00, 0x00, 0x9A, 0x99, 0x99, 0x3E, 0xE8, 0x6B, 0x17, 0x00, 0x00};
+inline constexpr RelMask<sizeof(kRotateBlend251)> kRotateBlendMask251{26};
+// mov [rsp+18h],rbp; mov [rsp+20h],rsi; push r14; sub rsp,40h; mov rsi,[rcx+380h]; mov r14,rdx; mov rbp,rcx
+inline constexpr uint8_t kLookReadHead251[] = {0x48, 0x89, 0x6C, 0x24, 0x18, 0x48, 0x89, 0x74, 0x24, 0x20, 0x41, 0x56, 0x48, 0x83, 0xEC,
+                                               0x40, 0x48, 0x8B, 0xB1, 0x80, 0x03, 0x00, 0x00, 0x4C, 0x8B, 0xF2, 0x48, 0x8B, 0xE9};
+// lea r8,[r14+8] (out+8); movaps xmm3,xmm6 (default); mov rdx,rbx (variable name); mov rcx,rsi (graph source); call lookup
+inline constexpr uint8_t kLookReadYaw251[] = {0x4D, 0x8D, 0x46, 0x08, 0x0F, 0x28, 0xDE, 0x48, 0x8B, 0xD3,
+                                              0x48, 0x8B, 0xCE, 0xE8, 0x91, 0x64, 0x74, 0xFF};
+inline constexpr RelMask<sizeof(kLookReadYaw251)> kLookReadYawMask251{14};
+// movabs rbx,2D71DA6217F9C35Ch (the YawInput variable name, used by the lookup that writes out+8); mov rsi,[rbp+380h]
+inline constexpr uint8_t kLookReadName251[] = {0x48, 0xBB, 0x5C, 0xC3, 0xF9, 0x17, 0x62, 0xDA, 0x71,
+                                               0x2D, 0x48, 0x8B, 0xB5, 0x80, 0x03, 0x00, 0x00};
+
+// One place of the game: where it lies, what code is expected there (per layout; size 0 = not checked in that layout) and,
+// when the bytes hold a `call rel32`, where that instruction starts and which function it must reach.
+struct Spot
+{
+    const char* what;
+    Site site;
+    Bytes bytes[kLayouts];
+    int16_t call[kLayouts]; // offset of the call instruction inside the bytes, -1 = none
+    const Anchor* target;   // what that call must reach
+};
+
+// The bytes of the apply group in the order of kApplySpots; the indexes name the places Addresses is built from.
+inline constexpr size_t kApplyHead = 0;
+inline constexpr size_t kApplyCallSite = 1;
+inline constexpr size_t kApplyRefresh = 2;
+inline constexpr size_t kApplyGraphRead = 3;
+inline constexpr size_t kApplyEntityRotHead = 4;
+inline constexpr size_t kApplyEntityRotRead = 5;
+inline constexpr size_t kApplyEntityRotUpdate = 6;
+inline constexpr size_t kApplySpotCount = 7;
+inline constexpr Spot kApplySpots[kApplySpotCount] = {
+    {"apply prologue", {kFnApply, {0, 0}}, {gamebuild::Exact(kApplyHead250), gamebuild::Exact(kApplyHead251)}, {-1, -1}, nullptr},
+    {"apply call site",
+     {kFnUpdate, {0x167, 0x835}},
+     {gamebuild::Masked(kCallSite250, kCallSiteMask250.m), gamebuild::Masked(kCallSite251, kCallSiteMask251.m)},
+     {12, 53},
+     &kFnApply},
+    {"YawInput/PitchInput refresh",
+     {kFnUpdate, {0x62, 0x45}},
+     {gamebuild::Masked(kRefreshSite250, kRefreshSiteMask250.m), gamebuild::Masked(kRefreshSite251, kRefreshSiteMask251.m)},
+     {14, 59},
+     &kFnGraphRead},
+    {"graph variable read",
+     {kFnGraphRead, {0, 0}},
+     {gamebuild::Exact(kGraphReadHead250), gamebuild::Exact(kGraphReadHead251)},
+     {-1, -1},
+     nullptr},
+    {"entity orientation getter", {kFnEntityRot, {0, 0}}, {gamebuild::Exact(kEntityRotHead250), Bytes{}}, {-1, -1}, nullptr},
+    {"entity orientation getter read", {kFnEntityRot, {0x12, 0}}, {gamebuild::Exact(kEntityRotRead250), Bytes{}}, {-1, -1}, nullptr},
+    {"entity orientation in the update", {kFnUpdate, {0, 0x2C4}}, {Bytes{}, gamebuild::Exact(kEntityRotUpdate251)}, {-1, -1}, nullptr},
+};
+
+inline constexpr size_t kRotateHead = 0;
+inline constexpr size_t kRotateReadSite = 1;
+inline constexpr size_t kRotateUse = 2;
+inline constexpr size_t kRotateBlend = 3;
+inline constexpr size_t kRotateLookReadHead = 4;
+inline constexpr size_t kRotateLookReadYaw = 5;
+inline constexpr size_t kRotateLookReadName = 6;
+inline constexpr size_t kRotateEntityRot = 7; // 2.51: the entity orientation read inline in RotateEntityToCamera (guard only)
+inline constexpr size_t kRotateSpotCount = 8;
+inline constexpr Spot kRotateSpots[kRotateSpotCount] = {
+    {"RotateEntityToCamera head", {kFnRotate, {0, 0}}, {gamebuild::Exact(kRotateHead250), gamebuild::Exact(kRotateHead251)}, {-1, -1}, nullptr},
+    {"rotate look read call",
+     {kFnRotate, {0x50, 0x50}},
+     {gamebuild::Masked(kRotateReadSite250, kRotateReadSiteMask250.m),
+      gamebuild::Masked(kRotateReadSite251, kRotateReadSiteMask251.m)},
+     {12, 62},
+     &kFnLookRead},
+    {"rotate YawInput use",
+     {kFnRotate, {0x7E, 0xBB}},
+     {gamebuild::Exact(kRotateUse250), gamebuild::Masked(kRotateUse251, kRotateUseMask251.m)},
+     {-1, 0},
+     &kFnQuatYaw},
+    {"rotate unlock blend",
+     {kFnRotate, {0x235, 0x597}},
+     {gamebuild::Exact(kRotateBlend250), gamebuild::Masked(kRotateBlend251, kRotateBlendMask251.m)},
+     {-1, 25},
+     &kFnAfterBlend},
+    {"graph look read head", {kFnLookRead, {0, 0}}, {gamebuild::Exact(kLookReadHead250), gamebuild::Exact(kLookReadHead251)}, {-1, -1}, nullptr},
+    {"graph look read YawInput -> out+8",
+     {kFnLookRead, {0x86, 0x16D}},
+     {gamebuild::Exact(kLookReadYaw250), gamebuild::Masked(kLookReadYaw251, kLookReadYawMask251.m)},
+     {-1, 13},
+     &kFnLookup},
+    {"graph look read YawInput name", {kFnLookRead, {0, 0x116}}, {Bytes{}, gamebuild::Exact(kLookReadName251)}, {-1, -1}, nullptr},
+    {"entity orientation in RotateEntityToCamera",
+     {kFnRotate, {0, 0x93}},
+     {Bytes{}, gamebuild::Exact(kEntityRotRotate251)},
+     {-1, -1},
+     nullptr},
+};
+
+// Inside the checked unlock blend bytes: where the `mov dword [comp+4B8h],0.3f` itself starts (the offset of the site above is
+// the start of the checked bytes in both layouts).
+inline constexpr uint32_t kBlendStoreInsn[kLayouts] = {0, 15};
+
+struct Addresses
+{
+    uintptr_t apply = 0;    // hook target: FPP look delta apply
+    uintptr_t callSite = 0; // the call of the apply in the per-tick update (checked, never changed)
+    uintptr_t refresh = 0;  // the graph variable read call in the update (checked, never changed)
+    // optional guard group
+    bool rotate = false;            // the guard group passed every check
+    std::string rotateWhy;          // why it did not (empty when it passed)
+    uintptr_t lookRead = 0;         // hook target: graph look read
+    uintptr_t rotateFn = 0;         // RotateEntityToCamera
+    uintptr_t rotateReadCall = 0;   // its call of the look read
+    uintptr_t rotateRet = 0;        // return address of that call: the one caller the guard acts on
+    uintptr_t rotateBlendStore = 0; // its store of the 0.3 s unlock blend
+};
+
+// Checks the places of one group. aAddr receives the address of every place that is checked in the layout (0 for the others).
+// aWhy receives the first difference.
+inline bool CheckGroup(const Env& aEnv, Selected aSel, const Spot* aSpots, size_t aCount, uintptr_t* aAddr, std::string& aWhy)
+{
+    const size_t li = gamebuild::Index(aSel.layout);
+    for (size_t i = 0; i < aCount; ++i)
+    {
+        const Spot& s = aSpots[i];
+        aAddr[i] = 0;
+        const Bytes& bytes = s.bytes[li];
+        if (bytes.size == 0)
+            continue;
+        const uintptr_t addr = gamebuild::SiteAddr(aEnv, aSel, s.site);
+        if (!addr)
+        {
+            aWhy = std::string(s.what) + ": the place is not in the game's address table";
+            return false;
+        }
+        std::string found;
+        if (!gamebuild::Match(aEnv, addr, bytes, &found))
+        {
+            char buf[48];
+            std::snprintf(buf, sizeof(buf), " mismatch at rva 0x%X [", gamebuild::Rva(aEnv, addr));
+            aWhy = std::string(s.what) + buf + found + "]";
+            return false;
+        }
+        if (s.call[li] >= 0)
+        {
+            const uintptr_t target = gamebuild::CallTarget(aEnv, addr + static_cast<uintptr_t>(s.call[li]));
+            const uintptr_t want = s.target ? gamebuild::AnchorAddr(aEnv, aSel, *s.target) : 0;
+            if (!target || target != want)
+            {
+                aWhy = std::string(s.what) + ": the call does not reach the expected function";
+                return false;
+            }
+        }
+        aAddr[i] = addr;
+    }
+    return true;
+}
+
+// True when the apply group holds under the selection. The guard group is checked as well: its result is in aOut.rotate /
+// aOut.rotateWhy and does not change the return value. aWhy receives the first difference of the apply group.
+inline bool Check(const Env& aEnv, Selected aSel, Addresses& aOut, std::string& aWhy)
+{
+    aOut = {};
+    if (!aSel)
+    {
+        aWhy = "no code layout selected";
+        return false;
+    }
+    const size_t li = gamebuild::Index(aSel.layout);
+    uintptr_t addr[kApplySpotCount];
+    if (!CheckGroup(aEnv, aSel, kApplySpots, kApplySpotCount, addr, aWhy))
+        return false;
+    aOut.apply = addr[kApplyHead];
+    aOut.callSite = addr[kApplyCallSite] + static_cast<uintptr_t>(kApplySpots[kApplyCallSite].call[li]);
+    aOut.refresh = addr[kApplyRefresh] + static_cast<uintptr_t>(kApplySpots[kApplyRefresh].call[li]);
+
+    uintptr_t raddr[kRotateSpotCount];
+    if (!CheckGroup(aEnv, aSel, kRotateSpots, kRotateSpotCount, raddr, aOut.rotateWhy))
+        return true;
+    aOut.rotateFn = raddr[kRotateHead];
+    aOut.rotateReadCall = raddr[kRotateReadSite] + static_cast<uintptr_t>(kRotateSpots[kRotateReadSite].call[li]);
+    aOut.rotateRet = aOut.rotateReadCall + 5;
+    aOut.rotateBlendStore = raddr[kRotateBlend] + kBlendStoreInsn[li];
+    aOut.lookRead = raddr[kRotateLookReadHead];
+    aOut.rotate = true;
+    return true;
+}
+} // namespace sites
+
+// The graph look read writes YawInput to out+8 (float index 2); RotateEntityToCamera uses that float.
 inline constexpr uint32_t kLookVarsYawOffset = 8;
 
 
@@ -618,8 +914,8 @@ struct Controller
 // Round 3 (in-game log 2026-10-29 00:29, two bike exits): during the whole exit the heading is LOCKED (locked=93 of 93
 // ticks, YawInput 0): the look holds the vehicle heading (-8.35) while the exit clip turns V +19 deg; the unlock at the
 // unmount then sees YawInput -18.2 and RotateEntityToCamera turns V back (drift 17.6 / 16.6 deg). YawInput cannot be
-// zeroed under the lock, so the hook now sits on the read RotateEntityToCamera does (kRvaLookVars, called from
-// kRvaRotateReadSite, identified by its return address): inside the gate (RotateZeroGate) the YawInput it reads is 0,
+// zeroed under the lock, so the hook now sits on the read RotateEntityToCamera does (the graph look read, called from
+// RotateEntityToCamera, identified by its return address: sites::Addresses::rotateRet): inside the gate (RotateZeroGate) the YawInput it reads is 0,
 // so V keeps the exit yaw and the unlock blend starts from 0 (the game's look starts at V's heading; the UTPP orbit
 // camera does not use it). The graph's own YawInput is then zeroed by the edge window after the 0.3 s unlock blend
 // (kEdgeZeroSeconds 0.5: the blend ends ~0.17 s after the edge, the first hook call comes ~0.18 s after it).
@@ -645,7 +941,7 @@ inline bool ExitZeroAllowed(bool aUtppTpp, int aRideTpp)
 }
 
 // Round 3: is the YawInput read by RotateEntityToCamera zeroed? Only for the player's FPP camera component, only for the
-// read at kRvaRotateReadRet (the caller check is in the hook), while the third-person exit phase (from the exit start, no
+// read at the return address sites::Addresses::rotateRet (the caller check is in the hook), while the third-person exit phase (from the exit start, no
 // kExitZeroDelay: the unmount call may come before it ends in a very quick exit; capped) or the edge window is open.
 inline bool RotateZeroGate(bool aPlayerComp, double aExitAge, double aEdgeAge)
 {

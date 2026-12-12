@@ -425,7 +425,8 @@ void Native_PoseCaptureStatus(RED4ext::IScriptable*, RED4ext::CStackFrame* frame
     std::lock_guard lock(g_coldMutex);
     if (out) *out = RED4ext::CString(posecaptureruntime::Status().c_str());
 }
-// "Cyberpunk 2077 runtime 2.5.0 (exe 3.0.88.46235)" for the report file; the parts the DLL cannot read are left out.
+// "Cyberpunk 2077 runtime 2.5.1 (exe 3.0.88.65183), code layout 2.51" for the report file; the parts the DLL cannot read are
+// left out. The layout is the one the plugin selected at start ("none" on a build it does not support).
 std::string GameVersionText()
 {
     std::string text = "Cyberpunk 2077";
@@ -445,6 +446,8 @@ std::string GameVersionText()
             text += " (exe " + std::to_string(HIWORD(ffi->dwFileVersionMS)) + "." + std::to_string(LOWORD(ffi->dwFileVersionMS)) + "." +
                     std::to_string(HIWORD(ffi->dwFileVersionLS)) + "." + std::to_string(LOWORD(ffi->dwFileVersionLS)) + ")";
     }
+    const gamebuild::Selected build = gamebuild::Active();
+    text += std::string(", code layout ") + gamebuild::Name(build.layout) + (build && !build.exact ? " (found through the address table)" : "");
     return text;
 }
 // UTPPDiagWriteReport(body): writes red4ext\logs\utpp-report-<time>.txt (mod and game version, the text from the script, the mod's files of the last
@@ -1145,6 +1148,64 @@ void Native_GetManifestId(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, R
     aFrame->code++; // ParamEnd
     if (aOut)
         *aOut = RED4ext::CString(UTPP_MANIFEST_ID);
+}
+
+// How the running game build relates to this DLL, for the Lua side (camera gate, one message for the player):
+//   "<state> <file version> [<layout>] [off=<part>,<part>] scripts=<state>"
+//   state    supported    a build the plugin was checked against
+//            compatible   another build whose code matches a known layout (found through the game's address table)
+//            unsupported  the plugin does not know the build: nothing is hooked, the scripts are not added
+//            failed       a known build, but the pose hook could not be attached: nothing is hooked, the scripts are not added
+//   off      parts of the native side that did not find their place in this build (a part the player switched off with its
+//            file next to the DLL is not listed)
+//   scripts  added | old (a copy of an older version in r6\scripts\UTPP is compiled instead) | missing | nocodeware | off
+// No redscript file declares this native (same reason as UTPPGetManifestId).
+const char* ScriptsStateName(); // defined with the script registration below
+
+std::string GameSupportText()
+{
+    const gamebuild::Selected sel = gamebuild::Active();
+    bool inert = true;
+    {
+        std::lock_guard lock(g_coldMutex);
+        inert = g_inert;
+    }
+    std::string text = !sel ? "unsupported" : (inert ? "failed" : (sel.exact ? "supported" : "compatible"));
+    text += " " + gamebuild::Text(gamebuild::Running().version);
+    if (sel)
+        text += std::string(" ") + gamebuild::Name(sel.layout);
+    if (sel && !inert)
+    {
+        const std::wstring dir = util::PluginDir();
+        const auto switchedOff = [&dir](const wchar_t* aFile) {
+            std::error_code ec;
+            return !dir.empty() && std::filesystem::exists(std::filesystem::path(dir) / aFile, ec);
+        };
+        std::string off;
+        const auto part = [&off](bool aInstalled, const char* aName) {
+            if (!aInstalled)
+                off += (off.empty() ? "" : ",") + std::string(aName);
+        };
+        part(utpp::itemplane::Installed(), "itemplane");
+        part(utpp::gamelook::Installed(), "gamelook");
+        part(utpp::tpprepguard::Installed(), "tpprepguard");
+        part(utpp::ragdollslot::Installed(), "ragdoll");
+        part(utpp::locomotion::Installed() || switchedOff(L"utpp_locomotion.disable"), "locomotion");
+        part(utpp::loothead::HeadGuardInstalled() || switchedOff(L"utpp_headguard.disable"), "headguard");
+        part(utpp::loothead::LootRangeInstalled() || switchedOff(L"utpp_lootrange.disable"), "lootrange");
+        part(utpp::loothead::InteractRangeInstalled() || switchedOff(L"utpp_interactrange.disable"), "interactrange");
+        if (!off.empty())
+            text += " off=" + off;
+    }
+    text += std::string(" scripts=") + ScriptsStateName();
+    return text;
+}
+
+void Native_GetGameSupport(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, RED4ext::CString* aOut, int64_t)
+{
+    aFrame->code++; // ParamEnd
+    if (aOut)
+        *aOut = RED4ext::CString(GameSupportText().c_str());
 }
 
 void Native_SetEnabled(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, void*, int64_t)
@@ -3360,8 +3421,83 @@ void RegisterTypes()
 {
 }
 
+// ---- game scripts of the mod ----
+// The scripts declare the natives of this DLL, and the game does not start when a script declares a native that nobody
+// registered. They therefore lie next to the DLL (scripts\) and are handed to the script compilation from here, after the
+// natives are registered and only when the native part of the mod runs: without this DLL, when it does not start, or on a
+// game build it does not support, they are not compiled and the game runs without the mod.
+// Older versions of the mod kept the scripts in r6\scripts\UTPP. A copy left there would define everything twice, so when
+// one is found the scripts of this version are left out (the old copy is compiled) and the log says what to remove.
+bool OldScriptCopyPresent()
+{
+    const std::wstring& root = util::GameRoot();
+    if (root.empty())
+        return false;
+    std::ifstream in(std::filesystem::path(root) / L"r6" / L"scripts" / L"UTPP" / L"utpp.reds", std::ios::binary);
+    if (!in)
+        return false;
+    std::string head(64 * 1024, '\0');
+    in.read(head.data(), static_cast<std::streamsize>(head.size()));
+    head.resize(static_cast<size_t>(in.gcount()));
+    return head.find("native func") != std::string::npos; // the file that ships there now holds no code
+}
+
+// 0 not added (the native part is off), 1 added, 2 an older copy is in r6\scripts\UTPP, 3 the folder is missing,
+// 4 Codeware is not loaded
+std::atomic<int> g_scriptsState{0};
+
+const char* ScriptsStateName()
+{
+    switch (g_scriptsState.load())
+    {
+    case 1: return "added";
+    case 2: return "old";
+    case 3: return "missing";
+    case 4: return "nocodeware";
+    default: return "off";
+    }
+}
+
+void AddScripts()
+{
+    if (OldScriptCopyPresent())
+    {
+        g_scriptsState.store(2);
+        LogWarn("UTPP scripts: script files of an older version of the mod are in r6\\scripts\\UTPP. They are used instead of "
+                "the scripts of this version. Remove that folder and install the mod again.");
+        return;
+    }
+    // The scripts use types that Codeware declares. Without Codeware they would not compile, and a failed compilation
+    // switches the scripts of every mod off.
+    if (!GetModuleHandleW(L"Codeware.dll"))
+    {
+        g_scriptsState.store(4);
+        LogError("UTPP scripts: not added to the script compilation because Codeware is not loaded. The mod needs Codeware "
+                 "in a version made for this game version.");
+        return;
+    }
+    if (g_sdk && g_sdk->scripts && g_sdk->scripts->Add(g_handle, L"scripts"))
+    {
+        g_scriptsState.store(1);
+        LogInfo("UTPP scripts: red4ext\\plugins\\UTPP\\scripts added to the script compilation");
+        return;
+    }
+    g_scriptsState.store(3);
+    LogError("UTPP scripts: red4ext\\plugins\\UTPP\\scripts could not be added to the script compilation. "
+             "The game scripts of the mod will not load: install the mod again.");
+}
+
 void PostRegisterTypes()
 {
+    // The game's own natives are registered by now: the counter shows how much of the handler table is in use.
+    const sdkpreflight::Room room = sdkpreflight::HandlerRoom(gamebuild::Running());
+    if (!room.ok)
+    {
+        LogError("UTPP natives NOT registered: %s (%u registered, table of %u). The game scripts of the mod will not load.",
+                 room.why ? room.why : "unknown", room.count, room.capacity);
+        return;
+    }
+    LogInfo("UTPP natives: the game's handler table holds %u of %u entries before registration", room.count, room.capacity);
     auto* rtti = RED4ext::CRTTISystem::Get();
     const RED4ext::CBaseFunction::Flags flags = {.isNative = true, .isStatic = true};
 
@@ -3373,6 +3509,10 @@ void PostRegisterTypes()
     manifest->flags = flags;
     manifest->SetReturnType("String");
     rtti->RegisterFunction(manifest);
+    auto* gameSupport = utpp::sdk::CreateGlobal("UTPPGetGameSupport", "UTPPGetGameSupport", &Native_GetGameSupport);
+    gameSupport->flags = flags;
+    gameSupport->SetReturnType("String");
+    rtti->RegisterFunction(gameSupport);
     auto* bodyArm = utpp::sdk::CreateGlobal("UTPPBodyPoseTraceArm", "UTPPBodyPoseTraceArm", &Native_BodyTraceArm);
     bodyArm->flags = flags; bodyArm->AddParam("Int32", "frames"); bodyArm->SetReturnType("Bool");
     rtti->RegisterFunction(bodyArm);
@@ -4532,6 +4672,13 @@ void PostRegisterTypes()
     }
     utpp::locomotion::OnPostRegister(validated);
     utpp::loothead::OnPostRegister(validated); // Phase 5N step 5: LootRange / HeadGuard natives + RTTI proof
+
+    // Last: every native the scripts declare is registered now. On a game build the plugin does not support the scripts stay
+    // out as well: they wrap game script functions of the supported builds and would only be a risk there.
+    if (validated)
+        AddScripts();
+    else
+        LogWarn("UTPP scripts: not added to the script compilation (the native part of the mod is off on this game)");
 }
 
 RED4ext::v1::GameState g_runningState{&OnRunningEnter, &OnRunningUpdate, &OnRunningExit};
@@ -4690,6 +4837,12 @@ RED4EXT_C_EXPORT bool RED4EXT_CALL Main(RED4ext::v1::PluginHandle aHandle, RED4e
             LogError("UTPP not started: the game's address table does not list '%s' (game %s). This version of the mod "
                      "does not support this game version.",
                      missing, gamebuild::Text(gamebuild::ReadRunningVersion()).c_str());
+            return false;
+        }
+        if (const char* problem = sdkpreflight::VtableProblem(gamebuild::Running()))
+        {
+            LogError("UTPP not started: %s (game %s). This version of the mod does not support this game version.", problem,
+                     gamebuild::Text(gamebuild::Running().version).c_str());
             return false;
         }
         OnLoad();

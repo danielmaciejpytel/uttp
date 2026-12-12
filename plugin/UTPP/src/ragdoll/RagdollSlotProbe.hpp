@@ -12,9 +12,12 @@
 
 namespace utpp::ragdollslot
 {
-// Load time, only on a validated 2.50 game (prologue checked again here, fail-closed: no hook, natives report "not installed").
+// Load time, only on a validated game (the job body's prologue is checked again here for the selected code layout, fail-closed: no
+// hook, natives report "not installed").
 void Install(const RED4ext::v1::Sdk* aSdk, RED4ext::v1::PluginHandle aHandle);
 void Shutdown();
+// True while the job-body hook is attached (every required site resolved and validated on this game build).
+bool Installed();
 // PostRegisterTypes: the production natives (RagdollEpisode.hpp header comment) and the optional probes
 // UTPPRagdollSlotDump(comp: ref<IComponent>) -> String and UTPPRagdollEntityHash(comp: ref<IComponent>, other: Int32) -> Uint64.
 void RegisterNatives();

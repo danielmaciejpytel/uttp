@@ -1,4 +1,4 @@
-// UTPP Phase 5N step 5 glue: TPP gate (heartbeat), kill files, natives for LootRange + HeadGuard + InteractRange.
+// UTPP loothead glue: TPP gate (heartbeat), kill files, natives for LootRange + HeadGuard + InteractRange.
 // Natives are declared in scripts/utpp_loothead.reds. Game thread only (script natives + RED4ext Running update).
 
 #ifndef WIN32_LEAN_AND_MEAN
@@ -556,6 +556,30 @@ void OnPostRegister(bool aGameValidated)
     headguard::Resolve(aGameValidated);
     interactrange::Resolve(aGameValidated);
     g_posted = true;
+}
+
+bool HeadGuardInstalled()
+{
+    std::lock_guard lock(g_mutex);
+    return g_posted && headguard::Installed();
+}
+
+bool LootRangeInstalled()
+{
+    std::lock_guard lock(g_mutex);
+    return g_posted && lootrange::Installed();
+}
+
+bool InteractRangeInstalled()
+{
+    std::lock_guard lock(g_mutex);
+    return g_posted && interactrange::Installed();
+}
+
+bool Installed()
+{
+    std::lock_guard lock(g_mutex);
+    return g_posted && headguard::Installed() && lootrange::Installed() && interactrange::Installed();
 }
 
 void Tick()

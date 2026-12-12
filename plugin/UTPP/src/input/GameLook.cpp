@@ -44,8 +44,9 @@
 // resetYawSpeed / resetPitchSpeed (+0x78 / +0x7C, set by the input update FUN_1404e1638 before the apply) and the override
 // weight (+0xDC) - to identify the mechanism of the override in game. A trip turns the write off for kTripCooldown s, then
 // SetTarget re-arms it (at most kMaxTrips per game session; was: off for the session).
-// Install checks (fail closed): the prologue of FUN_1404e0d88, its only call site in FUN_1404e1638 (feature +0x360), the
-// YawInput / PitchInput refresh (+0x42C / +0x430 -> FUN_1404e2968), FUN_1404e2968 (+0x380) and FUN_140520f84 (+0xB0 / +0xF0).
+// Install checks (fail closed): the code places of the selected layout (the apply prologue, its only call site in the per-tick
+// update with feature +0x360, the YawInput / PitchInput refresh, the graph variable read with +0x380 and the entity
+// orientation +0xB0 / +0xF0) are checked by GameLookCore.hpp sites::Check; the guard on RotateEntityToCamera is optional.
 // 2026-10-28 vehicle edge zeroing (OnFeed, GameLookCore.hpp EdgeZero): after the PSM vehicle bit clears in third person the
 // hook drives YawInput to 0 for 0.3 s (no heading lock or target needed; pitch untouched), so the on-foot controller has no
 // look offset to turn V onto (unmount swivel, feed yaw +10.9 -> -8.3 in 0.2 s). The component is resolved at the edge.
@@ -82,6 +83,7 @@
 #include "../CommonUtil.hpp"
 #include "../PluginLog.hpp"
 #include "../Arming.hpp"
+#include "../GameBuild.hpp"
 #include "GameLook.hpp"
 #include "GameLookCore.hpp"
 
@@ -125,7 +127,7 @@ using LookVars_t = bool (*)(void*, float*); // round 3: graph look read (comp, o
 const RED4ext::v1::Sdk* g_sdk = nullptr;
 RED4ext::v1::PluginHandle g_handle = nullptr;
 Apply_t g_origApply = nullptr;
-// round 3: RotateEntityToCamera's look read (GameLookCore.hpp kRvaLookVars / kRvaRotateReadRet)
+// round 3: RotateEntityToCamera's look read (GameLookCore.hpp sites::Addresses::lookRead / rotateRet)
 LookVars_t g_origLookVars = nullptr;
 void* g_targetLookVars = nullptr;
 uintptr_t g_rotRet = 0; // absolute return address of the read call inside RotateEntityToCamera
@@ -709,8 +711,8 @@ void DetourApply(void* aComp, float aDt, float aYaw, float aPitch, float aExtYaw
         g_busy.clear(std::memory_order_release);
 }
 
-// Round 3: the graph look read (2.50 @0x5FD84C, called every camera tick and by RotateEntityToCamera). Only the call from
-// RotateEntityToCamera (return address kRvaRotateReadRet) is looked at: inside RotateZeroGate the YawInput it reads is
+// Round 3: the graph look read (called every camera tick and by RotateEntityToCamera). Only the call from
+// RotateEntityToCamera (return address g_rotRet) is looked at: inside RotateZeroGate the YawInput it reads is
 // replaced by 0, so the game does not turn V onto its look at the unmount and its unlock blend starts at V's heading.
 // Hot path: one compare for every other caller.
 __declspec(noinline) bool DetourLookVars(void* aComp, float* aOut)
@@ -890,82 +892,50 @@ void Install(const RED4ext::v1::Sdk* aSdk, RED4ext::v1::PluginHandle aHandle)
     g_sdk = aSdk;
     g_handle = aHandle;
     std::lock_guard lock(g_coldMutex);
-    auto* base = reinterpret_cast<uint8_t*>(GetModuleHandleW(nullptr));
-    if (!base || !g_sdk || !g_sdk->hooking)
+    const gamebuild::Env& env = gamebuild::Running();
+    const gamebuild::Selected build = gamebuild::Active();
+    if (!env.base || !g_sdk || !g_sdk->hooking)
     {
         g_installWhy = "no image base / hooking API";
         LogWarn("UTPP gamelook: hook not installed (%s); game look write inert", g_installWhy.c_str());
         return;
     }
-    struct Site
+    // every place of the apply group (the apply, its call site, the graph refresh, the entity orientation) is checked under
+    // the selected layout; the guard group (RotateEntityToCamera and the look read) is optional
+    sites::Addresses addr;
+    std::string why;
+    if (!sites::Check(env, build, addr, why))
     {
-        uint32_t rva;
-        const uint8_t* bytes;
-        size_t len;
-        const char* what;
-    };
-    const Site sites[] = {
-        {kRvaApply, kApplyPrologue, sizeof(kApplyPrologue), "apply prologue @0x39CD5C"},
-        {kRvaCallSite, kCallSite, sizeof(kCallSite), "apply call site @0x39CBD7"},
-        {kRvaRefresh, kRefreshSite, sizeof(kRefreshSite), "YawInput/PitchInput refresh @0x39CAD2"},
-        {kRvaReadVars, kReadVarsPrologue, sizeof(kReadVarsPrologue), "graph variable read @0x5FD7CC"},
-        {kRvaEntityRot, kEntityRotHead, sizeof(kEntityRotHead), "entity orientation @0x7C0C28"},
-        {kRvaEntityRot + 0x12, kEntityRotRead, sizeof(kEntityRotRead), "entity orientation read @0x7C0C3A"},
-    };
-    for (const Site& s : sites)
-    {
-        if (!SehBytesEqual(base + s.rva, s.bytes, s.len))
-        {
-            g_installWhy = std::string(s.what) + " mismatch [" + HexAt(base + s.rva, s.len) + "]";
-            LogWarn("UTPP gamelook: hook not installed (%s); game look write inert", g_installWhy.c_str());
-            return;
-        }
+        g_installWhy = why;
+        LogWarn("UTPP gamelook: hook not installed (layout %s: %s); game look write inert", gamebuild::Name(build.layout),
+                g_installWhy.c_str());
+        return;
     }
-    uint8_t* target = base + kRvaApply;
+    uint8_t* target = reinterpret_cast<uint8_t*>(addr.apply);
+    char what[96];
     if (!g_sdk->hooking->Attach(g_handle, target, reinterpret_cast<void*>(&DetourApply),
                                 reinterpret_cast<void**>(&g_origApply)) ||
         !g_origApply)
     {
         g_origApply = nullptr;
-        g_installWhy = "hooking->Attach failed on @0x39CD5C";
+        std::snprintf(what, sizeof(what), "hooking->Attach failed on the apply (rva 0x%X)", gamebuild::Rva(env, addr.apply));
+        g_installWhy = what;
         LogWarn("UTPP gamelook: %s; game look write inert", g_installWhy.c_str());
         return;
     }
     g_target = target;
     g_installed.store(true, std::memory_order_release);
-    g_installWhy = "installed (FPP look delta apply @0x39CD5C)";
-    LogInfo("UTPP gamelook: hook attached (FPP look delta apply @%p); no write until UTPPSetGameLook",
-            static_cast<void*>(target));
+    std::snprintf(what, sizeof(what), "installed (FPP look delta apply, layout %s, rva 0x%X)", gamebuild::Name(build.layout),
+                  gamebuild::Rva(env, addr.apply));
+    g_installWhy = what;
+    LogInfo("UTPP gamelook: hook attached (FPP look delta apply @%p, layout %s); no write until UTPPSetGameLook",
+            static_cast<void*>(target), gamebuild::Name(build.layout));
     // round 3: the look read of RotateEntityToCamera (fail closed: every site checked, the read call must target it)
-    const Site rotSites[] = {
-        {kRvaRotate, kRotateHead, sizeof(kRotateHead), "RotateEntityToCamera head @0x7E60E0"},
-        {kRvaRotateReadSite, kRotateReadSite, sizeof(kRotateReadSite), "rotate look read call @0x7E6130"},
-        {kRvaRotateUse, kRotateUse, sizeof(kRotateUse), "rotate YawInput use @0x7E615E"},
-        {kRvaRotateBlend, kRotateBlend, sizeof(kRotateBlend), "rotate unlock blend 0.3 @0x7E6315"},
-        {kRvaLookVars, kLookVarsHead, sizeof(kLookVarsHead), "graph look read head @0x5FD84C"},
-        {kRvaLookVarsYaw, kLookVarsYaw, sizeof(kLookVarsYaw), "graph look read YawInput -> out+8 @0x5FD8D2"},
-    };
-    std::string rotWhy;
-    for (const Site& s : rotSites)
-    {
-        if (!SehBytesEqual(base + s.rva, s.bytes, s.len))
-        {
-            rotWhy = std::string(s.what) + " mismatch [" + HexAt(base + s.rva, s.len) + "]";
-            break;
-        }
-    }
+    std::string rotWhy = addr.rotate ? std::string() : addr.rotateWhy;
     if (rotWhy.empty())
     {
-        int32_t rel = 0;
-        const uint8_t* callAt = base + kRvaRotateReadSite + sizeof(kRotateReadSite) - 1; // E8
-        if (!SehCopy(callAt + 1, reinterpret_cast<uint8_t*>(&rel), sizeof(rel)) ||
-            callAt + 5 + rel != base + kRvaLookVars)
-            rotWhy = "rotate look read call does not target @0x5FD84C";
-    }
-    if (rotWhy.empty())
-    {
-        g_rotRet = reinterpret_cast<uintptr_t>(base + kRvaRotateReadRet);
-        uint8_t* rt = base + kRvaLookVars;
+        g_rotRet = addr.rotateRet;
+        uint8_t* rt = reinterpret_cast<uint8_t*>(addr.lookRead);
         if (g_sdk->hooking->Attach(g_handle, rt, reinterpret_cast<void*>(&DetourLookVars),
                                    reinterpret_cast<void**>(&g_origLookVars)) &&
             g_origLookVars)
@@ -974,17 +944,24 @@ void Install(const RED4ext::v1::Sdk* aSdk, RED4ext::v1::PluginHandle aHandle)
             g_rotHook.store(true, std::memory_order_release);
             LogInfo("UTPP gamelook: rotate-to-camera guard attached (look read @%p, caller RotateEntityToCamera @%p): the "
                     "unmount turn of V onto the look is zeroed in the third-person vehicle exit only",
-                    static_cast<void*>(rt), static_cast<void*>(base + kRvaRotate));
+                    static_cast<void*>(rt), reinterpret_cast<void*>(addr.rotateFn));
         }
         else
         {
             g_origLookVars = nullptr;
-            rotWhy = "hooking->Attach failed on @0x5FD84C";
+            std::snprintf(what, sizeof(what), "hooking->Attach failed on the look read (rva 0x%X)",
+                          gamebuild::Rva(env, addr.lookRead));
+            rotWhy = what;
         }
     }
     if (!rotWhy.empty())
-        LogWarn("UTPP gamelook: rotate-to-camera guard not installed (%s); the unmount may turn V onto the look",
-                rotWhy.c_str());
+        LogWarn("UTPP gamelook: rotate-to-camera guard not installed (layout %s: %s); the unmount may turn V onto the look",
+                gamebuild::Name(build.layout), rotWhy.c_str());
+}
+
+bool Installed()
+{
+    return g_installed.load(std::memory_order_acquire);
 }
 
 void Shutdown()

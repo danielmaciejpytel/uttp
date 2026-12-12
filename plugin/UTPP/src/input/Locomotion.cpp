@@ -11,19 +11,18 @@
 // (inside the game image, executable, not shared with any other native of the class), the two slots are swapped
 // with one atomic compare-exchange each (restored on unload). Any failure -> not installed (inert).
 //
-// Table layout (second standalone run 2026-10-07: code -6 with
-// handlerTable=0 / handler=0): RED4ext.SDK CBaseFunction::GetHandler treats the address-library entry
-// CBaseFunction_Handlers (0x5A7D28A9) as a POINTER to the table and dereferences it. In 2.31 that entry IS the table:
-// .data RVA 0x33E6E50, 0x8000 entries (slot 0 is null -> the SDK reading gives a null "table"). Evidence from
-// the 2.31 Cyberpunk2077.exe (byte-identical to the retail exe):
-//   rtti::Function::InternalCallNative (hash 0xA3961FF0, RVA 0x14619C), non-static branch @0x146251:
-//     call [rax+18h] (GetRegIndex); mov ecx,eax; lea rax,[imageBase]; mov rsi,[rax+rcx*8+33E6E50h]; ...; call rsi
-//   (the static branch reads a second table at 0x33A6E50 the same way);
-//   rtti::NativeMemberFunction ctor (RVA 0x3CDF14): idx = [0x3426E50] + 0xFF; [0x3426E50]++; table[idx] = handler;
-//     this->regIndex(+0xB8) = idx  (counter directly after the 0x40000-byte table);
-//   the table RVA appears as an operand exactly twice in .text: that dispatcher read and that constructor write.
+// Table layout: RED4ext.SDK CBaseFunction::GetHandler treats the address-library entry of the member handler table
+// (hash 0x5A7D28A9) as a POINTER to the table and dereferences it. In the game that entry IS the table: 0x8000 entries
+// (slot 0 is null -> the SDK reading gives a null "table"). The code that proves it:
+//   rtti::Function::InternalCallNative (hash 0xA3961FF0), non-static branch:
+//     call [rax+18h] (GetRegIndex); mov ecx,eax; lea rax,[imageBase]; mov rsi,[rax+rcx*8+tableRva]; ...; call rsi
+//   (the static branch reads a second table the same way);
+//   rtti::NativeMemberFunction constructor: idx = counter + 0xFF; counter++; table[idx] = handler; this->regIndex = idx.
+//   The counter is the game's registration counter (hash 0xF4D5130C): it is shared with the static registrations, and its
+//   place relative to the table differs between the code layouts, so it is taken from its own anchor, never from the table.
 // So the dispatcher re-reads the slot on every call and nothing caches it: swapping the slot is the complete hook.
-// The proof re-checks this layout at runtime (dispatcher bytes, counter, regIndex field) - fail-closed.
+// The proof re-checks this layout at runtime (NativeInputCore.hpp: dispatcher bytes and scan, counter, regIndex field) -
+// fail-closed.
 //
 // Timing (first standalone run 2026-10-07: code -5 at PostRegisterTypes):
 // the engine registers native class functions by name + handler only (like RED4ext CClassFunction::Create); their
@@ -32,16 +31,20 @@
 // facts; the full proof + attach run on the first Running frame (main menu: scripts bound, no player PSM ticking).
 //
 // Native input reader (vehicle approach walk): the capsule does not follow the script-side override, because the engine's
-// per-frame locomotion input reader (2.5 exe RVA 0x6485E0, single caller) takes MoveX / MoveY from the input snapshot, not
-// through these natives. A function-level hook on that reader (input/NativeInputCore.hpp: byte proof, fail closed) calls the
-// original first; unarmed it only counts and samples the hardware vector, armed (approach running and the move override
-// live) it overwrites the unit-clamped vector at this+0x90 / +0x94 and re-writes the two anim variables.
+// per-frame locomotion input reader (single caller) takes MoveX / MoveY from the input snapshot, not through these
+// natives. A function-level hook on that reader (input/NativeInputCore.hpp: places per code layout, byte proof, fail
+// closed) calls the original first; unarmed it only counts and samples the hardware vector, armed (approach running and the
+// move override live) it overwrites the unit-clamped vector at this+0x90 / +0x94 and re-writes the two anim variables. Where
+// the game has the anim variable setter as a function it is called; where the setter is inlined in the reader the module
+// updates the existing entry itself with the same steps (nin::UpdateAnimEntry).
 //
-// Obstacle record mirror (climb / vault scan direction): a second function-level hook on the leaf the reader calls to mirror
-// its vector into the per-player obstacle record (2.5 exe RVA 0x648EF8, byte proof in NativeInputCore.hpp, attached only
-// after the reader hook). While Locomotion is active it hands the leaf (0, min(|v|, 1)) instead of the camera-relative
-// stick (the record is read in the entity frame and V faces her move direction); otherwise the original pointer passes
-// through unchanged. It never writes the reader's +0x90 / +0x94 or the anim variables.
+// Obstacle record mirror (climb / vault scan direction): the reader mirrors its vector into the per-player obstacle record.
+// While Locomotion is active the record gets (0, min(|v|, 1)) instead of the camera-relative stick (the record is read in
+// the entity frame and V faces her move direction). Where the mirror is a leaf function of the game, a second function-level
+// hook on that leaf (attached only after the reader hook) hands it the rewritten vector and otherwise passes the original
+// pointer through. Where the leaf is inlined in the reader, the same vector is written to the record right after the reader
+// returned, with the same lookup chain (WriteRecordVector). Neither way touches the reader's +0x90 / +0x94 or the anim
+// variables.
 //
 // Hot path (detours): atomics, one opcode-handler call to peek a constant CName argument, no logging, no allocation,
 // no locks. The argument peek is SEH-guarded; a fault latches the kill switch for the session.
@@ -108,15 +111,20 @@ uint32_t g_regInputHeading = 0;
 uint64_t g_hMoveX = 0;
 uint64_t g_hMoveY = 0;
 
-// Native input reader hook (function level on the 2.5 locomotion input reader; see the header comment).
+// Native input reader hook (function level on the locomotion input reader; see the header comment).
 namespace nin = freemove::nativein;
 using Reader_t = void (*)(void*);
-using AnimSet_t = bool (*)(uint64_t, float, char, void*); // 0xB12138: (key, value [xmm1], flag [r8b], container [r9])
+using AnimSet_t = bool (*)(uint64_t, float, char, void*); // the game's setter: (key, value [xmm1], flag [r8b], container [r9])
+using RecordLookup_t = nin::RecordLookupFn;               // (record system, entity handle) -> record or null
+nin::Addresses g_sites;                                   // places of the game (Sites())
+bool g_sitesDone = false;
 Reader_t g_origReader = nullptr;
 uint8_t* g_readerTarget = nullptr;
 std::atomic<bool> g_readerAttached{false};
 bool g_animRewriteOk = false; // anim variable call chain proven at install (read-only afterwards)
+bool g_animSetInline = false; // the setter is inlined in the reader: nin::UpdateAnimEntry updates the entry
 AnimSet_t g_animSet = nullptr;
+uintptr_t g_animVtable = 0;   // vtable that the anim variable entries have (inlined setter)
 const uint64_t* g_animKeyX = nullptr;
 const uint64_t* g_animKeyY = nullptr;
 nin::Arming g_nativeArm; // armed by the approach step only
@@ -130,10 +138,12 @@ std::atomic<uint64_t> g_nativeFallbackBranch{0}; // armed frames where the reade
 std::atomic<uint64_t> g_nativeFaults{0};
 std::atomic<uint32_t> g_hwXBits{0}; // last hardware vector the reader produced (this+0x90 / +0x94 after the original)
 std::atomic<uint32_t> g_hwYBits{0};
-// Obstacle record mirror hook (leaf called by the reader; see the header comment).
+// Obstacle record mirror (leaf hook, or write after the reader where the leaf is inlined; see the header comment).
 using Mirror_t = void* (*)(void*, void*, const float*);
 Mirror_t g_origMirror = nullptr;
 uint8_t* g_mirrorTarget = nullptr;
+RecordLookup_t g_recordLookup = nullptr;
+std::atomic<bool> g_mirrorWrite{false}; // the record is written after the reader returned (inlined leaf)
 std::atomic<bool> g_mirrorAttached{false};
 std::atomic<bool> g_mirrorFault{false};
 std::atomic<uint64_t> g_mirrorCalls{0};
@@ -273,7 +283,8 @@ __declspec(noinline) bool SampleReaderInput(const void* aSelf, float& aX, float&
 }
 
 // Overwrites the reader's vector and (when proven and the reader took the snapshot branch) the two anim variables through the
-// reader's own setter with the owner/container chain the reader itself uses. aAnim: both anim variables written.
+// reader's own setter (nin::UpdateAnimEntry where the game inlined it) with the owner/container chain the reader itself uses.
+// aAnim: both anim variables written.
 // aFallback: the reader took the non-snapshot branch (anim variables untouched). aBail: the reader's own early-out test (ref
 // block present, strong count non-zero, object present) fails, i.e. the reader skipped this frame: nothing is written (the
 // detour runs after the reader has released its own ref; the test is a guard, not a pin). False = fault.
@@ -312,6 +323,13 @@ __declspec(noinline) bool ApplyReaderInput(void* aSelf, float aX, float aY, bool
         if (!block || keyX == 0 || keyY == 0)
             return true;
         void* container = block + nin::kOffContainerAdd;
+        if (g_animSetInline)
+        {
+            const bool okX = nin::UpdateAnimEntry(static_cast<uint8_t*>(container), keyX, aX, g_animVtable);
+            const bool okY = nin::UpdateAnimEntry(static_cast<uint8_t*>(container), keyY, aY, g_animVtable);
+            aAnim = okX && okY;
+            return true;
+        }
         g_animSet(keyX, aX, 1, container);
         g_animSet(keyY, aY, 1, container);
         aAnim = true;
@@ -323,6 +341,60 @@ __declspec(noinline) bool ApplyReaderInput(void* aSelf, float aX, float aY, bool
     }
 }
 
+// Where the game has the record mirror inlined in the reader tail: the same lookup chain as the reader's tail (head =
+// sub.vtable[0](sub); system = head[+0x28].vtable[+0x1E0](); record = lookup(system, head[+0x38])) and the same early-out test,
+// then the vector goes to the record. aBail: the reader skipped its tail on this frame (nothing written). aWritten: the record
+// was found and written. False = fault.
+__declspec(noinline) bool WriteRecordVector(void* aSelf, float aX, float aY, bool& aBail, bool& aWritten)
+{
+    aBail = false;
+    aWritten = false;
+    __try
+    {
+        uint8_t* record = nin::FindRecord(aSelf, g_recordLookup, aBail);
+        if (!record)
+            return true;
+        *reinterpret_cast<float*>(record + nin::kOffRecordX) = aX;
+        *reinterpret_cast<float*>(record + nin::kOffRecordY) = aY;
+        aWritten = true;
+        return true;
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER)
+    {
+        return false;
+    }
+}
+
+// Inlined record mirror: runs on every reader call, armed or not, with the vector the reader produced from the hardware input
+// (what the leaf would have been handed). Same decision as DetourRecordMirror: only while Locomotion is active; |v| >= the
+// deadzone stores (0, min(|v|, 1)); a vector below the deadzone is left as the reader wrote it; a non-finite vector stores
+// (0, 0).
+void MirrorAfterReader(void* aSelf, float aX, float aY, double aNow)
+{
+    if (!g_mirrorWrite.load(std::memory_order_acquire) || g_mirrorFault.load(std::memory_order_relaxed) || !g_core.Active(aNow))
+        return;
+    float out[2] = {0.0f, 0.0f};
+    const bool rewrite = nin::RecordVector(aX, aY, g_core.Deadzone(), out[0], out[1]);
+    if (!rewrite && std::isfinite(aX) && std::isfinite(aY))
+        return; // below the deadzone: the game's vector as it is
+    bool bail = false, written = false;
+    if (!WriteRecordVector(aSelf, out[0], out[1], bail, written))
+    {
+        g_mirrorFaults.fetch_add(1, std::memory_order_relaxed);
+        g_mirrorFault.store(true, std::memory_order_relaxed);
+        return;
+    }
+    if (bail)
+        return;
+    g_mirrorCalls.fetch_add(1, std::memory_order_relaxed);
+    if (rewrite)
+        g_mirrorRewrites.fetch_add(1, std::memory_order_relaxed);
+    g_mirInXBits.store(FloatToBits(aX), std::memory_order_relaxed);
+    g_mirInYBits.store(FloatToBits(aY), std::memory_order_relaxed);
+    g_mirOutXBits.store(FloatToBits(out[0]), std::memory_order_relaxed);
+    g_mirOutYBits.store(FloatToBits(out[1]), std::memory_order_relaxed);
+}
+
 void DetourReader(void* aSelf)
 {
     g_origReader(aSelf);
@@ -330,12 +402,15 @@ void DetourReader(void* aSelf)
     if (!aSelf)
         return;
     float hx = 0.0f, hy = 0.0f;
-    if (SampleReaderInput(aSelf, hx, hy))
+    const bool sampled = SampleReaderInput(aSelf, hx, hy);
+    if (sampled)
     {
         g_hwXBits.store(FloatToBits(hx), std::memory_order_relaxed);
         g_hwYBits.store(FloatToBits(hy), std::memory_order_relaxed);
     }
     const double now = Now();
+    if (sampled)
+        MirrorAfterReader(aSelf, hx, hy, now);
     float x = 0.0f, y = 0.0f, heading = 0.0f;
     const bool armed = g_nativeArm.Armed(now);
     if (!armed)
@@ -457,17 +532,16 @@ bool ReadSlot(Handler_t* aTable, uint32_t aIndex, void*& aOut)
     }
 }
 
-constexpr uint32_t kHashHandlerTable = 0x5A7D28A9; // member-native handler table (the SDK names it CBaseFunction_Handlers or CBaseFunction_MemberHandlers)
-constexpr uint32_t kHashInternalCallNative = 0xA3961FF0; // rtti::Function::InternalCallNative (2744524784)
-constexpr size_t kDispatcherScanBytes = 0x130;
-
-// RED4ext address library without the SDK's terminate-on-miss behaviour (0 = unknown hash).
-uintptr_t ResolveHash(uint32_t aHash)
+// The places of the game under the code layout selected at start-up (NativeInputCore.hpp), checked once. Game thread only.
+const nin::Addresses& Sites()
 {
-    using Resolve_t = uintptr_t (*)(uint32_t);
-    const HMODULE red4ext = GetModuleHandleW(L"RED4ext.dll");
-    const auto fn = red4ext ? reinterpret_cast<Resolve_t>(GetProcAddress(red4ext, "RED4ext_ResolveAddress")) : nullptr;
-    return fn ? fn(aHash) : 0;
+    if (!g_sitesDone)
+    {
+        g_sitesDone = true;
+        std::string why;
+        nin::Check(gamebuild::Running(), gamebuild::Active(), g_sites, why);
+    }
+    return g_sites;
 }
 
 bool Writable(const void* aPtr)
@@ -495,42 +569,41 @@ bool ReadBytes(const void* aSrc, void* aDst, size_t aLen)
 // Observed table facts (both candidate readings are reported).
 struct TableInfo
 {
-    uintptr_t entry = 0;      // address-library entry 0x5A7D28A9
+    uintptr_t entry = 0;      // member handler table (address-library hash 0x5A7D28A9)
     void* sdkDeref = nullptr; // what RED4ext.SDK GetHandler uses as the table (*entry)
     uintptr_t dispatcher = 0; // rtti::Function::InternalCallNative
+    uintptr_t counter = 0;    // registration counter (address-library hash 0xF4D5130C)
     freemove::DispatchScan scan;
     bool entryInImage = false;
     bool entryWritable = false;
-    bool tailInImage = false; // counter after the table is inside the image
     bool countRead = false;
     uint32_t count = 0;
     bool proven = false;
+    std::string why; // first difference of the code check (empty when it passed)
 };
 
+// The places and the code come from nin::Check (Table part); what is read here is the state of the running process: the table
+// is writable, the dispatcher is executable, the counter holds a plausible value.
 TableInfo ProveTable()
 {
     TableInfo t;
-    t.entry = ResolveHash(kHashHandlerTable);
-    t.dispatcher = ResolveHash(kHashInternalCallNative);
+    const nin::Addresses& s = Sites();
+    t.why = s.tableWhy;
+    t.entry = s.table;
+    t.counter = s.counter;
+    t.dispatcher = s.dispatcher;
     auto* entry = reinterpret_cast<uint8_t*>(t.entry);
     t.entryInImage = InGameImage(entry);
     t.entryWritable = t.entryInImage && Writable(entry);
     if (t.entryInImage)
         ReadBytes(entry, &t.sdkDeref, sizeof(t.sdkDeref));
-    uint8_t* tail = entry ? entry + static_cast<size_t>(freemove::kHandlerTableEntries) * sizeof(Handler_t) : nullptr;
-    t.tailInImage = t.entryInImage && InGameImage(tail) && InGameImage(tail + sizeof(uint32_t) - 1);
-    if (t.tailInImage)
-        t.countRead = ReadBytes(tail, &t.count, sizeof(t.count));
-    if (t.entryInImage && InGameImage(reinterpret_cast<void*>(t.dispatcher)) &&
-        InGameImage(reinterpret_cast<void*>(t.dispatcher + kDispatcherScanBytes - 1)) &&
-        Executable(reinterpret_cast<void*>(t.dispatcher)))
-    {
-        uint8_t code[kDispatcherScanBytes];
-        if (ReadBytes(reinterpret_cast<void*>(t.dispatcher), code, sizeof(code)))
-            t.scan = freemove::ScanDispatcher(code, sizeof(code), Rva(reinterpret_cast<void*>(t.dispatcher)), Rva(entry));
-    }
-    t.proven = t.entryInImage && t.entryWritable && t.tailInImage && t.countRead && t.scan.tableReads == 1 &&
-               t.count > 0 && t.count < freemove::kHandlerTableEntries;
+    auto* counter = reinterpret_cast<uint8_t*>(t.counter);
+    if (InGameImage(counter) && InGameImage(counter + sizeof(uint32_t) - 1))
+        t.countRead = ReadBytes(counter, &t.count, sizeof(t.count));
+    if (s.tableOk && Executable(reinterpret_cast<void*>(t.dispatcher)))
+        t.scan = s.scan;
+    t.proven = s.tableOk && t.entryInImage && t.entryWritable && t.countRead && t.scan.tableReads == 1 && t.count > 0 &&
+               t.count < freemove::kHandlerTableEntries;
     return t;
 }
 
@@ -722,7 +795,7 @@ void Resolve(freemove::InstallFacts& aFacts, Resolved& aOut)
         cls = rtti->GetClass("StateGameScriptInterface");
     }
     aFacts.classFound = cls != nullptr;
-    char buf[512];
+    char buf[1024];
     if (!cls)
     {
         std::snprintf(buf, sizeof(buf),
@@ -742,13 +815,15 @@ void Resolve(freemove::InstallFacts& aFacts, Resolved& aOut)
     aFacts.tableProven = t.proven;
     std::snprintf(buf, sizeof(buf),
                   "table: entry(0x5A7D28A9)=%p rva=0x%llX image=%d writable=%d | sdkDeref(*entry)=%p | "
-                  "dispatcher(0xA3961FF0)=%p rva=0x%llX reads=%d tableReads=%d otherDisp=0x%X | count@+0x40000=%u "
-                  "read=%d | proven=%d (array = entry itself, %u slots)",
+                  "dispatcher(0xA3961FF0)=%p rva=0x%llX reads=%d tableReads=%d otherDisp=0x%X | counter(0xF4D5130C)=%p "
+                  "rva=0x%llX count=%u read=%d | proven=%d (array = entry itself, %u slots) layout=%s%s%s",
                   reinterpret_cast<void*>(t.entry), static_cast<unsigned long long>(Rva(reinterpret_cast<void*>(t.entry))),
                   t.entryInImage ? 1 : 0, t.entryWritable ? 1 : 0, t.sdkDeref, reinterpret_cast<void*>(t.dispatcher),
                   static_cast<unsigned long long>(Rva(reinterpret_cast<void*>(t.dispatcher))), t.scan.reads,
-                  t.scan.tableReads, t.scan.firstOtherDisp, t.count, t.countRead ? 1 : 0, t.proven ? 1 : 0,
-                  freemove::kHandlerTableEntries);
+                  t.scan.tableReads, t.scan.firstOtherDisp, reinterpret_cast<void*>(t.counter),
+                  static_cast<unsigned long long>(Rva(reinterpret_cast<void*>(t.counter))), t.count, t.countRead ? 1 : 0,
+                  t.proven ? 1 : 0, freemove::kHandlerTableEntries, gamebuild::Name(gamebuild::Active().layout),
+                  t.why.empty() ? "" : " | code check: ", t.why.c_str());
     aOut.tableLine = buf;
     uint32_t regAv = 0, regIh = 0;
     auto* fnAv = Collect(cls, "GetActionValue", aFacts.actionValue, aOut.hAv, regAv);
@@ -800,20 +875,40 @@ freemove::InstallFacts EarlyFacts(bool aGameValidated)
     return facts;
 }
 
-// Function-level hook on the obstacle record mirror leaf (called only from the reader). Runs only after the reader hook is
-// attached; a failed proof or attach leaves the reader hook as it is (the climb / vault scan then keeps the game's vector).
-template<typename Read>
-void InstallRecordMirror(uint8_t* aBase, Read&& aRead)
+// Obstacle record mirror. Where the game has the mirror as a leaf function (called only from the reader) it gets a function-level
+// hook; where the leaf is inlined in the reader tail the record is written after the reader returned (MirrorAfterReader). Runs
+// only after the reader hook is attached; a failed proof or attach leaves the reader hook as it is (the climb / vault scan then
+// keeps the game's vector).
+void InstallRecordMirror()
 {
     if (!g_readerAttached.load(std::memory_order_acquire))
         return;
-    const nin::Verdict v = nin::VerifyRecordMirror(aRead);
+    const nin::Addresses& sites = Sites();
+    const gamebuild::Env& env = gamebuild::Running();
+    const nin::Verdict v = nin::VerifyRecordMirror(sites);
     if (!v.ok)
     {
-        LogWarn("UTPP Locomotion obstacle record mirror: not hooked (%s); climb / vault scan keeps the game's vector", v.why);
+        LogWarn("UTPP Locomotion obstacle record mirror: not active (%s); climb / vault scan keeps the game's vector",
+                v.why.c_str());
         return;
     }
-    uint8_t* target = aBase + nin::kRvaRecordMirror;
+    if (sites.mirrorInline)
+    {
+        if (!Executable(reinterpret_cast<void*>(sites.recordLookup)))
+        {
+            LogWarn("UTPP Locomotion obstacle record mirror: not active (record lookup not executable)");
+            return;
+        }
+        g_recordLookup = reinterpret_cast<RecordLookup_t>(sites.recordLookup);
+        g_mirrorWrite.store(true, std::memory_order_release);
+        g_mirrorAttached.store(true, std::memory_order_release);
+        LogInfo("UTPP Locomotion obstacle record mirror: written after the reader (inlined in the game's reader, layout %s, "
+                "record lookup rva 0x%X, call site and obstacle query verified); rewrites to (0, |v|) only while Locomotion is "
+                "active",
+                gamebuild::Name(gamebuild::Active().layout), gamebuild::Rva(env, sites.recordLookup));
+        return;
+    }
+    auto* target = reinterpret_cast<uint8_t*>(sites.mirrorLeaf);
     if (!Executable(target))
     {
         LogWarn("UTPP Locomotion obstacle record mirror: not hooked (target not executable)");
@@ -824,38 +919,35 @@ void InstallRecordMirror(uint8_t* aBase, Read&& aRead)
         !g_origMirror)
     {
         g_origMirror = nullptr;
-        LogWarn("UTPP Locomotion obstacle record mirror: not hooked (hooking->Attach failed @0x%llX)",
-                static_cast<unsigned long long>(nin::kRvaRecordMirror));
+        LogWarn("UTPP Locomotion obstacle record mirror: not hooked (hooking->Attach failed @0x%X)",
+                gamebuild::Rva(env, sites.mirrorLeaf));
         return;
     }
     g_mirrorTarget = target;
     g_mirrorAttached.store(true, std::memory_order_release);
-    LogInfo("UTPP Locomotion obstacle record mirror: hooked @%p (rva 0x%llX, single call site, lookup and obstacle query "
-            "verified); rewrites to (0, |v|) only while Locomotion is active",
-            static_cast<void*>(target), static_cast<unsigned long long>(nin::kRvaRecordMirror));
+    LogInfo("UTPP Locomotion obstacle record mirror: hooked @%p (rva 0x%X, layout %s, single call site, lookup and obstacle "
+            "query verified); rewrites to (0, |v|) only while Locomotion is active",
+            static_cast<void*>(target), gamebuild::Rva(env, sites.mirrorLeaf), gamebuild::Name(gamebuild::Active().layout));
 }
 
-// Function-level hook on the native locomotion input reader. Anchored on the proven GetActionValue handler (the anchor must sit
-// at the expected RVA), every site verified from the running image (input/NativeInputCore.hpp); any mismatch -> not attached
-// (the approach walk then refuses to start). The hook only counts / samples while unarmed.
+// Function-level hook on the native locomotion input reader. Anchored on the proven GetActionValue handler (the anchor must be
+// the handler of the table slot), every site verified from the running image (input/NativeInputCore.hpp); any mismatch -> not
+// attached (the approach walk then refuses to start). The hook only counts / samples while unarmed.
 void InstallReader()
 {
-    auto* base = reinterpret_cast<uint8_t*>(GetModuleHandleW(nullptr));
-    if (!base || !g_sdk || !g_sdk->hooking)
+    if (!g_sdk || !g_sdk->hooking)
     {
-        LogWarn("UTPP Locomotion native input reader: not hooked (no image base / hooking API)");
+        LogWarn("UTPP Locomotion native input reader: not hooked (no hooking API)");
         return;
     }
-    auto read = [&](uint64_t aRva, uint8_t* aDst, size_t aLen)
-    {
-        return aLen > 0 && InGameImage(base + aRva) && InGameImage(base + aRva + aLen - 1) && ReadBytes(base + aRva, aDst, aLen);
-    };
-    const uint64_t handlerRva = Rva(reinterpret_cast<const void*>(g_origActionValue));
-    const nin::Verdict v = nin::VerifyReader(handlerRva, g_hMoveX, g_hMoveY, read);
+    const nin::Addresses& sites = Sites();
+    const gamebuild::Env& env = gamebuild::Running();
+    const uintptr_t handler = reinterpret_cast<uintptr_t>(g_origActionValue);
+    const nin::Verdict v = nin::VerifyReader(sites, handler, g_hMoveX, g_hMoveY);
     if (!v.ok)
     {
-        LogWarn("UTPP Locomotion native input reader: not hooked (%s; anchor rva 0x%llX); approach walk refused", v.why,
-                static_cast<unsigned long long>(handlerRva));
+        LogWarn("UTPP Locomotion native input reader: not hooked (%s; handler rva 0x%X, layout %s); approach walk refused",
+                v.why.c_str(), gamebuild::Rva(env, handler), gamebuild::Name(gamebuild::Active().layout));
         return;
     }
     bool animOk = v.animOk;
@@ -863,36 +955,39 @@ void InstallReader()
     if (animOk)
     {
         // the keys are CName hashes the engine fills at start-up; read again on every use (zero = skip the anim rewrite)
-        animOk = read(nin::kRvaAnimKeyX, reinterpret_cast<uint8_t*>(&keys[0]), sizeof(uint64_t)) &&
-                 read(nin::kRvaAnimKeyY, reinterpret_cast<uint8_t*>(&keys[1]), sizeof(uint64_t)) &&
-                 Executable(base + nin::kRvaAnimSet);
+        animOk = ReadBytes(reinterpret_cast<const void*>(sites.keyX), &keys[0], sizeof(uint64_t)) &&
+                 ReadBytes(reinterpret_cast<const void*>(sites.keyY), &keys[1], sizeof(uint64_t)) &&
+                 (sites.animSetInline || Executable(reinterpret_cast<void*>(sites.animSet)));
     }
-    uint8_t* target = base + nin::kRvaReader;
+    auto* target = reinterpret_cast<uint8_t*>(sites.reader);
     if (!Executable(target))
     {
         LogWarn("UTPP Locomotion native input reader: not hooked (target not executable)");
         return;
     }
     g_animRewriteOk = animOk;
-    g_animSet = reinterpret_cast<AnimSet_t>(base + nin::kRvaAnimSet);
-    g_animKeyX = reinterpret_cast<const uint64_t*>(base + nin::kRvaAnimKeyX);
-    g_animKeyY = reinterpret_cast<const uint64_t*>(base + nin::kRvaAnimKeyY);
+    g_animSetInline = sites.animSetInline;
+    g_animSet = reinterpret_cast<AnimSet_t>(sites.animSet);
+    g_animVtable = sites.animVtable;
+    g_animKeyX = reinterpret_cast<const uint64_t*>(sites.keyX);
+    g_animKeyY = reinterpret_cast<const uint64_t*>(sites.keyY);
     if (!g_sdk->hooking->Attach(g_handle, target, reinterpret_cast<void*>(&DetourReader), reinterpret_cast<void**>(&g_origReader)) ||
         !g_origReader)
     {
         g_origReader = nullptr;
         g_animRewriteOk = false;
-        LogWarn("UTPP Locomotion native input reader: not hooked (hooking->Attach failed @0x%llX); approach walk refused",
-                static_cast<unsigned long long>(nin::kRvaReader));
+        LogWarn("UTPP Locomotion native input reader: not hooked (hooking->Attach failed @0x%X); approach walk refused",
+                gamebuild::Rva(env, sites.reader));
         return;
     }
     g_readerTarget = target;
     g_readerAttached.store(true, std::memory_order_release);
-    LogInfo("UTPP Locomotion native input reader: hooked @%p (rva 0x%llX, known call site verified, anim variable rewrite %s); "
-            "counts and samples only until an approach arms it",
-            static_cast<void*>(target), static_cast<unsigned long long>(nin::kRvaReader),
-            animOk ? "proven" : "NOT proven (hardware vector overwrite only)");
-    InstallRecordMirror(base, read);
+    LogInfo("UTPP Locomotion native input reader: hooked @%p (rva 0x%X, layout %s, known call site verified, anim variable "
+            "rewrite %s%s); counts and samples only until an approach arms it",
+            static_cast<void*>(target), gamebuild::Rva(env, sites.reader), gamebuild::Name(gamebuild::Active().layout),
+            animOk ? "proven" : "NOT proven (hardware vector overwrite only)",
+            animOk ? (sites.animSetInline ? ", updated by the module" : ", game setter") : "");
+    InstallRecordMirror();
 }
 
 // First Running frame: script runtime initialised, natives carry their script signatures. Full proof + attach.
@@ -999,13 +1094,14 @@ std::string Status()
     if (used2 + 1 < sizeof(buf))
         std::snprintf(buf + used2, sizeof(buf) - used2,
                       " mirAttached=%d mirCalls=%llu mirRewrites=%llu mirFaults=%llu mirFault=%d mirInX=%.3f mirInY=%.3f "
-                      "mirOutX=%.3f mirOutY=%.3f",
+                      "mirOutX=%.3f mirOutY=%.3f layout=%s animInline=%d mirInline=%d",
                       g_mirrorAttached.load() ? 1 : 0, static_cast<unsigned long long>(g_mirrorCalls.load()),
                       static_cast<unsigned long long>(g_mirrorRewrites.load()),
                       static_cast<unsigned long long>(g_mirrorFaults.load()), g_mirrorFault.load() ? 1 : 0,
                       static_cast<double>(BitsToFloat(g_mirInXBits.load())), static_cast<double>(BitsToFloat(g_mirInYBits.load())),
                       static_cast<double>(BitsToFloat(g_mirOutXBits.load())),
-                      static_cast<double>(BitsToFloat(g_mirOutYBits.load())));
+                      static_cast<double>(BitsToFloat(g_mirOutYBits.load())), gamebuild::Name(gamebuild::Active().layout),
+                      g_animSetInline ? 1 : 0, g_mirrorWrite.load() ? 1 : 0);
     return buf;
 }
 
@@ -1492,6 +1588,16 @@ void OnRunning()
     Install(g_validated);
 }
 
+bool Installed()
+{
+    return g_core.Installed() && g_readerAttached.load(std::memory_order_acquire);
+}
+
+bool ReaderHooked()
+{
+    return g_readerAttached.load(std::memory_order_acquire);
+}
+
 uint32_t CurrentReasons()
 {
     return g_core.Reasons(Now());
@@ -1515,6 +1621,7 @@ void Shutdown()
     g_core.Kill();
     g_core.SetInstalled(false);
     g_nativeArm.Disarm();
+    g_mirrorWrite.store(false, std::memory_order_release);
     // The mirror leaf is called from inside the reader: detach it first.
     if (g_mirrorAttached.exchange(false) && g_sdk && g_sdk->hooking && g_mirrorTarget)
     {
