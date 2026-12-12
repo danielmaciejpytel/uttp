@@ -257,6 +257,7 @@ local function makeWorld(opts)
       end,
       NameToString = function(n) return tostring(n) end,
       UTPPLogLine = function(l) W.logged[#W.logged + 1] = l end,
+      UTPPGetGameSupport = function() return "supported 3.0.88.65183 L251" end,
       UTPPSetTppOverride = function(on)
         if W.tppReds == nil then error("attempt to call field 'UTPPSetTppOverride' (a nil value)") end
         W.tppCalls[#W.tppCalls + 1] = on
@@ -566,6 +567,35 @@ do
   check("B: switched off while active -> immediate cut to first person", W.active == "fpp" and cam.T.state == "fpp")
   withEnv(W, function() C.Set("camera.impl", "auto") end)
   check("B: a stored legacy 'auto' value migrates to on", C.Get("camera.impl") == true and C.Effective("camera.impl") == true)
+  os.remove(settingsFile)
+end
+
+-- ================================================================ B2) the game build is unsupported (utpp_core.GameSupport)
+do
+  local W = makeWorld()
+  local C = loadCore(W)
+  local cam = loadCamera(W)
+  local state = "supported 3.0.88.65183 L251"
+  local function support(s) state = s; C.GameSupportReset(function() return state end) end
+  support(state)
+  withEnv(W, function() W.handlers.onInit() end)
+  check("B2: supported build: camera on", cam.Enabled() == true)
+  support("unsupported 3.0.100.1")
+  check("B2: unsupported build: camera off, the stored setting is unchanged", cam.Enabled() == false
+        and C.Effective("camera.impl") == true and C.Get("camera.impl") == true)
+  frames(W, 2.0)
+  withEnv(W, function() cam.Toggle("key") end)
+  frames(W, 1.0)
+  check("B2: unsupported build: key ignored, no activation, no update errors", cam.T.want == false and W.utpp.activations == 0
+        and cam.stats.errors == 0)
+  support("compatible 3.0.99.7 L251 off=Traversal")
+  withEnv(W, function() cam.Toggle("key") end)
+  frames(W, 1.0)
+  check("B2: compatible build with parts off: camera on again", cam.Enabled() == true and W.utpp.activations == 1
+        and W.active == "utpp")
+  support("unsupported 3.0.100.1")
+  frames(W, 0.2)
+  check("B2: switching to unsupported while active -> immediate cut to first person", W.active == "fpp" and cam.T.state == "fpp")
   os.remove(settingsFile)
 end
 

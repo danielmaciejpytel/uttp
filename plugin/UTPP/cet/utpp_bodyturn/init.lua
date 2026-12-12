@@ -231,6 +231,14 @@ local function try(fn, ...)
   if type(fn) ~= "function" then return false, nil end
   return pcall(fn, ...)
 end
+-- A name that is not a Game member raises an error in CET (it does not return nil): the lookup runs under pcall. Returns the
+-- function or nil when the native is not there.
+local function nativeFn(name)
+  if Game == nil then return nil end
+  local ok, fn = pcall(function() return Game[name] end)
+  if ok and type(fn) == "function" then return fn end
+  return nil
+end
 
 -- Only on change (or forced): the native UTPPSetMMBodyTurn also resets the body-yaw controller and the target latch
 -- (MotionHost.cpp SetBodyTurn), so a per-frame call would break the hysteresis / yaw-rate smoothing.
@@ -309,7 +317,7 @@ end
 local TR = { on = true, max = 1.15, min = 0.9, sent = nil, calls = 0, fails = 0, missing = false }
 M.turnRate = TR
 function M.ApplyTurnRate()
-  if Game == nil or type(Game.UTPPSetMMTurnRate) ~= "function" or type(Game.UTPPSetMMTurnRateParams) ~= "function" then
+  if nativeFn("UTPPSetMMTurnRate") == nil or nativeFn("UTPPSetMMTurnRateParams") == nil then
     if not TR.missing then
       TR.missing = true
       M.log("[utpp_bodyturn] turn rate natives missing (UTPP.dll < 0.6.4) - bodyturn.turnRate* settings inert")
@@ -341,7 +349,7 @@ local SF = { on = true, unarmed = true, rootTurn = 10.0, rootWarp = 30.0, exitHo
              sent = nil, calls = 0, fails = 0, missing = false }
 M.strafe = SF
 function M.ApplyStrafe()
-  if Game == nil or type(Game.UTPPSetMMStrafe) ~= "function" or type(Game.UTPPSetMMStrafeParams) ~= "function" then
+  if nativeFn("UTPPSetMMStrafe") == nil or nativeFn("UTPPSetMMStrafeParams") == nil then
     if not SF.missing then
       SF.missing = true
       M.log("[utpp_bodyturn] aim strafe natives missing (older UTPP.dll) - bodyturn.aimStrafe* settings inert")
@@ -374,7 +382,7 @@ end
 local CA = { on = true, sent = nil, calls = 0, fails = 0, missing = false }
 M.chest = CA
 function M.ApplyChestAlign()
-  if Game == nil or type(Game.UTPPSetMMChestAlign) ~= "function" then
+  if nativeFn("UTPPSetMMChestAlign") == nil then
     if not CA.missing then
       CA.missing = true
       M.log("[utpp_bodyturn] chest align native missing (older UTPP.dll) - bodyturn.aimChestAlign inert")
@@ -418,7 +426,7 @@ local hipLeaseCalls = 0
 local function setHipLease(on)
   on = on == true
   if E.hipLeaseSent == on then return end
-  if Game == nil or type(Game.UTPPSetMotionHipLease) ~= "function" then
+  if nativeFn("UTPPSetMotionHipLease") == nil then
     E.hipLeaseSent = on
     return
   end
@@ -432,7 +440,7 @@ function M.HipLeaseCalls() return hipLeaseCalls end
 
 -- UTPPSetMotionShooterMode(on): idempotent, never resets matcher state. false when the native is missing / failed.
 local function shooterModeNative(on)
-  if Game == nil or type(Game.UTPPSetMotionShooterMode) ~= "function" then
+  if nativeFn("UTPPSetMotionShooterMode") == nil then
     SM.nativeOk, SM.nativeState = false, "missing"
     if on == true and not SM.missingLogged then
       SM.missingLogged = true
@@ -1437,7 +1445,7 @@ if type(registerForEvent) == "function" then
         return ok and type(m) == "table" and type(m.want) == "table" and m.want.enabled == true
       end,
       shooterModeLive = function()
-        if Game == nil or type(Game.UTPPMotionShooterModeLive) ~= "function" then return nil end
+        if nativeFn("UTPPMotionShooterModeLive") == nil then return nil end
         local ok, r = pcall(Game.UTPPMotionShooterModeLive)
         if ok and type(r) == "boolean" then return r end
         return nil
@@ -1488,8 +1496,32 @@ if type(registerForEvent) == "function" then
     end
   end)
 
+  -- while utpp_core says the native part of the mod is off (no UTPP.dll, an unsupported game build, scripts not added) nothing
+  -- here calls a native or a script function of the mod; one log line when it starts and one when it ends
+  local idleLogged, findWait = nil, 0
+  local function nativeIdle()
+    local off, why = false, nil
+    if type(GetMod) == "function" and findWait <= 0 then
+      local okM, core = pcall(GetMod, "utpp_core")
+      if okM and type(core) == "table" and type(core.NativeOff) == "function" then
+        local okO, o, w = pcall(core.NativeOff)
+        off, why = okO and o == true, w
+      else
+        findWait = 300 -- no utpp_core: looked for again after 300 calls
+      end
+    elseif findWait > 0 then
+      findWait = findWait - 1
+    end
+    if off ~= idleLogged then
+      if off then sink("[utpp_bodyturn] native part of the mod is off (" .. tostring(why) .. ") - idle")
+      elseif idleLogged ~= nil then sink("[utpp_bodyturn] native part of the mod is back - working") end
+      idleLogged = off
+    end
+    return off
+  end
   local execErrors = 0
   registerForEvent("onUpdate", function(dt)
+    if nativeIdle() then return end
     if not done then
       tries = tries + 1
       done = startExecutor(tries >= startDelay)

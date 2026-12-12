@@ -269,7 +269,7 @@ local ok, err = pcall(function()
     local phase = "init"
     registerForEvent = function(ev, fn) handlers[ev] = fn end
     registerInput = function() end
-    Game = {}
+    Game = { UTPPGetGameSupport = function() return "supported 3.0.88.65183 L251" end }
     if mode ~= "none" then
       local function gate(fn) return function(...)
         if mode == "late" and phase == "init" then error("script call unavailable at onInit") end

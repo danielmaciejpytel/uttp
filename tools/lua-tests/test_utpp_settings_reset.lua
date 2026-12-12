@@ -483,6 +483,7 @@ local function gameWiringScenario(mutation)
   ObserveAfter = function(cls, method, fn) observers[cls .. "." .. method] = fn end
   Game = setmetatable({
     UTPPLogLine = function() end,
+    UTPPGetGameSupport = function() return "supported 3.0.88.65183 L251" end,
     GetPlayer = function() return player end,
     UTPPShowMessage = function(text, seconds) shown[#shown + 1] = { text = text, seconds = seconds }; return true end,
   }, { __index = function() return function() return nil end end })

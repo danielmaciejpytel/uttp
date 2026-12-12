@@ -74,6 +74,10 @@ run(core, 40)
 check("one plain reinstall message", #sent == 1 and sent[1][1] == core.MANIFEST_TEXT
   and string.find(sent[1][1], "reinstall", 1, true) ~= nil and count("manifest") == 1, #sent)
 
+check("the messages do not name a game version", string.find(core.MANIFEST_TEXT .. core.MANIFEST_SCRIPTS_TEXT, "2.5", 1, true) == nil
+  and string.sub(core.MANIFEST_TEXT, -#"Please reinstall the whole mod.") == "Please reinstall the whole mod."
+  and string.find(core.MANIFEST_SCRIPTS_TEXT, "up to date for your game version; another script mod can also cause it.", 1, true) ~= nil)
+
 -- mismatch of the script files only
 fresh(api(ID, "1111111111111111"), ID)
 run(core, 30)

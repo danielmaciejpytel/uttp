@@ -1120,7 +1120,7 @@ end
 -- ================================================================ Mod Settings bridge
 -- With the Mod Settings framework installed the UTPP options appear in the game's Mod Settings screen (entry "Ultimate
 -- Third Person") and the Native Settings tab is not created (onInit); without it (or without the UTPP bridge script) the tab is built as before.
--- The page is r6/scripts/UTPP/utpp_modsettings.reds, generated from this registry by the settings generator
+-- The page is red4ext/plugins/UTPP/scripts/utpp_modsettings.reds, generated from this registry by the settings generator
 -- (the options of the standard view; field = M.ModSettingsField(key)). This registry stays the only place that applies a
 -- value; Mod Settings keeps its own copy in its user.ini. Calls: utpp_modsettings_bridge.reds (Game.UTPPModSettings*),
 -- they work in the main menu too.
@@ -2164,11 +2164,11 @@ end
 -- that still fails then counts as "missing": an older or absent DLL / script file). One log line; on a mismatch one message
 -- on the screen, sent like the settings reset message (M.ResetNoticeTick) and after it.
 M.MANIFEST_TEXT = "Ultimate Third Person Project: the mod files do not match each other or UTPP.dll did not load. "
-  .. "Please reinstall the whole mod (game version 2.50 is required)."
+  .. "Please reinstall the whole mod."
 -- only the redscript id is missing (DLL and CET files match): old script files, or the game scripts did not compile
 M.MANIFEST_SCRIPTS_TEXT = "Ultimate Third Person Project: its game scripts did not load. Please reinstall the whole mod. "
   .. "If this message stays, the script compilation failed: check that redscript, RED4ext and Codeware are installed "
-  .. "and up to date for game version 2.50; another script mod can also cause it."
+  .. "and up to date for your game version; another script mod can also cause it."
 M.MANIFEST_MISSING_AFTER = 3.0
 M.MANIFEST_RETRY = 0.5
 
@@ -2184,7 +2184,7 @@ end
 
 -- api (offline tests): dll(), scripts(), notify(text, seconds); in the game the Game.* calls
 function M.ManifestReset(api, cetId)
-  M.manifest = { api = api, cet = cetId, verdict = nil, waited = 0, retry = 0, notice = false, hold = 0 }
+  M.manifest = { api = api, cet = cetId, verdict = nil, waited = 0, retry = 0, notice = false, hold = 0, supportSent = false }
 end
 M.ManifestReset(nil, loadManifest())
 
@@ -2198,12 +2198,146 @@ local function manifestRead(field, native)
   return nil
 end
 
+-- ---------------------------------------------------------------- game support
+-- Game.UTPPGetGameSupport() (UTPP.dll) answers one string: "<state> <file version> [<layout>] [off=<name>,<name>] scripts=<state>".
+-- State: supported (a game build the mod was checked against), compatible (another build accepted by the code checks),
+-- unsupported (the DLL does not know the build: nothing hooked, only the file version follows) or failed (a known build whose
+-- main hook could not be attached). off lists the parts of the native side that stayed off. scripts: added | old (script
+-- files of an older version are compiled) | missing (no scripts folder) | nocodeware (Codeware is not loaded) | off.
+-- A name that is not a Game member raises an error in CET, so a native that does not answer is read under pcall:
+--   - an answer that is a string with an unknown state counts as supported (cached);
+--   - no answer and Game.UTPPGetManifestId() answers: an older DLL, counted as supported (the manifest check reports it);
+--   - no answer at all: the native part is absent. The read is repeated at most once per M.GAME_SUPPORT_RETRY seconds (time of
+--     M.ManifestTick / M.GameSupportAdvance) and at most M.GAME_SUPPORT_READS times; until the last one the state is provisional.
+M.GAME_UNSUPPORTED_TEXT = "Ultimate Third Person Project: game version %s is not supported by this version of the mod. "
+  .. "The mod is switched off. Please update the mod."
+M.GAME_PARTIAL_TEXT = "Ultimate Third Person Project: game version %s is only partly supported by this version of the mod. "
+  .. "Some features are switched off. Please update the mod."
+M.GAME_FAILED_TEXT = "Ultimate Third Person Project is switched off: its native part could not start. See red4ext\\logs\\utpp-*.log."
+M.GAME_ABSENT_TEXT = "Ultimate Third Person Project is switched off: UTPP.dll did not start. After a game update install the "
+  .. "versions of RED4ext, Codeware and of this mod that were made for it."
+M.GAME_NOCODEWARE_TEXT = "Ultimate Third Person Project is switched off: Codeware is not loaded. Install Codeware in a version "
+  .. "made for your game version."
+M.GAME_NOSCRIPTS_TEXT = "Ultimate Third Person Project is switched off: its scripts (red4ext\\plugins\\UTPP\\scripts) are missing. "
+  .. "Please reinstall the mod."
+M.GAME_SUPPORT_RETRY = 1.0
+M.GAME_SUPPORT_READS = 5
+
+local SUPPORT_STATES = { supported = true, compatible = true, unsupported = true, failed = true }
+local SCRIPT_STATES = { added = true, old = true, missing = true, nocodeware = true, off = true }
+
+local function parseGameSupport(raw)
+  local info = { state = "supported", off = {}, raw = raw, scripts = "added" }
+  if type(raw) ~= "string" then return info end
+  local words, scripts = {}, nil
+  for word in string.gmatch(raw, "%S+") do
+    local list = string.match(word, "^off=(.*)$")
+    local sc = string.match(word, "^scripts=(.*)$")
+    if list then
+      for name in string.gmatch(list, "[^,]+") do info.off[#info.off + 1] = name end
+    elseif sc then
+      scripts = sc
+    else
+      words[#words + 1] = word
+    end
+  end
+  local state = words[1]
+  if not SUPPORT_STATES[state] then
+    info.off = {}
+    return info
+  end
+  info.state, info.version, info.layout, info.known = state, words[2], words[3], true
+  if scripts ~= nil and SCRIPT_STATES[scripts] then info.scripts = scripts end
+  return info
+end
+
+-- api (offline tests): a function that answers like the native; in the game Game.UTPPGetGameSupport
+function M.GameSupportReset(api)
+  M.gameSupport = { api = api, info = nil, time = 0, reads = 0, last = 0 }
+end
+M.GameSupportReset(nil)
+
+-- time for the retry rule (seconds); M.ManifestTick adds its own dt, the update handler adds it on frames without a player
+function M.GameSupportAdvance(dt)
+  if type(dt) == "number" and dt == dt and dt > 0 and dt < 5 then M.gameSupport.time = M.gameSupport.time + dt end
+end
+
+local function readGameSupport(G)
+  G.reads, G.last = G.reads + 1, G.time
+  local ok, raw = pcall(function()
+    if G.api then return G.api() end
+    return Game.UTPPGetGameSupport()
+  end)
+  if ok and type(raw) == "string" then
+    G.info = parseGameSupport(raw)
+  elseif M.manifest.dllId ~= nil or manifestRead("dll", "UTPPGetManifestId") ~= nil then -- (the manifest check keeps its answer)
+    G.info = parseGameSupport(nil) -- an older DLL
+  else
+    G.info = { state = "absent", off = {}, raw = raw, scripts = "off", provisional = G.reads < M.GAME_SUPPORT_READS }
+  end
+end
+
+-- { state = "supported" | "compatible" | "unsupported" | "failed" | "absent", version, layout, off = { names }, scripts,
+--   provisional } of the running game build; cheap once the answer is cached
+function M.GameSupport()
+  local G = M.gameSupport
+  if G.info == nil then
+    readGameSupport(G)
+  elseif G.info.provisional and G.reads < M.GAME_SUPPORT_READS and G.time - G.last >= M.GAME_SUPPORT_RETRY then
+    readGameSupport(G)
+  end
+  return G.info
+end
+
+-- true when the native part of the mod does not run (UTPP.dll off, absent, or its game scripts not added), with the reason:
+-- "unsupported" | "failed" | "absent" (also while provisional) | "nocodeware" | "noscripts"
+function M.NativeOff()
+  local info = M.GameSupport()
+  local state, scripts = info.state, info.scripts
+  if state == "unsupported" or state == "failed" or state == "absent" then return true, state end
+  if scripts == "missing" then return true, "noscripts" end
+  if scripts == "nocodeware" then return true, "nocodeware" end
+  if scripts == "off" then return true, "failed" end
+  return false
+end
+
+function M.GameSupportLine()
+  local info = M.GameSupport()
+  if info.state == "absent" then
+    return "game support: native not available - native part off (absent" .. (info.provisional and ", checked again" or "") .. ")"
+  end
+  if not info.known then
+    return "game support: " .. (type(info.raw) == "string" and "answer not recognized" or "native not available")
+      .. " - counted as supported"
+  end
+  return string.format("game support: %s version=%s layout=%s off=%s", info.state, tostring(info.version),
+    tostring(info.layout or "-"), #info.off > 0 and table.concat(info.off, ",") or "-")
+    .. (info.scripts ~= "added" and (" scripts=" .. info.scripts) or "")
+end
+
+-- the screen message for the state, nil when there is none: the native part is off, or a compatible build with parts of the
+-- native side off
+function M.GameSupportText()
+  local info = M.GameSupport()
+  local off, why = M.NativeOff()
+  if off then
+    if why == "unsupported" then return string.format(M.GAME_UNSUPPORTED_TEXT, info.version or "unknown") end
+    if why == "failed" then return M.GAME_FAILED_TEXT end
+    if why == "absent" then return (not info.provisional) and M.GAME_ABSENT_TEXT or nil end
+    if why == "nocodeware" then return M.GAME_NOCODEWARE_TEXT end
+    return M.GAME_NOSCRIPTS_TEXT
+  end
+  if info.state == "compatible" and #info.off > 0 then return string.format(M.GAME_PARTIAL_TEXT, info.version or "unknown") end
+  return nil
+end
+
 -- compares and logs once; final = a call that fails now counts as missing. Returns the verdict (nil = not decided yet).
 function M.ManifestCheck(final)
   local X = M.manifest
   if X.verdict then return X.verdict end
   local dll = manifestRead("dll", "UTPPGetManifestId")
   local scripts = manifestRead("scripts", "UTPPScriptsManifestId")
+  if dll ~= nil then X.dllId = dll end
   if not final and (dll == nil or scripts == nil) then return nil end
   local cet = X.cet
   if cet ~= nil and dll == cet and scripts == cet then
@@ -2233,6 +2367,7 @@ end
 function M.ManifestTick(dt, playing)
   local X = M.manifest
   dt = (type(dt) == "number" and dt == dt and dt > 0 and dt < 5) and dt or 0
+  M.GameSupportAdvance(dt)
   if not X.verdict then
     X.waited, X.retry = X.waited + dt, X.retry - dt
     local final = X.waited >= M.MANIFEST_MISSING_AFTER
@@ -2240,22 +2375,37 @@ function M.ManifestTick(dt, playing)
     X.retry = M.MANIFEST_RETRY
     M.ManifestCheck(final)
   end
-  if not X.notice or not playing then return end
-  if S.resetNotice then return end -- both use the one warning message of the game: the reset message goes first
+  -- the game support message follows the manifest message (once, after its display time); while the native part of the mod is
+  -- off the manifest mismatch is not sent (the support message explains the state)
+  local off = M.NativeOff()
+  local text, support = nil, false
+  if X.notice and not off then
+    text = X.text
+  elseif X.verdict and not X.supportSent then
+    text, support = M.GameSupportText(), true
+    if text == nil and not M.GameSupport().provisional then X.supportSent = true end -- nothing to say for this build
+  end
+  if text == nil or not playing then return end
+  -- both use the one warning message of the game: the reset message goes first (it cannot be shown while the native part is off)
+  if S.resetNotice and not off then return end
   if X.hold > 0 then X.hold = X.hold - dt; return end
   local R = M.resetNotice
   X.played = (X.played or 0) + dt
   if not ((R.ready and X.played >= M.RESET_NOTICE_DELAY) or X.played >= M.RESET_NOTICE_FALLBACK) then return end
   local ok, res
   if X.api then
-    ok, res = pcall(X.api.notify, X.text, M.RESET_NOTICE_SECONDS)
+    ok, res = pcall(X.api.notify, text, M.RESET_NOTICE_SECONDS)
   else
-    ok, res = pcall(function() return Game.UTPPShowMessage(X.text, M.RESET_NOTICE_SECONDS) end)
-    if not ok then ok, res = pcall(manifestShowDirect, X.text, M.RESET_NOTICE_SECONDS) end
+    ok, res = pcall(function() return Game.UTPPShowMessage(text, M.RESET_NOTICE_SECONDS) end)
+    if not ok then ok, res = pcall(manifestShowDirect, text, M.RESET_NOTICE_SECONDS) end
   end
   if ok and res == false then return end -- no game session yet: next frame
-  X.notice = false
-  if not ok then M.Log("manifest: the message could not be shown (" .. tostring(res) .. ")") end
+  if support then
+    X.supportSent = true
+  else
+    X.notice, X.hold = false, M.RESET_NOTICE_SECONDS
+  end
+  if not ok then M.Log((support and "game support" or "manifest") .. ": the message could not be shown (" .. tostring(res) .. ")") end
 end
 
 M.Register({ key = M.DIAG_KEY, section = "general", type = "choice", default = "off",
@@ -3361,6 +3511,7 @@ if type(registerForEvent) == "function" then
     if Game ~= nil then pcall(function() Game.UTPPLogLine(M.ScrubPaths(line)) end) end
   end
   local clock, announced, inGame = 0, false, false
+  local offReason = nil -- the reason the native part is off while the update handler idles
   local lastLog = {}
 
   local function getSystem(name)
@@ -3624,6 +3775,7 @@ if type(registerForEvent) == "function" then
       S.resetDropped ~= nil and ("reset to the defaults (" .. S.resetDropped .. " stored values dropped)")
         or (next(S.stored) ~= nil and "loaded" or "defaults"),
       tostring(M.Effective("headLook.impl")), tostring(M.Effective("lootView.impl"))))
+    pcall(function() M.Log(M.GameSupportLine()) end)
     pcall(M.ManifestCheck, false)
     -- motion matching switches (applied now: play needs MM without console commands)
     pcall(M.SetupMMSettings, function(on) return Game.UTPPSetMMEnabled(on) end, function(on) return Game.UTPPSetMMTrace(on) end,
@@ -3687,6 +3839,23 @@ if type(registerForEvent) == "function" then
   registerForEvent("onUpdate", function(delta)
     local dt = math.max(delta or 0, 0)
     clock = clock + dt
+    -- the native part of the mod is off (no UTPP.dll, an unsupported game build, scripts not added): no call of a native or a
+    -- script function of the mod; only the menu tick (Lua) and the manifest tick run, the latter sends the message that explains
+    -- the state
+    local okOff, off, why = pcall(M.NativeOff)
+    if okOff and off == true then
+      if offReason ~= why then
+        offReason = why
+        M.Log("native part of the mod is off (" .. tostring(why) .. ") - idle")
+      end
+      pcall(M.MenuTick) -- Lua only (the Native Settings tab)
+      local okPl, pl = pcall(function() return Game.GetPlayer() end)
+      if okPl and pl ~= nil then pcall(M.ManifestTick, dt, not inMenu()) else pcall(M.GameSupportAdvance, dt) end
+      return
+    elseif offReason ~= nil then
+      offReason = nil
+      M.Log("native part of the mod is back - working")
+    end
     pcall(M.PollDatabase, dt)
     pcall(M.MenuTick)
     pcall(M.ModSettingsTick, dt)

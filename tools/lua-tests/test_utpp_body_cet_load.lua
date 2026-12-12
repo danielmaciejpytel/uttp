@@ -33,7 +33,8 @@ local function loadInCetEnv(getModAfterLoad, dataPath, updates)
   registerForEvent = function(ev, fn) handlers[ev] = fn end
   GetMod = nil
   UTPP_BODY_DATA_PATH = dataPath
-  Game = setmetatable({ UTPPLogLine = function(msg) logged[#logged + 1] = msg end },
+  Game = setmetatable({ UTPPLogLine = function(msg) logged[#logged + 1] = msg end,
+                        UTPPGetGameSupport = function() return "supported 3.0.88.65183 L251" end },
                       { __index = function() return function() return nil end end })
   print = function(...)
     local parts = {}

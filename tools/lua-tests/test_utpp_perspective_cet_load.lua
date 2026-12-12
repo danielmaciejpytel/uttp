@@ -89,6 +89,7 @@ local function makeGame(world)
   })
   local logged = {}
   Game = {
+    UTPPGetGameSupport = function() return "supported 3.0.88.65183 L251" end,
     UTPPLogLine = function(msg) logged[#logged + 1] = msg end,
     GetPlayer = function() world.playerCalls = (world.playerCalls or 0) + 1 if world.noPlayer then return nil end return player end,
     GetBlackboardSystem = function() return mock({

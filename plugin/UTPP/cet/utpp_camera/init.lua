@@ -243,8 +243,38 @@ function M.LogOnce(key, msg)
 end
 
 -- ================================================================ enabled switch
+-- utpp_core reports that the native part of the mod does not run (no UTPP.dll, an unsupported game build, scripts not added):
+-- the game camera owns the view. The stored setting stays as it is. Returns off, reason.
+local findWait = 0
+local function nativeOff()
+  local core = M.core
+  if core == nil and type(GetMod) == "function" then
+    if findWait <= 0 then
+      local okM, c = pcall(GetMod, "utpp_core")
+      if okM and type(c) == "table" then core = c else findWait = 300 end -- no utpp_core: looked for again after 300 calls
+    else
+      findWait = findWait - 1
+    end
+  end
+  if type(core) ~= "table" or type(core.NativeOff) ~= "function" then return false end
+  local ok, off, why = pcall(core.NativeOff)
+  return ok and off == true, why
+end
+-- the update handler (and the input observer) do nothing while the native part is off; one log line when it starts and one
+-- when it ends
+local idleLogged = nil
+local function nativeIdle()
+  local off, why = nativeOff()
+  if off ~= idleLogged then
+    if off then M.Log("native part of the mod is off (" .. tostring(why) .. ") - idle")
+    elseif idleLogged ~= nil then M.Log("native part of the mod is back - working") end
+    idleLogged = off
+  end
+  return off
+end
 function M.Enabled()
   if M.rt.override ~= nil then return M.rt.override end
+  if nativeOff() then return false end
   if M.core and M.core.Effective then
     local v = M.core.Effective("camera.impl")
     if v ~= nil then return v and true or false end
@@ -1729,7 +1759,7 @@ function M.Swap(src)
   return s
 end
 -- shoulder-swap input (keyboard L, controller R3 held 0.5 s, rebindable in Mod Settings > Camera).
--- r6\input\utpp_shoulder.xml (Input Loader) adds the actions, r6\scripts\UTPP\utpp_shoulder_input.reds (UTPPShoulderInput)
+-- r6\input\utpp_shoulder.xml (Input Loader) adds the actions, red4ext\plugins\UTPP\scripts\utpp_shoulder_input.reds (UTPPShoulderInput)
 -- counts swap requests; the game adapter drains Game.UTPPShoulderSwapTake() every frame, gates the requests
 -- (M.ShoulderInputBlock reasons) and applies an odd count as one M.Swap(src). Gated requests are dropped, never queued: a
 -- press in a menu, in first person or in a vehicle does nothing later either. The side stays session state (right at start)
@@ -2312,6 +2342,7 @@ if type(registerForEvent) == "function" then
   end
 
   local function onAction(action)
+    if nativeIdle() then return end
     local okN, n = pcall(function() return ListenerAction.GetName(action) end)
     if not okN then return end
     local name = nameOf(n)
@@ -2434,7 +2465,7 @@ if type(registerForEvent) == "function" then
       if si.missing ~= true then
         si.missing = true
         M.Log("shoulder input: " .. (okT and "system UTPPShoulderInput missing" or "Game.UTPPShoulderSwapTake unavailable")
-          .. " (r6\\scripts\\UTPP\\utpp_shoulder_input.reds not loaded) - the swap key / controller gesture does nothing")
+          .. " (red4ext\\plugins\\UTPP\\scripts\\utpp_shoulder_input.reds not loaded) - the swap key / controller gesture does nothing")
       end
       si.retryAt = G.clock + M.SHOULDER_IN_RETRY
       return
@@ -3854,8 +3885,12 @@ if type(registerForEvent) == "function" then
     local dt = math.max(tonumber(delta) or 0, 0)
     G.clock = G.clock + dt
     G.updN = (G.updN or 0) + 1 -- update counter: the stance filter below must have run in the PREVIOUS update to count as continuous
+    -- the native part is off: only the presence time runs (the game's own player lookup), no native or script function of the
+    -- mod is called; a camera that is still active is handed back by the steps below
+    local idle = nativeIdle() and M.T.state == "fpp" and not M.vh.held and not M.vh.pending
     local okP, player = pcall(function() return Game.GetPlayer() end)
     if not okP or player == nil then
+      if idle then G.present = 0; return end
       M.PoseWriteTpp(false)
       dropHandles()
       if G.present > 0 then resetSession("no player")
@@ -3865,11 +3900,15 @@ if type(registerForEvent) == "function" then
       M.zuIn.wheel = 0 -- no wheel step survives a frame without a player
       return
     end
-    if G.present == 0 and not G.sessionStarted then
-      G.sessionStarted = true
-      if M.rt.startTpp and M.Enabled() and not M.Perspective() then CM.trRequest(M.T, true, "start in TPP") end
+    if (G.present == 0 or G.startWait) and not G.sessionStarted then
+      G.startWait = idle or nil -- while the native part is off the start waits until it answers
+      if not idle then
+        G.sessionStarted = true
+        if M.rt.startTpp and M.Enabled() and not M.Perspective() then CM.trRequest(M.T, true, "start in TPP") end
+      end
     end
     G.present = G.present + dt
+    if idle then return end
     G.player = player
     local ok, err = pcall(function()
       local comp, fpp = components(player)

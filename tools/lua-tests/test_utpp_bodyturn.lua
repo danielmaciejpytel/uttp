@@ -386,6 +386,9 @@ local function wired(world, opts)
     end,
   }
   for k, v in pairs(opts.gameExtra or {}) do Game[k] = v end
+  if opts.strict then -- CET: a name that is not a Game member raises an error (it does not return nil)
+    setmetatable(Game, { __index = function(_, name) error("Function " .. tostring(name) .. " is not a GameInstance member and is not a global.", 2) end })
+  end
   print = function(...)
     local t = {}
     for i = 1, select("#", ...) do t[#t + 1] = tostring(select(i, ...)) end
@@ -431,6 +434,42 @@ do
     string.format("body %.2f cam %.2f", world.body, world.cam))
   xcheck("wired: onShutdown disarms (native off, hold released)", world.native == false
     and world.camMod.rt.freeHeld == false and mod.exec.mode == "disabled")
+end
+
+-- 7a) CET raises on an unknown Game member: natives that neither the scripts nor the DLL provide must not raise out of the update
+--     (every frame) or the settings callbacks; each missing native group is logged once
+do
+  local world = { body = 30, cam = 30, stick = -90, native = nil, pending = nil }
+  world.camMod = { rt = { freeHeld = false } }
+  world.camMod.FreeLook = function(on) world.camMod.rt.freeHeld = on and true or false; return world.camMod.rt.freeHeld end
+  local applied, shooterRes
+  local mod, lines, calls, err = wired(world, { strict = true, inspect = function(m)
+    -- the settings callbacks of a module that finds none of its natives (no registered settings: the apply functions directly)
+    applied = { m.ApplyTurnRate(), m.ApplyStrafe(), m.ApplyChestAlign() }
+    m.ApplyTurnRate(); m.ApplyStrafe(); m.ApplyChestAlign()
+    -- Shooter mode switched on (setting / console, and the once-per-second retry in ExecStep): the native test must not raise
+    local okS1, onS1 = pcall(m.SetShooterMode, true)
+    local okS2 = pcall(m.SetShooterMode, true)
+    local okS3 = pcall(m.SetShooterMode, false)
+    shooterRes = { okS1 and okS2 and okS3, onS1 }
+  end })
+  local function logged(text)
+    local n = 0
+    for _, l in ipairs(lines) do if l:find(text, 1, true) then n = n + 1 end end
+    return n
+  end
+  xcheck("strict Game: no error escapes onInit / onUpdate / the apply functions", err == nil, tostring(err))
+  xcheck("strict Game: the executor is selected and keeps working without the optional natives",
+    logged("body turn executor:") == 1 and (calls.UTPPBodyTurnExecRequest or 0) > 20, tostring(calls.UTPPBodyTurnExecRequest))
+  xcheck("strict Game: apply functions answer false, each missing native group is logged once", applied ~= nil
+    and applied[1] == false and applied[2] == false and applied[3] == false and logged("turn rate natives missing") == 1
+    and logged("aim strafe natives missing") == 1 and logged("chest align native missing") == 1,
+    applied and tostring(applied[1]))
+  xcheck("strict Game: Shooter mode on without the native does not raise, the missing native is logged once",
+    shooterRes ~= nil and shooterRes[1] == true and shooterRes[2] == true and logged("Shooter mode native missing") == 1,
+    shooterRes and tostring(shooterRes[1]))
+  xcheck("strict Game: the hip lease is treated as sent (no retry every frame)", mod.exec.hipLeaseSent ~= nil
+    and mod.HipLeaseCalls() == 0, tostring(mod.exec.hipLeaseSent))
 end
 
 -- 7b) api.viewIndependent asks utpp_camera (ViewIndependent: world camera, or the component camera with body turn

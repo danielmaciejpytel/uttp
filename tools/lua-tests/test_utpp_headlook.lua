@@ -110,6 +110,7 @@ local function world(opts)
   function camSys:GetActiveCameraWorldTransform() return true, { position = player.cam } end
   function camSys:GetActiveCameraForward() return player.camFwd end
   Game = {
+    UTPPGetGameSupport = function() return "supported 3.0.88.65183 L251" end,
     GetPlayer = function() return P end,
     UTPPLogLine = function(l) W.logs[#W.logs + 1] = l end,
     GetScriptableSystemsContainer = function() return { Get = function(_, n) if n == "UTPPHeadLook" then return headSys end return nil end } end,

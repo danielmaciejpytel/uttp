@@ -130,10 +130,17 @@ standalone_globals = {
     "UTPP_CAMERA_PATH": utpp_camera_dir / "init.lua",
     "UTPP_CAMERA_DIR": utpp_camera_dir,
     "UTPP_CORE_PATH": utpp_core_mod,
+    "UTPP_BODYTURN_PATH": utpp_bodyturn_mod,
+    "UTPP_VEHICLECAM_PATH": utpp_vehiclecam_mod,
+    "UTPP_MOTION_PATH": utpp_motion_mod,
+    "UTPP_PERSPECTIVE_PATH": utpp_perspective_mod,
+    "UTPP_BODY_PATH": utpp_body_mod,
+    "UTPP_BODY_DATA_PATH": utpp_body_data,
+    "UTPP_LOOTHEAD_PATH": utpp_loothead_mod,
 }
 for name in ("test_utpp_reload_gate.lua", "test_utpp_reload_gate_adapter.lua", "test_utpp_deform_probe.lua",
              "test_utpp_mount_probe.lua", "test_utpp_camera_pose_write.lua", "test_utpp_headlook.lua",
-             "test_utpp_manifest.lua"):
+             "test_utpp_manifest.lua", "test_utpp_game_support.lua"):
     own = lua.luaL_newstate()
     assert own, "Lua state unavailable"
     try:

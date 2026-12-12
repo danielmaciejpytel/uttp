@@ -151,6 +151,7 @@ local function boot(opts)
     return realOpen(path, mode)
   end
   local core = dofile(UTPP_CORE_PATH)
+  core.GameSupportReset(function() return "supported 3.0.88.65183 L251" end) -- the native part answers (no Game in this test)
   core.sink = quiet
   core.SETTINGS_FILE = tmpSettings
   os.remove(tmpSettings)

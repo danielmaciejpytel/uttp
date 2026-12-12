@@ -171,7 +171,27 @@ function M.Handle(stage,state,iface)
   M.age=0
   if not send(on,aim) then M.Stop() end
 end
+-- while utpp_core says the native part of the mod is off (no UTPP.dll, an unsupported game build, scripts not added) no native
+-- is called; one log line when it starts and one when it ends
+local idleLogged,findWait=nil,0
+local function nativeIdle()
+  local off,why=false,nil
+  if type(GetMod)=='function' and findWait<=0 then
+    local okM,core=pcall(GetMod,'utpp_core')
+    if okM and type(core)=='table' and type(core.NativeOff)=='function' then
+      local okO,o,w=pcall(core.NativeOff)
+      off,why=okO and o==true,w
+    else findWait=300 end -- no utpp_core: looked for again after 300 calls
+  elseif findWait>0 then findWait=findWait-1 end
+  if off~=idleLogged then
+    local line=off and ('native part of the mod is off ('..tostring(why)..') - idle') or (idleLogged~=nil and 'native part of the mod is back - working' or nil)
+    if line then print('[utpp_reload_gate] '..line);log(line) end
+    idleLogged=off
+  end
+  return off
+end
 function M.Tick(dt)
+  if nativeIdle() then return end
   if M.pendingClear then send(false,false) end
   if not M.state.active then return end
   if type(dt)~='number' or dt~=dt or dt<0 or dt==math.huge then M.Stop();return end
@@ -208,6 +228,7 @@ if registerForEvent then
       -- Clear exits before teardown, but consume native entry/update outputs AFTER.
       local observe=(stage=='enter' or stage=='sample') and ObserveAfter or ObserveBefore
       local ok=pcall(function()observe('ReloadEvents',spec[1],function(self,a,b,c)
+        if nativeIdle() then return end
         M.Handle(stage,self,stage=='sample' and c or b)
       end)end)
       success=success and ok

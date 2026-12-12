@@ -38,16 +38,43 @@ local function sink(msg)
 end
 M._sink = sink
 
+-- while utpp_core says the native part of the mod is off (no UTPP.dll, an unsupported game build, scripts not added) no native
+-- is called; one log line when it starts and one when it ends
+local idleLogged, findWait = nil, 0
+local function nativeIdle()
+  local off, why = false, nil
+  if type(GetMod) == "function" and findWait <= 0 then
+    local okM, core = pcall(GetMod, "utpp_core")
+    if okM and type(core) == "table" and type(core.NativeOff) == "function" then
+      local okO, o, w = pcall(core.NativeOff)
+      off, why = okO and o == true, w
+    else
+      findWait = 300 -- no utpp_core: looked for again after 300 calls
+    end
+  elseif findWait > 0 then
+    findWait = findWait - 1
+  end
+  if off ~= idleLogged then
+    if off then sink("[utpp_loothead] native part of the mod is off (" .. tostring(why) .. ") - idle")
+    elseif idleLogged ~= nil then sink("[utpp_loothead] native part of the mod is back - working") end
+    idleLogged = off
+  end
+  return off
+end
+
+-- a name that is not a Game member raises an error in CET: the lookup runs under pcall
 local function call(name, ...)
   if not Game then return false, "no Game" end
-  local fn = Game[name]
-  if type(fn) ~= "function" then return false, "missing " .. name end
+  if nativeIdle() then return false, "native part off" end
+  local okF, fn = pcall(function() return Game[name] end)
+  if not okF or type(fn) ~= "function" then return false, "missing " .. name end
   return pcall(fn, ...)
 end
 M._call = call
 
 -- Pushes the wanted state to the natives (only on change).
 function M.Apply()
+  if nativeIdle() then S.pending = true; return end -- pushed again by the update handler when the native part answers
   local a = S.applied
   if a.lootOn ~= S.lootOn then
     local ok, err = call("UTPPLootRangeSetEnabled", S.lootOn)
@@ -156,6 +183,14 @@ registerForEvent("onInit", function()
   M.Apply()
   sink("[utpp_loothead] onInit " .. M.VERSION .. ": utpp_core not found, lootRange=" .. tostring(S.lootOn)
     .. " interactRange=" .. tostring(S.irOn))
+end)
+
+-- the state wanted while the native part was off is pushed once it answers
+registerForEvent("onUpdate", function()
+  if S.pending and not nativeIdle() then
+    S.pending = false
+    M.Apply()
+  end
 end)
 
 M._state = S

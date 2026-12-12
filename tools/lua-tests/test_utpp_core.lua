@@ -1284,6 +1284,7 @@ do
   function camSys:GetActiveCameraWorldTransform() return true, { position = player.cam } end
   function camSys:GetActiveCameraForward() return { x = 0, y = 1, z = -0.1 } end
   Game = {
+    UTPPGetGameSupport = function() return "supported 3.0.88.65183 L251" end,
     GetPlayer = function() return P end,
     UTPPLogLine = function(l) W.logs[#W.logs + 1] = l end,
     GetScriptableSystemsContainer = function() return { Get = function(_, n)
@@ -1449,6 +1450,7 @@ do
   local player = { GetWorldPosition = function() return vec(1505.59, 2205.67, 186.32) end,
                    GetMountedVehicle = function() return mounted end }
   Game = {
+    UTPPGetGameSupport = function() return "supported 3.0.88.65183 L251" end,
     GetPlayer = function() return player end,
     GetCameraSystem = function() return { GetActiveCameraForward = function() return vec(-0.925, -0.381, 0) end } end,
     GetDynamicEntitySystem = function() return { GetTagged = function(_, tag) return tag == "UTPPNight" and tagged or {} end } end,

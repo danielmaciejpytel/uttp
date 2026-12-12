@@ -2557,6 +2557,29 @@ end
 
 if type(registerForEvent) == "function" then
   local clock, announced = 0, false
+  -- while utpp_core says the native part of the mod is off (no UTPP.dll, an unsupported game build, scripts not added) nothing
+  -- here calls a native or a script function of the mod; one log line when it starts and one when it ends
+  local idleLogged, findWait = nil, 0
+  local function nativeIdle()
+    local off, why = false, nil
+    if type(GetMod) == "function" and findWait <= 0 then
+      local okM, core = pcall(GetMod, "utpp_core")
+      if okM and type(core) == "table" and type(core.NativeOff) == "function" then
+        local okO, o, w = pcall(core.NativeOff)
+        off, why = okO and o == true, w
+      else
+        findWait = 300 -- no utpp_core: looked for again after 300 calls
+      end
+    elseif findWait > 0 then
+      findWait = findWait - 1
+    end
+    if off ~= idleLogged then
+      if off then M.LogLine("[utpp_body] native part of the mod is off (" .. tostring(why) .. ") - idle")
+      elseif idleLogged ~= nil then M.LogLine("[utpp_body] native part of the mod is back - working") end
+      idleLogged = off
+    end
+    return off
+  end
   registerForEvent("onInit", function()
     if announced then return end
     announced = true
@@ -2573,6 +2596,7 @@ if type(registerForEvent) == "function" then
       M.data and (tostring(M.data.generator) .. ", " .. M.data.parts .. " parts") or ("MISSING: " .. tostring(M.dataError))))
   end)
   registerForEvent("onUpdate", function(delta)
+    if nativeIdle() then return end
     clock = clock + math.max(delta or 0, 0)
     if M.body == nil then return end
     M.clock = clock

@@ -71,11 +71,13 @@ end
 local function recorder(kind, name, ret)
   return function(...) record(kind, name, ...); if ret == nil then return true end return ret end
 end
--- Game: every UTPP* native is a recorder returning true (the log line native is silent); anything else is absent
+-- Game: every UTPP* native is a recorder returning true (the log line native is silent); anything else is absent. The
+-- game support native answers as the plugin does on a supported game, so the native part counts as running
 local function nativeGame()
   return setmetatable({}, { __index = function(_, name)
     if type(name) ~= "string" or string.sub(name, 1, 4) ~= "UTPP" then return nil end
     if name == "UTPPLogLine" then return function() end end
+    if name == "UTPPGetGameSupport" then return recorder("native", name, "supported 3.0.88.65183 [2.51] scripts=added") end
     return recorder("native", name)
   end })
 end
