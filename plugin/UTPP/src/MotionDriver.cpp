@@ -1076,22 +1076,29 @@ struct TravAirTrack
     // reaches the wall before the game starts its air climb has the capsule stopped by the wall at the event (speed ~0)
     float flightSpeed = 0.0f;
     float stopAge = -1.0f;
+    // horizontal capsule speed of the last grounded feed (the run-up at the take-off); speed gained only in the air is no run-up
+    float takeoffSpeed = 0.0f;
 };
 TravAirTrack g_travAir;
 constexpr float kTravTakeoffMaxAgeS = 1.5f; // [P] a jump apex lies well inside this after the takeoff
 // [P] airborne climb of a rising jump whose capsule dropped below this share of its approach speed shortly before the event and whose
 // event speed is below the same share: the wall stopped the capsule before the game's climb started (field: a jog jump 1.4 m before a
 // 2 m wall, 4.3 m/s in the air -> event 0.0 m/s and the standing climb clip); the plan uses the approach speed. A grounded event (a walk
-// into the wall) keeps the game's speed; vaults keep it too (no checked vault case).
+// into the wall) keeps the game's speed; vaults keep it too (no checked vault case). The take-off ground speed must reach
+// kTravWallStopMinMs as well: speed gained only in the air (a jump from a stand, also with an air dash) is no run-up.
 constexpr float kTravWallStopShare = 0.5f;
 constexpr float kTravWallStopMinMs = 1.0f;   // [P] approach speed below this: a jump in place, the event speed stays; an event
                                              // speed at or above it: the capsule still moves (not stopped), the event speed stays
 constexpr float kTravWallStopMaxAgeS = 0.25f; // [P] the capsule stopped at most this long before the event (contact -> air climb)
 
-// approach speed of a jump stopped by the wall just before now (0 = none)
+// approach speed of a jump stopped by the wall just before now (0 = none). A jump in place has no approach speed even when the
+// capsule gains speed in the air (field, game 2.51: stick forward and jump from a stand reach ~2.1 m/s in the air, 2.50 ~0.9):
+// the take-off ground speed must reach kTravWallStopMinMs too.
 float TravWallStopSpeedLocked()
 {
-    return g_travAir.stopAge >= 0.0f && g_travAir.stopAge <= kTravWallStopMaxAgeS ? g_travAir.flightSpeed : 0.0f;
+    return g_travAir.stopAge >= 0.0f && g_travAir.stopAge <= kTravWallStopMaxAgeS && g_travAir.takeoffSpeed >= kTravWallStopMinMs
+               ? g_travAir.flightSpeed
+               : 0.0f;
 }
 
 void TravAirTrackLocked(const motionhost::FeedInput& aRaw, float aDt)
@@ -1109,6 +1116,7 @@ void TravAirTrackLocked(const motionhost::FeedInput& aRaw, float aDt)
         g_travAir.groundZ = aRaw.capsulePos[2];
         g_travAir.sinceGround = 0.0f;
         g_travAir.flightSpeed = std::isfinite(hSpeed) ? hSpeed : 0.0f;
+        g_travAir.takeoffSpeed = g_travAir.flightSpeed;
         g_travAir.stopAge = -1.0f;
     }
     else

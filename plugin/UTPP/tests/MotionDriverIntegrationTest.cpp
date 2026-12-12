@@ -4658,10 +4658,13 @@ int main(int argc, char** argv)
                             aLine = g_travInfoLines.size() > before ? g_travInfoLines.back() : std::string("-");
                             return fed;
                         };
-                        std::string lineRun, lineInPlace, lineGround, lineOld, lineVault, lineSpike, lineDash;
+                        std::string lineRun, lineInPlace, lineInPlaceAir, lineGround, lineOld, lineVault, lineSpike, lineDash;
                         std::vector<std::pair<float, float>> pathRun, pathStand;
                         const bool fedRun = wallJump(3.85f, 4.3f, true, lineRun, 3, false, 0, 0.0f, &pathRun);
                         const bool fedInPlace = wallJump(0.0f, 0.0f, true, lineInPlace, 3, false, 0, 0.0f, &pathStand);
+                        // a jump in place with the stick forward (field, game 2.51: the capsule gains ~2.1 m/s in the air before the
+                        // wall stops it): the speed gained in the air is no run-up, the standing climb stays
+                        const bool fedInPlaceAir = wallJump(0.0f, 2.1f, true, lineInPlaceAir);
                         const bool fedGround = wallJump(3.85f, 0.0f, false, lineGround);
                         const bool fedOld = wallJump(3.85f, 4.3f, true, lineOld, 30);
                         const bool fedVault = wallJump(3.85f, 4.3f, true, lineVault, 3, true);
@@ -4704,6 +4707,9 @@ int main(int argc, char** argv)
                               "8v wall stop: a jog jump stopped by the wall before the game's air climb plans the running climb with the jump's approach speed", d);
                         Check(fedInPlace && lineInPlace.find("_stand_F") != std::string::npos && lineInPlace.find(" vPlan=") == std::string::npos,
                               "8v wall stop control: a jump in place at the wall keeps the standing climb (no approach speed)", d);
+                        Check(fedInPlaceAir && lineInPlaceAir.find("_stand_F") != std::string::npos && lineInPlaceAir.find(" vPlan=") == std::string::npos,
+                              "8v wall stop control: a jump in place that gains 2.1 m/s in the air keeps the standing climb (no run-up on the ground)",
+                              lineInPlaceAir);
                         Check(fedGround && lineGround.find(" v=0.0 ") != std::string::npos && lineGround.find(" vPlan=") == std::string::npos &&
                                   lineGround.find("_run_F") == std::string::npos,
                               "8v wall stop control: a grounded climb at 0 m/s after a run-up keeps the game's speed", d);
