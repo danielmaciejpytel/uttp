@@ -1291,6 +1291,62 @@ do
   os.remove(settingsFile)
 end
 
+-- ================================================================ I2) scene exit: the representation stays on during the scene
+do
+  local W = makeWorld()
+  W.psm.LocomotionDetailed = 1
+  local C = loadCore(W)
+  local st = { tpp = true, reason = "user", rule = nil, detail = nil, style = "blend" }
+  local persp = {
+    Desired = function() return { tpp = st.tpp, perspective = st.tpp and "TPP" or "FPP", style = st.style, reason = st.reason,
+                                  rule = st.rule, detail = st.detail, mode = "active" } end,
+    Mode = function() return "active" end,
+    ToggleUser = function() return true end, SetQuickFpp = function() return true end,
+  }
+  local baseGetMod = W.env.GetMod
+  W.env.GetMod = function(n) if n == "utpp_perspective" then return persp end return baseGetMod(n) end
+  local cam = loadCamera(W)
+  withEnv(W, function() W.handlers.onInit() end)
+  frames(W, 3.0)
+  local on0 = countEv(W, "gameActivateTPPRepresentationEvent")
+  check("I2: in third person with the representation on", cam.T.state == "tpp" and on0 >= 1, tostring(on0))
+  st.tpp, st.reason, st.rule, st.detail, st.style = false, "scene", "scene", "SceneTier4", "blend"
+  frames(W, 1.0)
+  check("I2: scene -> first person camera, representation NOT switched off, logged",
+    W.active == "fpp" and cam.T.state == "fpp" and countEv(W, "gameDeactivateTPPRepresentationEvent") == 0
+      and count(W.lines, "TPP representation left on for the scene") == 1)
+  st.detail = "SceneTier3"
+  frames(W, 0.5)
+  check("I2: still no switch-off while the scene runs", countEv(W, "gameDeactivateTPPRepresentationEvent") == 0)
+  -- scene over, the player stays in first person: switched off now, once
+  st.reason, st.rule, st.detail = "user", nil, nil
+  frames(W, 0.5)
+  check("I2: scene over in first person -> representation off once, logged",
+    countEv(W, "gameDeactivateTPPRepresentationEvent") == 1
+      and count(W.lines, "TPP representation off after the scene (V stays in first person)") == 1)
+  frames(W, 0.5)
+  check("I2: no second switch-off", countEv(W, "gameDeactivateTPPRepresentationEvent") == 1)
+  -- back to third person, scene, back to third person: the entry re-sends the activation, nothing switched off
+  st.tpp, st.style = true, "blend"
+  frames(W, 1.5)
+  local on1 = countEv(W, "gameActivateTPPRepresentationEvent")
+  st.tpp, st.reason, st.rule, st.detail = false, "scene", "scene", "SceneTier4"
+  frames(W, 1.0)
+  st.tpp, st.reason, st.rule, st.detail = true, "user", nil, nil
+  frames(W, 1.5)
+  check("I2: return to third person after a scene: activation sent again, no switch-off",
+    cam.T.state == "tpp" and countEv(W, "gameActivateTPPRepresentationEvent") == on1 + 1
+      and countEv(W, "gameDeactivateTPPRepresentationEvent") == 1,
+    string.format("%s on %d -> %d off %d", cam.T.state, on1, countEv(W, "gameActivateTPPRepresentationEvent"),
+      countEv(W, "gameDeactivateTPPRepresentationEvent")))
+  -- an ordinary exit (user toggle) still switches it off at once
+  st.tpp, st.reason = false, "user"
+  frames(W, 1.0)
+  check("I2: ordinary exit still switches the representation off", countEv(W, "gameDeactivateTPPRepresentationEvent") == 2)
+  check("I2: no update errors", cam.stats.errors == 0 and count(W.lines, "update error") == 0)
+  os.remove(settingsFile)
+end
+
 -- ================================================================ J) 0.1.4 over-the-shoulder aim (perspective.aiming = tpp)
 do
   local W = makeWorld()
