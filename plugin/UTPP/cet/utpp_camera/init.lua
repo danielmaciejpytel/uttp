@@ -2812,6 +2812,55 @@ if type(registerForEvent) == "function" then
     M.Log(string.format("scene hand-over: head slot after 1 s: %s", ok and tostring(slot) or "?"))
   end
 
+  -- a dialogue choice (UIInteractions.LastAttemptedChoice, visualizer Dialog: mirror "look at yourself", talking to someone)
+  -- starts its scene ~0.04-0.12 s later. Switched off only in that scene, the representation leaves the mirror reflection
+  -- without a face for the whole visit (in game, apartment mirror 2026-12-14: off before the scene = face intact in every
+  -- run; off in the scene's first frame = no face). So in third person, with scenes shown in first person
+  -- (utpp_perspective scene), the representation goes off and the first-person head goes back at the choice already. When
+  -- no scene takes the view within 1.5 s, the representation comes back (M.StepDialogChoice).
+  function M.ReadLastChoice()
+    local d = GetAllBlackboardDefs().UIInteractions
+    local v = Game.GetBlackboardSystem():Get(d):GetVariant(d.LastAttemptedChoice)
+    if v == nil then return nil end
+    local ch = FromVariant(v)
+    if ch == nil then return nil end
+    return tostring(ch.choiceIdx) .. "|" .. tostring(ch.choice.caption) .. "|" .. tostring(ch.isSuccess),
+      ch.isSuccess == true and tostring(ch.visualizerType):find("Dialog", 1, true) ~= nil
+  end
+  local function scenesInFpp()
+    local p = M.persp
+    return type(p) == "table" and type(p.cfg) == "table" and p.cfg.scene == true
+  end
+  local function setRep(player, on)
+    if G.repOwned == "utpp_body" then
+      return pcall(M.bodyMod.SetTppBody, on, "utpp_camera")
+    end
+    return representation(player, on)
+  end
+  function M.StepDialogChoice(player, clock)
+    local ok, key, dialog = pcall(M.ReadLastChoice)
+    if not ok then key, dialog = nil, false end
+    local changed = key ~= nil and G.choiceKey ~= nil and key ~= G.choiceKey
+    if key ~= nil then G.choiceKey = key end
+    local e = G.earlyRep
+    if e ~= nil then
+      if M.SceneFpp() or not M.T.want or not G.repOwned then
+        G.earlyRep = nil -- the scene took over (rep_off follows as usual) or third person ended
+      elseif clock >= e.until_ then
+        G.earlyRep = nil
+        setRep(player, true)
+        M.Log("dialogue choice: no scene followed - TPP representation back on")
+      end
+      return
+    end
+    if not (changed and dialog and M.T.want and G.repOwned and scenesInFpp()) then return end
+    M.stats.earlyRepOff = (M.stats.earlyRepOff or 0) + 1
+    M.Log("dialogue choice in third person: TPP representation off before the scene")
+    setRep(player, false)
+    G.earlyRep = { until_ = (tonumber(clock) or 0) + 1.5 }
+    M.SceneHeadSwap(clock)
+  end
+
   -- heading lock re-assert. Observed (native GameLook counters every 2 s): notLocked 0 until
   -- a while, then 12432 of 15966 ticks (78 %) and writes 0 for minutes; the lock came back only inside slides. Cause (game
   -- behaviour, fact from the counters + the vanilla set table in utpp_bodyturn.reds): the PSM queues a camera parameter set at
@@ -3829,7 +3878,7 @@ if type(registerForEvent) == "function" then
     M.T.want = want
     M.S = CM.newSolver(M.cfg)
     G.comp, G.fpp, G.playerKey, G.repOwned, G.lockSet, G.present, G.prevBodyYaw = nil, nil, nil, false, false, 0, nil
-    G.sceneHeadCheckAt = nil
+    G.sceneHeadCheckAt, G.earlyRep, G.choiceKey = nil, nil, nil
     G.sf, G.sfOut, G.stanceFast, G.sfN = nil, nil, false, nil -- the new solver's pivot starts on the current stance, so does its stance filter
     G.mshMounted, G.mshN, G.mshSince, G.mshPrev, G.mshLastStep = nil, nil, nil, nil, nil -- mount pivot continuity (new solver: no blend)
     G.nudges, G.relock, G.lockHold, G.lockOwned, G.lockSetName, G.lockSetSeen = nil, nil, nil, nil, nil, nil -- the heading lock re-assert starts again
@@ -4633,6 +4682,7 @@ if type(registerForEvent) == "function" then
       end
       if not poseWriteTpp then M.PoseWriteTpp(false) end
       execute(cmds, player, comp, fpp, res, wctx)
+      M.StepDialogChoice(player, G.clock)
       M.StepSceneHead(G.clock)
       -- game-side TPP signal (also the first frame: clears a stale value after a CET reload)
       M.SignalTpp(M.TppSignalState(M.T), #cmds > 0 and (table.concat(cmds, "+") .. " epoch=" .. M.T.epoch) or M.T.state, G.clock)

@@ -1357,6 +1357,82 @@ do
   os.remove(settingsFile)
 end
 
+-- ================================================================ I3) dialogue choice in third person: representation off before the scene
+do
+  local W = makeWorld()
+  W.psm.LocomotionDetailed = 1
+  local C = loadCore(W)
+  local st = { tpp = true, reason = "user", rule = nil, detail = nil, style = "blend" }
+  local persp = {
+    Desired = function() return { tpp = st.tpp, perspective = st.tpp and "TPP" or "FPP", style = st.style, reason = st.reason,
+                                  rule = st.rule, detail = st.detail, mode = "active" } end,
+    Mode = function() return "active" end,
+    ToggleUser = function() return true end, SetQuickFpp = function() return true end,
+    cfg = { scene = true },
+  }
+  local slot = "tpp"
+  local swaps = 0
+  local body = { SetTppBody = function() return false, "off" end, Enabled = function() return false end, hairShadow = { lastScan = 5 },
+    api = { headSlot = function() return slot end,
+            restoreFppHead = function()
+              if slot ~= "tpp" then return false, "slot " .. slot .. " - left alone" end
+              swaps = swaps + 1; slot = "fpp"; return true, "remove(tpp)=true, inventory had it, add(fpp)=true"
+            end } }
+  local baseGetMod = W.env.GetMod
+  W.env.GetMod = function(n)
+    if n == "utpp_perspective" then return persp end
+    if n == "utpp_body" then return body end
+    return baseGetMod(n)
+  end
+  local cam = loadCamera(W)
+  local choice = { key = "-1||false", dialog = false }
+  cam.ReadLastChoice = function() return choice.key, choice.dialog end
+  withEnv(W, function() W.handlers.onInit() end)
+  frames(W, 3.0)
+  local on0 = countEv(W, "gameActivateTPPRepresentationEvent")
+  check("I3: in third person with the representation on, nothing sent for the initial choice value",
+    cam.T.state == "tpp" and on0 >= 1 and countEv(W, "gameDeactivateTPPRepresentationEvent") == 0)
+  -- a dialogue choice (mirror): off + head back in the same frame, before any scene decision
+  choice.key, choice.dialog = "0|look|true", true
+  frames(W, 1 / 60)
+  check("I3: dialogue choice -> representation off and the first-person head back at once, logged",
+    countEv(W, "gameDeactivateTPPRepresentationEvent") == 1 and swaps == 1
+      and count(W.lines, "dialogue choice in third person: TPP representation off before the scene") == 1,
+    string.format("off %d swaps %d", countEv(W, "gameDeactivateTPPRepresentationEvent"), swaps))
+  -- the scene follows ~0.1 s later: usual scene exit, head already first person
+  frames(W, 0.1)
+  st.tpp, st.reason, st.rule, st.detail, st.style = false, "scene", "scene", "SceneTier4", "blend"
+  frames(W, 2.0)
+  check("I3: the scene then takes over: no second swap, no representation back on",
+    W.active == "fpp" and swaps == 1 and count(W.lines, "first-person head not needed") == 1
+      and countEv(W, "gameActivateTPPRepresentationEvent") == on0 and count(W.lines, "no scene followed") == 0)
+  -- after the scene, a dialogue choice with no scene: the representation comes back after 1.5 s
+  st.tpp, st.reason, st.rule, st.detail = true, "user", nil, nil
+  frames(W, 2.0)
+  slot = "tpp"
+  local on1 = countEv(W, "gameActivateTPPRepresentationEvent")
+  local off1 = countEv(W, "gameDeactivateTPPRepresentationEvent")
+  choice.key = "1|talk|true"
+  frames(W, 1.0)
+  check("I3: choice without a scene: off at once, still off 1 s later",
+    countEv(W, "gameDeactivateTPPRepresentationEvent") == off1 + 1 and countEv(W, "gameActivateTPPRepresentationEvent") == on1)
+  frames(W, 1.0)
+  check("I3: no scene within 1.5 s -> representation back on, logged",
+    countEv(W, "gameActivateTPPRepresentationEvent") == on1 + 1 and count(W.lines, "dialogue choice: no scene followed") == 1
+      and cam.T.state == "tpp")
+  -- a device choice (not Dialog) and a dialogue choice with scenes kept in third person: nothing
+  local off2 = countEv(W, "gameDeactivateTPPRepresentationEvent")
+  choice.key, choice.dialog = "0|open|true", false
+  frames(W, 0.5)
+  persp.cfg.scene = false
+  choice.key, choice.dialog = "0|look2|true", true
+  frames(W, 0.5)
+  check("I3: device choice, or scenes kept in third person: no early switch",
+    countEv(W, "gameDeactivateTPPRepresentationEvent") == off2 and cam.stats.earlyRepOff == 2)
+  check("I3: no update errors", cam.stats.errors == 0 and count(W.lines, "update error") == 0)
+  os.remove(settingsFile)
+end
+
 -- ================================================================ J) 0.1.4 over-the-shoulder aim (perspective.aiming = tpp)
 do
   local W = makeWorld()
