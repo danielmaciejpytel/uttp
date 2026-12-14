@@ -2780,20 +2780,36 @@ if type(registerForEvent) == "function" then
     return not M.T.want and f ~= nil and (f.rule == "scene" or f.reason == "scene")
   end
 
-  -- the representation left on for a scene (rep_off above): a new entry re-sends the activation (flag dropped); in first
-  -- person once the scene is over it is switched off now
-  function M.StepSceneRep(player)
-    if not G.repSceneHeld then return end
-    if CM.trActive(M.T) or M.T.state == "rep_wait" then
-      G.repSceneHeld = nil
-    elseif M.T.state == "fpp" and not M.SceneFpp() then
-      G.repSceneHeld = nil
-      if G.repOwned == true and player ~= nil then
-        representation(player, false)
-        M.Log("TPP representation off after the scene (V stays in first person)")
-      end
-      G.repOwned = false
+  -- scene hand-over of the head item (rep_off above): the first-person head goes back into AttachmentSlots.TppHead now; the
+  -- slot is read back once at G.sceneHeadCheckAt (M.StepSceneHead). The hair shadow proxies of utpp_body follow the slot.
+  local function bodyApi()
+    local b = M.bodyMod
+    return type(b) == "table" and type(b.api) == "table" and b.api or nil
+  end
+  function M.SceneHeadSwap(clock)
+    local api = bodyApi()
+    if not (api and api.restoreFppHead) then
+      M.Log("scene hand-over: head item left to the game (utpp_body api not available)")
+      return false
     end
+    local ok, done, info = pcall(api.restoreFppHead)
+    M.stats.sceneHeadSwaps = (M.stats.sceneHeadSwaps or 0) + 1
+    M.Log(string.format("scene hand-over: first-person head %s - %s", ok and (done and "put back" or "not needed") or "FAILED",
+      tostring(ok and info or done)))
+    if ok and done then
+      local b = M.bodyMod
+      if type(b.hairShadow) == "table" then b.hairShadow.lastScan = nil end -- proxies back on at the next update
+      G.sceneHeadCheckAt = (tonumber(clock) or 0) + 1.0
+    end
+    return ok and done or false
+  end
+  function M.StepSceneHead(clock)
+    if G.sceneHeadCheckAt == nil or (tonumber(clock) or 0) < G.sceneHeadCheckAt then return end
+    G.sceneHeadCheckAt = nil
+    local api = bodyApi()
+    local ok, slot = false, nil
+    if api and api.headSlot then ok, slot = pcall(api.headSlot) end
+    M.Log(string.format("scene hand-over: head slot after 1 s: %s", ok and tostring(slot) or "?"))
   end
 
   -- heading lock re-assert. Observed (native GameLook counters every 2 s): notLocked 0 until
@@ -3765,18 +3781,20 @@ if type(registerForEvent) == "function" then
         if G.repOwned == "utpp_body" then
           pcall(M.bodyMod.SetTppBody, false, "utpp_camera") -- utpp_body keeps game-owned representations itself
           G.repOwned = false
+          if M.SceneFpp() then M.SceneHeadSwap(G.clock) end -- same head item hand-over as below
         elseif G.repOwned then
           if vehicleTppActive(player) then
             M.Log("TPP representation left to the vehicle camera (game owns it)")
             G.repOwned = false
           elseif M.SceneFpp() then
-            -- a scene took the view (mirror, dialogue): the representation stays as it is while the scene runs. Switched off
-            -- inside a scene, V's head was missing in a mirror's reflection for the rest of the visit, while the same switch
-            -- made in free play before the scene left it intact. Off after the scene if V stays in first person
-            -- (M.StepSceneRep); a new third-person entry sends the activation again.
-            G.repSceneHeld = true
-            M.stats.sceneRepHolds = (M.stats.sceneRepHolds or 0) + 1
-            M.Log("TPP representation left on for the scene (switched off after it if V stays in first person)")
+            -- a scene took the view (mirror, dialogue). The deactivation is sent as usual, but sent after the scene started it
+            -- does not swap the head item: the third-person head stayed in AttachmentSlots.TppHead for the whole scene (mirror
+            -- reflection without a face, hair hanging loose). The same event in free play swaps it within ~0.5 s. So the
+            -- first-person head item is put back here as well (utpp_body api.restoreFppHead: only while the slot holds the
+            -- third-person head), and the slot is read back once ~1 s later (M.StepSceneHead).
+            representation(player, false)
+            G.repOwned = false
+            M.SceneHeadSwap(G.clock)
           else
             representation(player, false)
             G.repOwned = false
@@ -3811,7 +3829,7 @@ if type(registerForEvent) == "function" then
     M.T.want = want
     M.S = CM.newSolver(M.cfg)
     G.comp, G.fpp, G.playerKey, G.repOwned, G.lockSet, G.present, G.prevBodyYaw = nil, nil, nil, false, false, 0, nil
-    G.repSceneHeld = nil
+    G.sceneHeadCheckAt = nil
     G.sf, G.sfOut, G.stanceFast, G.sfN = nil, nil, false, nil -- the new solver's pivot starts on the current stance, so does its stance filter
     G.mshMounted, G.mshN, G.mshSince, G.mshPrev, G.mshLastStep = nil, nil, nil, nil, nil -- mount pivot continuity (new solver: no blend)
     G.nudges, G.relock, G.lockHold, G.lockOwned, G.lockSetName, G.lockSetSeen = nil, nil, nil, nil, nil, nil -- the heading lock re-assert starts again
@@ -4611,7 +4629,7 @@ if type(registerForEvent) == "function" then
       end
       if not poseWriteTpp then M.PoseWriteTpp(false) end
       execute(cmds, player, comp, fpp, res, wctx)
-      M.StepSceneRep(player)
+      M.StepSceneHead(G.clock)
       -- game-side TPP signal (also the first frame: clears a stale value after a CET reload)
       M.SignalTpp(M.TppSignalState(M.T), #cmds > 0 and (table.concat(cmds, "+") .. " epoch=" .. M.T.epoch) or M.T.state, G.clock)
       if G.nudges and not freeze and G.clock >= G.nudges[1].t then

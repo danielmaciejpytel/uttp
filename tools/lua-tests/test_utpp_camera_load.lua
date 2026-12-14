@@ -1291,7 +1291,7 @@ do
   os.remove(settingsFile)
 end
 
--- ================================================================ I2) scene exit: the representation stays on during the scene
+-- ================================================================ I2) scene exit: representation off + first-person head item put back
 do
   local W = makeWorld()
   W.psm.LocomotionDetailed = 1
@@ -1303,46 +1303,52 @@ do
     Mode = function() return "active" end,
     ToggleUser = function() return true end, SetQuickFpp = function() return true end,
   }
+  -- utpp_body with body.impl off (Enabled false: the camera sends the representation events itself) and its head api
+  local slot = "tpp"
+  local swaps = 0
+  local body = { SetTppBody = function() return false, "off" end, Enabled = function() return false end, hairShadow = { lastScan = 5 },
+    api = { headSlot = function() return slot end,
+            restoreFppHead = function()
+              if slot ~= "tpp" then return false, "slot " .. slot .. " - left alone" end
+              swaps = swaps + 1; slot = "fpp"; return true, "remove(tpp)=true, inventory had it, add(fpp)=true"
+            end } }
   local baseGetMod = W.env.GetMod
-  W.env.GetMod = function(n) if n == "utpp_perspective" then return persp end return baseGetMod(n) end
+  W.env.GetMod = function(n)
+    if n == "utpp_perspective" then return persp end
+    if n == "utpp_body" then return body end
+    return baseGetMod(n)
+  end
   local cam = loadCamera(W)
   withEnv(W, function() W.handlers.onInit() end)
   frames(W, 3.0)
-  local on0 = countEv(W, "gameActivateTPPRepresentationEvent")
-  check("I2: in third person with the representation on", cam.T.state == "tpp" and on0 >= 1, tostring(on0))
+  check("I2: in third person with the representation on", cam.T.state == "tpp" and countEv(W, "gameActivateTPPRepresentationEvent") >= 1)
   st.tpp, st.reason, st.rule, st.detail, st.style = false, "scene", "scene", "SceneTier4", "blend"
-  frames(W, 1.0)
-  check("I2: scene -> first person camera, representation NOT switched off, logged",
-    W.active == "fpp" and cam.T.state == "fpp" and countEv(W, "gameDeactivateTPPRepresentationEvent") == 0
-      and count(W.lines, "TPP representation left on for the scene") == 1)
+  frames(W, 0.5)
+  check("I2: scene -> representation off and the first-person head put back, logged",
+    W.active == "fpp" and countEv(W, "gameDeactivateTPPRepresentationEvent") == 1 and swaps == 1 and slot == "fpp"
+      and count(W.lines, "scene hand-over: first-person head put back") == 1 and body.hairShadow.lastScan == nil,
+    string.format("off %d swaps %d slot %s", countEv(W, "gameDeactivateTPPRepresentationEvent"), swaps, slot))
+  frames(W, 1.2)
+  check("I2: the head slot is read back once about 1 s later", count(W.lines, "scene hand-over: head slot after 1 s: fpp") == 1)
   st.detail = "SceneTier3"
-  frames(W, 0.5)
-  check("I2: still no switch-off while the scene runs", countEv(W, "gameDeactivateTPPRepresentationEvent") == 0)
-  -- scene over, the player stays in first person: switched off now, once
-  st.reason, st.rule, st.detail = "user", nil, nil
-  frames(W, 0.5)
-  check("I2: scene over in first person -> representation off once, logged",
-    countEv(W, "gameDeactivateTPPRepresentationEvent") == 1
-      and count(W.lines, "TPP representation off after the scene (V stays in first person)") == 1)
-  frames(W, 0.5)
-  check("I2: no second switch-off", countEv(W, "gameDeactivateTPPRepresentationEvent") == 1)
-  -- back to third person, scene, back to third person: the entry re-sends the activation, nothing switched off
-  st.tpp, st.style = true, "blend"
-  frames(W, 1.5)
-  local on1 = countEv(W, "gameActivateTPPRepresentationEvent")
-  st.tpp, st.reason, st.rule, st.detail = false, "scene", "scene", "SceneTier4"
   frames(W, 1.0)
+  check("I2: no second swap or read-back while the scene runs", swaps == 1 and count(W.lines, "scene hand-over: head slot after 1 s") == 1)
+  -- back to third person, then an ordinary exit: no head swap there
   st.tpp, st.reason, st.rule, st.detail = true, "user", nil, nil
   frames(W, 1.5)
-  check("I2: return to third person after a scene: activation sent again, no switch-off",
-    cam.T.state == "tpp" and countEv(W, "gameActivateTPPRepresentationEvent") == on1 + 1
-      and countEv(W, "gameDeactivateTPPRepresentationEvent") == 1,
-    string.format("%s on %d -> %d off %d", cam.T.state, on1, countEv(W, "gameActivateTPPRepresentationEvent"),
-      countEv(W, "gameDeactivateTPPRepresentationEvent")))
-  -- an ordinary exit (user toggle) still switches it off at once
-  st.tpp, st.reason = false, "user"
+  slot = "tpp"
+  st.tpp = false
   frames(W, 1.0)
-  check("I2: ordinary exit still switches the representation off", countEv(W, "gameDeactivateTPPRepresentationEvent") == 2)
+  check("I2: an ordinary exit sends the deactivation only (no head swap)",
+    countEv(W, "gameDeactivateTPPRepresentationEvent") == 2 and swaps == 1)
+  -- the head already first person at a scene exit: left alone
+  st.tpp = true
+  frames(W, 1.5)
+  slot = "fpp"
+  st.tpp, st.reason, st.rule, st.detail = false, "scene", "scene", "SceneTier4"
+  frames(W, 0.5)
+  check("I2: scene exit with the first-person head already in the slot: not needed, no read-back scheduled",
+    swaps == 1 and count(W.lines, "scene hand-over: first-person head not needed") == 1)
   check("I2: no update errors", cam.stats.errors == 0 and count(W.lines, "update error") == 0)
   os.remove(settingsFile)
 end
