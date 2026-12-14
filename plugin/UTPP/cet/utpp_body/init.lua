@@ -230,7 +230,9 @@ M.DEFAULTS = { activationTimeout = 1.0, maxRetries = 3, verifyInterval = 0.5, un
                -- after a player change / unfreeze waits, max logged rounds (then every 10th)
                retryEvery = 5.0, nudgeWindow = 1.0, settle = 0.5, retryLogCap = 10, maxStrategyRounds = 6,
                -- s between repeated sends of the utpp_foot_tpp wrapper value
-               footReassert = 2.0 }
+               footReassert = 2.0,
+               -- s after the character customization menu (mirror) closed before the TPP body is applied again
+               ccSettle = 2.0 }
 
 local Body = {}
 Body.__index = Body
@@ -285,6 +287,8 @@ function Body:ResetEntity()
   self.footSent, self.footNext, self.footRetry = nil, 0, false
   -- the same for the melee wrapper variable utpp_melee_tpp (value = foot AND the mod's animations are the pack in force)
   self.meleeSent, self.meleeNext, self.meleeRetry = nil, 0, false
+  self.repByUtpp = false    -- the TPP representation in force was requested by UTPP (event / toggle / head item)
+  self.cc = nil             -- character customization (mirror) hand-over, see Body:CustomizationStart
 end
 
 -- sets the wrapper variable utpp_melee_tpp, the gate of the UTPP melee clips (archive\utpp_melee_tpp.archive.xl): 1 while the
@@ -638,6 +642,7 @@ function Body:Activate(now, retry, cfg)
   if not ok then self:LogOnce("act", "activate representation FAILED: " .. tostring(err)) end
   if self.api.feature then pcall(self.api.feature, not self.gameFoot) end -- Game Animations on foot: see Body:GameFoot
   self.owner, self.pendingSince = "utpp", now
+  self.repByUtpp = true
   self.stats.activations = self.stats.activations + 1
   if retry then self.stats.retries = self.stats.retries + 1 end
   -- strategy and the TppHead slot state appended (append-only: the earlier text is the prefix)
@@ -651,7 +656,67 @@ function Body:Deactivate(now, why)
   if self.api.feature then pcall(self.api.feature, false) end
   self.stats.deactivations = self.stats.deactivations + 1
   self.owner, self.pendingSince = nil, nil
+  self.repByUtpp = false
   self:Log(string.format("t=%.2f representation deactivate (%s)", now, why))
+end
+
+-- Character customization (mirror "change appearance"): the game rebuilds V's head and hair on the player puppet while the
+-- menu is open. Everything UTPP changed on the puppet goes back first (FPP parts, garments, hair shadow proxies) and a TPP
+-- representation UTPP requested is deactivated, so the game finds its own FPP head in AttachmentSlots.TppHead (UTPP's
+-- head item swap in that slot left V without a head in the mirror). No writes while the menu is open; ccSettle s after it
+-- closed the body is requested again through the usual path (fresh component reads, no cached handles).
+function Body:CustomizationStart(now, why)
+  if self.cc ~= nil and self.cc.active then return false end
+  self.cc = { active = true, since = now, why = why, handed = false }
+  self.stats.customizations = (self.stats.customizations or 0) + 1
+  self:CustomizationHandOver(now)
+  return true
+end
+
+function Body:CustomizationEnd(now, why)
+  local cc = self.cc
+  if cc == nil or not cc.active then return false end
+  cc.active, cc.endAt = false, now
+  self:Log(string.format("t=%.2f character customization closed (%s) - TPP body again in %.1f s", now, tostring(why),
+    self.opt.ccSettle))
+  return true
+end
+
+function Body:CustomizationHandOver(now)
+  local cc = self.cc
+  if cc == nil or cc.handed then return end
+  cc.handed = true
+  local okR, rep = pcall(self.api.repState)
+  rep = okR and rep or "unknown"
+  local had = self:HasChanges()
+  self:RestoreAll(now, "character customization")
+  local shadows = M.ReleaseHairShadow and M.ReleaseHairShadow() or 0
+  local how
+  if self.repByUtpp and rep ~= "fpp" then
+    self:Deactivate(now, "character customization")
+    how = "UTPP representation deactivated"
+  else
+    self.owner, self.pendingSince = nil, nil
+    how = self.repByUtpp and "representation already FPP" or "representation left to the game"
+  end
+  self.retries, self.failed, self.retryAt, self.attempt, self.repOkSince = 0, false, nil, 0, nil
+  self:Log(string.format("t=%.2f character customization opened (%s): head handed to the game - slot=%s, %s, parts %s, "
+    .. "%d hair shadow proxy(ies) back on", now, tostring(cc.why), tostring(rep), how, had and "restored" or "unchanged", shadows))
+end
+
+-- true = the customization hand-over holds this frame (no writes)
+function Body:StepCustomization(now)
+  local cc = self.cc
+  if cc == nil then return false end
+  self:CustomizationHandOver(now)
+  if cc.active or now - (cc.endAt or now) < self.opt.ccSettle then
+    self.rep = "customization"
+    return true
+  end
+  self.cc = nil
+  self.settleUntil, self.nextVerify = nil, 0
+  self:Log(string.format("t=%.2f character customization over - TPP body applied again", now))
+  return false
 end
 
 function Body:RestoreAll(now, why)
@@ -713,6 +778,7 @@ function Body:Step(now)
     self.footSent = nil -- the wrapper value is unknown after a load
     self.meleeSent = nil
   end
+  if self:StepCustomization(now) then return end
   if not self.wanted and self.owner == nil and not self:HasChanges() then
     self:SyncFoot(now, false) -- sends only when the value is unknown or due (no game reads otherwise)
     self.rep = "idle"
@@ -1579,7 +1645,7 @@ function M.Attach(api, opts)
 end
 -- one frame of the vehicle windows (after Body:Step, before Guard:Step); frozen (photo mode / no player) = no step
 function M.StepVehicle(now)
-  if M.veh == nil or M.body == nil or M.body.frozen ~= nil then return nil end
+  if M.veh == nil or M.body == nil or M.body.frozen ~= nil or M.body.cc ~= nil then return nil end
   local reason, hint = M.veh:Step(now)
   if M.guard then M.guard:SetWindow(reason, hint) end
   M.body.fastVerify = reason ~= nil
@@ -1715,6 +1781,23 @@ function M.Nudge(why)
   return M.body:Nudge(M.clock, why or "api")
 end
 function M.SetGameOwned(reason, active) return M.body ~= nil and M.body:SetExternal(reason, active) end
+-- character customization (mirror) open / closed: the game owns V's head meanwhile (Body:CustomizationStart)
+function M.SetCustomization(on, why)
+  if M.body == nil then return false end
+  if on then return M.body:CustomizationStart(M.clock, why or "api") end
+  return M.body:CustomizationEnd(M.clock, why or "api")
+end
+-- menu scenario hooks: the mirror's own scenario opens the hand-over, the return to the idle scenario (every menu close)
+-- ends it. OnLeaveScenario is inherited from MenuScenario_BaseMenu (every menu), so it is not hooked.
+function M.HookCustomization(observe)
+  if type(observe) ~= "function" then return false, "no Observe" end
+  local okE, errE = pcall(observe, "MenuScenario_CharacterCustomizationMirror", "OnEnterScenario",
+    function() pcall(M.SetCustomization, true, "mirror menu") end)
+  local okI, errI = pcall(observe, "MenuScenario_Idle", "OnEnterScenario",
+    function() if M.body ~= nil and M.body.cc ~= nil then pcall(M.SetCustomization, false, "menu closed") end end)
+  if okE and okI then return true, "mirror menu hooked" end
+  return false, tostring(okE and errI or errE)
+end
 function M.Refresh() if M.body then M.body.nextVerify = 0 end return M.body ~= nil end
 function M.GetState() return M.body and M.body:State() or { enabled = M.Enabled(), attached = false } end
 function M.Status()
@@ -1953,6 +2036,16 @@ function M.ApplyHairShadowProxy(comps, logf)
   return changed
 end
 
+-- every proxy this module switched off goes back on now and the cached handles are dropped (the game is about to rebuild
+-- the head: a later Toggle on a stale handle could hit a rebuilt hair). Returns the count. hs.off is left as it is.
+function M.ReleaseHairShadow()
+  local hs = M.hairShadow
+  local n = 0
+  for _, c in ipairs(hs.switched) do if pcall(function() c:Toggle(true) end) then n = n + 1 end end
+  hs.switched, hs.names, hs.lastScan = {}, {}, nil
+  return n
+end
+
 function M.SetHairShadowProxyOff(v)
   M.hairShadow.off = v ~= false
   M.hairShadow.lastScan = nil -- the next update applies / restores at once
@@ -1981,6 +2074,7 @@ end
 -- once a second, only while the third-person head is worn (the game re-enables components on every head / appearance swap)
 function M.StepHairShadow(now)
   local hs = M.hairShadow
+  if M.body ~= nil and M.body.cc ~= nil then return end -- character customization: the game owns the head
   if hs.lastScan ~= nil and now - hs.lastScan < 1.0 then return end
   hs.lastScan = now
   if M.api == nil or M.api.headSlot == nil then return end
@@ -2590,6 +2684,8 @@ if type(registerForEvent) == "function" then
     end
     local okR, errR = pcall(M.RegisterSettings, core)
     M.Attach(M.GameApi())
+    local okH, whyH = M.HookCustomization(Observe or ObserveAfter)
+    if not okH then M.LogLine("[utpp_body] character customization hook FAILED: " .. tostring(whyH)) end
     M.LogLine(string.format("[utpp_body] onInit %s: settings %s, enabled=%s, headGuard=%s, data %s", M.VERSION,
       core and (okR and "via utpp_core" or ("FAILED " .. tostring(errR))) or "defaults (utpp_core missing)",
       tostring(M.Enabled()), tostring(M.HeadGuardEnabled()),

@@ -2321,5 +2321,46 @@ do
     M.ApplyHairShadowProxy({ { GetName = function() error("boom") end }, { GetName = function() return nil end } }, logf) == 0)
 end
 
+-- ---------------------------------------------------------------- character customization (mirror) hand-over
+do
+  local g = mock("female", femaleSet())
+  g.cfg.retry = true
+  g.body:SetWanted(true, "camera")
+  g.run(0.1)
+  check("customization: precondition - UTPP representation active, FPP arm hidden", g.rep == "tpp" and g.body.repByUtpp == true
+    and byName(g.comps, "left_arm").enabled == false)
+  local proxy = { enabled = false }
+  function proxy:Toggle(on) self.enabled = on end
+  M.hairShadow.switched = { proxy }
+  local act0, deact0 = g.act, g.deact
+  check("customization: start accepted once", g.body:CustomizationStart(g.t, "test") == true
+    and g.body:CustomizationStart(g.t, "test") == false)
+  check("customization: UTPP representation deactivated, FPP parts restored, hair proxy back on, handles dropped",
+    g.deact == deact0 + 1 and byName(g.comps, "left_arm").enabled == true and proxy.enabled == true
+    and #M.hairShadow.switched == 0 and g.body.owner == nil, string.format("deact %d", g.deact - deact0))
+  g.process()
+  local toggles0 = g.toggles
+  g.run(3.0)
+  check("customization: no activation and no part write while the menu is open", g.act == act0 and g.toggles == toggles0
+    and g.rep == "fpp" and g.body.rep == "customization")
+  check("customization: end accepted", g.body:CustomizationEnd(g.t, "test") == true and g.body:CustomizationEnd(g.t, "x") == false)
+  g.run(1.5)
+  check("customization: still no activation inside ccSettle", g.act == act0 and g.rep == "fpp")
+  g.run(1.0)
+  check("customization: TPP body applied again after ccSettle (fresh request, parts hidden again)", g.act > act0 and g.rep == "tpp"
+    and g.body.cc == nil and byName(g.comps, "left_arm").enabled == false and g.count("character customization over") == 1)
+  -- a representation the game activated itself is left alone
+  local g2 = mock("female", femaleSet(), { rep = "tpp" })
+  g2.body:SetWanted(true, "camera")
+  g2.run(0.1)
+  local d0 = g2.deact
+  g2.body:CustomizationStart(g2.t, "test")
+  check("customization: a game-owned representation is not deactivated", g2.deact == d0 and g2.body.repByUtpp == false)
+  -- player change (load) inside the menu clears the hand-over
+  g2.key = "p2"
+  g2.run(0.1)
+  check("customization: a player change drops the hand-over", g2.body.cc == nil)
+end
+
 print(string.format("utpp_body offline test: %d passed, %d failed", results.pass, results.fail))
 assert(results.fail == 0, "utpp_body offline test failed")
