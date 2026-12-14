@@ -1406,18 +1406,18 @@ do
   check("I3: the scene then takes over: no second swap, no representation back on",
     W.active == "fpp" and swaps == 1 and count(W.lines, "first-person head not needed") == 1
       and countEv(W, "gameActivateTPPRepresentationEvent") == on0 and count(W.lines, "no scene followed") == 0)
-  -- after the scene, a dialogue choice with no scene: the representation comes back after 1.5 s
+  -- after the scene, an action choice with no scene: the representation comes back after 0.5 s
   st.tpp, st.reason, st.rule, st.detail = true, "user", nil, nil
   frames(W, 2.0)
   slot = "tpp"
   local on1 = countEv(W, "gameActivateTPPRepresentationEvent")
   local off1 = countEv(W, "gameDeactivateTPPRepresentationEvent")
-  choice.key = "1|talk|true"
-  frames(W, 1.0)
-  check("I3: choice without a scene: off at once, still off 1 s later",
+  choice.key = "1|[sit]|true"
+  frames(W, 0.3)
+  check("I3: choice without a scene: off at once, still off 0.3 s later",
     countEv(W, "gameDeactivateTPPRepresentationEvent") == off1 + 1 and countEv(W, "gameActivateTPPRepresentationEvent") == on1)
-  frames(W, 1.0)
-  check("I3: no scene within 1.5 s -> representation back on, logged",
+  frames(W, 0.5)
+  check("I3: no scene within 0.5 s -> representation back on, logged",
     countEv(W, "gameActivateTPPRepresentationEvent") == on1 + 1 and count(W.lines, "dialogue choice: no scene followed") == 1
       and cam.T.state == "tpp")
   -- a device choice (not Dialog) and a dialogue choice with scenes kept in third person: nothing
@@ -1430,6 +1430,14 @@ do
   check("I3: device choice, or scenes kept in third person: no early switch",
     countEv(W, "gameDeactivateTPPRepresentationEvent") == off2 and cam.stats.earlyRepOff == 2)
   check("I3: no update errors", cam.stats.errors == 0 and count(W.lines, "update error") == 0)
+  -- only bracketed action captions of a successful Dialog choice count; a spoken line never switches the body off
+  local vis = "gameinteractionsvisEVisualizerType : Dialog (1)"
+  check("I3: action choice recognised by its bracketed caption",
+    cam.ActionChoice("[przejrzyj się]", vis, true) == true and cam.ActionChoice("  [Usiądź]", vis, true) == true)
+  check("I3: spoken line, failed choice or device choice: not an action choice",
+    cam.ActionChoice("Sam też boksujesz?", vis, true) == false and cam.ActionChoice("[przejrzyj się]", vis, false) == false
+      and cam.ActionChoice("[open]", "gameinteractionsvisEVisualizerType : Device (2)", true) == false
+      and cam.ActionChoice(nil, vis, true) == false)
   os.remove(settingsFile)
 end
 

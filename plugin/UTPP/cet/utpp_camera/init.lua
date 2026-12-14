@@ -2817,7 +2817,14 @@ if type(registerForEvent) == "function" then
   -- without a face for the whole visit (in game, apartment mirror 2026-12-14: off before the scene = face intact in every
   -- run; off in the scene's first frame = no face). So in third person, with scenes shown in first person
   -- (utpp_perspective scene), the representation goes off and the first-person head goes back at the choice already. When
-  -- no scene takes the view within 1.5 s, the representation comes back (M.StepDialogChoice).
+  -- no scene takes the view within 0.5 s, the representation comes back (M.StepDialogChoice).
+  -- Only action choices count: their caption is bracketed ("[przejrzyj się]" at the apartment mirror, 2026-12-14). A spoken
+  -- line ("Sam też boksujesz?") starts no camera scene; switching the representation off there left V without a head for
+  -- 1.5 s at every line of a conversation (in game 2026-12-14 22:28-22:29, "no scene followed" after each line).
+  function M.ActionChoice(caption, visualizer, success)
+    if success ~= true or not tostring(visualizer):find("Dialog", 1, true) then return false end
+    return tostring(caption or ""):match("^%s*%[") ~= nil
+  end
   function M.ReadLastChoice()
     local d = GetAllBlackboardDefs().UIInteractions
     local v = Game.GetBlackboardSystem():Get(d):GetVariant(d.LastAttemptedChoice)
@@ -2825,7 +2832,7 @@ if type(registerForEvent) == "function" then
     local ch = FromVariant(v)
     if ch == nil then return nil end
     return tostring(ch.choiceIdx) .. "|" .. tostring(ch.choice.caption) .. "|" .. tostring(ch.isSuccess),
-      ch.isSuccess == true and tostring(ch.visualizerType):find("Dialog", 1, true) ~= nil
+      M.ActionChoice(ch.choice.caption, ch.visualizerType, ch.isSuccess)
   end
   local function scenesInFpp()
     local p = M.persp
@@ -2857,7 +2864,7 @@ if type(registerForEvent) == "function" then
     M.stats.earlyRepOff = (M.stats.earlyRepOff or 0) + 1
     M.Log("dialogue choice in third person: TPP representation off before the scene")
     setRep(player, false)
-    G.earlyRep = { until_ = (tonumber(clock) or 0) + 1.5 }
+    G.earlyRep = { until_ = (tonumber(clock) or 0) + 0.5 } -- the scene of an action choice starts 0.04-0.12 s after it
     M.SceneHeadSwap(clock)
   end
 
