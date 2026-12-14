@@ -2319,6 +2319,23 @@ do
   M.SetHairShadowProxyOff(true)
   check("hair shadow proxy: components that fail Toggle or have no name are skipped",
     M.ApplyHairShadowProxy({ { GetName = function() error("boom") end }, { GetName = function() return nil end } }, logf) == 0)
+
+  -- the head slot leaves the third-person head (scene / mirror hand-over): the proxies switched off go back on at once
+  local saveApi, saveBody, saveLog = M.api, M.body, M.LogLine
+  local logged = {}
+  M.body, M.LogLine = nil, function(s) logged[#logged + 1] = s end
+  M.hairShadow.switched, M.hairShadow.names, M.hairShadow.lastScan = {}, {}, nil
+  proxy.enabled = true
+  M.ApplyHairShadowProxy({ proxy }, logf)
+  M.api = { headSlot = function() return "fpp" end }
+  M.StepHairShadow(100)
+  check("hair shadow proxy: back on as soon as the head slot is no longer the third-person head",
+    proxy.enabled == true and #M.hairShadow.switched == 0 and #logged == 1 and string.find(logged[1], "slot fpp", 1, true) ~= nil,
+    tostring(logged[1]))
+  M.hairShadow.lastScan = nil
+  M.StepHairShadow(101)
+  check("hair shadow proxy: nothing to restore and no log line on the next FPP pass", #logged == 1)
+  M.api, M.body, M.LogLine = saveApi, saveBody, saveLog
 end
 
 -- ---------------------------------------------------------------- character customization (mirror) hand-over

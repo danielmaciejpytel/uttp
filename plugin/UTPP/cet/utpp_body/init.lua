@@ -2120,7 +2120,15 @@ function M.StepHairShadow(now)
   hs.lastScan = now
   if M.api == nil or M.api.headSlot == nil then return end
   local okS, slot = pcall(M.api.headSlot)
-  if hs.off and not (okS and slot == "tpp") then return end
+  if hs.off and not (okS and slot == "tpp") then
+    -- the third-person head is gone (scene / mirror hand-over, FPP): the proxies go back on at once, so a reflection or the
+    -- game's own head state never inherits UTPP's third-person change
+    if #hs.switched > 0 and okS and slot ~= nil then
+      local n = M.ReleaseHairShadow()
+      M.LogLine(string.format("[utpp_body] hair shadow proxy restored: %d (head slot %s)", n, tostring(slot)))
+    end
+    return
+  end
   M.ApplyHairShadowProxy(playerHeadComponents(), M.LogLine)
 end
 
