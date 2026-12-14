@@ -3787,11 +3787,11 @@ if type(registerForEvent) == "function" then
             M.Log("TPP representation left to the vehicle camera (game owns it)")
             G.repOwned = false
           elseif M.SceneFpp() then
-            -- a scene took the view (mirror, dialogue). The deactivation is sent as usual, but sent after the scene started it
-            -- does not swap the head item: the third-person head stayed in AttachmentSlots.TppHead for the whole scene (mirror
-            -- reflection without a face, hair hanging loose). The same event in free play swaps it within ~0.5 s. So the
-            -- first-person head item is put back here as well (utpp_body api.restoreFppHead: only while the slot holds the
-            -- third-person head), and the slot is read back once ~1 s later (M.StepSceneHead).
+            -- a scene took the view (mirror, dialogue; the exit is a cut, so this runs in the scene's first frame). The
+            -- deactivation alone swaps the head item only ~0.6 s later, and the mirror reflection then stays without a face for
+            -- the whole visit; the first-person head item is put back here at once (utpp_body api.restoreFppHead: only while the
+            -- slot holds the third-person head) and the slot is read back once ~1 s later (M.StepSceneHead). In game (apartment
+            -- mirror, 2026-12-14): cut + swap = face intact; cut without swap, or swap 0.35 s into the scene = no face.
             representation(player, false)
             G.repOwned = false
             M.SceneHeadSwap(G.clock)
@@ -4028,7 +4028,11 @@ if type(registerForEvent) == "function" then
             if not vh.held and want ~= M.T.want then CM.trRequest(M.T, want, "utpp_perspective: " .. tostring(d.reason)) end
             if not want then G.lastFpp = { rule = d.rule, reason = d.reason, detail = d.detail } end
           end
-          cut = d.style == "instant" or d.style == "combat"
+          -- a scene takes the view: cut, so the representation is switched off and the first-person head put back in the
+          -- scene's first frame (rep_off / M.SceneHeadSwap). With the 0.6 s camera blend both came ~0.35 s into the scene and
+          -- a mirror reflection showed V without a face for the whole visit; at the first frame (and with the head item put
+          -- back at once) it is intact - checked in game at the apartment mirror, Male V, 2026-12-14
+          cut = d.style == "instant" or d.style == "combat" or (not want and d.rule == "scene")
         end
       end
       if G.present < 1.5 then blocked, cut = "loading", true

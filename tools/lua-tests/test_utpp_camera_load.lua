@@ -1323,7 +1323,11 @@ do
   frames(W, 3.0)
   check("I2: in third person with the representation on", cam.T.state == "tpp" and countEv(W, "gameActivateTPPRepresentationEvent") >= 1)
   st.tpp, st.reason, st.rule, st.detail, st.style = false, "scene", "scene", "SceneTier4", "blend"
-  frames(W, 0.5)
+  frames(W, 0.05)
+  check("I2: a scene is a cut even with a 'blend' decision: first person, representation off and head put back at once",
+    W.active == "fpp" and countEv(W, "gameDeactivateTPPRepresentationEvent") == 1 and swaps == 1,
+    string.format("%s off %d swaps %d", tostring(W.active), countEv(W, "gameDeactivateTPPRepresentationEvent"), swaps))
+  frames(W, 0.45)
   check("I2: scene -> representation off and the first-person head put back, logged",
     W.active == "fpp" and countEv(W, "gameDeactivateTPPRepresentationEvent") == 1 and swaps == 1 and slot == "fpp"
       and count(W.lines, "scene hand-over: first-person head put back") == 1 and body.hairShadow.lastScan == nil,
