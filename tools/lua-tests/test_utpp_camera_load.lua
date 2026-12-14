@@ -1306,7 +1306,9 @@ do
   -- utpp_body with body.impl off (Enabled false: the camera sends the representation events itself) and its head api
   local slot = "tpp"
   local swaps = 0
+  local intents = {}
   local body = { SetTppBody = function() return false, "off" end, Enabled = function() return false end, hairShadow = { lastScan = 5 },
+    SetFootIntent = function(on) intents[#intents + 1] = on; return true end,
     api = { headSlot = function() return slot end,
             restoreFppHead = function()
               if slot ~= "tpp" then return false, "slot " .. slot .. " - left alone" end
@@ -1322,6 +1324,7 @@ do
   withEnv(W, function() W.handlers.onInit() end)
   frames(W, 3.0)
   check("I2: in third person with the representation on", cam.T.state == "tpp" and countEv(W, "gameActivateTPPRepresentationEvent") >= 1)
+  check("I2: body.impl off: third person on foot reported to utpp_body (UTPP animations on)", intents[#intents] == true, #intents)
   st.tpp, st.reason, st.rule, st.detail, st.style = false, "scene", "scene", "SceneTier4", "blend"
   frames(W, 0.05)
   check("I2: a scene is a cut even with a 'blend' decision: first person, representation off and head put back at once",
@@ -1332,6 +1335,7 @@ do
     W.active == "fpp" and countEv(W, "gameDeactivateTPPRepresentationEvent") == 1 and swaps == 1 and slot == "fpp"
       and count(W.lines, "scene hand-over: first-person head put back") == 1 and body.hairShadow.lastScan == nil,
     string.format("off %d swaps %d slot %s", countEv(W, "gameDeactivateTPPRepresentationEvent"), swaps, slot))
+  check("I2: body.impl off: scene -> third person on foot ended", intents[#intents] == false)
   frames(W, 1.2)
   check("I2: the head slot is read back once about 1 s later", count(W.lines, "scene hand-over: head slot after 1 s: fpp") == 1)
   st.detail = "SceneTier3"
@@ -1345,6 +1349,8 @@ do
   frames(W, 1.0)
   check("I2: an ordinary exit sends the deactivation only (no head swap)",
     countEv(W, "gameDeactivateTPPRepresentationEvent") == 2 and swaps == 1)
+  check("I2: body.impl off: first person -> third person on foot ended, reported again in between",
+    intents[#intents] == false and #intents >= 4, #intents)
   -- the head already first person at a scene exit: left alone
   st.tpp = true
   frames(W, 1.5)
@@ -1372,7 +1378,9 @@ do
   }
   local slot = "tpp"
   local swaps = 0
+  local intents = {}
   local body = { SetTppBody = function() return false, "off" end, Enabled = function() return false end, hairShadow = { lastScan = 5 },
+    SetFootIntent = function(on) intents[#intents + 1] = on; return true end,
     api = { headSlot = function() return slot end,
             restoreFppHead = function()
               if slot ~= "tpp" then return false, "slot " .. slot .. " - left alone" end
@@ -1399,6 +1407,7 @@ do
     countEv(W, "gameDeactivateTPPRepresentationEvent") == 1 and swaps == 1
       and count(W.lines, "dialogue choice in third person: TPP representation off before the scene") == 1,
     string.format("off %d swaps %d", countEv(W, "gameDeactivateTPPRepresentationEvent"), swaps))
+  check("I3: body.impl off: dialogue choice -> third person on foot ended", intents[#intents] == false)
   -- the scene follows ~0.1 s later: usual scene exit, head already first person
   frames(W, 0.1)
   st.tpp, st.reason, st.rule, st.detail, st.style = false, "scene", "scene", "SceneTier4", "blend"
@@ -1420,6 +1429,7 @@ do
   check("I3: no scene within 0.5 s -> representation back on, logged",
     countEv(W, "gameActivateTPPRepresentationEvent") == on1 + 1 and count(W.lines, "dialogue choice: no scene followed") == 1
       and cam.T.state == "tpp")
+  check("I3: body.impl off: representation back on -> third person on foot reported again", intents[#intents] == true)
   -- a device choice (not Dialog) and a dialogue choice with scenes kept in third person: nothing
   local off2 = countEv(W, "gameDeactivateTPPRepresentationEvent")
   choice.key, choice.dialog = "0|open|true", false
@@ -4001,9 +4011,14 @@ local function mountCar(W, tpp)
 end
 do -- CAM-1 T3: own rules, vehicle decision while not held, vehicle camera TPP (driver, state 1)
   local W, _, cam = vehWorld(nil)
+  -- utpp_body with body.impl off: the camera reports third person on foot itself
+  local intents = {}
+  cam.bodyMod = { SetTppBody = function() return false, "off" end, Enabled = function() return false end,
+    SetFootIntent = function(on) intents[#intents + 1] = on; return true end }
   withEnv(W, function() cam.Toggle("key") end)
   frames(W, 1.0)
   check("V: in third person before the mount", cam.T.state == "tpp" and W.active == "utpp")
+  check("V: body.impl off: third person on foot reported", intents[#intents] == true, #intents)
   check("V: vehicle API version 2", cam.VehicleApiVersion == 2 and type(cam.TakeForVehicleExit) == "function")
   local fppA, deact = W.fpp.activations, W.utpp.deactivations
   mountCar(W, true)
@@ -4015,10 +4030,12 @@ do -- CAM-1 T3: own rules, vehicle decision while not held, vehicle camera TPP (
   check("V CAM-1 T3: first person state, utppCamera deactivated, TPP signal off", cam.T.state == "fpp"
     and W.utpp.deactivations == deact + 1 and W.tppCalls[#W.tppCalls] == false, cam.T.state)
   check("V CAM-1 T3: representation left to the vehicle camera", count(W.lines, "TPP representation left to the vehicle camera") == 1)
+  check("V CAM-1 T3: body.impl off: in the vehicle third person on foot ended", intents[#intents] == false)
   -- out of the vehicle: third person again (own rules)
   W.veh, W.psm.Vehicle = nil, 0
   frames(W, 1.0)
   check("V: after the ride the camera re-enters third person", cam.T.state == "tpp")
+  check("V: body.impl off: after the ride third person on foot reported again", intents[#intents] == true)
   -- negative: the vehicle camera reports first person -> FPP camera as before
   fppA = W.fpp.activations
   mountCar(W, false)
@@ -4041,6 +4058,7 @@ do -- CAM-1 T3: own rules, vehicle decision while not held, vehicle camera TPP (
   withEnv(W, function() cam.Toggle("key") end)
   frames(W, 1.0)
   check("V on foot: toggle to first person activates the FPP camera", W.fpp.activations == fppA + 1 and cam.T.state == "fpp")
+  check("V on foot: body.impl off: first person -> third person on foot ended", intents[#intents] == false)
   check("V: no update errors (T3)", cam.stats.errors == 0 and count(W.lines, "update error") == 0)
   os.remove(settingsFile)
 end
@@ -4052,6 +4070,9 @@ do -- CAM-1 T4 + CAM-2 (2) + CAM-6 (3) with a utpp_perspective stub
     Mode = function() return "active" end, ToggleUser = function() return true end, SetQuickFpp = function(d) return d end,
   }
   local W, _, cam = vehWorld(persp)
+  local intents = {}
+  cam.bodyMod = { SetTppBody = function() return false, "off" end, Enabled = function() return false end,
+    SetFootIntent = function(on) intents[#intents + 1] = on; return true end }
   st.tpp, st.reason = true, "user"
   frames(W, 1.2)
   check("V: third person through the perspective stub", cam.T.state == "tpp" and W.active == "utpp")
@@ -4072,6 +4093,7 @@ do -- CAM-1 T4 + CAM-2 (2) + CAM-6 (3) with a utpp_perspective stub
     and count(W.lines, "view left to the game's vehicle camera (no FPP activation), body released, TPP signal off, "
       .. "Deactivate(0.40) ok") == 1, table.concat(W.lines, " | "))
   frames(W, 0.5)
+  check("V CAM-1 T4: body.impl off: hand-over to the vehicle camera -> third person on foot ended", intents[#intents] == false, #intents)
   check("V CAM-1 T4: no FPP camera activation, no second Deactivate (blend not cut), TPP signal off", W.fpp.activations == fppA
     and #W.deactBlends == nD + 1 and W.utpp.activations == nA and W.tppCalls[#W.tppCalls] == false and cam.G.use == nil
     and cam.T.state == "fpp", string.format("fppA %d->%d deact %d->%d", fppA, W.fpp.activations, nD, #W.deactBlends))
@@ -4105,6 +4127,7 @@ do -- CAM-1 T4 + CAM-2 (2) + CAM-6 (3) with a utpp_perspective stub
   check("V CAM-2: pending ops run on the next frame: full body requested, TPP signal on, no cam_on enter from the eyes",
     cam.vh.pending == nil and countEv(W, "gameActivateTPPRepresentationEvent") == nRep + 1 and W.tppCalls[#W.tppCalls] == true
     and count(W.lines, "enter epoch=") == nEnter and W.fpp.activations == fppA, table.concat(W.lines, " | "))
+  check("V CAM-2: body.impl off: exit take-over -> third person on foot reported", intents[#intents] == true)
   frames(W, 0.2)
   local wp1 = W.utppWorld()
   check("V CAM-2: override pose and FOV kept while held", CM.dist(wp1, CM.v3(100, 44.5, 12.2)) < 1e-6 and math.abs(W.utpp.fov - 48) < 1e-6)

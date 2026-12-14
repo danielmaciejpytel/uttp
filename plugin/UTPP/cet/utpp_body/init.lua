@@ -18,6 +18,7 @@
 -- Public API (camera module):  local body = GetMod("utpp_body")
 --   body.SetTppBody(true|false [, reason]) -> accepted, why   body.IsTppBody()   body.GetState()   body.Refresh()
 --   body.SetGameOwned(reason, true|false)   (e.g. "mirror": the game owns the representation while active)
+--   body.SetFootIntent(true|false [, why])   (third person on foot, reported by the camera whether or not body.impl is on)
 --   body.Enabled()   body.Status()   body.Dump()  (logs every player mesh component with its class; for the probe)
 -- Settings (utpp_core tab "UTPP" > "Body visibility"): body.impl ("Use UTPP body visibility": on | off, default
 -- on), body.hideFpp, body.showTpp, body.garments, body.garmentOffsets, body.headGuard (head guard around
@@ -88,8 +89,9 @@
 --   (in the UTPP archive) lets the ANY -> tpp_securitycam_hacking edge fire only while the variable is not set.
 --   Sent from Body:Step before any activation branch (the graph edge needs the variable in place first), on change, again after a
 --   player change / unfreeze and every opt.footReassert s (a reloaded player starts with every wrapper at 0). It stays 1 through
---   vehicle rides and scenes (the set is the same locomotion set, only its rank changes), 0 for FPP, a disabled setting and
---   game-owned take-over. The legacy utpp_camera fallback (representation() without utpp_body) does not set it.
+--   vehicle rides and scenes (the set is the same locomotion set, only its rank changes), 0 for FPP and game-owned take-over.
+--   With body.impl off the camera switches the representation itself and reports third person on foot through
+--   SetFootIntent; the wrapper variables follow that report (Body:FootWanted), so body.impl changes only what is visible.
 local M = { VERSION = "0.1.11" }
 
 -- ================================================================ helpers
@@ -242,6 +244,7 @@ function M.NewBody(api, cfg, opts)
   local b = setmetatable({ api = api, cfgFn = cfg, opt = {} }, Body)
   for k, v in pairs(M.DEFAULTS) do b.opt[k] = (opts and opts[k] ~= nil) and opts[k] or v end
   b.wanted, b.wantReason = false, nil
+  b.footIntent = false -- third person on foot reported by the camera (used for the wrapper variables while body.impl is off)
   b.external = {}
   b.loggedOnce, b.unknownLogged, b.unknownSuppressed = {}, 0, 0
   b.stats = { activations = 0, deactivations = 0, retries = 0, handovers = 0, hidden = 0, shown = 0, reapplied = 0,
@@ -293,8 +296,8 @@ function Body:ResetEntity()
   self.cc = nil             -- character customization (mirror) hand-over, see Body:CustomizationStart
 end
 
--- sets the wrapper variable utpp_melee_tpp, the gate of the UTPP melee clips (archive\utpp_melee_tpp.archive.xl): 1 while the
--- UTPP body is wanted on foot (the value of utpp_foot_tpp) and the Game Animations pack is not in force (cfg.packGame), so the
+-- sets the wrapper variable utpp_melee_tpp, the gate of the UTPP melee clips (archive\utpp_melee_tpp.archive.xl): 1 while V is
+-- in third person on foot (the value of utpp_foot_tpp) and the Game Animations pack is not in force (cfg.packGame), so the
 -- game's own melee animations play with that pack. Same cadence and failure handling as the foot variable; no api entry
 -- (older scripts) = nothing is sent.
 function Body:SyncMelee(now, want)
@@ -334,6 +337,27 @@ function Body:SyncFoot(now, want)
     if ok then self:LogOnce("footnoplayer", "utpp_foot_tpp not sent yet (no player); retrying")
     else self:LogOnce("footfail", "utpp_foot_tpp send FAILED: " .. tostring(res)) end
   end
+end
+
+-- the value of the wrapper variables (utpp_foot_tpp, and utpp_melee_tpp before the pack gate): third person on foot and no vanilla
+-- take-over of control (security camera keeps its own behaviour). With body.impl on: the body request itself (wanted). With it
+-- off: the camera's report (SetFootIntent), so the animations do not depend on the body visibility setting. gameReason = the
+-- reason already read this frame, false = not read yet.
+function Body:FootWanted(cfg, wanted, gameReason)
+  local on
+  if cfg.enabled then on = wanted == true else on = self.footIntent == true end
+  if not on then return false end
+  if gameReason == false then gameReason = self:GameReason() end
+  return not (gameReason and string.find(gameReason, "takeover", 1, true))
+end
+
+function Body:SetFootIntent(on, why)
+  on = on and true or false
+  if self.footIntent ~= on then
+    self.footIntent = on
+    self:Log(string.format("t=%.2f third person on foot %s (%s)", self.now or 0, on and "reported" or "ended", tostring(why or "api")))
+  end
+  return true
 end
 
 function Body:Cfg()
@@ -814,7 +838,8 @@ function Body:Step(now)
   self:StepHeadCheck(now)
   if self:StepCustomization(now) then return end
   if not self.wanted and self.owner == nil and not self:HasChanges() then
-    self:SyncFoot(now, false) -- sends only when the value is unknown or due (no game reads otherwise)
+    -- sends only when the value is unknown or due (no game reads otherwise)
+    self:SyncFoot(now, self:FootWanted(cfg, false, false))
     self.rep = "idle"
     return
   end
@@ -828,7 +853,7 @@ function Body:Step(now)
   local wanted = self.wanted and cfg.enabled -- setting off -> treated like FPP (restore + release)
   -- before any activation below (the graph edge ANY -> tpp_securitycam_hacking needs the variable in place first);
   -- a vanilla take-over of control (security camera) keeps its own behaviour
-  self:SyncFoot(now, wanted and not (gameReason and string.find(gameReason, "takeover", 1, true)))
+  self:SyncFoot(now, self:FootWanted(cfg, wanted, gameReason))
   -- before the activation branch (Activate applies the feature with this value)
   local gameFoot = self:GameFoot(cfg, wanted, gameReason)
   if gameFoot ~= (self.gameFoot == true) then
@@ -1816,6 +1841,11 @@ function M.SetTppBody(on, reason)
   return true
 end
 function M.IsTppBody() return M.body ~= nil and M.body.wanted end
+-- utpp_camera: V is in third person on foot (true at the representation on, false at its off), whether or not body.impl is on
+function M.SetFootIntent(on, why)
+  if M.body == nil then return false end
+  return M.body:SetFootIntent(on, why)
+end
 -- utpp_camera (aim / zoom enter and exit) and any caller: verify the parts now, re-arm a given-up request
 function M.Nudge(why)
   if M.body == nil then return false, "not attached" end

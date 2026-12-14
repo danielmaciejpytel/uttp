@@ -2174,6 +2174,77 @@ do
   check("melee variable: mutation [pack ignored] is caught", lastOf(gm.melee) ~= 0)
 end
 
+-- the wrapper variables do not depend on the body visibility setting (body.impl): with it off the camera reports third person on
+-- foot (SetFootIntent) and the UTPP third-person animations follow that report; with it on only the body request counts
+do
+  local function setup(Mod)
+    local g = mock("female", femaleSet())
+    g.melee = {}
+    g.body.api.meleeTpp = function(on) g.melee[#g.melee + 1] = on and 1 or 0; return true end
+    if Mod then g.body = Mod.NewBody(g.body.api, function() return g.cfg end) end
+    return g
+  end
+  local function lastOf(t) return t[#t] end
+  local function lastFoot(g) return g.foot[#g.foot] and g.foot[#g.foot].v end
+  local g = setup()
+  g.cfg.enabled = false
+  g.run(0.3)
+  check("intent, body.impl off: first person (no report) -> foot 0, melee 0", lastFoot(g) == 0 and lastOf(g.melee) == 0)
+  g.body:SetFootIntent(true, "test")
+  g.run(0.1)
+  check("intent, body.impl off: third person on foot -> foot 1, melee 1, no activation by utpp_body",
+    lastFoot(g) == 1 and lastOf(g.melee) == 1 and g.act == 0 and g.body.wanted == false, tostring(lastOf(g.melee)))
+  g.cfg.packGame = true
+  g.run(0.1)
+  check("intent, body.impl off: Game Animations pack -> melee 0, foot stays 1", lastOf(g.melee) == 0 and lastFoot(g) == 1)
+  g.cfg.packGame = false
+  g.run(0.1)
+  g.reason = "takeover"
+  g.run(0.1)
+  check("intent, body.impl off: take-over of control -> foot 0, melee 0 (early-out path)", lastFoot(g) == 0 and lastOf(g.melee) == 0)
+  g.reason = nil
+  g.run(0.1)
+  check("intent, body.impl off: take-over over -> 1 again", lastFoot(g) == 1 and lastOf(g.melee) == 1)
+  -- vehicle hand-over, scene, first person: the camera ends the report at its representation off
+  g.body:SetFootIntent(false, "test")
+  g.run(0.1)
+  check("intent, body.impl off: report ended (vehicle / scene / first person) -> foot 0, melee 0", lastFoot(g) == 0 and lastOf(g.melee) == 0)
+  check("intent: report changes logged", g.count("third person on foot reported") == 1 and g.count("third person on foot ended") == 1)
+  -- body.impl on: the report is ignored, only the body request counts (behaviour as before)
+  local e = setup()
+  e.body:SetFootIntent(true, "test")
+  e.run(0.3)
+  check("intent, body.impl on: a report without a body request -> 0", lastFoot(e) == 0 and lastOf(e.melee) == 0)
+  e.body:SetFootIntent(false, "test")
+  e.body:SetWanted(true, "test")
+  e.run(0.3)
+  check("intent, body.impl on: a body request without a report -> 1", lastFoot(e) == 1 and lastOf(e.melee) == 1 and e.act == 1)
+  -- module api: accepted while body.impl is off (SetTppBody is refused then)
+  local saved = { M.body, M.core, M.settings.enabled }
+  M.core, M.settings.enabled = nil, false
+  M.body = M.NewBody(g.body.api, M.Config)
+  local okSet = M.SetFootIntent(true, "module test")
+  local okTpp = M.SetTppBody(true, "module test")
+  check("intent: M.SetFootIntent accepted with body.impl off, M.SetTppBody refused", okSet == true and M.body.footIntent == true
+    and okTpp == false and M.body.wanted == false)
+  M.body = nil
+  check("intent: M.SetFootIntent without an attached body -> false", M.SetFootIntent(true) == false)
+  M.body, M.core, M.settings.enabled = saved[1], saved[2], saved[3]
+  -- mutation: the old gate (body request AND setting) is caught
+  local src = assert(io.open(UTPP_BODY_PATH, "rb")):read("*a")
+  local from = "  if cfg.enabled then on = wanted == true else on = self.footIntent == true end"
+  local a, b = src:find(from, 1, true)
+  assert(a and not src:find(from, b + 1, true), "mutation anchor must exist exactly once")
+  registerForEvent = nil
+  local Mut = assert(loadstring(src:sub(1, a - 1) .. "  on = cfg.enabled and wanted == true" .. src:sub(b + 1), "=utpp_body_mutant"))()
+  registerForEvent = savedRegister
+  local gm = setup(Mut)
+  gm.cfg.enabled = false
+  gm.body:SetFootIntent(true, "test")
+  gm.run(0.3)
+  check("intent: mutation [animations follow body.impl] is caught", lastOf(gm.melee) ~= 1)
+end
+
 -- ---------------------------------------------------------------- Game Animations pack on foot: the representation feature
 -- The game's player graph animates V on foot only while the anim feature TPPRepresentation.IsActive is off; with the pack in
 -- force UTPP keeps it off on foot (every frame) and leaves it alone in a vehicle and while the game owns the representation.
