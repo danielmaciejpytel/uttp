@@ -20,9 +20,13 @@
 // 94 .. 100 % of all frames and moves only under the game's own release / landing / melee graph clips. Bones whose length has two or more
 // authored values (Neck 0.154 / 0.174 m, LeftArm / RightArm 0.159 m +- 6 .. 13 %, LeftShoulder / RightShoulder) are NOT on the list.
 //
-// Reference lengths are learned per armed rig instance (the rig pointer identifies the body: male V never gets female lengths) as the mode
-// of the lengths over calls whose records are the full motion matching pose (FullMotionPose: early mapping owner, published weight and
-// upper / lower body scales >= kLearnMinScale, so no upper-body game mask, no partial blend and no FK-owner game pose before the blend).
+// Reference lengths are learned per armed rig instance and per body as the mode of the lengths over calls whose records are the full
+// motion matching pose of the motion driver for the live body (FullMotionPose: early mapping owner, driver source, the pose's body equal
+// to the reported body, published weight and upper / lower body scales >= kLearnMinScale, so no upper-body game mask, no partial blend
+// and no FK-owner game pose before the blend). Host poses are never learned from: the host publishes the shared base database (boot pose,
+// the pose while the body's database loads), whose bone lengths are not those of either body. A change of the reported body (another body
+// after character customisation, or none after a detach) forgets the learned lengths and learning starts again; each driver bundle belongs
+// to one body, so its lengths are the body's lengths.
 // The mode also ignores the short squash of the motion matching landing clips (Spine1 .. Spine3 about -25 % for about 0.3 s). Until a
 // bone has kLearnMinSamples samples and one cluster holds at least kLearnMinShare of them, that bone is left alone; the correction fades
 // in only once every bone of the list is learned (fail closed). A rig other than the armed player rig is never learned from or written.
@@ -110,12 +114,16 @@ inline Rig ResolveRig(std::span<const uint64_t> aHashes)
 
 // ------------------------------------------------------------------------------------------------ learning
 
-// True when the records the FK pass receives are the full motion matching pose: the early mapping stage wrote it (aOwner 0; the FK owner
-// runs this guard before its own blend, so it sees the game pose), at full published weight, with no upper-body game mask and no melee
-// full-body hand-back. Only such calls are learned from. Non-finite input is false.
-inline bool FullMotionPose(uint32_t aOwner, float aWeight, float aUpperScale, float aLowerScale)
+// True when the records the FK pass receives are the full motion matching pose of the live body: the early mapping stage wrote it (aOwner
+// 0; the FK owner runs this guard before its own blend, so it sees the game pose), the motion driver supplied it (aSource
+// integ::kPoseSourceDriver; a host pose comes from the shared base database), the pose's body (aPoseBody, snapshot bodyType) is the
+// reported live body (aLiveBody, 0 woman / 1 man; unknown never matches), at full published weight, with no upper-body game mask and no
+// melee full-body hand-back. Only such calls are learned from. Non-finite input is false.
+inline bool FullMotionPose(uint32_t aOwner, uint32_t aSource, int32_t aPoseBody, int32_t aLiveBody, float aWeight, float aUpperScale,
+                           float aLowerScale)
 {
-    return aOwner == 0 && aWeight >= kLearnMinScale && aUpperScale >= kLearnMinScale && aLowerScale >= kLearnMinScale;
+    return aOwner == 0 && aSource == integ::kPoseSourceDriver && aLiveBody >= 0 && aPoseBody == aLiveBody && aWeight >= kLearnMinScale &&
+           aUpperScale >= kLearnMinScale && aLowerScale >= kLearnMinScale;
 }
 
 struct Cluster
@@ -306,6 +314,8 @@ struct LearnedMsg
     uint32_t generation = 0;
     uint64_t rigPtr = 0;
     float ref[kBones] = {};
+    int32_t body = -1; // body the lengths were learned for (0 woman / 1 man)
+    uint32_t pad = 0;
 };
 static_assert(sizeof(LearnedMsg) % 4 == 0);
 
@@ -314,17 +324,20 @@ inline integ::SeqlockBuffer<RigMsg> g_rig;
 inline std::atomic<bool> g_rigOk{false};
 inline std::atomic<uint32_t> g_generation{0};   // bumped by every arm / disarm: the FK side starts learning again
 inline std::atomic<bool> g_fading{false};       // the FK side's fade weight is above 0 (a switch-off still fades out)
-inline std::atomic<bool> g_learned{false};      // every bone of the current generation is learned (reset by arm / disarm)
+inline std::atomic<bool> g_learned{false};      // every bone of the current generation and body is learned (reset by arm / disarm / body change)
 inline std::atomic<int64_t> g_lastWriteTicks{0};
 inline integ::SeqlockBuffer<EpisodeMsg> g_episodeMsg;
 inline integ::SeqlockBuffer<LearnedMsg> g_learnedMsg;
 // diagnostics (relaxed)
 inline std::atomic<uint64_t> g_calls{0}, g_writes{0}, g_busySkips{0}, g_episodes{0};
 
+inline constexpr int32_t kBodyNotSeen = -2; // State::body before the first call of a generation
+
 // FK-thread state; one call at a time owns it (g_busy).
 struct State
 {
     uint32_t generation = 0;
+    int32_t body = kBodyNotSeen; // reported live body the learner belongs to
     Learner learn;
     float fade = 0.0f;
     int64_t lastTicks = 0;
@@ -398,9 +411,12 @@ inline void EndEpisode(State& aS)
 
 // The whole FK-stage pass (FkHook.cpp ApplyMotionMatching, after the seated neck cut): third person only (aPerspectiveAllows), the armed
 // player rig only. aMotionOwns = the motion matching pose is published with a weight above 0 (log only); aFullMotionPose = the records
-// are the full motion matching pose (FullMotionPose; the only learning calls); aOwner = 0 early mapping stage, 1 FK stage (log only). Returns true when records were written. No allocation, no locks (a busy state skips the call), no logging.
+// are the full motion matching pose of the live body (FullMotionPose; the only learning calls); aOwner = 0 early mapping stage, 1 FK stage
+// (log only); aLiveBody = the reported body (integ::KnownBody, every call): when it differs from the body the learner belongs to, the
+// learned lengths are forgotten and learning starts again (fail closed until relearned). Returns true when records were written. No
+// allocation, no locks (a busy state skips the call), no logging.
 inline bool FkPass(uint8_t* aBones, uint32_t aCount, void* aRig, int64_t aNowTicks, int64_t aTps, bool aPerspectiveAllows,
-                   bool aMotionOwns, bool aFullMotionPose, uint32_t aOwner)
+                   bool aMotionOwns, bool aFullMotionPose, uint32_t aOwner, int32_t aLiveBody)
 {
     if (!aBones || aTps <= 0 || !Active())
         return false;
@@ -418,6 +434,17 @@ inline bool FkPass(uint8_t* aBones, uint32_t aCount, void* aRig, int64_t aNowTic
         EndEpisode(s);
         s = State{};
         s.generation = m.generation;
+        g_learned.store(false, std::memory_order_relaxed);
+    }
+    if (s.body != aLiveBody)
+    {
+        // another body (or none): lengths learned for the previous one are never reused
+        EndEpisode(s);
+        const int64_t lastTicks = s.lastTicks;
+        s = State{};
+        s.generation = m.generation;
+        s.body = aLiveBody;
+        s.lastTicks = lastTicks;
         g_learned.store(false, std::memory_order_relaxed);
     }
     g_calls.fetch_add(1, std::memory_order_relaxed);
@@ -444,6 +471,7 @@ inline bool FkPass(uint8_t* aBones, uint32_t aCount, void* aRig, int64_t aNowTic
             lm.seq = ++g_learnedSeq;
             lm.generation = m.generation;
             lm.rigPtr = m.rigPtr;
+            lm.body = s.body;
             for (int k = 0; k < kBones; ++k)
                 lm.ref[k] = s.learn.bone[k].ref;
             g_learnedMsg.Publish(lm);
@@ -513,8 +541,8 @@ inline void DrainLog(void (*aLog)(const char*))
     if (g_learnedMsg.Read(lm) && lm.seq != s_learnedSeen)
     {
         s_learnedSeen = lm.seq;
-        int n = std::snprintf(line, sizeof(line), "UTPP RIGLEN learned rig=%llu gen=%u", static_cast<unsigned long long>(lm.rigPtr),
-                              lm.generation);
+        int n = std::snprintf(line, sizeof(line), "UTPP RIGLEN learned rig=%llu gen=%u body=%d", static_cast<unsigned long long>(lm.rigPtr),
+                              lm.generation, lm.body);
         for (int k = 0; k < kBones && n > 0 && n < int(sizeof(line)) - 32; ++k)
             n += std::snprintf(line + n, sizeof(line) - size_t(n), " %.*s=%.4f", int(kBoneNames[k].size()), kBoneNames[k].data(),
                                static_cast<double>(lm.ref[k]));

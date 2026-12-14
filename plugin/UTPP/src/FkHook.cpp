@@ -561,23 +561,27 @@ void ApplyMotionMatching(uint8_t* aDesc, void* aRig, uint32_t aCount, int64_t aN
     // (spine, neck, head, legs, feet, forearms, hands) is not lengthened beyond V's own length band, so a game clip that pulls the joints
     // apart (a released vault / slide) cannot stretch V's body; shortening (authored squash) is left alone. Same stage and rules as
     // the seated neck cut: the pose the FK pass receives, every write owner, third person only; lengths learned only from calls that
-    // carry the full motion matching pose of this rig (early mapping owner, published weight and body scales at 1: the snapshot is read
-    // only until the lengths are learned). FK thread only (about 18 square roots per call); one relaxed load while the setting is off.
+    // carry the motion driver's full motion matching pose of this rig and of the reported body (early mapping owner, driver source -
+    // never a host pose of the shared base database -, published weight and body scales at 1: the snapshot is read only until the
+    // lengths are learned). The reported body reaches the pass on every call: a body change forgets the learned lengths. FK thread only
+    // (about 18 square roots per call); one relaxed load while the setting is off.
     faultreport::Enter(faultreport::Layer::RigLength);
     if (mm::riglength::rt::Active())
     {
         const bool rigLenAllows = g_hot.perspectiveWrite.Allows(aNow, g_hot.perspectiveWriteMaxAge.load(std::memory_order_relaxed));
         const bool rigLenMotionOwns = g_hot.mmActive.load(std::memory_order_acquire);
         const uint32_t rigLenOwner = earlyruntime::CurrentOwner() == earlyruntime::Owner::FK ? 1u : 0u;
+        const int32_t rigLenBody = mm::integ::KnownBody();
         bool rigLenFullPose = false;
         if (rigLenOwner == 0 && rigLenMotionOwns && rigLenAllows && mm::riglength::rt::Learning())
         {
             mm::integ::PoseSnapshot rigLenSnap;
             rigLenFullPose = g_mmPose.Read(rigLenSnap) && rigLenSnap.rig == reinterpret_cast<uint64_t>(aRig) &&
-                             mm::riglength::FullMotionPose(rigLenOwner, rigLenSnap.weight, rigLenSnap.upperScale, rigLenSnap.lowerScale);
+                             mm::riglength::FullMotionPose(rigLenOwner, rigLenSnap.source, rigLenSnap.bodyType, rigLenBody, rigLenSnap.weight,
+                                                           rigLenSnap.upperScale, rigLenSnap.lowerScale);
         }
         if (mm::riglength::rt::FkPass(*reinterpret_cast<uint8_t**>(aDesc + kDescBonesOff), aCount, aRig, aNow, util::QpcFrequency(),
-                                      rigLenAllows, rigLenMotionOwns, rigLenFullPose, rigLenOwner))
+                                      rigLenAllows, rigLenMotionOwns, rigLenFullPose, rigLenOwner, rigLenBody))
         {
             mm::corewrite::Mark(mm::corewrite::kRigLength);
             if (zeroWriterRecompute)

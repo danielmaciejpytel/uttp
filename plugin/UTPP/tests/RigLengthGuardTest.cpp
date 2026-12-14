@@ -1,6 +1,7 @@
 // Rig length guard (src/mm/RigLengthGuard.hpp): band, rig resolution, learning (fail closed), limiter (direction kept, rotations and
 // in-band bones bit for bit), the FK-stage runtime pass (armed rig only, perspective, fade, re-arm) and a released slide recorded on
-// female V (local Spine1 / Spine2 / Spine3 records of the motion matching pose and of the game's slide at its peak).
+// female V (local Spine1 / Spine2 / Spine3 records of the motion matching pose and of the game's slide at its peak), and learning only
+// from driver poses of the reported body (never from host poses of the base database; a body change forgets the learned lengths).
 
 #include <cmath>
 #include <cstdio>
@@ -46,6 +47,8 @@ std::vector<uint64_t> RigHashes()
     return h;
 }
 constexpr uint32_t kCount = 2 + rl::kBones + 2;
+constexpr uint32_t kHost = integ::kPoseSourceHost, kDriver = integ::kPoseSourceDriver;
+constexpr int32_t kLiveBody = 0; // the recorded poses below are female V's
 inline uint32_t Slot(int aListIndex) { return 2u + uint32_t(aListIndex); }
 
 float* Rec(std::vector<uint8_t>& aB, uint32_t aIndex) { return reinterpret_cast<float*>(aB.data() + size_t(aIndex) * integ::kGameBoneStride); }
@@ -174,12 +177,16 @@ void TestLearn()
         Check(land.ready && std::fabs(land.ref - kTrue) < 1e-6f, "learn: 20 % landing squash at -25 % -> the true length", land.ref);
     }
     // learning gate: only the full motion matching pose of the early mapping stage is learned from
-    Check(rl::FullMotionPose(0, 1.0f, 1.0f, 1.0f), "gate: mapping owner, full weight, no mask -> learned from");
-    Check(!rl::FullMotionPose(1, 1.0f, 1.0f, 1.0f), "gate: FK owner (game pose before the blend) -> not learned from");
-    Check(!rl::FullMotionPose(0, 1.0f, 0.0f, 1.0f), "gate: upper-body game mask (melee / fists guard) -> not learned from");
-    Check(!rl::FullMotionPose(0, 1.0f, 1.0f, 0.5f), "gate: melee full body hand-back -> not learned from");
-    Check(!rl::FullMotionPose(0, 0.6f, 1.0f, 1.0f), "gate: partial weight blend -> not learned from");
-    Check(!rl::FullMotionPose(0, std::nanf(""), 1.0f, 1.0f), "gate: non-finite weight -> not learned from");
+    Check(rl::FullMotionPose(0, kDriver, kLiveBody, kLiveBody, 1.0f, 1.0f, 1.0f), "gate: mapping owner, full weight, no mask -> learned from");
+    Check(!rl::FullMotionPose(1, kDriver, kLiveBody, kLiveBody, 1.0f, 1.0f, 1.0f), "gate: FK owner (game pose before the blend) -> not learned from");
+    Check(!rl::FullMotionPose(0, kDriver, kLiveBody, kLiveBody, 1.0f, 0.0f, 1.0f), "gate: upper-body game mask (melee / fists guard) -> not learned from");
+    Check(!rl::FullMotionPose(0, kDriver, kLiveBody, kLiveBody, 1.0f, 1.0f, 0.5f), "gate: melee full body hand-back -> not learned from");
+    Check(!rl::FullMotionPose(0, kDriver, kLiveBody, kLiveBody, 0.6f, 1.0f, 1.0f), "gate: partial weight blend -> not learned from");
+    Check(!rl::FullMotionPose(0, kDriver, kLiveBody, kLiveBody, std::nanf(""), 1.0f, 1.0f), "gate: non-finite weight -> not learned from");
+    Check(!rl::FullMotionPose(0, kHost, kLiveBody, kLiveBody, 1.0f, 1.0f, 1.0f), "gate: host pose (shared base database) -> not learned from");
+    Check(!rl::FullMotionPose(0, kDriver, 0, 1, 1.0f, 1.0f, 1.0f), "gate: driver pose of another body than the live one -> not learned from");
+    Check(!rl::FullMotionPose(0, kDriver, -1, -1, 1.0f, 1.0f, 1.0f), "gate: live body not reported -> not learned from");
+    Check(rl::FullMotionPose(0, kDriver, 1, 1, 1.0f, 1.0f, 1.0f), "gate: driver pose of the live male body -> learned from");
 }
 
 rl::Learner Learned()
@@ -287,7 +294,7 @@ void TestRuntime()
     // off: inactive, nothing written, nothing learned
     {
         std::vector<uint8_t> b = RecordedPose(kMmSpine);
-        Check(!rt::Active() && !rt::FkPass(b.data(), kCount, rig, now, kTps, true, true, true, 0), "runtime: setting off -> inactive");
+        Check(!rt::Active() && !rt::FkPass(b.data(), kCount, rig, now, kTps, true, true, true, 0, kLiveBody), "runtime: setting off -> inactive");
     }
     rt::SetEnabled(true);
     Check(rt::Active(), "runtime: setting on + armed rig -> active");
@@ -295,14 +302,14 @@ void TestRuntime()
     {
         std::vector<uint8_t> b = RecordedPose(kSlideSpine), copy = b;
         now += kFrame;
-        Check(!rt::FkPass(b.data(), kCount, rig, now, kTps, true, false, false, 0) && b == copy, "runtime: nothing learned -> slide left alone");
+        Check(!rt::FkPass(b.data(), kCount, rig, now, kTps, true, false, false, 0, kLiveBody) && b == copy, "runtime: nothing learned -> slide left alone");
     }
     // another rig (not the armed player rig) is never learned from or written
     for (uint32_t i = 0; i < 2 * rl::kLearnMinSamples; ++i)
     {
         std::vector<uint8_t> b = RecordedPose(kMmSpine);
         now += kFrame;
-        rt::FkPass(b.data(), kCount, &otherRig, now, kTps, true, true, true, 0);
+        rt::FkPass(b.data(), kCount, &otherRig, now, kTps, true, true, true, 0, kLiveBody);
     }
     Check(rt::g_state.learn.readyCount == 0, "runtime: a foreign rig is not learned from", rt::g_state.learn.readyCount);
     // first person (perspective denied): not learned, not written
@@ -310,7 +317,7 @@ void TestRuntime()
     {
         std::vector<uint8_t> b = RecordedPose(kMmSpine);
         now += kFrame;
-        rt::FkPass(b.data(), kCount, rig, now, kTps, false, true, true, 0);
+        rt::FkPass(b.data(), kCount, rig, now, kTps, false, true, true, 0, kLiveBody);
     }
     Check(rt::g_state.learn.readyCount == 0, "runtime: first person is not learned from");
     // game-owned frames (motion weight 0) are not learned from
@@ -318,7 +325,7 @@ void TestRuntime()
     {
         std::vector<uint8_t> b = RecordedPose(kMmSpine);
         now += kFrame;
-        rt::FkPass(b.data(), kCount, rig, now, kTps, true, false, false, 0);
+        rt::FkPass(b.data(), kCount, rig, now, kTps, true, false, false, 0, kLiveBody);
     }
     Check(rt::g_state.learn.readyCount == 0, "runtime: game-owned frames are not learned from");
     // motion weight 1 under the upper-body game mask (fists guard / melee): the game melee graph's Spine1-3 at +8 % for 2.5 x the
@@ -326,12 +333,12 @@ void TestRuntime()
     {
         float s8[rl::kBones];
         for (int k = 0; k < rl::kBones; ++k) s8[k] = (k >= 1 && k <= 3) ? 1.08f : 1.0f;
-        const bool masked = rl::FullMotionPose(0, 1.0f, 0.0f, 1.0f);
+        const bool masked = rl::FullMotionPose(0, kDriver, kLiveBody, kLiveBody, 1.0f, 0.0f, 1.0f);
         for (uint32_t i = 0; i < 5 * rl::kLearnMinSamples / 2; ++i)
         {
             std::vector<uint8_t> b = Pose(s8);
             now += kFrame;
-            rt::FkPass(b.data(), kCount, rig, now, kTps, true, true, masked, 0);
+            rt::FkPass(b.data(), kCount, rig, now, kTps, true, true, masked, 0, kLiveBody);
         }
         Check(rt::g_state.learn.readyCount == 0 && !rt::g_learned.load(), "runtime: masked +8 % frames freeze no reference",
               rt::g_state.learn.readyCount);
@@ -346,13 +353,13 @@ void TestRuntime()
             s3[1] = 0.97f + 0.03f * float(i % 3);
             std::vector<uint8_t> b = Pose(s3);
             now += kFrame;
-            rt::FkPass(b.data(), kCount, rig, now, kTps, true, true, true, 0);
+            rt::FkPass(b.data(), kCount, rig, now, kTps, true, true, true, 0, kLiveBody);
         }
         Check(rt::g_state.learn.readyCount == uint32_t(rl::kBones) - 1 && rt::g_state.fade == 0.0f && !rt::g_learned.load(),
               "runtime: one bone not learned -> fade stays 0", rt::g_state.fade);
         std::vector<uint8_t> b = RecordedPose(kSlideSpine), copy = b;
         now += kFrame;
-        Check(!rt::FkPass(b.data(), kCount, rig, now, kTps, true, false, false, 0) && b == copy, "runtime: partly learned -> slide left alone");
+        Check(!rt::FkPass(b.data(), kCount, rig, now, kTps, true, false, false, 0, kLiveBody) && b == copy, "runtime: partly learned -> slide left alone");
         Check(!rl::rt::WindowWanted(now, kTps, false), "runtime: partly learned -> no skin helper window on the game's pose");
         // keep learning until Spine1 is ready: the fade starts on that call, at most one step
         bool stepOk = true;
@@ -360,7 +367,7 @@ void TestRuntime()
         {
             std::vector<uint8_t> bm = Pose();
             now += kFrame;
-            rt::FkPass(bm.data(), kCount, rig, now, kTps, true, true, true, 0);
+            rt::FkPass(bm.data(), kCount, rig, now, kTps, true, true, true, 0, kLiveBody);
             if (rt::g_state.learn.readyCount == uint32_t(rl::kBones))
                 stepOk = rt::g_state.fade <= (float(kFrame) / float(kTps)) / rl::kFadeSeconds + 1e-5f;
         }
@@ -376,7 +383,7 @@ void TestRuntime()
     {
         std::vector<uint8_t> b = RecordedPose(kMmSpine), copy = b;
         now += kFrame;
-        rt::FkPass(b.data(), kCount, rig, now, kTps, true, true, true, 0);
+        rt::FkPass(b.data(), kCount, rig, now, kTps, true, true, true, 0, kLiveBody);
         mmSame = mmSame && b == copy;
     }
     Check(rt::g_state.learn.readyCount == uint32_t(rl::kBones), "runtime: learned from the motion matching pose", rt::g_state.learn.readyCount);
@@ -398,9 +405,9 @@ void TestRuntime()
         {
             std::vector<uint8_t> bg = Pose(sg), cg = bg, bm = Pose(sm), cm = bm;
             now += kFrame;
-            same = same && !rt::FkPass(bg.data(), kCount, rig, now, kTps, true, true, true, 0) && bg == cg;
+            same = same && !rt::FkPass(bg.data(), kCount, rig, now, kTps, true, true, true, 0, kLiveBody) && bg == cg;
             now += kFrame;
-            same = same && !rt::FkPass(bm.data(), kCount, rig, now, kTps, true, f % 2 == 0, false, 0) && bm == cm;
+            same = same && !rt::FkPass(bm.data(), kCount, rig, now, kTps, true, f % 2 == 0, false, 0, kLiveBody) && bm == cm;
         }
         Check(same, "runtime: fists guard x0.81 and melee x1.08 left bit for bit");
     }
@@ -409,7 +416,7 @@ void TestRuntime()
     {
         std::vector<uint8_t> b = RecordedPose(kSlideSpine), copy = b;
         now += kFrame;
-        Check(rt::FkPass(b.data(), kCount, rig, now, kTps, true, false, false, 0), "runtime: slide frame written");
+        Check(rt::FkPass(b.data(), kCount, rig, now, kTps, true, false, false, 0, kLiveBody), "runtime: slide frame written");
         float worst = 0.0f;
         bool rot = true;
         for (int k = 1; k <= 3; ++k)
@@ -426,7 +433,7 @@ void TestRuntime()
     {
         std::vector<uint8_t> b = RecordedPose(kMmSpine);
         now += kFrame;
-        rt::FkPass(b.data(), kCount, rig, now, kTps, true, true, true, 0);
+        rt::FkPass(b.data(), kCount, rig, now, kTps, true, true, true, 0, kLiveBody);
         rt::EpisodeMsg e;
         Check(rt::g_episodeMsg.Read(e) && e.seq == episodeSeqBefore + 1 && e.bone == 3 && e.ratioMax > 1.70f && e.calls == 1 && e.gameOwned == 1,
               "runtime: one episode message (worst bone Spine3)", e.ratioMax);
@@ -441,7 +448,7 @@ void TestRuntime()
         {
             std::vector<uint8_t> b = RecordedPose(kSlideSpine);
             now += kFrame;
-            rt::FkPass(b.data(), kCount, rig, now, kTps, true, false, false, 0);
+            rt::FkPass(b.data(), kCount, rig, now, kTps, true, false, false, 0, kLiveBody);
             const float len = Len(b, Slot(3));
             const float raw = std::sqrt(kSlideSpine[2].t[0] * kSlideSpine[2].t[0] + kSlideSpine[2].t[1] * kSlideSpine[2].t[1] +
                                         kSlideSpine[2].t[2] * kSlideSpine[2].t[2]);
@@ -462,11 +469,11 @@ void TestRuntime()
         {
             std::vector<uint8_t> b = RecordedPose(kSlideSpine);
             now += kFrame;
-            rt::FkPass(b.data(), kCount, rig, now, kTps, true, false, false, 0);
+            rt::FkPass(b.data(), kCount, rig, now, kTps, true, false, false, 0, kLiveBody);
         }
         std::vector<uint8_t> b = RecordedPose(kSlideSpine), copy = b;
         now += kFrame;
-        Check(!rt::Active() && !rt::FkPass(b.data(), kCount, rig, now, kTps, true, false, false, 0) && b == copy,
+        Check(!rt::Active() && !rt::FkPass(b.data(), kCount, rig, now, kTps, true, false, false, 0, kLiveBody) && b == copy,
               "runtime: switched off -> faded out and inactive");
         rt::SetEnabled(true);
     }
@@ -475,11 +482,128 @@ void TestRuntime()
         rt::OnArmed(rig, hashes);
         std::vector<uint8_t> b = RecordedPose(kSlideSpine), copy = b;
         now += kFrame;
-        Check(!rt::FkPass(b.data(), kCount, rig, now, kTps, true, false, false, 0) && b == copy && rt::g_state.learn.readyCount == 0,
+        Check(!rt::FkPass(b.data(), kCount, rig, now, kTps, true, false, false, 0, kLiveBody) && b == copy && rt::g_state.learn.readyCount == 0,
               "runtime: re-arm forgets the learned lengths");
     }
     rt::OnDisarmed();
     Check(!rt::Active(), "runtime: disarmed -> inactive");
+    rt::SetEnabled(false);
+}
+
+// Lengths of the shared base database pose (constant on every frame; every bone) and of male V's rig (spine, neck, head and legs measured,
+// forearms and hands plausible). Before the source gate male V learned the base lengths from the host's boot / loading poses and then
+// limited his own spine and Neck1 to 1.15 x those.
+constexpr float kBaseLen[rl::kBones] = {0.0860f, 0.0595f, 0.0781f, 0.1029f, 0.0538f, 0.0621f, 0.0767f, 0.0767f, 0.4311f,
+                                        0.4311f, 0.4690f, 0.4690f, 0.1717f, 0.1717f, 0.2904f, 0.2904f, 0.2753f, 0.2753f};
+constexpr float kMaleLen[rl::kBones] = {0.1025f, 0.0745f, 0.0940f, 0.1199f, 0.0790f, 0.0691f, 0.0830f, 0.0830f, 0.4429f,
+                                        0.4429f, 0.4251f, 0.4251f, 0.1984f, 0.1984f, 0.3049f, 0.3049f, 0.2891f, 0.2891f};
+
+// A pose with the given absolute lengths (aT = 0 -> aA, 1 -> aB).
+std::vector<uint8_t> PoseLen(const float (&aA)[rl::kBones], const float (&aB)[rl::kBones], float aT)
+{
+    float s[rl::kBones];
+    for (int k = 0; k < rl::kBones; ++k)
+        s[k] = (aA[k] + aT * (aB[k] - aA[k])) / kRef[k];
+    return Pose(s);
+}
+
+void TestSourceAndBody()
+{
+    namespace rt = rl::rt;
+    constexpr int64_t kTps = 10000000;
+    constexpr int64_t kFrame = kTps / 60;
+    constexpr int32_t kMale = 1, kFemale = 0;
+    int64_t now = 2000 * kTps;
+    int dummyRig = 0;
+    void* rig = &dummyRig;
+    rt::SetEnabled(true);
+    rt::OnArmed(rig, RigHashes());
+    // one FK call as the detour makes it: the learning flag from the published pose's source and body
+    auto call = [&](std::vector<uint8_t>& aB, uint32_t aSource, int32_t aPoseBody, int32_t aLiveBody) {
+        now += kFrame;
+        const bool full = rl::FullMotionPose(0, aSource, aPoseBody, aLiveBody, 1.0f, 1.0f, 1.0f);
+        return rt::FkPass(aB.data(), kCount, rig, now, kTps, true, true, full, 0, aLiveBody);
+    };
+    // (a) host phase (boot pose, then the base path while the male database loads) at full weight for twice the minimum sample count:
+    // never learned from, nothing written
+    bool hostSame = true;
+    for (uint32_t i = 0; i < 2 * rl::kLearnMinSamples; ++i)
+    {
+        std::vector<uint8_t> b = PoseLen(kBaseLen, kBaseLen, 0.0f), copy = b;
+        hostSame = !call(b, kHost, kMale, kMale) && b == copy && hostSame;
+    }
+    Check(rt::g_state.learn.readyCount == 0 && !rt::g_learned.load(), "source: host poses of the base database are never learned from",
+          rt::g_state.learn.readyCount);
+    Check(hostSame, "source: host poses left bit for bit");
+    // (b) the driver's hand-in from the last host pose (8 blended frames, driver source), then the male driver pose: the references end at
+    // the male lengths
+    for (int f = 1; f <= 8; ++f)
+    {
+        std::vector<uint8_t> b = PoseLen(kBaseLen, kMaleLen, float(f) / 9.0f);
+        call(b, kDriver, kMale, kMale);
+    }
+    for (uint32_t i = 0; i < rl::kLearnMinSamples + 10 && !rt::g_learned.load(); ++i)
+    {
+        std::vector<uint8_t> b = PoseLen(kMaleLen, kMaleLen, 0.0f);
+        call(b, kDriver, kMale, kMale);
+    }
+    float worst = 0.0f;
+    for (int k = 0; k < rl::kBones; ++k)
+        worst = std::fmax(worst, std::fabs(rt::g_state.learn.bone[k].ref - kMaleLen[k]));
+    Check(rt::g_learned.load() && worst < 1e-5f, "source: host, blended hand-in, driver -> references = the male lengths", worst);
+    {
+        rt::LearnedMsg lm;
+        Check(rt::g_learnedMsg.Read(lm) && lm.body == kMale && std::fabs(lm.ref[4] - 0.0790f) < 1e-5f, "source: learned message names the male body");
+    }
+    // the male pose itself is never shortened (Neck1 0.0790 against a base reference of 0.0538 was limited to 0.0619)
+    {
+        for (int f = 0; f < 10; ++f) // fade complete
+        {
+            std::vector<uint8_t> b = PoseLen(kMaleLen, kMaleLen, 0.0f);
+            call(b, kDriver, kMale, kMale);
+        }
+        std::vector<uint8_t> b = PoseLen(kMaleLen, kMaleLen, 0.0f), copy = b;
+        Check(!call(b, kDriver, kMale, kMale) && b == copy && rt::g_state.fade == 1.0f, "source: male pose bit for bit once learned");
+        // a host pose after learning (another boot pose) is not learned from and does not change the references
+        std::vector<uint8_t> h = PoseLen(kBaseLen, kBaseLen, 0.0f);
+        call(h, kHost, kMale, kMale);
+        Check(std::fabs(rt::g_state.learn.bone[4].ref - 0.0790f) < 1e-6f, "source: a later host pose keeps the male references");
+    }
+    // (c) body change (character customisation to the female body, same rig): the male lengths are forgotten at once, fail closed
+    {
+        float st[rl::kBones];
+        for (float& v : st) v = 1.7f;
+        std::vector<uint8_t> b = Pose(st), copy = b;
+        Check(!call(b, kDriver, kMale, kFemale) && b == copy && rt::g_state.learn.readyCount == 0 && !rt::g_learned.load() &&
+                  rt::g_state.fade == 0.0f,
+              "body: a body change forgets the learned lengths (stretch left alone)");
+        // the male bundle's poses still published while the female one loads: not the live body, not learned from
+        for (uint32_t i = 0; i < 2 * rl::kLearnMinSamples; ++i)
+        {
+            std::vector<uint8_t> m = PoseLen(kMaleLen, kMaleLen, 0.0f);
+            call(m, kDriver, kMale, kFemale);
+        }
+        Check(rt::g_state.learn.readyCount == 0, "body: driver poses of the previous body are not learned from", rt::g_state.learn.readyCount);
+        for (uint32_t i = 0; i < rl::kLearnMinSamples + 10 && !rt::g_learned.load(); ++i)
+        {
+            std::vector<uint8_t> f = Pose();
+            call(f, kDriver, kFemale, kFemale);
+        }
+        float worstF = 0.0f;
+        for (int k = 0; k < rl::kBones; ++k)
+            worstF = std::fmax(worstF, std::fabs(rt::g_state.learn.bone[k].ref - kRef[k]));
+        Check(rt::g_learned.load() && worstF < 1e-5f, "body: relearned from the new body's driver poses", worstF);
+        // a detach reports no body: forgotten again, and nothing is learned until a body is reported
+        std::vector<uint8_t> u = Pose();
+        call(u, kDriver, kFemale, -1);
+        for (uint32_t i = 0; i < 2 * rl::kLearnMinSamples; ++i)
+        {
+            std::vector<uint8_t> f = Pose();
+            call(f, kDriver, -1, -1);
+        }
+        Check(rt::g_state.learn.readyCount == 0 && !rt::g_learned.load(), "body: unknown body -> forgotten, nothing learned");
+    }
+    rt::OnDisarmed();
     rt::SetEnabled(false);
 }
 } // namespace
@@ -491,6 +615,7 @@ int main()
     TestLearn();
     TestApply();
     TestRuntime();
+    TestSourceAndBody();
     if (g_fail)
     {
         std::printf("RigLengthGuardTest: %d FAIL\n", g_fail);
