@@ -1730,6 +1730,12 @@ function M.BodyModule()
   if ok and en then return b end
   return nil
 end
+-- tells utpp_body that V is in third person on foot (representation on) or not, also while its body visibility is off: the
+-- third-person animations follow this, not the body visibility setting. No-op without utpp_body or with an older one.
+function M.FootIntent(on, why)
+  local b = M.bodyMod
+  if type(b) == "table" and type(b.SetFootIntent) == "function" then pcall(b.SetFootIntent, on, why or "utpp_camera") end
+end
 -- utpp_perspective (when present) owns the perspective decision
 function M.Perspective()
   local p = M.persp
@@ -3671,6 +3677,7 @@ if type(registerForEvent) == "function" then
           G.nudges = { { t = G.clock + 0.4, why = "after full body" }, { t = G.clock + 0.9, why = "after full body" } }
         end
         if M.rt.body then
+          M.FootIntent(true)
           local B = M.BodyModule()
           if B then
             local okB, acc, why = pcall(B.SetTppBody, true, "utpp_camera")
@@ -3739,6 +3746,7 @@ if type(registerForEvent) == "function" then
         G.use = nil
       elseif c == "rep_off" then
         G.nudges = nil
+        M.FootIntent(false)
         if G.repOwned == "utpp_body" then
           pcall(M.bodyMod.SetTppBody, false, "utpp_camera") -- utpp_body keeps game-owned representations itself
           G.repOwned = false
@@ -3865,6 +3873,7 @@ if type(registerForEvent) == "function" then
       pcall(function()
         if G.fpp then G.fpp:Activate(0, M.rt.audio) end
         if G.comp then G.comp:Deactivate(0, false) end
+        M.FootIntent(false, "utpp_camera shutdown")
         if G.repOwned == "utpp_body" then pcall(M.bodyMod.SetTppBody, false, "utpp_camera shutdown")
         elseif G.repOwned and G.player then representation(G.player, false) end
         setHeadingLock(G.fpp, false)
