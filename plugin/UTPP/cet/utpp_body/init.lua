@@ -263,6 +263,8 @@ end
 -- per-entity state (cleared when the player entity changes: load, respawn)
 function Body:ResetEntity()
   self.owner = nil          -- nil | "utpp" | "game"
+  self.itemHead = false     -- UTPP put the TPP head item into AttachmentSlots.TppHead itself (strategy "item")
+  self.headCheckAt, self.headCheckWhy = nil, nil -- TppHead slot read back once after the item head was undone
   self.pendingSince = nil   -- time of the last activation request
   self.retries = 0
   self.failed = false
@@ -633,6 +635,7 @@ function Body:Activate(now, retry, cfg)
     self.stats.items = self.stats.items + 1
     if self.api.equipTppHead then
       local okI, res, why = pcall(self.api.equipTppHead)
+      if okI and res then self.itemHead = true end
       extra = " (head item " .. ((okI and res) and ("equipped: " .. tostring(why)) or ("FAILED: " .. short(okI and why or res))) .. ")"
     else
       extra = " (no head item api)"
@@ -651,6 +654,7 @@ function Body:Activate(now, retry, cfg)
 end
 
 function Body:Deactivate(now, why)
+  self:ReleaseItemHead(now, why)
   local ok, err = pcall(self.api.deactivateRep)
   if not ok then self:LogOnce("deact", "deactivate representation FAILED: " .. tostring(err)) end
   if self.api.feature then pcall(self.api.feature, false) end
@@ -658,6 +662,34 @@ function Body:Deactivate(now, why)
   self.owner, self.pendingSince = nil, nil
   self.repByUtpp = false
   self:Log(string.format("t=%.2f representation deactivate (%s)", now, why))
+end
+
+-- The "item" strategy puts the TPP head item into AttachmentSlots.TppHead by hand, outside the game's representation
+-- state: the deactivate event does not swap it back, so a scene / the mirror kept the hand-placed TPP head (no head in
+-- the mirror, hair drawn as a huge curtain after a hair change). Every hand-over undoes it: the FPP head item goes back
+-- into the slot, and the slot is read back once ~1 s later.
+function Body:ReleaseItemHead(now, why)
+  if not self.itemHead then return false end
+  self.itemHead = false
+  local info
+  if self.api.restoreFppHead then
+    local ok, res, detail = pcall(self.api.restoreFppHead)
+    info = ok and ((res and "done: " or "not done: ") .. tostring(detail)) or ("FAILED: " .. short(res))
+  else
+    info = "no api"
+  end
+  self.stats.itemHeadUndone = (self.stats.itemHeadUndone or 0) + 1
+  self.headCheckAt, self.headCheckWhy = now + 1.0, why
+  self:Log(string.format("t=%.2f head item undone (%s): FPP head back in the slot - %s", now, tostring(why), info))
+  return true
+end
+
+function Body:StepHeadCheck(now)
+  if self.headCheckAt == nil or now < self.headCheckAt then return end
+  local okS, slot = pcall(self.api.headSlot or self.api.repState)
+  self:Log(string.format("t=%.2f head slot after the hand-over (%s): %s", now, tostring(self.headCheckWhy),
+    okS and tostring(slot) or "?"))
+  self.headCheckAt, self.headCheckWhy = nil, nil
 end
 
 -- Character customization (mirror "change appearance"): the game rebuilds V's head and hair on the player puppet while the
@@ -691,8 +723,9 @@ function Body:CustomizationHandOver(now)
   local had = self:HasChanges()
   self:RestoreAll(now, "character customization")
   local shadows = M.ReleaseHairShadow and M.ReleaseHairShadow() or 0
+  local released = self:ReleaseItemHead(now, "character customization")
   local how
-  if self.repByUtpp and rep ~= "fpp" then
+  if self.repByUtpp and (rep ~= "fpp" or released) then
     self:Deactivate(now, "character customization")
     how = "UTPP representation deactivated"
   else
@@ -778,6 +811,7 @@ function Body:Step(now)
     self.footSent = nil -- the wrapper value is unknown after a load
     self.meleeSent = nil
   end
+  self:StepHeadCheck(now)
   if self:StepCustomization(now) then return end
   if not self.wanted and self.owner == nil and not self:HasChanges() then
     self:SyncFoot(now, false) -- sends only when the value is unknown or due (no game reads otherwise)
@@ -788,6 +822,7 @@ function Body:Step(now)
   local okR, rep = pcall(api.repState)
   rep = (okR and (rep == "tpp" or rep == "fpp")) and rep or "unknown"
   self.rep = rep
+  if self.itemHead and rep == "fpp" then self.itemHead = false end -- the game swapped the head back itself
   local gameReason = self:GameReason()
   self.gameReason = gameReason
   local wanted = self.wanted and cfg.enabled -- setting off -> treated like FPP (restore + release)
@@ -882,7 +917,13 @@ function Body:Step(now)
       if gameReason then
         self.owner = "game"
         self.stats.handovers = self.stats.handovers + 1
-        self:Log("representation handed over to the game (" .. gameReason .. ") - not deactivated")
+        if self:ReleaseItemHead(now, gameReason) then
+          -- the hand-placed head is gone: the game's representation state starts from FPP, as with body.impl off
+          pcall(self.api.deactivateRep)
+          self:Log("representation handed over to the game (" .. gameReason .. ") - head item undone, deactivate sent")
+        else
+          self:Log("representation handed over to the game (" .. gameReason .. ") - not deactivated")
+        end
       elseif rep == "fpp" then
         self.owner, self.pendingSince = nil, nil
       else
@@ -2341,6 +2382,20 @@ function M.GameApi()
     error("cannot build the ItemID of " .. rec)
   end
   M.ItemIdOf = itemId
+  -- undo of equipTppHead: Items.PlayerFppHead back into AttachmentSlots.TppHead (only while a TPP head sits there)
+  api.restoreFppHead = function()
+    local ts, p = Game.GetTransactionSystem(), player()
+    local slot = TweakDBID.new("AttachmentSlots.TppHead")
+    local before = api.headSlot()
+    if before ~= "tpp" then return false, "slot " .. tostring(before) .. " - left alone" end
+    local id = itemId("Items.PlayerFppHead")
+    local removed = ts:RemoveItemFromSlot(p, slot, true, true, true)
+    local had = ts:HasItem(p, id)
+    if not had then ts:GiveItem(p, id, 1) end
+    local added = ts:AddItemToSlot(p, slot, id)
+    return added ~= false, string.format("remove(tpp)=%s, inventory %s, add(fpp)=%s", tostring(removed),
+      had and "had it" or "given", tostring(added))
+  end
   -- TppHead slot: "tpp" | "fpp" | "empty" | "spawning" (the TPP head of V's gender is being spawned) | "other"
   api.headSlot = function()
     slotTppHead = slotTppHead or TweakDBID.new("AttachmentSlots.TppHead")

@@ -2362,5 +2362,56 @@ do
   check("customization: a player change drops the hand-over", g2.body.cc == nil)
 end
 
+-- ---------------------------------------------------------------- hand-placed TPP head item undone at every hand-over
+-- (2.51 male V, log 17:49: events ignored, retry 3 put Items.PlayerMaTppHead into the slot by hand; the deactivate event
+-- does not swap that one back, so the mirror scene kept it - no head in the mirror, hair as a curtain)
+local function itemHeadMock()
+  local g = mock("male", maleSet())
+  g.cfg.retry = true
+  g.inSlot, g.restores = false, 0
+  g.body.api.equipTppHead = function() g.inSlot = true; return true, "mock item" end
+  g.body.api.restoreFppHead = function() g.restores = g.restores + 1; g.inSlot = false; g.rep = "fpp"; return true, "mock fpp" end
+  local process = g.process
+  g.process = function()
+    process()
+    if g.inSlot then g.rep = "tpp" end -- the deactivate event leaves a hand-placed head in place
+  end
+  g.ignoreActivate = true
+  g.body:SetWanted(true, "camera")
+  g.run(4.0)
+  g.ignoreActivate = false
+  g.run(0.5)
+  return g
+end
+do
+  local g = itemHeadMock()
+  check("item head: precondition - retry 3 placed the head by hand, slot tpp", g.body.itemHead == true and g.rep == "tpp"
+    and g.count("via item") == 1, table.concat(g.logs, " | "))
+  local d0 = g.deact
+  g.reason = "scene"
+  g.body:SetWanted(false, "camera released")
+  g.run(0.2)
+  check("item head: scene hand-over puts the FPP head back and sends deactivate", g.restores == 1 and g.deact == d0 + 1
+    and g.body.itemHead == false and g.rep == "fpp" and g.count("head item undone (scene)") == 1
+    and g.count("head item undone, deactivate sent") == 1, table.concat(g.logs, " | "))
+  g.run(1.2)
+  check("item head: slot read back once after the hand-over", g.count("head slot after the hand-over (scene): fpp") == 1)
+end
+do
+  local g = itemHeadMock()
+  g.body:CustomizationStart(g.t, "mirror menu")
+  g.process()
+  check("item head: mirror hand-over puts the FPP head back and deactivates", g.restores == 1 and g.rep == "fpp"
+    and g.count("UTPP representation deactivated") == 1 and g.body.itemHead == false, table.concat(g.logs, " | "))
+end
+do
+  local g = itemHeadMock()
+  g.inSlot = false; g.rep = "fpp" -- the game swapped the head back itself
+  g.run(0.2)
+  check("item head: a head the game swapped back clears the flag", g.body.itemHead == false)
+  g.body:Deactivate(g.t, "FPP")
+  check("item head: no undo once the game owns the slot again", g.restores == 0)
+end
+
 print(string.format("utpp_body offline test: %d passed, %d failed", results.pass, results.fail))
 assert(results.fail == 0, "utpp_body offline test failed")
