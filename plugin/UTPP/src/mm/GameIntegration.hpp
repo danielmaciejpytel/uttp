@@ -605,7 +605,8 @@ struct PoseSnapshot
     float weight = 0.0f;
     uint32_t numBones = 0;       // database bones carried
     uint32_t firstBone = 2;      // first bone ever written
-    uint32_t source = 0;         // who supplied the pose: kPoseSourceHost (0) or kPoseSourceDriver (1); diagnostics only
+    uint32_t source = 0;         // who supplied the pose: kPoseSourceHost (0) or kPoseSourceDriver (1); the rig length guard learns
+                                 // only from driver poses (mm/RigLengthGuard.hpp FullMotionPose), otherwise diagnostics
     uint64_t rig = 0;            // game metaRig the map belongs to (FK R must equal it)
     int64_t publishTicks = 0;    // QueryPerformanceCounter at publish (0 offline)
     uint64_t sequence = 0;       // publish counter (diagnostics)
