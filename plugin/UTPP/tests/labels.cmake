@@ -11,7 +11,7 @@ set(_utpp_label_areas
   body      "body_|Feminine|clavicle|forearm|supportgrip|shoulder|deform|pose_|Pose|Primary|offset_root|OffsetRoot|RootFrame|root_frame|chestalign|bodyturn|aospineyaw|headlead|headguard|loothead|orientwarp|Mapping|SemanticPose|quat|rest_offset|early_pose|stance_calibration|arm_slew|folded_arm|upper_envelope|slide_mirror"
   ragdoll   "ragdoll"
   camera    "Camera|gamelook|headlead|PerspectiveWriteGate|tpprepguard"
-  input     "native_input|p1_stance_latency|dualwield_psm"
+  input     "native_input|p1_stance_latency|dualwield_psm|default_pace"
   melee     "melee"
 )
 set(_utpp_label_slow "^utpp_(mm_loco_test(_.*)?|motion_driver_integ_test|motion_driver_hipfire_weapons_.*|motion_driver_hipraise_.*|motion_driver_recoil_(profile|series|exit|switch|reach)_.*|mm_vehexit_loco_.*|motion_driver_shooter_mode_.*|CameraTargetRoot_.*|rest_offset_.*|FeminineWidthConsistency_.*|reload_rifle_domain_.*|mm_motion_pose_.*)$")

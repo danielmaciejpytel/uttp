@@ -168,6 +168,9 @@
 --                  The motion driver gets the same mode (native UTPPSetMotionStickSpeedMode 1 / 0, DLL default 1) for its prediction;
 --                  both are sent for every fresh session.
 --                  Third person, on the ground, stand / crouch, motion driving only; sprint, aim walk, walk toggle, Tier2 Slow, air: untouched.
+--   mm.walkByDefault bool, default false - keyboard, third person, on foot: V walks at mm.walkToggleSpeed, the sprint key held = run,
+--                  pressed twice (0.25 s) and held = sprint, the walk toggle key flips walk / run (native UTPPSetDefaultPace 1 / 0; reds
+--                  utpp_default_pace.reds). Aiming without the key keeps the game's aim walk. Off = the game's keys. Gamepad: untouched.
 --   mm.leanScale float 0 .. 2, default 0.2 (DLL default 0.2) - amount of the lean on the torso (1 = full strength; first argument of native UTPPSetMotionLeanParams(scale, headScale)).
 --   mm.leanHeadScale float 0 .. 2, default 0.2 (DLL default 0.2) - amount of the head lean (head layer only; second argument of UTPPSetMotionLeanParams; independent of leanScale).
 --   mm.selectionGuards bool, default true (developer option; DLL default on, so no call is made at the default) - clip selection guards of the
@@ -188,7 +191,7 @@ M.STATUS_PERIOD = 0.5  -- s between status reads while the debug window is shown
 -- wanted state (settings) and what the glue reported last; slide / orientWarp / lean / leanHead / stickSpeed / strideWarp start at the DLL defaults
 M.want = { enabled = false, pistol1h = false, pistolAuto = true, debug = false, aimGameUpper = false, slide = true, orientWarp = true,
   lean = true, leanHead = true, leanScale = 0.2, leanHeadScale = 0.2, pelvisYawTrim = 2, shoulderNarrow = 2.5,
-  feminineFigure = true, barrelLoop = true, walkSpeed = 1.9, minAnalogWalk = 0.82, stickSpeed = "fixed", selectionGuards = true,
+  feminineFigure = true, barrelLoop = true, walkSpeed = 1.9, minAnalogWalk = 0.82, stickSpeed = "fixed", walkByDefault = false, selectionGuards = true,
   aimWorldSmooth = true, neutralAim = true, pelvisPlacement = false, bodyHeightSmooth = true, groundFeet = true, stairSteps = false, handBackBlend = false, stepDownReach = false, farJumpGravity = false, capsuleForecast = false, aimRotation = true, leanCoverage = "standard", idleBreaks = "neutral", idleBreaksWeapon = "always",
   strideWarp = true, overlayInertialSwitch = true, firmFeet = true, footYawLock = true, turnFootPin = true,
   aimRootAccumulate = true, fastTurnExit = true, travJumpStartGround = true, travRejectedFallback = true,
@@ -200,7 +203,7 @@ M.want = { enabled = false, pistol1h = false, pistolAuto = true, debug = false, 
 M.rt = { sinceSync = 0, sinceStatus = 0, overlayOpen = false, status = "not read yet", applied = nil,
   nativeOnly = false, aimApplied = nil, slideApplied = nil, orientWarpApplied = nil,
   leanApplied = nil, leanHeadApplied = nil, leanScaleApplied = nil, leanHeadScaleApplied = nil, pelvisYawTrimApplied = nil, shoulderNarrowApplied = 2.5,
-  feminineFigureApplied = true, barrelLoopApplied = nil, walkSpeedApplied = nil, minAnalogWalkApplied = nil, stickSpeedApplied = nil, aimPointApplied = nil,
+  feminineFigureApplied = true, barrelLoopApplied = nil, walkSpeedApplied = nil, minAnalogWalkApplied = nil, stickSpeedApplied = nil, walkByDefaultApplied = nil, aimPointApplied = nil,
   pistolAutoApplied = nil, selectionGuardsApplied = true, optionsApplied = {}, errors = 0 }
 
 -- no file system paths in the log: a Lua error text names the script file with its full path (user name included); a path in
@@ -298,6 +301,7 @@ function M.Sync(api)
   if not M.want.enabled then
     if M.rt.aimPointApplied == true then M.ApplyAimPoint(api, false) end -- the crosshair point never without the motion barrel loop
     M.StopScriptOptions(api)
+    M.StopWalkByDefault(api)
     if M.rt.applied ~= true then return "off" end
     -- switch off: through the glue when it exists, else the script global (which falls back to the native)
     local ok = callGlue(api, "SetEnabled", false)
@@ -348,6 +352,8 @@ function M.Sync(api)
     M.ApplyMinAnalogWalk(api)
     M.rt.stickSpeedApplied = nil -- a fresh session: the script system starts in its own mode, the mode is sent to it and to the DLL
     M.ApplyStickSpeed(api)
+    M.rt.walkByDefaultApplied = nil -- sent for every session: it also resets the key state and the base pace
+    M.ApplyWalkByDefault(api)
     M.ApplyBarrelLoop(api)
     M.ApplyLean(api)
     M.rt.optionsApplied = {}
@@ -394,6 +400,7 @@ function M.Sync(api)
   M.ApplyWalkSpeed(api)
   M.ApplyMinAnalogWalk(api)
   M.ApplyStickSpeed(api)
+  M.ApplyWalkByDefault(api)
   M.ApplyBarrelLoop(api)
   M.ApplyLean(api)
   M.ApplyOptions(api)
@@ -841,6 +848,47 @@ function M.SetStickSpeed(v, api)
   return M.want.stickSpeed
 end
 
+-- Walk by default (mm.walkByDefault): on the keyboard V walks, the sprint key held = run, pressed twice and held = sprint (native
+-- UTPPSetDefaultPace 1 / 0, script utpp_default_pace.reds). The DLL keeps the key state and the base pace the walk toggle key flips; a fresh
+-- session sends the value again, which resets both. Only while motion is on (the script rules apply only then).
+function M.ApplyWalkByDefault(api)
+  if not M.want.enabled then return false end
+  local v = M.want.walkByDefault
+  if M.rt.walkByDefaultApplied == v then return true end
+  api = api or M.api
+  local mode = v and 1 or 0
+  local ok, accepted
+  if api and api.setDefaultPace then
+    ok, accepted = pcall(api.setDefaultPace, mode)
+  else
+    ok, accepted = pcall(function() return Game.UTPPSetDefaultPace(mode) end)
+  end
+  if not ok or accepted ~= true then
+    M.rt.errors = M.rt.errors + 1
+    if M.rt.errors <= 3 then log("mm.walkByDefault: native call failed") end
+    return false
+  end
+  M.rt.walkByDefaultApplied = v
+  log("mm.walkByDefault -> " .. (v and "on" or "off"))
+  return true
+end
+-- motion off: the script rules only follow the third-person body, so the value is taken back (Sync sends it again when motion comes on)
+function M.StopWalkByDefault(api)
+  if M.rt.walkByDefaultApplied ~= true then return end
+  local ok, accepted
+  if api and api.setDefaultPace then
+    ok, accepted = pcall(api.setDefaultPace, 0)
+  else
+    ok, accepted = pcall(function() return Game.UTPPSetDefaultPace(0) end)
+  end
+  if ok and accepted == true then M.rt.walkByDefaultApplied = nil end
+end
+function M.SetWalkByDefault(v, api)
+  M.want.walkByDefault = v == true
+  M.ApplyWalkByDefault(api)
+  return M.want.walkByDefault
+end
+
 -- Barrel pitch loop + crosshair point (mm.aimAtCrosshair). The DLL loop: the same contract as the trims (DLL default on, called only
 -- while motion is on and the wanted value differs from what the DLL holds). The crosshair point of utpp_camera (CM.AIM_POINT, shipped
 -- off) follows the ACKNOWLEDGED loop: on only with motion on + setting on + native accepted, off otherwise; recomputed on every call.
@@ -1140,9 +1188,15 @@ function M.RegisterSettings(core)
       .. "chest, head and feet keep their direction. The running animations carry the hips about 5 degrees to the right: about +5 "
       .. "squares them with the direction of travel (default 2). 0 = the animations as authored. Not while aiming or with a weapon drawn.",
     apply = function(v) M.SetPelvisYawTrim(v) end })
+  core.Register({ key = "mm.walkByDefault", section = "animation", type = "bool", default = false,
+    label = "Walk by default (keyboard)",
+    desc = "V walks by default. Hold the sprint key to run; press it twice and hold to sprint; release it to walk again. The walk "
+      .. "key (G) switches between walking and running by default. The same applies while aiming. "
+      .. "Off (default) = the game's own keys. Keyboard only, on foot in third person; the gamepad and first person are unchanged.",
+    apply = function(v) M.SetWalkByDefault(v == true) end })
   core.Register({ key = "mm.walkToggleSpeed", section = "animation", type = "float", default = 1.9, min = 0, max = 3.5, step = 0.1,
     label = "Walk speed (m/s)",
-    desc = "Speed of V's walk when the walk toggle (G) is on and the stick is fully pushed (default 1.9). The game's own walk "
+    desc = "Speed of V's walk with the walk toggle (G) or Walk by default, the stick fully pushed (default 1.9). The game's own walk "
       .. "toggle is about 2.7 m/s. 0 = the game's own speed. Only on foot in third person; sprinting, aiming, crouching and "
       .. "jumping are unchanged.",
     apply = function(v) M.SetWalkSpeed(v) end })

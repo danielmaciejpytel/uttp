@@ -48,6 +48,7 @@
 #include "PluginLog.hpp"
 #include "input/GameLook.hpp"
 #include "input/Locomotion.hpp"
+#include "input/PaceCore.hpp"
 #include "mm/AimOffset.hpp"
 #include "mm/AimOffsetRuntime.hpp"
 #include "mm/BodyHeightRuntime.hpp" // body height smoothing option (feed-side transform source)
@@ -2381,6 +2382,108 @@ void Native_MotionWalkSpeedTarget(RED4ext::IScriptable*, RED4ext::CStackFrame* a
     if (aOut)
         *aOut = r;
 }
+// ---- walk by default (input/PaceCore.hpp; CET mm.walkByDefault, script utpp_default_pace.reds): 0 off, 1 on
+struct DefaultPace
+{
+    std::mutex lock; // guards core; the script calls from the game's update, CET from its own
+    utpp::pace::PaceCore core;
+    std::atomic<int32_t> mode{utpp::pace::kModeOff};
+    std::atomic<bool> anyDevice{false}; // tests: the gamepad too
+    int32_t last = 0;
+};
+DefaultPace g_pace;
+constexpr float kGameWalkToggleMs = 2.72f; // the game's own walk toggle at the full stick (the walk speed setting 0)
+
+int64_t PaceNowNs()
+{
+    return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+void Native_SetDefaultPace(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, bool* aOut, int64_t)
+{
+    int32_t mode = 0;
+    RED4ext::GetParameter(aFrame, &mode);
+    aFrame->code++;
+    const bool ok = mode >= utpp::pace::kModeOff && mode <= utpp::pace::kModeOn;
+    if (ok)
+    {
+        std::lock_guard lock(g_pace.lock);
+        g_pace.core.Reset();
+        g_pace.last = 0;
+        g_pace.mode.store(mode, std::memory_order_release);
+    }
+    LogInfo("UTPPSetDefaultPace(%d) -> %d", mode, ok ? 1 : 0);
+    if (aOut)
+        *aOut = ok;
+}
+void Native_DefaultPaceMode(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, int32_t* aOut, int64_t)
+{
+    aFrame->code++;
+    // the walk to a vehicle holds its own stick speed: the option does not apply during it
+    if (aOut)
+        *aOut = locomotion::ApproachActive() ? utpp::pace::kModeOff : g_pace.mode.load(std::memory_order_acquire);
+}
+void Native_PaceStep(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, int32_t* aOut, int64_t)
+{
+    bool held = false;
+    RED4ext::GetParameter(aFrame, &held);
+    aFrame->code++;
+    int32_t pace;
+    {
+        std::lock_guard lock(g_pace.lock);
+        pace = g_pace.core.Step(held, PaceNowNs());
+        g_pace.last = pace;
+    }
+    if (aOut)
+        *aOut = pace;
+}
+void Native_SetPaceAnyDevice(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, void*, int64_t)
+{
+    bool on = false;
+    RED4ext::GetParameter(aFrame, &on);
+    aFrame->code++;
+    g_pace.anyDevice.store(on, std::memory_order_release);
+    LogInfo("UTPPSetPaceAnyDevice(%d)", on ? 1 : 0);
+}
+void Native_PaceAnyDevice(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, bool* aOut, int64_t)
+{
+    aFrame->code++;
+    if (aOut)
+        *aOut = g_pace.anyDevice.load(std::memory_order_acquire);
+}
+void Native_PaceHeldSeconds(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, float* aOut, int64_t)
+{
+    aFrame->code++;
+    std::lock_guard lock(g_pace.lock);
+    if (aOut)
+        *aOut = g_pace.core.HeldSeconds();
+}
+void Native_PaceFlipBase(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, void*, int64_t)
+{
+    aFrame->code++;
+    std::lock_guard lock(g_pace.lock);
+    g_pace.core.FlipBase();
+}
+void Native_PaceWalkSpeed(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, float* aOut, int64_t)
+{
+    aFrame->code++;
+    const float set = motiondriver::WalkSpeedSetting();
+    if (aOut)
+        *aOut = set > 0.0f ? set : kGameWalkToggleMs;
+}
+void Native_PaceStatus(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, RED4ext::CString* aOut, int64_t)
+{
+    aFrame->code++;
+    char buf[128];
+    {
+        std::lock_guard lock(g_pace.lock);
+        std::snprintf(buf, sizeof buf, "mode=%d any=%d pace=%d base=%s presses=%u double=%u", g_pace.mode.load(std::memory_order_relaxed),
+                      g_pace.anyDevice.load(std::memory_order_relaxed) ? 1 : 0, g_pace.last,
+                      g_pace.core.BaseRun() ? "run" : "walk", g_pace.core.Presses(), g_pace.core.DoublePresses());
+    }
+    if (aOut)
+        *aOut = RED4ext::CString(buf);
+}
 // ---- minimum analog walk speed (motiondriver::SetMinAnalogWalk; CET mm.minAnalogWalkSpeed, DLL default 0.82, 0 = off): game m/s, 0 .. 1.6
 void Native_SetMotionMinAnalogWalk(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, bool* aOut, int64_t)
 {
@@ -2585,14 +2688,19 @@ void Native_SetMMStrafeParams(RED4ext::IScriptable*, RED4ext::CStackFrame* aFram
         *aOut = ok;
 }
 
-// ---- B2 strafe S4 jog while aiming (motionhost::AimJogTarget; reds UTPPUpdateAimSpeed): target m/s, 0 = vanilla aim speed
+// walk flag of the last UTPPFeedLocomotionExtra (walk toggle or default pace)
+std::atomic<bool> g_feedWalk{false};
+
+// ---- B2 strafe S4 jog while aiming (motionhost::AimJogTarget; reds UTPPUpdateAimSpeed): target m/s, 0 = vanilla aim speed. Walking (the
+// flag above) keeps the vanilla aim walk: the driver plays the Walk gait there, at the jog speed the feet slid
 void Native_MMAimJogTarget(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, float* aOut, int64_t)
 {
     float moveX = 0.0f, moveY = 0.0f;
     RED4ext::GetParameter(aFrame, &moveX);
     RED4ext::GetParameter(aFrame, &moveY);
     aFrame->code++;
-    const float r = motionhost::AimJogTarget(moveX, moveY);
+    const float jog = motionhost::AimJogTarget(moveX, moveY);
+    const float r = g_feedWalk.load(std::memory_order_relaxed) ? 0.0f : jog;
     // G9: no jog answer (jog off, strafe off / not Active, no run strafe gait) = the vanilla aim walk speed; reds queries every
     // locomotion update, so the v2 driver follows the speed the capsule really has
     motiondriver::SetAimJogOff(!(r > 0.0f));
@@ -3015,6 +3123,7 @@ void Native_FeedLocomotionExtra(RED4ext::IScriptable*, RED4ext::CStackFrame* aFr
     aFrame->code++;
     t_feedExtra.valid = true;
     t_feedExtra.walkToggled = walk;
+    g_feedWalk.store(walk, std::memory_order_relaxed);
     t_feedExtra.capsule[0] = pos.X;
     t_feedExtra.capsule[1] = pos.Y;
     t_feedExtra.capsule[2] = pos.Z;
@@ -4169,6 +4278,48 @@ void PostRegisterTypes()
         t2->flags = flags;
         t2->AddParam("Bool", "slow");
         rtti->RegisterFunction(t2);
+    }
+
+    // Walk by default (declarations: scripts/utpp_default_pace.reds; keep them in sync - a declared native without a registration breaks the
+    // scripts)
+    {
+        auto* sp = utpp::sdk::CreateGlobal("UTPPSetDefaultPace", "UTPPSetDefaultPace", &Native_SetDefaultPace);
+        sp->flags = flags;
+        sp->AddParam("Int32", "mode");
+        sp->SetReturnType("Bool");
+        rtti->RegisterFunction(sp);
+        auto* pm = utpp::sdk::CreateGlobal("UTPPDefaultPaceMode", "UTPPDefaultPaceMode", &Native_DefaultPaceMode);
+        pm->flags = flags;
+        pm->SetReturnType("Int32");
+        rtti->RegisterFunction(pm);
+        auto* ps = utpp::sdk::CreateGlobal("UTPPPaceStep", "UTPPPaceStep", &Native_PaceStep);
+        ps->flags = flags;
+        ps->AddParam("Bool", "held");
+        ps->SetReturnType("Int32");
+        rtti->RegisterFunction(ps);
+        auto* pa = utpp::sdk::CreateGlobal("UTPPSetPaceAnyDevice", "UTPPSetPaceAnyDevice", &Native_SetPaceAnyDevice);
+        pa->flags = flags;
+        pa->AddParam("Bool", "on");
+        rtti->RegisterFunction(pa);
+        auto* pd = utpp::sdk::CreateGlobal("UTPPPaceAnyDevice", "UTPPPaceAnyDevice", &Native_PaceAnyDevice);
+        pd->flags = flags;
+        pd->SetReturnType("Bool");
+        rtti->RegisterFunction(pd);
+        auto* ph = utpp::sdk::CreateGlobal("UTPPPaceHeldSeconds", "UTPPPaceHeldSeconds", &Native_PaceHeldSeconds);
+        ph->flags = flags;
+        ph->SetReturnType("Float");
+        rtti->RegisterFunction(ph);
+        auto* pf = utpp::sdk::CreateGlobal("UTPPPaceFlipBase", "UTPPPaceFlipBase", &Native_PaceFlipBase);
+        pf->flags = flags;
+        rtti->RegisterFunction(pf);
+        auto* pw = utpp::sdk::CreateGlobal("UTPPPaceWalkSpeed", "UTPPPaceWalkSpeed", &Native_PaceWalkSpeed);
+        pw->flags = flags;
+        pw->SetReturnType("Float");
+        rtti->RegisterFunction(pw);
+        auto* pt = utpp::sdk::CreateGlobal("UTPPPaceStatus", "UTPPPaceStatus", &Native_PaceStatus);
+        pt->flags = flags;
+        pt->SetReturnType("String");
+        rtti->RegisterFunction(pt);
     }
 
     // Minimum analog walk speed (declarations: scripts/utpp.reds UTPPSetMotionMinAnalogWalk / UTPPMotionAnalogFloorMul; keep them in sync - a

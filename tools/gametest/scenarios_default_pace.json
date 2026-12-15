@@ -1,0 +1,815 @@
+{
+ "_note": "Walk by default (mm.walkByDefault) with the virtual pad: night.py --scenario-file <this file> --option mm.walkByDefault=on --cet \"Game.UTPPSetPaceAnyDevice(true)\" --cet-final \"Game.UTPPSetPaceAnyDevice(false)\" (the option is keyboard only, the test switch lets the pad in). The left stick click is the same game action (ToggleSprint) as the keyboard sprint key. Evidence: [utpp_pace] lines (mm.trace on), the speed and loco columns of the feed dump.",
+ "defaults": {
+  "rate_hz": 60,
+  "interp": "smooth"
+ },
+ "scenarios": {
+  "pace_hold": {
+   "description": "walk, sprint button held 2.5 s = run, released = walk again, stop",
+   "thresholds": {
+    "walk.pushed_speed_max": {
+     "max": 2.3,
+     "msg": "not walking by default"
+    },
+    "walk_again.pushed_speed_max": {
+     "max": 4.1,
+     "msg": "sprint after a single press"
+    },
+    "run.pushed_speed_max": {
+     "min": 3.4,
+     "max": 4.3,
+     "msg": "a held press must run, not walk or sprint"
+    }
+   },
+   "steps": [
+    {
+     "name": "settle",
+     "duration": 1.5,
+     "ls": [
+      [
+       0,
+       0,
+       0
+      ]
+     ],
+     "rs": [
+      [
+       0,
+       0,
+       0
+      ]
+     ],
+     "lt": [
+      [
+       0,
+       0
+      ]
+     ],
+     "rt": [
+      [
+       0,
+       0
+      ]
+     ],
+     "metrics": false
+    },
+    {
+     "name": "walk",
+     "duration": 2.5,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       0
+      ],
+      [
+       0.15,
+       0,
+       1
+      ]
+     ]
+    },
+    {
+     "name": "run",
+     "duration": 2.6,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       1
+      ]
+     ],
+     "buttons": [
+      {
+       "t": 0,
+       "button": "LS",
+       "hold": 2.5
+      }
+     ]
+    },
+    {
+     "name": "walk_again",
+     "duration": 2.5,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       1
+      ]
+     ]
+    },
+    {
+     "name": "stop",
+     "duration": 2.0,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       1
+      ],
+      [
+       0.1,
+       0,
+       0
+      ]
+     ]
+    }
+   ]
+  },
+  "pace_double": {
+   "description": "walk, double press held = sprint, released = run 0.25 s then walk, stop",
+   "thresholds": {
+    "sprint.pushed_speed_max": {
+     "min": 5.5,
+     "msg": "no sprint on the held second press"
+    }
+   },
+   "steps": [
+    {
+     "name": "settle",
+     "duration": 1.5,
+     "ls": [
+      [
+       0,
+       0,
+       0
+      ]
+     ],
+     "rs": [
+      [
+       0,
+       0,
+       0
+      ]
+     ],
+     "lt": [
+      [
+       0,
+       0
+      ]
+     ],
+     "rt": [
+      [
+       0,
+       0
+      ]
+     ],
+     "metrics": false
+    },
+    {
+     "name": "walk",
+     "duration": 1.2,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       0
+      ],
+      [
+       0.15,
+       0,
+       1
+      ]
+     ]
+    },
+    {
+     "name": "sprint",
+     "duration": 2.4,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       1
+      ]
+     ],
+     "buttons": [
+      {
+       "t": 0,
+       "button": "LS",
+       "hold": 0.1
+      },
+      {
+       "t": 0.22,
+       "button": "LS",
+       "hold": 2.1
+      }
+     ]
+    },
+    {
+     "name": "walk_again",
+     "duration": 2.5,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       1
+      ]
+     ]
+    },
+    {
+     "name": "stop",
+     "duration": 2.0,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       1
+      ],
+      [
+       0.1,
+       0,
+       0
+      ]
+     ]
+    }
+   ]
+  },
+  "pace_slow_double": {
+   "description": "two presses more than 0.25 s apart: run only",
+   "thresholds": {
+    "run.pushed_speed_max": {
+     "max": 4.3,
+     "msg": "a slow second press must not sprint"
+    }
+   },
+   "steps": [
+    {
+     "name": "settle",
+     "duration": 1.5,
+     "ls": [
+      [
+       0,
+       0,
+       0
+      ]
+     ],
+     "rs": [
+      [
+       0,
+       0,
+       0
+      ]
+     ],
+     "lt": [
+      [
+       0,
+       0
+      ]
+     ],
+     "rt": [
+      [
+       0,
+       0
+      ]
+     ],
+     "metrics": false
+    },
+    {
+     "name": "walk",
+     "duration": 1.2,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       0
+      ],
+      [
+       0.15,
+       0,
+       1
+      ]
+     ]
+    },
+    {
+     "name": "run",
+     "duration": 2.4,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       1
+      ]
+     ],
+     "buttons": [
+      {
+       "t": 0,
+       "button": "LS",
+       "hold": 0.1
+      },
+      {
+       "t": 0.6,
+       "button": "LS",
+       "hold": 1.6
+      }
+     ]
+    },
+    {
+     "name": "walk_again",
+     "duration": 2.0,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       1
+      ]
+     ]
+    },
+    {
+     "name": "stop",
+     "duration": 2.0,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       1
+      ],
+      [
+       0.1,
+       0,
+       0
+      ]
+     ]
+    }
+   ]
+  },
+  "pace_sprint_jump": {
+   "description": "double press held through a jump: the sprint goes on after the landing",
+   "steps": [
+    {
+     "name": "settle",
+     "duration": 1.5,
+     "ls": [
+      [
+       0,
+       0,
+       0
+      ]
+     ],
+     "rs": [
+      [
+       0,
+       0,
+       0
+      ]
+     ],
+     "lt": [
+      [
+       0,
+       0
+      ]
+     ],
+     "rt": [
+      [
+       0,
+       0
+      ]
+     ],
+     "metrics": false
+    },
+    {
+     "name": "walk",
+     "duration": 0.8,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       0
+      ],
+      [
+       0.15,
+       0,
+       1
+      ]
+     ]
+    },
+    {
+     "name": "sprint",
+     "duration": 1.6,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       1
+      ]
+     ],
+     "buttons": [
+      {
+       "t": 0,
+       "button": "LS",
+       "hold": 0.1
+      },
+      {
+       "t": 0.22,
+       "button": "LS",
+       "hold": 4.2
+      }
+     ]
+    },
+    {
+     "name": "jump",
+     "duration": 1.4,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       1
+      ]
+     ],
+     "buttons": [
+      {
+       "t": 0.1,
+       "button": "A",
+       "hold": 0.12
+      }
+     ],
+     "metrics": false
+    },
+    {
+     "name": "land",
+     "duration": 1.4,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       1
+      ]
+     ]
+    },
+    {
+     "name": "walk_again",
+     "duration": 2.0,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       1
+      ]
+     ]
+    },
+    {
+     "name": "stop",
+     "duration": 2.0,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       1
+      ],
+      [
+       0.1,
+       0,
+       0
+      ]
+     ]
+    }
+   ]
+  },
+  "pace_crouch": {
+   "description": "crouched walk, a held press: with the crouch sprint perk a crouch sprint that ends on the release, without it V stands up and runs; release = walk",
+   "steps": [
+    {
+     "name": "settle",
+     "duration": 1.5,
+     "ls": [
+      [
+       0,
+       0,
+       0
+      ]
+     ],
+     "rs": [
+      [
+       0,
+       0,
+       0
+      ]
+     ],
+     "lt": [
+      [
+       0,
+       0
+      ]
+     ],
+     "rt": [
+      [
+       0,
+       0
+      ]
+     ],
+     "metrics": false
+    },
+    {
+     "name": "pad_crouch",
+     "duration": 1.5,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       0
+      ]
+     ],
+     "buttons": [
+      {
+       "t": 0.3,
+       "button": "R3",
+       "hold": 0.08
+      }
+     ],
+     "metrics": false
+    },
+    {
+     "name": "crouch_walk",
+     "duration": 1.6,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       0
+      ],
+      [
+       0.15,
+       0,
+       1
+      ]
+     ]
+    },
+    {
+     "name": "press",
+     "duration": 2.2,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       1
+      ]
+     ],
+     "buttons": [
+      {
+       "t": 0,
+       "button": "LS",
+       "hold": 2.1
+      }
+     ]
+    },
+    {
+     "name": "walk_again",
+     "duration": 2.0,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       1
+      ]
+     ]
+    },
+    {
+     "name": "stop",
+     "duration": 2.0,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       1
+      ],
+      [
+       0.1,
+       0,
+       0
+      ]
+     ]
+    },
+    {
+     "name": "pad_end",
+     "duration": 1.0,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       0
+      ]
+     ],
+     "metrics": false
+    }
+   ]
+  },
+  "pace_aim": {
+   "description": "weapon drawn: walk, held press = run; aiming: the game's aim walk, held press = faster; release",
+   "steps": [
+    {
+     "name": "settle",
+     "duration": 1.5,
+     "ls": [
+      [
+       0,
+       0,
+       0
+      ]
+     ],
+     "rs": [
+      [
+       0,
+       0,
+       0
+      ]
+     ],
+     "lt": [
+      [
+       0,
+       0
+      ]
+     ],
+     "rt": [
+      [
+       0,
+       0
+      ]
+     ],
+     "metrics": false
+    },
+    {
+     "name": "draw",
+     "duration": 2.5,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       0
+      ]
+     ],
+     "buttons": [
+      {
+       "t": 0.3,
+       "button": "Y",
+       "hold": 0.1
+      }
+     ],
+     "metrics": false
+    },
+    {
+     "name": "walk",
+     "duration": 2.0,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       0
+      ],
+      [
+       0.15,
+       0,
+       1
+      ]
+     ]
+    },
+    {
+     "name": "run",
+     "duration": 1.6,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       1
+      ]
+     ],
+     "buttons": [
+      {
+       "t": 0,
+       "button": "LS",
+       "hold": 1.5
+      }
+     ]
+    },
+    {
+     "name": "stop_drawn",
+     "duration": 1.5,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       1
+      ],
+      [
+       0.1,
+       0,
+       0
+      ]
+     ]
+    },
+    {
+     "name": "aim_walk",
+     "duration": 2.5,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       0
+      ],
+      [
+       0.15,
+       0,
+       -1
+      ]
+     ],
+     "lt": [
+      [
+       0,
+       0
+      ],
+      [
+       0.1,
+       1
+      ]
+     ]
+    },
+    {
+     "name": "aim_fast",
+     "duration": 2.2,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       -1
+      ]
+     ],
+     "buttons": [
+      {
+       "t": 0,
+       "button": "LS",
+       "hold": 2.1
+      }
+     ]
+    },
+    {
+     "name": "aim_walk_again",
+     "duration": 2.0,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       -1
+      ]
+     ]
+    },
+    {
+     "name": "release",
+     "duration": 1.5,
+     "interp": "linear",
+     "ls": [
+      [
+       0,
+       0,
+       -1
+      ],
+      [
+       0.1,
+       0,
+       0
+      ]
+     ],
+     "lt": [
+      [
+       0,
+       1
+      ],
+      [
+       0.1,
+       0
+      ]
+     ]
+    }
+   ]
+  }
+ }
+}

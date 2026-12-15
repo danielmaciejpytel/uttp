@@ -252,7 +252,7 @@ CODE = [
               "utpp_crosshair.reds", "utpp_reticle.reds", "utpp_itemplane.reds", "utpp_loothead.reds", "utpp_locomotion.reds",
               "utpp_weapon_restriction.reds", "utpp_vehicle_exit.reds", "utpp_vehicle_anim.reds", "utpp_traversal.reds",
               "utpp_gamelook_exit.reds", "utpp_modsettings.reds", "utpp_modsettings_bridge.reds", "utpp_shoulder_input.reds",
-              "utpp_manifest.reds", "utpp_ragdoll.reds"]   # utpp.reds / utpp_bodyturn.reds call UTPPRgBusy / UTPPRgKnockdownFeed (2026-11-03)
+              "utpp_manifest.reds", "utpp_ragdoll.reds", "utpp_default_pace.reds"]   # utpp.reds / utpp_bodyturn.reds call UTPPRgBusy / UTPPRgKnockdownFeed (2026-11-03)
 ] + [
     (P_CET + m + "/" + f, "cet/" + m + "/" + f, "core")
     for m, f in [("utpp_core", "init.lua"), ("utpp_core", "utpp_manifest.lua"), ("utpp_camera", "init.lua"), ("utpp_camera", "camera_math.lua"),

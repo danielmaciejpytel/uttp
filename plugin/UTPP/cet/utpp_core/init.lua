@@ -101,7 +101,7 @@ M.PACK_FORCED = {
 -- options that only work with the mod's animations: their menu text ends with PACK_NOTE (added when the option is registered)
 M.PACK_NOTE = " No effect with the Game Animations pack."
 M.PACK_DEPENDENT = {}
-for _, k in ipairs({ "mm.pelvisYawTrim", "mm.walkToggleSpeed", "mm.minAnalogWalkSpeed",
+for _, k in ipairs({ "mm.pelvisYawTrim", "mm.walkByDefault", "mm.walkToggleSpeed", "mm.minAnalogWalkSpeed",
   "mm.strideWarp", "mm.firmFeet", "mm.groundFeet", "mm.stairSteps", "mm.footYawLock", "mm.turnFootPin", "mm.aimRootAccumulate", "mm.leanScale", "mm.leanHeadScale", "mm.fastTurnExit", "mm.shoulderWidth", "mm.feminineFigure", "mm.shinobiBonusReload", "mm.aimAtCrosshair", "melee.fullBody", "melee.guardFullBody", "melee.aimTilt", "bodyturn.shooterMode", "camera.idleOrbit",
   "camera.followHoldOnFlip", "vehicle.approachWalk", "mm.headLead", "mm.neutralAim", "traversal.jumpStartGround",
   "traversal.rejectedFallback", "traversal.finishClip", "traversal.obstacleContact", "traversal.obstacleReach", "traversal.dropVault",
@@ -593,6 +593,7 @@ local LAYOUT = {
   -- (distance, shoulder offset, FOV, height: ranks 1-4) come first, then these
   --   "Run pelvis yaw trim" (mm.pelvisYawTrim, registered by utpp_motion) after the camera controls, then
   --   "Head follows turns" (mm.headLead, registered below: hidden, the lean head layer takes the head) right after it;
+  --   "Walk by default (keyboard)" (mm.walkByDefault, utpp_motion: walk, hold sprint = run, double press = sprint; default off), then
   --   "Walk speed (m/s)" (mm.walkToggleSpeed, utpp_motion: capsule speed under the walk toggle) after it, then "Minimum walk
   -- speed (m/s)" (mm.minAnalogWalkSpeed, utpp_motion: capsule speed floor of a small stick tilt), then "Stride matching"
   -- (mm.strideWarp, utpp_motion: steps shortened to the movement speed so the feet slide less), then "Firm feet in turns and
@@ -626,7 +627,7 @@ local LAYOUT = {
   -- then "Idle animations" and "Idle animations with a weapon" (mm.idleBreaks, default Neutral / mm.idleBreaksWeapon: only with empty hands (default), also with a weapon, or put the weapon away first;
   -- utpp_motion)
   { "player", "frame", { "camera.sens", "camera.invertX", "camera.invertY", "camera.zoomUnarmed.enabled", "mm.pelvisYawTrim",
-                         "mm.headLead", "mm.walkToggleSpeed", "mm.minAnalogWalkSpeed",
+                         "mm.headLead", "mm.walkByDefault", "mm.walkToggleSpeed", "mm.minAnalogWalkSpeed",
                          "mm.strideWarp", "mm.firmFeet", "mm.groundFeet", "mm.stairSteps", "mm.footYawLock", "mm.turnFootPin", "mm.aimRootAccumulate", "mm.leanScale", "mm.leanHeadScale",
                          "mm.fastTurnExit", "mm.steadyAirPicks", "mm.keepStanceOnDraw", "mm.shoulderWidth", "mm.feminineFigure",
                          "body.rigLengthGuard", "mm.loadPose", "mm.kneeOverFoot", "body.kneeGuard", "mm.idleBreaks",

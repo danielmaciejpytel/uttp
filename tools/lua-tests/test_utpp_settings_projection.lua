@@ -672,21 +672,22 @@ if not WRITE then
     -- Head lean (player level) after Firm feet; 2026-11-24: Feet on uneven ground (player level) between Firm feet and Body lean; Planted feet keep their direction (player level) after it; Fit steps to stairs (player level) between them
     -- 2026-12-03: Knees over planted feet and Keep V's knees natural (player level) after Keep V posed while loading; Idle animations and
     -- Idle animations with a weapon (player level) after them
-    check("layout: Camera = (hidden: Run pelvis yaw trim, Head follows turns), Walk speed, (hidden: Minimum walk speed), Stride matching, Firm feet in turns and stops, Feet on uneven ground, Fit steps to stairs, Planted feet keep their direction, Firm pivot foot in turns on the spot, Natural body turn while aiming on the move, Body lean, Head lean, Quick straighten after turns, Steadier jump and landing animations, Keep leg stance when drawing a gun, Shoulder width, Feminine figure, Keep V's body proportions, Keep V posed while loading, Knees over planted feet, Keep V's knees natural, Idle animations, Idle animations with a weapon, then the advanced camera options",
+    check("layout: Camera = (hidden: Run pelvis yaw trim, Head follows turns), Walk by default, Walk speed, (hidden: Minimum walk speed), Stride matching, Firm feet in turns and stops, Feet on uneven ground, Fit steps to stairs, Planted feet keep their direction, Firm pivot foot in turns on the spot, Natural body turn while aiming on the move, Body lean, Head lean, Quick straighten after turns, Steadier jump and landing animations, Keep leg stance when drawing a gun, Shoulder width, Feminine figure, Keep V's body proportions, Keep V posed while loading, Knees over planted feet, Keep V's knees natural, Idle animations, Idle animations with a weapon, then the advanced camera options",
       placeOf("mm.pelvisYawTrim") == "hidden/frame/50" and placeOf("mm.headLead") == "hidden/frame/60"
-      and placeOf("mm.walkToggleSpeed") == "player/frame/70" and placeOf("mm.minAnalogWalkSpeed") == "hidden/frame/80"
-      and placeOf("mm.strideWarp") == "player/frame/90" and placeOf("mm.firmFeet") == "player/frame/100"
-      and placeOf("mm.groundFeet") == "player/frame/110" and placeOf("mm.stairSteps") == "player/frame/120"
-      and placeOf("mm.footYawLock") == "player/frame/130" and placeOf("mm.turnFootPin") == "player/frame/140"
-      and placeOf("mm.aimRootAccumulate") == "player/frame/150"
-      and placeOf("mm.leanScale") == "player/frame/160" and placeOf("mm.leanHeadScale") == "player/frame/170"
-      and placeOf("mm.fastTurnExit") == "player/frame/180"
-      and placeOf("mm.steadyAirPicks") == "player/frame/190" and placeOf("mm.keepStanceOnDraw") == "player/frame/200"
-      and placeOf("mm.shoulderWidth") == "player/frame/210" and placeOf("mm.feminineFigure") == "player/frame/220"
-      and placeOf("body.rigLengthGuard") == "player/frame/230" and placeOf("mm.loadPose") == "player/frame/240"
-      and placeOf("mm.kneeOverFoot") == "player/frame/250" and placeOf("body.kneeGuard") == "player/frame/260"
-      and placeOf("mm.idleBreaks") == "player/frame/270" and placeOf("mm.idleBreaksWeapon") == "player/frame/280"
-      and placeOf("camera.idleOrbit") == "advanced/frame/290",
+      and placeOf("mm.walkByDefault") == "player/frame/70"
+      and placeOf("mm.walkToggleSpeed") == "player/frame/80" and placeOf("mm.minAnalogWalkSpeed") == "hidden/frame/90"
+      and placeOf("mm.strideWarp") == "player/frame/100" and placeOf("mm.firmFeet") == "player/frame/110"
+      and placeOf("mm.groundFeet") == "player/frame/120" and placeOf("mm.stairSteps") == "player/frame/130"
+      and placeOf("mm.footYawLock") == "player/frame/140" and placeOf("mm.turnFootPin") == "player/frame/150"
+      and placeOf("mm.aimRootAccumulate") == "player/frame/160"
+      and placeOf("mm.leanScale") == "player/frame/170" and placeOf("mm.leanHeadScale") == "player/frame/180"
+      and placeOf("mm.fastTurnExit") == "player/frame/190"
+      and placeOf("mm.steadyAirPicks") == "player/frame/200" and placeOf("mm.keepStanceOnDraw") == "player/frame/210"
+      and placeOf("mm.shoulderWidth") == "player/frame/220" and placeOf("mm.feminineFigure") == "player/frame/230"
+      and placeOf("body.rigLengthGuard") == "player/frame/240" and placeOf("mm.loadPose") == "player/frame/250"
+      and placeOf("mm.kneeOverFoot") == "player/frame/260" and placeOf("body.kneeGuard") == "player/frame/270"
+      and placeOf("mm.idleBreaks") == "player/frame/280" and placeOf("mm.idleBreaksWeapon") == "player/frame/290"
+      and placeOf("camera.idleOrbit") == "advanced/frame/300",
       placeOf("mm.pelvisYawTrim") .. " " .. placeOf("mm.walkToggleSpeed") .. " " .. placeOf("mm.minAnalogWalkSpeed") .. " " .. placeOf("mm.strideWarp") .. " " .. placeOf("mm.firmFeet") .. " "
         .. placeOf("mm.groundFeet") .. " " .. placeOf("mm.footYawLock") .. " " .. placeOf("mm.turnFootPin") .. " " .. placeOf("mm.aimRootAccumulate") .. " " .. placeOf("mm.shoulderWidth") .. " " .. placeOf("camera.idleOrbit"))
     -- 2026-10-30 aim pitch plan: "Weapon aims at crosshair point" (mm.aimAtCrosshair, utpp_motion) after the crosshair colour, player level

@@ -11,7 +11,7 @@ local function fresh()
 end
 local function mock()
   local t = { enabled = false, calls = {}, mode = "ok", aim = {}, slide = {}, orient = {}, guards = {}, lean = {}, leanHead = {}, leanParams = {}, trim = {}, shoulder = {}, 
-    stride = {}, firm = {}, turnExit = {}, yawLock = {}, turnPin = {}, walk = {}, minWalk = {}, stick = {}, motionStick = {}, barrel = {}, camCalls = {}, camOn = false }
+    stride = {}, firm = {}, turnExit = {}, yawLock = {}, turnPin = {}, walk = {}, minWalk = {}, pace = {}, stick = {}, motionStick = {}, barrel = {}, camCalls = {}, camOn = false }
   -- utpp_camera stand-in: SetAimPoint drives CM.AIM_POINT.enabled (t.camOn)
   local cam = { SetAimPoint = function(on)
     t.camCalls[#t.camCalls + 1] = on
@@ -172,6 +172,11 @@ local function mock()
       if t.minWalkError then error("minimum walk speed native failure") end
       return not t.minWalkReject
     end,
+    setDefaultPace = function(mode)
+      t.pace[#t.pace + 1] = mode
+      if t.paceError then error("default pace native failure") end
+      return not t.paceReject
+    end,
     setStickSpeed = function(mode)
       t.stick[#t.stick + 1] = mode
       if t.stickError then error("stick speed script failure") end
@@ -281,6 +286,10 @@ do
   check("registered mm.walkToggleSpeed: float 0..3.5 step 0.1, default 1.9, animation section, label <= 38 chars, desc names the walk toggle",
     ws ~= nil and ws.type == "float" and ws.default == 1.9 and ws.min == 0 and ws.max == 3.5 and ws.step == 0.1
     and ws.section == "animation" and #ws.label <= 38 and type(ws.desc) == "string" and ws.desc:find("(G)", 1, true) ~= nil, ws and ws.label)
+  local wd = defs["mm.walkByDefault"]
+  check("registered mm.walkByDefault: bool, off by default, animation section, label <= 38 chars, desc names the sprint key and the gamepad",
+    wd ~= nil and wd.type == "bool" and wd.default == false and wd.section == "animation" and #wd.label <= 38
+    and wd.desc:find("sprint key", 1, true) ~= nil and wd.desc:find("gamepad", 1, true) ~= nil, wd and wd.label)
   local mw = defs["mm.minAnalogWalkSpeed"]
   check("registered mm.minAnalogWalkSpeed: float 0..1.6 step 0.01, default 0.82, animation section, label <= 38 chars",
     mw ~= nil and mw.type == "float" and mw.default == 0.82 and mw.min == 0 and mw.max == 1.6 and mw.step == 0.01
@@ -647,6 +656,34 @@ do
   check("minAnalogWalk while motion is off makes no native call", #t.minWalk == 0 and v.want.minAnalogWalk == 0.82)
   v.SetEnabled(true)
   check("minAnalogWalk is applied when motion comes on", v.Sync(t.api) == "enabled" and #t.minWalk == 1 and t.minWalk[1] == 0.82)
+end
+
+-- mm.walkByDefault: sent once per session (it resets the key state and the base pace in the DLL), then only when the value changes
+do
+  local v, t = fresh(), mock()
+  v.SetWalkByDefault(true, t.api)
+  check("walkByDefault while motion is off makes no native call", #t.pace == 0 and v.want.walkByDefault == true)
+  v.SetEnabled(true)
+  check("walkByDefault is sent when motion comes on", v.Sync(t.api) == "enabled" and #t.pace == 1 and t.pace[1] == 1)
+  check("steady walkByDefault is not resent", v.Sync(t.api) == "same" and #t.pace == 1)
+  t.enabled = false
+  check("walkByDefault is resent for a fresh glue session", v.Sync(t.api) == "enabled" and #t.pace == 2 and t.pace[2] == 1)
+  v.SetWalkByDefault(false, t.api)
+  check("walkByDefault off is sent as 0", #t.pace == 3 and t.pace[3] == 0 and v.rt.walkByDefaultApplied == false)
+  t.paceReject = true
+  v.SetWalkByDefault(true, t.api)
+  check("rejected walkByDefault is never acknowledged", v.rt.walkByDefaultApplied == false and #t.pace == 4)
+  t.paceReject = false
+  v.Sync(t.api)
+  check("rejected walkByDefault retries", v.rt.walkByDefaultApplied == true and #t.pace == 5 and t.pace[5] == 1)
+  v.SetEnabled(false)
+  v.Sync(t.api)
+  check("motion off takes walkByDefault back once", #t.pace == 6 and t.pace[6] == 0)
+  v.Sync(t.api)
+  check("motion off: nothing more is sent", #t.pace == 6)
+  v.SetEnabled(true)
+  v.Sync(t.api)
+  check("motion on again sends walkByDefault again", #t.pace == 7 and t.pace[7] == 1)
 end
 
 -- mm.stickSpeed: the mode is sent to the script system and the motion driver for every fresh session (the script starts in its own

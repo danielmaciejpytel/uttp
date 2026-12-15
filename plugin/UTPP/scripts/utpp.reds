@@ -821,7 +821,9 @@ public func UTPPLogWalkState(player: ref<PlayerPuppet>, stateName: CName, walkTo
   UTPPLogLine("[utpp_walk] walkToggled=" + toggled + " detailed=" + IntToString(detailed) + " state=" + NameToString(stateName));
 }
 
-public func UTPPUpdateWalkSpeed(player: ref<PlayerPuppet>, scriptInterface: ref<StateGameScriptInterface>, stateName: CName, walkToggled: Bool, moving: Bool, tpp: Bool, tier2Slow: Bool) -> Void {
+// The default pace (paceWalk, utpp_default_pace.reds) walks at the same speed in the stand speed group: 3.84 m/s at the full stick instead of
+// 2.72, so its multiplier is target / 3.84. While both are on the toggle's crouch group is still active and its divisor applies.
+public func UTPPUpdateWalkSpeed(player: ref<PlayerPuppet>, scriptInterface: ref<StateGameScriptInterface>, stateName: CName, walkToggled: Bool, paceWalk: Bool, moving: Bool, tpp: Bool, tier2Slow: Bool) -> Void {
   let stats: ref<StatsSystem> = scriptInterface.GetStatsSystem();
   if !IsDefined(stats) {
     return;
@@ -840,8 +842,13 @@ public func UTPPUpdateWalkSpeed(player: ref<PlayerPuppet>, scriptInterface: ref<
     return;
   }
   let target: Float = UTPPMotionWalkSpeedTarget();
+  let full: Float = 2.72; // m/s = the capsule speed of the unmodified walk toggle at the full stick (measured game 2.5)
+  if paceWalk && !walkToggled {
+    target = UTPPPaceWalkSpeed();
+    full = 3.84; // the stand run at the full stick
+  }
   // gamePSMDetailedLocomotionStates.Stand 1, Crouch 3 (the toggle's stat group); AimWalk 2 / Sprint 4 and every other state: vanilla
-  let active: Bool = walkToggled && Equals(stateName, n"stand") && (detailed == 1 || detailed == 3) && scriptInterface.IsOnGround() && !tier2Slow && target > 0.0;
+  let active: Bool = (walkToggled || paceWalk) && Equals(stateName, n"stand") && (detailed == 1 || detailed == 3) && scriptInterface.IsOnGround() && !tier2Slow && target > 0.0;
   if !active {
     UTPPRemoveWalkSpeedMod(player, stats, id);
     return;
@@ -849,8 +856,7 @@ public func UTPPUpdateWalkSpeed(player: ref<PlayerPuppet>, scriptInterface: ref<
   if !moving && IsDefined(player.utppWalkSpeedMod) {
     return;
   }
-  // 2.72 m/s = the capsule speed of the unmodified walk toggle at the full stick (measured game 2.5)
-  let want: Float = ClampF(target / 2.72, 0.03, 1.3);
+  let want: Float = ClampF(target / full, 0.03, 1.3);
   if AbsF(want - 1.0) < 0.001 {
     UTPPRemoveWalkSpeedMod(player, stats, id);
     return;
@@ -1127,7 +1133,10 @@ public func UTPPIsTier2Slow(player: ref<PlayerPuppet>, scriptInterface: ref<Stat
   return StatusEffectSystem.ObjectHasStatusEffect(player, t"GameplayRestriction.Tier2LocomotionSlow");
 }
 
-public func UTPPFeedFromLocomotion(stateName: CName, timeDelta: Float, scriptInterface: ref<StateGameScriptInterface>, walkToggled: Bool) -> Void {
+// gameWalkToggled: the game's walk toggle (PSM WalkToggled); paceWalk: the walk of the default pace (utpp_default_pace.reds). Everything but the
+// walk speed itself treats them alike (walkToggled below).
+public func UTPPFeedFromLocomotion(stateName: CName, timeDelta: Float, scriptInterface: ref<StateGameScriptInterface>, gameWalkToggled: Bool, paceWalk: Bool) -> Void {
+  let walkToggled: Bool = gameWalkToggled || paceWalk;
   let player: ref<PlayerPuppet> = scriptInterface.executionOwner as PlayerPuppet;
   if !IsDefined(player) {
     return;
@@ -1179,7 +1188,7 @@ public func UTPPFeedFromLocomotion(stateName: CName, timeDelta: Float, scriptInt
   UTPPUpdateDecel(player, scriptInterface);
   UTPPUpdateAimSpeed(player, scriptInterface, move, moving); // jog while aiming
   UTPPUpdateShooterModeSpeed(player, scriptInterface, move, moving, tpp, stateName, walkToggled); // Shooter mode: motion set side / back speeds (1.0 = nothing while off)
-  UTPPUpdateWalkSpeed(player, scriptInterface, stateName, walkToggled, moving, tpp, tier2Slow); // walk toggle speed (0 = vanilla)
+  UTPPUpdateWalkSpeed(player, scriptInterface, stateName, gameWalkToggled, paceWalk, moving, tpp, tier2Slow); // walk speed (toggle: 0 = vanilla)
   UTPPUpdateAnalogFloor(player, scriptInterface, stateName, move, tpp, walkToggled); // minimum analog walk speed (no 'moving' gate; 1.0 = nothing while off)
   UTPPUpdateStickSpeed(player, scriptInterface, stateName, move, tpp, walkToggled, tier2Slow); // fixed walk / run speeds (1.0 = nothing in analog mode)
 }
@@ -1344,7 +1353,8 @@ public func OnUpdate(timeDelta: Float, stateContext: ref<StateContext>, scriptIn
   wrappedMethod(timeDelta, stateContext, scriptInterface);
   // PSM permanent bool WalkToggled (vanilla locomotionTransitions.script: the walk toggle; cleared by sprint, combat,
   // swim, AI control, death and scenes) -> UTPPFeedLocomotionExtra
-  UTPPFeedFromLocomotion(this.GetStateName(), timeDelta, scriptInterface, stateContext.GetBoolParameter(n"WalkToggled", true));
+  UTPPFeedFromLocomotion(this.GetStateName(), timeDelta, scriptInterface, stateContext.GetBoolParameter(n"WalkToggled", true),
+    UTPPPaceWalks(this.GetStateName(), stateContext, scriptInterface));
 }
 // ClimbEvents overrides OnUpdate without calling super.OnUpdate (vanilla locomotionTransitions.script l.2813), so
 // the wrap above never ran during a climb: the MM feed went stale and Tick held the pre-climb pose for the whole climb. Feed
@@ -1353,7 +1363,8 @@ public func OnUpdate(timeDelta: Float, stateContext: ref<StateContext>, scriptIn
 @wrapMethod(ClimbEvents)
 public func OnUpdate(timeDelta: Float, stateContext: ref<StateContext>, scriptInterface: ref<StateGameScriptInterface>) -> Void {
   wrappedMethod(timeDelta, stateContext, scriptInterface);
-  UTPPFeedFromLocomotion(this.GetStateName(), timeDelta, scriptInterface, stateContext.GetBoolParameter(n"WalkToggled", true));
+  UTPPFeedFromLocomotion(this.GetStateName(), timeDelta, scriptInterface, stateContext.GetBoolParameter(n"WalkToggled", true),
+    UTPPPaceWalks(this.GetStateName(), stateContext, scriptInterface));
 }
 // Diagnostic: log every MM clip transition and a 1 Hz summary to the UTPP RED4ext log.
 public native func UTPPSetMMTrace(on: Bool) -> Void

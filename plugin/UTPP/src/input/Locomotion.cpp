@@ -1598,6 +1598,11 @@ bool ReaderHooked()
     return g_readerAttached.load(std::memory_order_acquire);
 }
 
+bool ApproachActive()
+{
+    return g_approach.Active();
+}
+
 uint32_t CurrentReasons()
 {
     return g_core.Reasons(Now());

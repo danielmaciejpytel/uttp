@@ -45,8 +45,8 @@ SETTINGS_MODES = (SETTINGS_AUTHOR, SETTINGS_SHIPPED)
 # drawn changes the feet of every standing draw / holster: pinned too. The knee over the planted foot and the knee guard change the knee
 # direction of every planted leg: pinned too. The standing guard stance (melee.guardFullBody) sets the legs of every standing fists
 # guard and strike: pinned too.
-LOCO_VALUES = (('mm.walkToggleSpeed', 1.9), ('mm.minAnalogWalkSpeed', 0.82), ('mm.stickSpeed', 'fixed'), ('mm.lean', True), ('mm.leanHead', True), ('mm.leanScale', 0.2),
-               ('mm.leanHeadScale', 0.2), ('mm.leanCoverage', 'wide'), ('mm.orientWarp', True), ('mm.strideWarp', True),
+LOCO_VALUES = (('mm.walkByDefault', False), ('mm.walkToggleSpeed', 1.9), ('mm.minAnalogWalkSpeed', 0.82), ('mm.stickSpeed', 'fixed'), ('mm.lean', True), ('mm.leanHead', True), ('mm.leanScale', 0.2),
+               ('mm.leanHeadScale', 0.2), ('mm.leanCoverage', 'standard'), ('mm.orientWarp', True), ('mm.strideWarp', True),
                ('mm.footReplant', 'crouch'), ('mm.firmFeet', True), ('mm.footYawLock', True), ('mm.turnFootPin', True), ('mm.aimRootAccumulate', True),
                ('mm.bodyHeightSmooth', True),
                ('mm.neutralAim', True), ('mm.aimWorldSmooth', True), ('bodyturn.aimJog', True),
@@ -65,7 +65,7 @@ AUTHOR_VALUES = (('mm.pelvisYawTrim', 2), ('camera.side', 1), ('mm.shinobiBonusR
 # difference cannot be named)
 SHIPPED_DEFAULTS = {'mm.pelvisYawTrim': 2, 'camera.side': 1, 'mm.shinobiBonusReload': True,
                     'perspective.scene': False, 'perspective.blend': 0.8, **dict(LOCO_VALUES), 'mm.idleBreaks': 'neutral',
-                    'mm.idleBreaksWeapon': 'unarmed'}
+                    'mm.idleBreaksWeapon': 'always'}
 
 
 def session_plan(mode: str, overrides: dict | None = None) -> list[tuple[str, object]]:

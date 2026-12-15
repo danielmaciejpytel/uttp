@@ -165,6 +165,7 @@ return {
     ["mm.strideWarp"] = "true",
     ["mm.trace"] = "false",
     ["mm.turnFootPin"] = "true",
+    ["mm.walkByDefault"] = "false",
     ["mm.walkToggleSpeed"] = "1.8999999999999999",
     ["mm.weaponUpper"] = "false",
     ["perspective.aiming"] = "\"tpp\"",
@@ -318,6 +319,8 @@ return {
     "apply body.kneeGuard(true,\"ok\")",
     "native UTPPSetMotionPelvisYawTrim(2)",
     "apply mm.pelvisYawTrim(2,\"ok\")",
+    "native UTPPSetDefaultPace(0)",
+    "apply mm.walkByDefault(false,\"ok\")",
     "native UTPPSetMotionWalkSpeed(1.8999999999999999)",
     "apply mm.walkToggleSpeed(1.8999999999999999,\"ok\")",
     "native UTPPSetMotionMinAnalogWalk(0.81999999999999995)",
@@ -599,6 +602,7 @@ return {
     "native UTPPSetKneeGuard(true)",
     "apply body.kneeGuard(true,\"ok\")",
     "apply mm.pelvisYawTrim(2,\"ok\")",
+    "apply mm.walkByDefault(false,\"ok\")",
     "apply mm.walkToggleSpeed(1.8999999999999999,\"ok\")",
     "apply mm.minAnalogWalkSpeed(0.81999999999999995,\"ok\")",
     "apply mm.strideWarp(true,\"ok\")",
@@ -2184,6 +2188,14 @@ return {
       ["section"] = "animation",
       ["type"] = "bool"
     },
+    ["mm.walkByDefault"] = {
+      ["default"] = "false",
+      ["hasApply"] = true,
+      ["hold"] = false,
+      ["onOff"] = false,
+      ["section"] = "animation",
+      ["type"] = "bool"
+    },
     ["mm.walkToggleSpeed"] = {
       ["default"] = "1.8999999999999999",
       ["hasApply"] = true,
@@ -2821,6 +2833,7 @@ return {
     ["mm.strideWarp"] = "true",
     ["mm.trace"] = "false",
     ["mm.turnFootPin"] = "true",
+    ["mm.walkByDefault"] = "false",
     ["mm.walkToggleSpeed"] = "1.8999999999999999",
     ["mm.weaponUpper"] = "false",
     ["perspective.aiming"] = "\"tpp\"",
@@ -2990,6 +3003,7 @@ return {
     "mm.kneeOverFoot",
     "body.kneeGuard",
     "mm.pelvisYawTrim",
+    "mm.walkByDefault",
     "mm.walkToggleSpeed",
     "mm.minAnalogWalkSpeed",
     "mm.strideWarp",
@@ -3210,6 +3224,7 @@ return {
     "mm.kneeOverFoot",
     "body.kneeGuard",
     "mm.pelvisYawTrim",
+    "mm.walkByDefault",
     "mm.walkToggleSpeed",
     "mm.minAnalogWalkSpeed",
     "mm.strideWarp",
@@ -3420,6 +3435,7 @@ return {
     "apply mm.kneeOverFoot(true,\"ok\")",
     "apply body.kneeGuard(true,\"ok\")",
     "apply mm.pelvisYawTrim(2,\"ok\")",
+    "apply mm.walkByDefault(false,\"ok\")",
     "apply mm.walkToggleSpeed(1.8999999999999999,\"ok\")",
     "apply mm.minAnalogWalkSpeed(0.81999999999999995,\"ok\")",
     "apply mm.strideWarp(true,\"ok\")",
@@ -3640,6 +3656,7 @@ mm.loadPose=true\r\
 mm.kneeOverFoot=true\r\
 body.kneeGuard=true\r\
 mm.pelvisYawTrim=2\r\
+mm.walkByDefault=false\r\
 mm.walkToggleSpeed=1.9\r\
 mm.minAnalogWalkSpeed=0.82\r\
 mm.strideWarp=true\r\
@@ -3816,6 +3833,7 @@ vehicle.jumpOutSidePush=true\r\
       "mm.kneeOverFoot",
       "body.kneeGuard",
       "mm.pelvisYawTrim",
+      "mm.walkByDefault",
       "mm.walkToggleSpeed",
       "mm.minAnalogWalkSpeed",
       "mm.strideWarp",
@@ -4210,6 +4228,7 @@ vehicle.jumpOutSidePush=true\r\
     ["mm.strideWarp"] = "true",
     ["mm.trace"] = "true",
     ["mm.turnFootPin"] = "true",
+    ["mm.walkByDefault"] = "false",
     ["mm.walkToggleSpeed"] = "1.8999999999999999",
     ["mm.weaponUpper"] = "false",
     ["perspective.aiming"] = "\"fpp\"",
@@ -4348,6 +4367,7 @@ mm.loadPose=true\r\
 mm.kneeOverFoot=true\r\
 body.kneeGuard=true\r\
 mm.pelvisYawTrim=2\r\
+mm.walkByDefault=false\r\
 mm.walkToggleSpeed=1.9\r\
 mm.minAnalogWalkSpeed=0.82\r\
 mm.strideWarp=true\r\
@@ -4540,6 +4560,7 @@ other.module=42\r\
     "/utpp/animation|switch|mm.loadPose",
     "/utpp/animation|switch|mm.kneeOverFoot",
     "/utpp/animation|switch|body.kneeGuard",
+    "/utpp/animation|switch|mm.walkByDefault",
     "/utpp/animation|float|mm.walkToggleSpeed",
     "/utpp/animation|switch|mm.strideWarp",
     "/utpp/animation|switch|mm.firmFeet",
