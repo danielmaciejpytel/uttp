@@ -90,25 +90,32 @@ class GeneratedTexts(unittest.TestCase):
 
 
 class ReadmeRequirements(unittest.TestCase):
-    def test_tested_with_versions_and_input_loader(self):
-        r = " ".join(mr.gen_readme().decode().split())
-        for s in ("Requires Cyberpunk 2077 2.51 (exe 3.0.88.65183)", "Game 2.50 (exe 3.0.88.46235) is still accepted",
-                  "redscript 0.5.32", "Cyber Engine Tweaks 1.39.0", "Codeware 1.22.0", "ArchiveXL 1.29.0",
-                  "a RED4ext version with support for 2.51", "Mod Settings 0.2.38 and Input Loader 0.2.6 are for 2.50",
-                  "Native Settings UI (tested with 1.96)", "the mod looks up its code through the game's address table",
-                  "the game starts and runs without it",
-                  "A message on the screen says so when Cyber Engine Tweaks runs on that game version"):
-            self.assertIn(s, r)
-        tested = r.split("Tested on 2.51 with", 1)[1].split("Mod Settings and Input Loader", 1)[0]
-        for s in ("RED4ext built from its source", "redscript 0.5.32", "Cyber Engine Tweaks 1.39.0", "Codeware 1.22.0-beta.1",
-                  "ArchiveXL 1.29.0-beta.2"):
-            self.assertIn(s, tested)
-        self.assertNotIn("Mod Settings", tested)     # not tested on 2.51: no version for it exists
-        self.assertNotIn("Input Loader", tested)
-        self.assertIn("Requires RED4ext, redscript, Cyber Engine Tweaks, Codeware and ArchiveXL, each in a version made for your "
-                      "game version, and Input Loader for the shoulder-switch key", r)
-        for old in ("1.30.0", "0.5.31", "1.37.1", "1.20.6", "1.27.5", "1.38.1", "1.21.4", "1.28.8", "0.2.30", "2.50 exactly"):
-            self.assertNotIn(old, r)
+    def readme_for(self, game):
+        old = mr.GAME_VERSION
+        mr.GAME_VERSION = game
+        try:
+            return " ".join(mr.gen_readme().decode().split())
+        finally:
+            mr.GAME_VERSION = old
+
+    def test_requirements_per_game_version(self):
+        want = {"2.50": ("Made for Cyberpunk 2077 2.50 (exe 3.0.88.46235)", "RED4ext 1.31.1", "Cyber Engine Tweaks 1.38.1", "Codeware 1.21.4",
+                         "ArchiveXL 1.28.8", "Input Loader 0.2.6", "Mod Settings 0.2.30", "UTPP 0.2.51"),
+                "2.51": ("Made for Cyberpunk 2077 2.51 (exe 3.0.88.65183)", "RED4ext 1.32.0", "Cyber Engine Tweaks 1.39.2", "Codeware 1.22.1",
+                         "ArchiveXL 1.29.1", "Input Loader 0.2.7", "Mod Settings 0.2.39", "UTPP 0.2.5.")}
+        for game, words in want.items():
+            r = self.readme_for(game)
+            for s in words + ("redscript 0.5.32", "Native Settings UI (tested with 1.96)", "the mod looks up its code through the game's address table",
+                              "the game starts and runs without it", "Four defaults changed"):
+                self.assertIn(s, r, game)
+            self.assertNotIn("{", r)
+        self.assertNotIn("Codeware 1.22", self.readme_for("2.50"))
+        self.assertNotIn("Codeware 1.21", self.readme_for("2.51"))
+
+    def test_version_comes_from_the_project_file(self):
+        self.assertEqual(mr.GAME_OF_VERSION["0.2.5"], "2.50")
+        self.assertEqual(mr.GAME_VERSION, mr.GAME_OF_VERSION.get(mr.VERSION, "2.51"))
+        self.assertIn("project(UTPP VERSION %s " % mr.VERSION, (mr.Path(mr.__file__).resolve().parents[2] / "plugin" / "UTPP" / "CMakeLists.txt").read_text(encoding="utf-8"))
 
     def test_melee_line_follows_decision(self):
         on = " ".join(mr.gen_readme(True).decode().split())
@@ -605,11 +612,6 @@ class ReleaseTexts(unittest.TestCase):
         self.assertIn(self.APPROVED, r)
         self.assertIn(self.APPROVED, n)
         self.assertNotIn("used with permission", r + n)
-
-    def test_older_versions_sentence_follows_the_tested_frameworks(self):
-        r = " ".join(mr.gen_readme().decode().split())
-        self.assertIn("or newer versions (RED4ext 1.31.1 and older do not run on 2.51). Tested on 2.51 with ", r)
-        self.assertIn(" ".join(mr.TESTED_251.split()) + ". Mod Settings and Input Loader had no version for game 2.51", r)
 
     def test_legacy_names_are_flagged_outside_the_licence_texts(self):
         F = mr.Findings()

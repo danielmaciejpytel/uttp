@@ -57,8 +57,11 @@ import tempfile
 import zipfile
 from pathlib import Path
 
-VERSION = "0.2.6"
-GAME_VERSION = "2.51"
+VERSION_RX = re.compile(r"^project\(UTPP VERSION ([0-9.]+)", re.M)
+VERSION = VERSION_RX.search((Path(__file__).resolve().parents[2] / "plugin" / "UTPP" / "CMakeLists.txt").read_text(encoding="utf-8")).group(1)
+# The versions that are packed for one older game build; every other version is for the newest one.
+GAME_OF_VERSION = {"0.2.5": "2.50"}
+GAME_VERSION = GAME_OF_VERSION.get(VERSION, "2.51")
 AUTHOR = "Daniel Maciej Pytel"
 # NVIDIA attribution in THIRD_PARTY_NOTICES (L3). MotionBricks clips are in the motion databases, in
 # utpp_vehicle_car.archive (day-of-build group "car", see DAYOF below) and in utpp_melee.archive (group "melee"). Set
@@ -538,21 +541,13 @@ LICENSE_REL = P_DLL + "LICENSE.txt"   # copy of <code tree>\LICENSE
 README_TXT = """\
 Ultimate Third Person Project (UTPP) {version} - by {author}
 
-Requires Cyberpunk 2077 2.51 (exe 3.0.88.65183). Game 2.50 (exe 3.0.88.46235) is still accepted. On a game version that
-this version of the mod does not know, the mod looks up its code through the game's address table; what it cannot find
-or check stays switched off, and the game starts and runs without it. A message on the screen says so when Cyber Engine
-Tweaks runs on that game version (each Cyber Engine Tweaks version runs only on the game version it was made for).
-Requires RED4ext, redscript, Cyber Engine Tweaks, Codeware and ArchiveXL, each in a version made for your game version,
-and Input Loader for the shoulder-switch key. For game 2.51: Cyber Engine Tweaks 1.39.0, Codeware 1.22.0, ArchiveXL
-1.29.0 and a RED4ext version with support for 2.51, or newer versions (RED4ext 1.31.1 and older do not run on 2.51).
-Tested on 2.51 with {tested_251}.
-Mod Settings and Input Loader had no version for game 2.51 when this text was written (Mod Settings 0.2.38 and Input
-Loader 0.2.6 are for 2.50): on 2.51 use them only in a version their authors released for 2.51. Without Mod Settings the
-options of the mod are in Native Settings UI (tested with 1.96) or the CET console; without Input Loader the
-shoulder-switch key does nothing and everything else works.
-redscript 0.5.32 is the recommended version (with redscript 1.0.5 the script compilation of the Codeware 1.22.0 beta
-failed on 2.51).
-Mod Settings is recommended where it runs (the Ultimate Third Person page of the game's Mod Settings screen). The
+{requirements}
+On a game version that this version of the mod does not know, the mod looks up its code through the game's address table;
+what it cannot find or check stays switched off, and the game starts and runs without it. A message on the screen says so
+when Cyber Engine Tweaks runs on that game version (each Cyber Engine Tweaks version runs only on the game version it was
+made for). Without Mod Settings the options of the mod are in Native Settings UI (tested with 1.96) or the CET console;
+without Input Loader the shoulder-switch key does nothing and everything else works.
+Mod Settings is recommended (the Ultimate Third Person page of the game's Mod Settings screen). The
 Microsoft Visual C++ 2015-2022 x64 runtime is required.
 Requires the Phantom Liberty expansion (the weapon magazine fix archive uses its weapon resources). Tested with the
 Steam version. TweakXL is not needed.
@@ -566,7 +561,9 @@ installed), or the CET console: GetMod('utpp_core').Set('key', value). Values se
 Updating from 0.1.x: at the first start the settings of the mod are reset to their defaults once, and a message
 on the screen says so (a new installation shows no message). Updating from 0.2.0 or 0.2.5 keeps your settings; coming
 from 0.2.0, the options that were new in 0.2.5 start at their defaults and the ragdoll switch is turned on once even if it
-was saved as off. The shoulder-switch key and controller button are not changed.
+was saved as off. Four defaults changed: aiming with a scope in third person, instant perspective switches, idle animations also
+with a weapon drawn, and body lean only without a weapon. They are switched once where your saved value is still the old default;
+any other value you chose stays. The shoulder-switch key and controller button are not changed.
 Logs: red4ext\\logs\\utpp-*.log. The mod always writes a small basic log there; the detailed "Diagnostic logs" are off
 by default (see "How to report a problem" below).
 Shoulder switch: one key that the game itself does not use - L on the keyboard, right stick click held for 0.5 s on a
@@ -989,15 +986,27 @@ GRAPH_README = ("\nMelee parrying: archive\\pc\\mod\\utpp_melee_parried_graph.ar
                 "graph. To go back to the game's own parry selection, delete this file.")
 
 
-# What the 2.51 line of the README names as tested: the versions in the game copy the release was tested in.
-TESTED_251 = ("RED4ext built from its source of 2026-12-09 (no release for 2.51 existed then), redscript 0.5.32, Cyber\n"
-              "Engine Tweaks 1.39.0, Codeware 1.22.0-beta.1 and ArchiveXL 1.29.0-beta.2 (the beta versions of 1.22.0 and 1.29.0)")
+# The requirements paragraph of the README, per game version (the versions the mod runs with on that game build).
+REQUIREMENTS = {
+    "2.50": """\
+Made for Cyberpunk 2077 2.50 (exe 3.0.88.46235). For game 2.51 install the package of UTPP 0.2.51, which has the same
+functions.
+Requires RED4ext 1.31.1, redscript 0.5.32, Cyber Engine Tweaks 1.38.1, Codeware 1.21.4 and ArchiveXL 1.28.8, and Input
+Loader 0.2.6 for the shoulder-switch key. Mod Settings 0.2.30 is optional. Newer versions work as long as their authors
+made them for game 2.50: RED4ext 1.32.0, Cyber Engine Tweaks 1.39.x and newer ones are for game 2.51.""",
+    "2.51": """\
+Made for Cyberpunk 2077 2.51 (exe 3.0.88.65183). For game 2.50 install the package of UTPP 0.2.5.
+Requires RED4ext 1.32.0, redscript 0.5.32, Cyber Engine Tweaks 1.39.2, Codeware 1.22.1 and ArchiveXL 1.29.1, or newer
+versions made for game 2.51, and Input Loader 0.2.7 for the shoulder-switch key. Mod Settings 0.2.39 is optional. The
+versions for game 2.50 (for example RED4ext 1.31.1 and Cyber Engine Tweaks 1.38.1) do not run on 2.51. redscript 0.5.32
+is the version UTPP was tested with.""",
+}
 
 
 def gen_readme(melee=True, graph=False):
     nv = " or NVIDIA" if nvidia_tools() else ""
     melee_line = MELEE_LINE[bool(melee)] + (GRAPH_README if (melee and graph) else "")
-    return README_TXT.format(version=VERSION, author=AUTHOR, nvidia_unaffiliated=nv, tested_251=TESTED_251,
+    return README_TXT.format(version=VERSION, author=AUTHOR, nvidia_unaffiliated=nv, requirements=REQUIREMENTS[GAME_VERSION],
                              melee_line=melee_line).replace("\n", "\r\n").encode("utf-8")
 
 
