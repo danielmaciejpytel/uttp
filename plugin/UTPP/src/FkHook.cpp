@@ -45,6 +45,7 @@
 #include "BodyHelperRuntime.hpp"
 #include "mm/NativeReloadContactsRuntime.hpp"
 #include "mm/ReloadTraceRing.hpp"
+#include "mm/BodyScale.hpp"
 #include "mm/RigLengthGuard.hpp"
 #include "mm/KneeGuard.hpp"
 #include "mm/VaultShoulder.hpp"
@@ -756,6 +757,24 @@ __declspec(noinline) void ApplyGuarded(uint8_t* aDesc, void* aRig, int64_t aNow)
     if (faulted)
         faultreport::Finish(); // outside the handler block: a stack overflow gets its guard page back
 }
+
+// The fade belongs to the player's kinematics call (one animation job per frame).
+void BeginBodyScale(uint8_t* aDesc, bool aRagdollOwned, int64_t aNow, mm::bodyscale::RootWrite& aWrite)
+{
+    static mm::bodyscale::Fade s_fade;
+    const float target = mm::bodyscale::g_target.load(std::memory_order_relaxed);
+    if (target == 1.0f && s_fade.value == 1.0f)
+        return;
+    const bool allowed = g_hot.armed.load(std::memory_order_acquire) && !g_hot.fault.load(std::memory_order_acquire) && !aRagdollOwned &&
+        g_hot.perspectiveWrite.Allows(aNow, g_hot.perspectiveWriteMaxAge.load(std::memory_order_relaxed));
+    const float scale = s_fade.Step(allowed, target, aNow, util::QpcFrequency());
+    mm::bodyscale::g_calls.fetch_add(1, std::memory_order_relaxed);
+    mm::bodyscale::g_last.store(scale, std::memory_order_relaxed);
+    if (scale == 1.0f || *reinterpret_cast<const uint32_t*>(aDesc + kDescCountOff) == 0)
+        return;
+    const bool written = aWrite.Begin(*reinterpret_cast<float**>(aDesc + kDescBonesOff), scale);
+    (written ? mm::bodyscale::g_written : mm::bodyscale::g_refused).fetch_add(1, std::memory_order_relaxed);
+}
 } // namespace
 
 void* FkDetour(void* aDesc, void* aRig)
@@ -793,7 +812,12 @@ void* FkDetour(void* aDesc, void* aRig)
     float rdPre[4] = {};
     if (rdOn)
         RdFkPre(static_cast<const uint8_t*>(aDesc), rdPre);
+    // Body scale: last write before the kinematics, taken back right after them (mm/BodyScale.hpp).
+    mm::bodyscale::RootWrite bodyScale;
+    if (aDesc && (mm::corewrite::Current() & mm::corewrite::kPlayerCall))
+        BeginBodyScale(static_cast<uint8_t*>(aDesc), owned, t0.QuadPart, bodyScale);
     void* result = g_originalFK(aDesc, aRig);
+    bodyScale.End();
     // FK of a descriptor ends its merge evaluation: the keep store must not outlive it (RdKeep.hpp). Deliberately outside
     // ApplyGuarded (which skips when disarmed or faulted).
     if (owned && aDesc)

@@ -57,6 +57,7 @@
 #include "mm/MeleeBaseRuntime.hpp" // melee chest base correction (2026-11-13)
 #include "mm/MeleePoseRuntime.hpp" // melee full pose
 #include "mm/HeadLookRuntime.hpp" // head look layer
+#include "mm/BodyScale.hpp"      // body scale (UTPPSetBodyScale)
 #include "mm/RigLengthGuard.hpp" // rig length guard (body.rigLengthGuard)
 #include "mm/VaultShoulder.hpp" // vault shoulder limiter (2026-11-15)
 #include "mm/VaultTorso.hpp" // vault torso limiter (2026-11-10)
@@ -2583,6 +2584,23 @@ void Native_SetHelperZeroWeightWriters(RED4ext::IScriptable*, RED4ext::CStackFra
         *aOut = true;
 }
 
+// ---- body scale of the third-person player (mm/BodyScale.hpp); 1 = the game's size (default). Returns the accepted factor.
+void Native_SetBodyScale(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, float* aOut, int64_t)
+{
+    float scale = 1.0f;
+    RED4ext::GetParameter(aFrame, &scale);
+    aFrame->code++;
+    namespace bs = utpp::mm::bodyscale;
+    const float accepted = bs::Clamp(scale);
+    const float before = bs::g_target.exchange(accepted, std::memory_order_relaxed);
+    LogInfo("UTPPSetBodyScale(%.4f) -> %.4f; before: target %.4f last %.4f calls %llu written %llu refused %llu", scale, accepted, before,
+            bs::g_last.load(std::memory_order_relaxed), static_cast<unsigned long long>(bs::g_calls.exchange(0, std::memory_order_relaxed)),
+            static_cast<unsigned long long>(bs::g_written.exchange(0, std::memory_order_relaxed)),
+            static_cast<unsigned long long>(bs::g_refused.exchange(0, std::memory_order_relaxed)));
+    if (aOut)
+        *aOut = accepted;
+}
+
 // ---- rig length guard (mm/RigLengthGuard.hpp; CET setting body.rigLengthGuard, default on)
 void Native_SetRigLengthGuard(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, bool* aOut, int64_t)
 {
@@ -4381,6 +4399,14 @@ void PostRegisterTypes()
         hz->AddParam("Bool", "on");
         hz->SetReturnType("Bool");
         rtti->RegisterFunction(hz);
+    }
+    // body scale
+    {
+        auto* bs = utpp::sdk::CreateGlobal("UTPPSetBodyScale", "UTPPSetBodyScale", &Native_SetBodyScale);
+        bs->flags = flags;
+        bs->AddParam("Float", "scale");
+        bs->SetReturnType("Float");
+        rtti->RegisterFunction(bs);
     }
     // rig length guard
     {

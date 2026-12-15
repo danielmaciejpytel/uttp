@@ -29,6 +29,8 @@ public native func UTPPSetHelperZeroWeightWriters(on: Bool) -> Bool
 // Rig length guard: the spine, neck, head, legs, feet, forearms and hands keep V's own bone lengths (within a band) when a game animation
 // pulls the joints apart (a released vault or slide, a heavy landing). Off by default. Always returns true.
 public native func UTPPSetRigLengthGuard(on: Bool) -> Bool
+// Body scale of the third-person player, 0.85 .. 1.15; 1 = the game's size (default). Returns the accepted factor.
+public native func UTPPSetBodyScale(scale: Float) -> Float
 // Load pose: after a save load V shows a standing idle until the first locomotion update (instead of the game's empty third-person
 // pose), and a re-arm to a rig that only grew keeps V's pose. On by default. Always returns true.
 public native func UTPPSetMMLoadPose(on: Bool) -> Bool

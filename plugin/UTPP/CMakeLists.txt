@@ -608,6 +608,7 @@ include(${CMAKE_CURRENT_SOURCE_DIR}/tests/slowwalk.cmake OPTIONAL) # G1: establi
 include(${CMAKE_CURRENT_SOURCE_DIR}/tests/steadyrun.cmake OPTIONAL) # G10: steady Run gait (stick 0.7-0.82) plays Walk_Loop / Run_Loop clips, no pose reset
 include(${CMAKE_CURRENT_SOURCE_DIR}/tests/analogfloor.cmake OPTIONAL) # minimum analog walk speed: floor multiplier, floor stick, modifier identity
 include(${CMAKE_CURRENT_SOURCE_DIR}/tests/defaultpace.cmake OPTIONAL) # walk by default: key hold / double press, sprint rules
+include(${CMAKE_CURRENT_SOURCE_DIR}/tests/bodyscale.cmake OPTIONAL) # body scale: Root write around the kinematics
 include(${CMAKE_CURRENT_SOURCE_DIR}/tests/speedconv_gait.cmake OPTIONAL) # speed converter: gait ramp
 include(${CMAKE_CURRENT_SOURCE_DIR}/tests/locostart.cmake OPTIONAL) # start from rest (no pivot without a velocity heading, slow start margin) + jump take-off hold
 include(${CMAKE_CURRENT_SOURCE_DIR}/tests/locohip.cmake OPTIONAL) # hipfire raise out of Relaxed, isolated hold / re-raise, crouch move B fade (HIP-1, HIP-2, CR-5)
