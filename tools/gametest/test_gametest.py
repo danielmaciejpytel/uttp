@@ -214,6 +214,10 @@ class ScenarioTests(unittest.TestCase):
         for n, sc in self.all.items():
             if n in ('crouch_walk_turns', 'crouch_full_stick', 'shoulder_swap_input', 'slide_sprint', 'ranged_crouch_moves'):
                 continue
+            if n == 'pace_crouch':   # crouch, a held sprint press (crouch sprint on the all-perks save), stand up again
+                presses = [(st.name, b.button) for st in sc.steps for b in st.buttons]
+                self.assertEqual(presses, [('pad_crouch', 'R3'), ('press', 'LS'), ('pad_uncrouch', 'R3')])
+                continue
             if n == 'idle_breaks_crouch':   # crouches for the crouched idle and stands up again, nothing else
                 presses = [(st.name, b.button) for st in sc.steps for b in st.buttons]
                 self.assertEqual(presses, [('crouch', 'R3'), ('uncrouch', 'R3')])
