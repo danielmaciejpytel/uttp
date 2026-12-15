@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(UTPP VERSION 0.2.5 LANGUAGES CXX RC ASM_MASM) # ASM_MASM: the hook thunks of src/render/ItemPlaneThunk.asm (ml64)
+project(UTPP VERSION 0.2.51 LANGUAGES CXX RC ASM_MASM) # ASM_MASM: the hook thunks of src/render/ItemPlaneThunk.asm (ml64)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
