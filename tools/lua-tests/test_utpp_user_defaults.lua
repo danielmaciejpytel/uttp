@@ -281,12 +281,12 @@ local USER_SETTINGS = {
   ["perspective.impl"] = true, ["perspective.startInLastView"] = true, ["perspective.defaultTpp"] = true,
   ["perspective.scene"] = false, -- scenes and dialogues stay in third person since defaults revision 3
   ["perspective.sceneTier"] = 3, ["perspective.combat"] = "tpp",
-  ["perspective.weaponDrawn"] = "tpp", ["perspective.aiming"] = "tpp", ["perspective.aimingScoped"] = "fpp",
+  ["perspective.weaponDrawn"] = "tpp", ["perspective.aiming"] = "tpp", ["perspective.aimingScoped"] = "tpp",
   ["perspective.shortScopeFpp"] = false, ["perspective.meleeBlockTpp"] = true, ["perspective.vehicleKeepTpp"] = true,
   ["perspective.combatCut"] = false, ["perspective.combatExit"] = 1.25, ["perspective.takedown"] = false,
   ["perspective.workspot"] = false, ["perspective.interaction"] = false, ["perspective.interactionExit"] = 1,
   ["perspective.traversal"] = false, ["perspective.scanner"] = false, ["perspective.toggleOverrides"] = false,
-  ["perspective.sceneExit"] = 1.5, ["perspective.animate"] = true, ["perspective.blend"] = 0.8, ["perspective.minGap"] = 0.5,
+  ["perspective.sceneExit"] = 1.5, ["perspective.animate"] = false, ["perspective.blend"] = 0.8, ["perspective.minGap"] = 0.5,
   ["perspective.log"] = true, ["perspective.userWantsTpp"] = true, ["mm.motionDriver"] = true, ["mm.pistol1h"] = true,
   ["mm.pistolAuto"] = true, ["mm.aimGameUpper"] = false, ["mm.slide"] = true, ["mm.orientWarp"] = true,
   ["mm.lean"] = true, ["mm.leanHead"] = true, ["mm.leanScale"] = 0.2, ["mm.leanHeadScale"] = 0.2, -- since defaults revision 6

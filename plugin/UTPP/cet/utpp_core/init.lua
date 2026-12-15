@@ -347,7 +347,7 @@ M.MIGRATED_KEYS = MIGRATED_KEYS
 -- default (it cannot be told from a value nobody chose); any other stored value is a choice and stays. Save writes the
 -- current revision, so the replacement happens once.
 M.DEFAULTS_REVISION_KEY = "core.defaultsRevision"
-M.DEFAULTS_REVISION = 11
+M.DEFAULTS_REVISION = 12
 M.DEFAULT_CHANGES = {
   { rev = 1, key = "melee.guard", from = false, to = true },
   { rev = 2, key = "body.shadowProxy", from = true, to = false },
@@ -367,6 +367,10 @@ M.DEFAULT_CHANGES = {
   { rev = 9, key = "camera.worldCamera", from = true, to = false },
   { rev = 10, key = "melee.guardFullBody", from = false, to = true },
   { rev = 11, key = "ragdoll.enabled", from = false, to = true },
+  { rev = 12, key = "perspective.aimingScoped", from = "fpp", to = "tpp" },
+  { rev = 12, key = "perspective.animate", from = true, to = false },
+  { rev = 12, key = "mm.leanCoverage", from = "wide", to = "standard" },
+  { rev = 12, key = "mm.idleBreaksWeapon", from = "unarmed", to = "always" },
 }
 S.fileRevision = nil
 

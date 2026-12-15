@@ -41,7 +41,7 @@
 --
 -- Scoped weapons keep their own aiming policy. A scope / sniper view cannot be
 --   rendered over the shoulder, so with a scoped RANGED weapon in WeaponRight the aiming rule uses the setting
---   perspective.aimingScoped (fpp default | tpp) instead of perspective.aiming (gadgets / arm cyberware keep using aiming).
+--   perspective.aimingScoped (fpp | tpp default) instead of perspective.aiming (gadgets / arm cyberware keep using aiming).
 --   Scoped = (1) a REAL scope part in the weapon's AttachmentSlots.Scope (item:GetItemData():GetItemParts() -> InnerItemData
 --   slot + item id, ItemID.IsValid, part ItemType Prt_Scope / ShortScope / LongScope / TechSniperScope / PowerSniperScope;
 --   HasPartInSlot is NOT used: it is true for empty slots), (2) the weapon record ItemType is Wea_SniperRifle
@@ -118,11 +118,11 @@ P.DEFAULTS = {
   -- per-situation policy: "tpp" | "fpp". combat: FPP or TPP (default);
   -- weaponDrawn: a weapon in hand; aiming: aiming a weapon / throwing a gadget / arm cyberware (FPP for now).
   -- Legacy: boolean combat (true = fpp) and weapon = "drawn" (both fpp) | "aim" | "never" (aiming tpp) still work.
-  combat = "tpp", weaponDrawn = "tpp", aiming = "tpp", aimingScoped = "fpp", shortScopeFpp = false, combatCut = true, combatExit = 1.25,
+  combat = "tpp", weaponDrawn = "tpp", aiming = "tpp", aimingScoped = "tpp", shortScopeFpp = false, combatCut = true, combatExit = 1.25,
   interaction = true, interactionEnter = 0.1, interactionExit = 1.0,
   scanner = false, traversal = false,
   toggleOverrides = false,
-  animate = true, blend = 0.8,
+  animate = false, blend = 0.8,
   minGap = 0.5,
   sessionGap = 0.75, settleTicks = 10, settleMax = 12,
   remember = true, defaultTpp = true, log = true,
@@ -974,11 +974,11 @@ M.SETTINGS = {
       if stored == "aim" or stored == "drawn" then return "fpp" end
       return nil
     end, legacy = "perspective.weapon" },
-  { key = "perspective.aimingScoped", cfg = "aimingScoped", type = "choice", default = "fpp",
+  { key = "perspective.aimingScoped", cfg = "aimingScoped", type = "choice", default = "tpp",
     label = "Perspective while aiming with a scope",
     desc = "Applies to ranged weapons with a scope installed and to sniper / precision rifles, instead of 'Perspective while "
       .. "aiming'. First person: the scope view cannot be shown over the shoulder. Third person: the scope picture is not "
-      .. "rendered. Default: first person.",
+      .. "rendered. Default: third person.",
     choices = { { "fpp", "First person" }, { "tpp", "Third person" } } },
   { key = "perspective.shortScopeFpp", cfg = "shortScopeFpp", type = "bool", default = false,
     label = "Short scopes count as scoped (FPP)",
@@ -1017,8 +1017,8 @@ M.SETTINGS = {
       .. "person until that situation ends. Off: the switch waits until the situation ends." },
   { key = "perspective.sceneExit", cfg = "sceneExit", type = "float", default = 1.5, min = 0, max = 5, step = 0.25,
     label = "Return delay after scenes (s)", desc = "Time after a scene before third person returns." },
-  { key = "perspective.animate", cfg = "animate", type = "bool", default = true, label = "Animated transitions",
-    desc = "Off: every switch is an instant cut." },
+  { key = "perspective.animate", cfg = "animate", type = "bool", default = false, label = "Animated transitions",
+    desc = "Off (default): every switch is an instant cut." },
   { key = "perspective.blend", cfg = "blend", type = "float", default = 0.8, min = 0.2, max = 2.5, step = 0.1,
     label = "Transition time (s)", desc = "Length of animated transitions (scenes use 0.6 s)." },
   { key = "perspective.minGap", cfg = "minGap", type = "float", default = 0.5, min = 0, max = 3, step = 0.1,

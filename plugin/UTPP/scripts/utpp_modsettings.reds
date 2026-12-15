@@ -425,11 +425,11 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.category.order", "2")
   @runtimeProperty("ModSettings.order", "35")
   @runtimeProperty("ModSettings.displayName", "Idle animations with a weapon")
-  @runtimeProperty("ModSettings.description", "Only with empty hands (default) = the idle animations play only while V holds no weapon and no fists are raised. Also with a weapon drawn = they play with a weapon or fists out as well. Put the weapon away first = after V has stood still for 3 seconds with a weapon or fists out, she puts them away (not in combat, in a vehicle or in a scene), then the idle animations play. V never draws the weapon again by herself. No effect with the Game Animations pack.")
+  @runtimeProperty("ModSettings.description", "Only with empty hands = the idle animations play only while V holds no weapon and no fists are raised. Also with a weapon drawn (default) = they play with a weapon or fists out as well. Put the weapon away first = after V has stood still for 3 seconds with a weapon or fists out, she puts them away (not in combat, in a vehicle or in a scene), then the idle animations play. V never draws the weapon again by herself. No effect with the Game Animations pack.")
   @runtimeProperty("ModSettings.displayValues.OnlyWithEmptyHands", "Only with empty hands")
   @runtimeProperty("ModSettings.displayValues.AlsoWithAWeaponDrawn", "Also with a weapon drawn")
   @runtimeProperty("ModSettings.displayValues.PutTheWeaponAwayFirst", "Put the weapon away first")
-  public let mm_idleBreaksWeapon: UTPPMS_mm_idleBreaksWeapon = UTPPMS_mm_idleBreaksWeapon.OnlyWithEmptyHands;
+  public let mm_idleBreaksWeapon: UTPPMS_mm_idleBreaksWeapon = UTPPMS_mm_idleBreaksWeapon.AlsoWithAWeaponDrawn;
 
   // camera.idleOrbit
   @runtimeProperty("ModSettings.mod", "Ultimate Third Person")
@@ -476,8 +476,8 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.category.order", "2")
   @runtimeProperty("ModSettings.order", "40")
   @runtimeProperty("ModSettings.displayName", "Animated transitions")
-  @runtimeProperty("ModSettings.description", "Off: every switch is an instant cut.")
-  public let perspective_animate: Bool = true;
+  @runtimeProperty("ModSettings.description", "Off (default): every switch is an instant cut.")
+  public let perspective_animate: Bool = false;
 
   // camera.audio
   @runtimeProperty("ModSettings.mod", "Ultimate Third Person")
@@ -505,10 +505,10 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.category.order", "3")
   @runtimeProperty("ModSettings.order", "43")
   @runtimeProperty("ModSettings.displayName", "Perspective while aiming with a scope")
-  @runtimeProperty("ModSettings.description", "Applies to ranged weapons with a scope installed and to sniper / precision rifles, instead of 'Perspective while aiming'. First person: the scope view cannot be shown over the shoulder. Third person: the scope picture is not rendered. Default: first person.")
+  @runtimeProperty("ModSettings.description", "Applies to ranged weapons with a scope installed and to sniper / precision rifles, instead of 'Perspective while aiming'. First person: the scope view cannot be shown over the shoulder. Third person: the scope picture is not rendered. Default: third person.")
   @runtimeProperty("ModSettings.displayValues.FirstPerson", "First person")
   @runtimeProperty("ModSettings.displayValues.ThirdPerson", "Third person")
-  public let perspective_aimingScoped: UTPPMS_perspective_aimingScoped = UTPPMS_perspective_aimingScoped.FirstPerson;
+  public let perspective_aimingScoped: UTPPMS_perspective_aimingScoped = UTPPMS_perspective_aimingScoped.ThirdPerson;
 
   // perspective.combat
   @runtimeProperty("ModSettings.mod", "Ultimate Third Person")
