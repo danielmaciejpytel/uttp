@@ -31,6 +31,7 @@ const char* StageName(st::Stage aStage)
     case st::Stage::Layering: return "Layering";
     case st::Stage::Feminine: return "Feminine";
     case st::Stage::OverlaySwitch: return "OverlaySwitch";
+    case st::Stage::Upright: return "Upright";
     case st::Stage::AimOffset: return "AimOffset";
     case st::Stage::BarrelLoop: return "BarrelLoop";
     case st::Stage::SupportGrip: return "SupportGrip";
@@ -142,6 +143,7 @@ int main(int argc, char** argv)
     Check(IndexOf(off.last, st::Stage::AimOffset) > IndexOf(off.last, st::Stage::Layering), "off: the aim offset runs after the layering");
     Check(IndexOf(off.last, st::Stage::GripIK) > IndexOf(off.last, st::Stage::AimOffset), "off: the grip IK runs after the aim offset");
     Check(count(off, st::Stage::GameUpper) == 0, "off: no hand-back to the game");
+    Check(count(off, st::Stage::Upright) == 0, "off: no upright posture pass (mm.uprightPosture is off by default)");
     const float yawOff = AoYaw();
     const motiondriver::BarrelProbe bp = motiondriver::TestBarrelProbe();
     std::printf("  off: aoYaw %.2f applied weight %.3f barrel loop %d measured %d error before %.2f after %.2f deg\n", yawOff,
@@ -171,6 +173,17 @@ int main(int argc, char** argv)
     Check(IndexOf(back.last, st::Stage::AimOffset) >= 0 && IndexOf(back.last, st::Stage::GripIK) > IndexOf(back.last, st::Stage::AimOffset),
           "back off: the aim offset is back, before the grip IK");
     Check(IndexOf(back.last, st::Stage::GameUpper) < 0, "back off: no hand-back");
+
+    // 4. mm.uprightPosture on: the pass runs between the layering and the aim offset, so the barrel loop measures the moved muzzle
+    motiondriver::SetUprightPosture(true);
+    Seen upright;
+    Check(feed(120, upright), "ADS with the upright posture");
+    std::printf("  upright: last frame %s (frames %d, with the pass %d)\n", TraceText(upright.last).c_str(), upright.frames,
+                count(upright, st::Stage::Upright));
+    Check(upright.ordered == upright.frames, "upright: every frame keeps the layer order");
+    Check(count(upright, st::Stage::Upright) == upright.frames, "upright: the pass runs on every aimed frame");
+    Check(IndexOf(upright.last, st::Stage::AimOffset) > IndexOf(upright.last, st::Stage::Upright), "upright: the aim offset runs after it");
+    motiondriver::SetUprightPosture(false);
 
     motiondriver::SetAimTarget(false, false, nullptr);
     motionhost::SetMotionHooks(nullptr);

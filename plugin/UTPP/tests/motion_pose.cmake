@@ -58,6 +58,16 @@ endforeach()
 # on both bodies.
 utpp_test_exe(utpp_mm_overlay_switch_test tests/OverlaySwitchTest.cpp src/mm/MotionPose.hpp src/mm/Overlay.hpp src/mm/Inertializer.hpp)
 add_test(NAME utpp_mm_overlay_switch_test COMMAND utpp_mm_overlay_switch_test ${UTPP_POSEV2_TEST_ARGS})
+# Upright posture with a drawn gun (mm.uprightPosture, off by default): posture, barrel, untouched states and the option fade on both bodies.
+# Mutations: 1 = never runs, 2 = head and arms not held, 3 = no fade of the option, 4 = stays in a reload, 5 = the pitch of a level segment is
+# trusted, 6 = the neck follows the spine too far, 7 = no rate limit; each must report a [FAIL] line.
+utpp_test_exe(utpp_mm_upright_test tests/UprightPostureTest.cpp src/mm/UprightPosture.hpp src/mm/MotionPose.hpp)
+add_test(NAME utpp_mm_upright_test COMMAND utpp_mm_upright_test ${UTPP_POSEV2_TEST_ARGS})
+foreach(_m 1 2 3 4 5 6 7)
+  utpp_test_exe(utpp_mm_upright_mut${_m} tests/UprightPostureTest.cpp src/mm/UprightPosture.hpp src/mm/MotionPose.hpp DEFS UTPP_UPRIGHT_MUTATION=${_m})
+  add_test(NAME utpp_mm_upright_mut${_m} COMMAND utpp_mm_upright_mut${_m} ${UTPP_POSEV2_TEST_ARGS})
+  set_tests_properties(utpp_mm_upright_mut${_m} PROPERTIES PASS_REGULAR_EXPRESSION "\\[FAIL\\]")
+endforeach()
 # Feminine shoulder width consistency (2026-11-02): every clip x weapon pose through the real evaluator; narrowing step bound, reach
 # limits as smooth per-side weights, contacts unchanged. Mutation 1 = atomic pass (legacy fail-closed), 2 = no rise limiter:
 # each MUST report a FAIL line.

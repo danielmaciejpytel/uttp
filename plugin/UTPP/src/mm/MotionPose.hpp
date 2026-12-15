@@ -41,6 +41,7 @@
 #include "PoseStageTrace.hpp"
 #include "OverlayFile.hpp"
 #include "SupportGrip.hpp"
+#include "UprightPosture.hpp"
 
 namespace utpp::mm::motionpose
 {
@@ -81,6 +82,9 @@ struct OverlayFrameInputs
     // Keep leg stance on draw (setting mm.keepStanceOnDraw; ov::KeepStanceLowerKey): the Pistol1H / Pistol2H / Rifle standing idle
     // (Relaxed, Ready, Aim) keeps the locomotion lower body for either body. false = the authored weapon stance (bit-identical to before the setting).
     bool keepStanceOnDraw = false;
+    // Upright posture with a drawn two-handed gun (setting mm.uprightPosture; UprightPosture.hpp). false = the authored weapon posture
+    // (bit-identical to before the setting).
+    bool uprightPosture = false;
     float overlayWeight = 1.0f;           // 0 = output is the inertialized base pose exactly
     const gik::Grip* leftGrip = nullptr;  // WeaponRight-space left grip (cache or table); nullptr = no left IK
     const ov::Xf* rightTarget = nullptr;  // model-space RightHand target; nullptr = no right IK
@@ -279,6 +283,8 @@ struct FrameInfo
         bool ran = false, applied = false;
         float weight = 0.0f, freeShare = 0.0f, sideWeight[2] = {}, handShift[2] = {}, handError[2] = {};
     } figure;
+    upright::Result upright;   // upright posture pass of this frame (mm.uprightPosture)
+    float uprightWeight = 0.0f; // its option fade
     ov::ClavicleLimitResult clavicleLimit; // mesh-space arm clavicle deviation of this frame before the limit
     ov::ClavicleTransientResult clavicleTransient; // transient bound of the clavicles (gate 1 = free, pose untouched)
     ov::SupportHandKeepResult supportKeep;         // support hand re-solved onto the weapon after the clavicle bounds
@@ -497,6 +503,7 @@ public:
             aOv->FramePose(aOv->PoseAt(p).firstFrame, m_basePoses[k]);
         }
         m_rig = gik::FindRig(sk.n, [&](int i) { return aOv->BoneName(i); });
+        m_uprightBones = upright::FindBones(sk.n, [&](int i) { return aOv->BoneName(i); });
         m_forearmTwist.Build(sk, m_rig.left.lower, m_rig.left.hand, m_rig.right.lower, m_rig.right.hand);
         m_shootClavL = m_shootClavR = -1;
         m_pocketBone = -1;
@@ -530,6 +537,8 @@ public:
         m_femHave = false;
         m_femHold.Reset();
         m_figureHave = false;
+        m_uprightHave = false;
+        m_uprightTurns = upright::State{};
         m_ready = true;
         return true;
     }
@@ -608,6 +617,8 @@ public:
         m_femHave = false;
         m_femHold.Reset();
         m_figureHave = false;
+        m_uprightHave = false;
+        m_uprightTurns = upright::State{};
         m_supportGate.Reset();
         m_reachShift = 0.0f;
         m_reachShiftHave = false;
@@ -1114,6 +1125,30 @@ private:
 #else
             (void)stockW, (void)sgSlide, (void)sgReachApplied, (void)sgStockShift;
 #endif
+            // Upright posture (mm.uprightPosture): before the aim offset, so the barrel loop measures the moved muzzle; after the
+            // authored grip was captured, so the grip IK puts the support hand back on the gun. Goes out with the aim offset during
+            // a reload (aoScale): the reload contacts put the hands on model positions made for the authored torso.
+            {
+                // not over a traversal clip: its own torso motion carries V over the obstacle
+                const float target = aIn.uprightPosture && !aIn.montageBase ? 1.0f : 0.0f;
+                const float step = std::isfinite(aDt) && aDt > 0.0f ? std::fmin(aDt, 0.1f) / upright::kFadeSeconds : 0.0f;
+#if defined(UTPP_UPRIGHT_MUTATION) && UTPP_UPRIGHT_MUTATION == 3
+                m_uprightHave = false; // mutation 3: no fade of the option
+#endif
+                m_uprightW = m_uprightHave ? std::fmin(m_uprightW + step, std::fmax(m_uprightW - step, target)) : target;
+                m_uprightHave = true;
+                info.uprightWeight = m_uprightW;
+#if defined(UTPP_UPRIGHT_MUTATION) && UTPP_UPRIGHT_MUTATION == 4
+                const float reloadShare = 1.0f; // mutation 4: the pass stays in a reload
+#else
+                const float reloadShare = ov::Clamp01(aIn.aoScale);
+#endif
+                if (m_uprightW > 0.0f &&
+                    upright::Apply(sk, m_uprightBones, *m_L, upright::CapsOf(fm), m_uprightW * w * reloadShare, aDt,
+                                   m_uprightTurns, *m_lay,
+                                   info.upright))
+                    UTPP_STAGE_TRACE(Upright);
+            }
             // motionfix item 2: aim offset (sweep + spine yaw + hand fix), alpha = AimingWeight
 #if !defined(UTPP_POSEV2_AO_MUTATION) || UTPP_POSEV2_AO_MUTATION != 1
             ov::Xf aimBefore[kPoseDiagnosticBoneNames.size()];
@@ -2493,6 +2528,10 @@ private:
     int m_neck = -1;
     bool m_figureOn = true, m_figureHave = false;
     float m_figureW = 0.0f;
+    upright::Bones m_uprightBones; // mm.uprightPosture: bones and the fade of the option (no history: the target at once)
+    bool m_uprightHave = false;
+    float m_uprightW = 0.0f;
+    upright::State m_uprightTurns;
     ov::OverlayMachine m_machine;
     ov::OverlayMachine m_machineFade; // SetOverlayInertialSwitch: the crossfades of m_machine (FadeMachine)
     ov::StyleWeightTable m_styleTable;

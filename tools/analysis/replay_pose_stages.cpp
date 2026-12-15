@@ -103,6 +103,8 @@
 //                       (motionhost::SetFootYawLockParams; not passed = build default)
 //   --knee-over-foot 0|1  knee over the planted foot off / on after --settings-log (motionhost::SetKneeOverFoot, the mm.kneeOverFoot
 //                       setting; the settings log call MMKneeOverFoot is applied as well)
+//   --upright 0|1       upright posture with a drawn two-handed gun off / on after --settings-log (motiondriver::SetUprightPosture, the
+//                       mm.uprightPosture setting; the settings log call MMUprightPosture is applied as well); use with --aim-camera 1 | 3
 //   --knee-guard 0|1    knee guard off / on after --settings-log (motionhost::SetKneeGuard, the body.kneeGuard setting; the settings
 //                       log call KneeGuard is applied as well; its animation-thread part runs after the body height / ground feet
 //                       stages as in FkHook ApplyBodyHeight); --knee-guard-after D / --knee-guard-rate R its limits (deg, deg/s;
@@ -414,6 +416,7 @@ void ApplyLoggedSettings(const std::string& aLog, int& aApplied, int& aUnknown)
         else if (name == "MMStrideWarp") motiondriver::SetStrideWarp(flag(0));
         else if (name == "MMOverlayInertialSwitch") motiondriver::SetOverlayInertialSwitch(flag(0));
         else if (name == "MMKeepStanceOnDraw") motiondriver::SetKeepStanceOnDraw(flag(0));
+        else if (name == "MMUprightPosture") motiondriver::SetUprightPosture(flag(0));
         else if (name == "MMSteerMode" || name == "MMSteerActiveOnly") {} // turn steering options of test builds: no option now
         else if (name == "MotionLean") motiondriver::SetLean(arg(0) != 0);
         else if (name == "MotionLeanHead") motiondriver::SetLeanHead(arg(0) != 0);
@@ -483,6 +486,7 @@ void ApplyLogBaseline()
     motionhost::SetKneeGuard(false);
     motiondriver::SetOverlayInertialSwitch(false);
     motiondriver::SetKeepStanceOnDraw(false);
+    motiondriver::SetUprightPosture(false);
     motiondriver::SetIdleBreaks(0); // idle animations: absent before their build
 }
 // --motion-log: driver trace lines -> file, stamped with the feed time of the feed being stepped
@@ -689,6 +693,7 @@ int ReplayPoseStagesMain(int argc, char** argv)
     int32_t footLock = -1;                     // -1 = not passed
     int32_t footYawLock = -1;                  // -1 = not passed
     int32_t kneeOverFoot = -1, kneeGuard = -1; // -1 = not passed
+    int32_t upright = -1;                      // --upright: -1 = not passed
     float kneeAfterDeg = -1.0f, kneeRateDeg = -1.0f; // < 0 = not passed (build defaults)
     int32_t turnFootPin = -1;                  // -1 = not passed
     float footYawTwist = -1.0f, footYawCorr = -1.0f, footYawUnplant = -1.0f; // < 0 = not passed (build defaults)
@@ -859,6 +864,8 @@ int ReplayPoseStagesMain(int argc, char** argv)
             footYawLock = std::atoi(argv[i + 1]) != 0 ? 1 : 0;
         else if (std::strcmp(argv[i], "--knee-over-foot") == 0)
             kneeOverFoot = std::atoi(argv[i + 1]) != 0 ? 1 : 0;
+        else if (std::strcmp(argv[i], "--upright") == 0)
+            upright = std::atoi(argv[i + 1]) != 0 ? 1 : 0;
         else if (std::strcmp(argv[i], "--knee-guard") == 0)
             kneeGuard = std::atoi(argv[i + 1]) != 0 ? 1 : 0;
         else if (std::strcmp(argv[i], "--knee-guard-after") == 0)
@@ -1164,6 +1171,8 @@ int ReplayPoseStagesMain(int argc, char** argv)
         motionhost::SetFootLock(footLock != 0);
     if (footYawLock >= 0)
         motionhost::SetFootYawLock(footYawLock != 0);
+    if (upright >= 0)
+        motiondriver::SetUprightPosture(upright != 0);
     if (kneeOverFoot >= 0)
         motionhost::SetKneeOverFoot(kneeOverFoot != 0);
     if (kneeGuard >= 0)

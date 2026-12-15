@@ -392,6 +392,10 @@ bool SetOverlayInertialSwitch(bool aOn);
 // so drawing, raising, aiming, lowering or holstering a handgun or a long gun while standing still does not move the feet. Crouch /
 // movement keep the weapon pose curves. Always true.
 bool SetKeepStanceOnDraw(bool aOn);
+// Upright posture with a drawn two-handed gun (CET mm.uprightPosture; mm/UprightPosture.hpp, OverlayFrameInputs::uprightPosture; default
+// off): standing with a two-handed pistol or a long gun ready or aimed, also moving, the chest and the neck turn back toward the posture
+// of the locomotion pose; head, arms and barrel keep their direction. Always true.
+bool SetUprightPosture(bool aOn);
 // Run pelvis yaw trim (CET mm.pelvisYawTrim; mm/OrientWarp.hpp PelvisTrim): aDeg (+ = left, -10..10, default 0) turns the pelvis of
 // the v2 pose while V walks / runs / sprints forward on the ground (chest, head and feet keep their direction; the motion forward
 // loops carry the pelvis ~5 deg to the right, +5 squares it). Not while aiming / weapon drawn / air / crouch / slide / traversal;

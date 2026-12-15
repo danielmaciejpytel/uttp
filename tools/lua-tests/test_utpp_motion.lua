@@ -141,6 +141,11 @@ local function mock()
       t.steadyAir[#t.steadyAir + 1] = on
       return true
     end,
+    setUprightPosture = function(on)
+      t.upright = t.upright or {}
+      t.upright[#t.upright + 1] = on
+      return true
+    end,
     setKeepStanceOnDraw = function(on)
       t.keepStance = t.keepStance or {}
       t.keepStance[#t.keepStance + 1] = on
@@ -845,6 +850,17 @@ do
   v.SetOption("travHoodSlide", false, t.api)
   check("hood slide by UTPP switched off is sent once",
     #t.travHood == 2 and t.travHood[2] == false and v.Sync(t.api) == "same" and #t.travHood == 2 and #t.travNoClip == 1)
+end
+
+-- mm.uprightPosture (M.OPTIONS, default off): sent when motion comes on, a change is sent once
+do
+  local v, t = fresh(), mock()
+  v.SetEnabled(true)
+  check("straighter posture with a gun starts off and is sent when motion comes on",
+    v.want.uprightPosture == false and v.Sync(t.api) == "enabled" and #t.upright == 1 and t.upright[1] == false)
+  v.SetOption("uprightPosture", true, t.api)
+  check("straighter posture with a gun switched on is sent once",
+    #t.upright == 2 and t.upright[2] == true and v.Sync(t.api) == "same" and #t.upright == 2)
 end
 
 -- mm.keepStanceOnDraw (M.OPTIONS, default on, DLL default off): sent when motion comes on, a change is sent once

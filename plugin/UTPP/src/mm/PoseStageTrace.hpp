@@ -2,8 +2,8 @@
 // Test-only record of the order in which the pose layers touch the published pose (tests/LayerOrderDriverTest.cpp).
 // Compiled in only with UTPP_POSE_STAGE_TRACE; without it every macro is empty (no code, no state, the build is unchanged).
 // Stages are marked where they change the pose: the overlay layering (ComposeLayers), the feminine posture passes, the
-// inertialized overlay switch, the aim offset, the barrel pitch loop, the support grip / stock, the shot (recoil) delta, the grip
-// IK and, in the driver, the hand-back of the upper body to the game (mm.aimGameUpper) on the snapshot.
+// inertialized overlay switch, the upright posture, the aim offset, the barrel pitch loop, the support grip / stock, the shot (recoil)
+// delta, the grip IK and, in the driver, the hand-back of the upper body to the game (mm.aimGameUpper) on the snapshot.
 #if defined(UTPP_POSE_STAGE_TRACE)
 #include <cstdint>
 
@@ -14,6 +14,7 @@ enum class Stage : uint8_t
     Layering = 1,
     Feminine,
     OverlaySwitch,
+    Upright,
     AimOffset,
     BarrelLoop,
     SupportGrip,

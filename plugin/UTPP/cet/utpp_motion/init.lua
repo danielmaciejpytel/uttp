@@ -117,6 +117,9 @@
 --   mm.keepStanceOnDraw bool, default true ("Keep leg stance when drawing a gun"; DLL default off, sent with the other M.OPTIONS) -
 --                  while standing still with a handgun or a long gun (drawn, raised to the hip, aimed, lowered, holstered) the legs
 --                  and pelvis keep the unarmed stance (native UTPPSetMMKeepStanceOnDraw).
+--   mm.uprightPosture bool, default false ("Straighter posture with a gun"; DLL default off, sent with the other M.OPTIONS) - with a
+--                  two-handed pistol or a long gun ready or aimed, standing or moving, V's back and neck are straighter (native
+--                  UTPPSetMMUprightPosture).
 --   body.rigLengthGuard bool, default true ("Keep V's body proportions"; DLL default on, sent by its own apply, not with
 --                  M.OPTIONS: it acts on every pose owner) - the local bone lengths of the spine, neck, head, legs, feet, forearms and
 --                  hands are not lengthened beyond V's own length band when a game animation pulls the joints apart; shortening
@@ -196,7 +199,7 @@ M.want = { enabled = false, pistol1h = false, pistolAuto = true, debug = false, 
   strideWarp = true, overlayInertialSwitch = true, firmFeet = true, footYawLock = true, turnFootPin = true,
   aimRootAccumulate = true, fastTurnExit = true, travJumpStartGround = true, travRejectedFallback = true,
   travFinishClip = true, travObstacleContact = true, travObstacleReach = true, travDropVault = true, steadyAirPicks = true,
-  keepStanceOnDraw = true, travTrueDepthVault = true, travDropVaultFinish = true, travKeepFacing = true,
+  keepStanceOnDraw = true, uprightPosture = false, travTrueDepthVault = true, travDropVaultFinish = true, travKeepFacing = true,
   travExitKeepPace = true, travSlideSide = "auto", travNoClipVault = true, travHoodSlide = true }
 -- aimGameUpper / slide / orientWarp / lean / leanHead / lean amounts / pelvis trim / barrel loop / walk speeds /
 -- stickSpeed start unknown (nil): the first apply sends the wanted value whatever the DLL holds
@@ -1061,6 +1064,7 @@ M.OPTIONS = {
   { want = "travDropVault", field = "setTravDropVault", native = "UTPPSetDropVault", script = true },
   { want = "steadyAirPicks", field = "setSteadyAirPicks", native = "UTPPSetMMSteadyAirPicks" },
   { want = "keepStanceOnDraw", field = "setKeepStanceOnDraw", native = "UTPPSetMMKeepStanceOnDraw" },
+  { want = "uprightPosture", field = "setUprightPosture", native = "UTPPSetMMUprightPosture" },
 }
 -- one option call; returns ok (no error), accepted (false = refused: a missing system or a refusing native)
 local function sendOption(api, o, v)
@@ -1283,6 +1287,12 @@ function M.RegisterSettings(core)
     desc = "While V stands still, the legs and feet stay where they were when V draws, raises, aims, lowers or holsters a "
       .. "handgun, rifle, shotgun, SMG or other gun (default). Off = V steps into the weapon's own leg stance.",
     apply = function(v) M.SetOption("keepStanceOnDraw", v ~= false) end })
+  core.Register({ key = "mm.uprightPosture", section = "animation", type = "bool", default = false,
+    label = "Straighter posture with a gun",
+    desc = "V stands and moves with a straighter back and neck while a two-handed handgun, rifle, shotgun, SMG or other long gun is "
+      .. "ready or aimed. One-handed aiming, crouching and reloading stay as they are. Off (default) = the weapon's own posture, "
+      .. "leaning into the gun.",
+    apply = function(v) M.SetOption("uprightPosture", v == true) end })
   core.Register({ key = "traversal.jumpStartGround", section = "animation", type = "bool", default = true,
     label = "Climbing straight after a jump",
     desc = "A climb or vault that starts just after a jump uses the same traversal animations as one started from the ground "

@@ -396,6 +396,7 @@ bool g_neutralAoPrevPlayerValid = false;
 float g_neutralAoPitchDeg = 0.0f; // last camera-target pitch, held while only the camera yaw is known
 int32_t g_handBackBlendReq = -1; // SetHandBackBlend: -1 = the build default of the blend stack, else 0 / 1
 bool g_overlayInertialSwitchOn = true; // SetOverlayInertialSwitch (default on, like the setting)
+bool g_uprightPosture = false; // SetUprightPosture (CET mm.uprightPosture; default off)
 bool g_keepStanceOnDraw = false; // SetKeepStanceOnDraw (DLL default off; the setting mm.keepStanceOnDraw defaults on and is sent by CET)
 int32_t g_strideWarpReq = 1;     // SetStrideWarp: 0 / 1 (starts on like the setting mm.strideWarp); -1 = the build default of the blend stack
 bool g_stepDownReachOn = adapter::kStepDownReachDefault; // SetStepDownReach (chooser mapping + runtime air state)
@@ -2746,6 +2747,13 @@ bool SetKeepStanceOnDraw(bool aOn)
     return true;
 }
 
+bool SetUprightPosture(bool aOn)
+{
+    std::lock_guard lock(g_m);
+    g_uprightPosture = aOn;
+    return true;
+}
+
 bool SetStrideWarp(bool aOn)
 {
     std::lock_guard lock(g_m);
@@ -3914,6 +3922,7 @@ motionpose::OverlayFrameInputs FrameInputsLocked(const Bundle& b, const motion::
     in.bodyWoman = b.body == Body::Woman;
     // Male V: same relaxed-1H idle stance policy as the female V (offline ablation 2026-11-06), without the feminine shoulder pass.
     in.maleIdlePistolStance = b.body == Body::Man;
+    in.uprightPosture = g_uprightPosture;
     in.keepStanceOnDraw = g_keepStanceOnDraw; // Pistol1H / Pistol2H / Rifle standing idle (Relaxed / Ready / Aim) keeps the locomotion lower body (both bodies)
     // Pistol1H / Relax / standing idle scope and movement/aim continuity use existing pose weights.
     const float *actorTarget =
@@ -4944,13 +4953,19 @@ void TraceLocked(const Bundle& b, const motion::ChooserState& cs, const motion::
     if (g_steadyAirOn)
         std::snprintf(steadyTxt, sizeof(steadyTxt), " steady=%u/%u/%u/%u", b.map.steadyContactHolds, b.map.steadyLandLatches,
                       b.matcher.SteadyFallHolds(), g_steadyTravFrames);
-    char bpTxt[112] = ""; // aim pitch plan 2026-10-30 section 4: only while the barrel loop runs / fades or measured (loop off: unchanged)
+    char bpTxt[144] = ""; // aim pitch plan 2026-10-30 section 4: only while the barrel loop runs / fades or measured (loop off: unchanged)
     if (info.barrelActive || info.barrelMeasured)
         std::snprintf(bpTxt, sizeof(bpTxt), " bp=%.1f/%.1f/%.2f/%.1f/%.1f/%.2f/%.2f/%.1f/%.2f/%u", static_cast<double>(info.aoPitchInDeg),
                       static_cast<double>(info.aoPitchCmdDeg), static_cast<double>(info.barrelBiasDeg), static_cast<double>(info.barrelPitchDeg),
                       static_cast<double>(info.barrelWantPitchDeg), static_cast<double>(info.barrelErrAfterDeg),
                       static_cast<double>(info.barrelResidualDeg), static_cast<double>(info.barrelTargetDist),
                       static_cast<double>(info.barrelLoopWeight), static_cast<unsigned>(info.barrelExcluded));
+    if (info.upright.applied) // only while the upright posture pass turns the torso: trunk / neck turn (deg)
+    {
+        const size_t used = std::strlen(bpTxt);
+        std::snprintf(bpTxt + used, sizeof(bpTxt) - used, " upright=%.1f/%.1f", static_cast<double>(info.upright.trunkDeg),
+                      static_cast<double>(info.upright.neckDeg));
+    }
     char who[160] = "";
 #if UTPP_MOTION_DRIVER_FIX_MUTATION != 5
     std::snprintf(who, sizeof(who), " body=%s bundle=%s%s%s rig=0x%llx rigId=0x%016llx map=%d:%u/%u", BodyName(g_body),
