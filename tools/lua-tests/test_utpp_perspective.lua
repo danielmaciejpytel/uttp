@@ -21,6 +21,7 @@ local function loadMod()
   registerForEvent, registerInput = savedRegister, savedInput
   M.cfg.combat = "fpp"   -- the rule tests below assume FPP in combat (0.2.1 default is TPP; see the policy matrix)
   M.cfg.aiming = "fpp"   -- and FPP while aiming (the fallback default is tpp, like the registered one)
+  M.cfg.animate = true   -- and animated transitions (off by default: every switch is an instant cut)
   M.cfg.scene = true     -- and first person in scenes (off by default: scenes and dialogues stay in third person)
   M.logLines = {}
   M.sink = function(line) M.logLines[#M.logLines + 1] = line end
@@ -80,6 +81,7 @@ M0.lastObs = nil
 local function cfg(over)
   local c = {}
   for k, v in pairs(P.DEFAULTS) do c[k] = v end
+  c.animate = true -- the style checks below use animated transitions (off by default)
   c.combat = "fpp"   -- see loadMod
   c.aiming = "fpp"   -- the rule tests below use the FPP-while-aiming policy as their baseline (the fallback default is tpp)
   c.scene = true     -- and the first-person rule for scenes (off by default, see "default: scenes stay in third person")
@@ -987,8 +989,8 @@ do
   check("scoped: fists and melee types are never scoped (even with a stray slot / ScopeFOV)",
     P.Scoped({ weaponType = "", scopeSlot = true }) == nil and P.Scoped({ weaponType = "Wea_Katana", scopeFov = 30 }) == nil
     and P.Scoped({ weaponType = "Cyb_MantisBlades", scopeSlot = true }) == nil)
-  check("scoped: setting default fpp, helper reads tpp / false as TPP",
-    P.DEFAULTS.aimingScoped == "fpp" and P.AimingScopedFpp({}) and P.AimingScopedFpp({ aimingScoped = "fpp" })
+  check("scoped: setting default tpp, an unset value reads as FPP, tpp / false as TPP",
+    P.DEFAULTS.aimingScoped == "tpp" and P.AimingScopedFpp({}) and P.AimingScopedFpp({ aimingScoped = "fpp" })
     and not P.AimingScopedFpp({ aimingScoped = "tpp" }) and not P.AimingScopedFpp({ aimingScoped = false }))
 
   -- rule selection with both settings (aiming x aimingScoped, scoped / plain weapon)
@@ -1010,9 +1012,10 @@ do
   check("scoped rule: plain weapon ignores aimingScoped (aiming=fpp -> FPP, detail 'aiming')", pa == "FPP" and pad == "aiming")
   check("scoped rule: plain weapon, aiming=tpp, aimingScoped=fpp -> TPP",
     aim({ aiming = "tpp", aimingScoped = "fpp" }, plainPistol) == "TPP")
-  check("scoped rule: sniper type follows aimingScoped (false -> TPP; default fpp -> FPP even with aiming=tpp)",
+  check("scoped rule: sniper type follows aimingScoped (false -> TPP; fpp -> FPP even with aiming=tpp; default tpp)",
     aim({ aimingScoped = false }, { aiming = true, weaponDrawn = true, weaponType = "Wea_SniperRifle" }) == "TPP"
-    and aim({ aiming = "tpp" }, { aiming = true, weaponDrawn = true, weaponType = "Wea_SniperRifle" }) == "FPP")
+    and aim({ aiming = "tpp", aimingScoped = "fpp" }, { aiming = true, weaponDrawn = true, weaponType = "Wea_SniperRifle" }) == "FPP"
+    and aim({}, { aiming = true, weaponDrawn = true, weaponType = "Wea_SniperRifle" }) == "TPP")
   check("scoped rule: melee block wins over a scope reading (katana with ScopeFOV, aiming=tpp -> TPP)",
     aim({ aiming = "tpp", aimingScoped = "fpp" }, { aiming = true, weaponDrawn = true, weaponType = "Wea_Katana", scopeFov = 20 }) == "TPP")
   check("scoped rule: gadget / arm cyberware still follow aiming, not aimingScoped",
@@ -1099,12 +1102,12 @@ do
   local M = loadMod()
   M.AttachCore(C)
   local d = C.settings.defs["perspective.aimingScoped"]
-  check("settings: perspective.aimingScoped registered (choice fpp|tpp, default fpp, label)", d ~= nil and d.type == "choice"
-    and d.default == "fpp" and d.label == "Perspective while aiming with a scope" and #d.choices == 2
+  check("settings: perspective.aimingScoped registered (choice fpp|tpp, default tpp, label)", d ~= nil and d.type == "choice"
+    and d.default == "tpp" and d.label == "Perspective while aiming with a scope" and #d.choices == 2
     and d.choices[1][1] == "fpp" and d.choices[2][1] == "tpp" and d.desc ~= nil and d.section == "perspective")
-  check("settings: aimingScoped default reaches cfg", C.Get("perspective.aimingScoped") == "fpp" and M.cfg.aimingScoped == "fpp")
-  C.Set("perspective.aimingScoped", "tpp")
-  check("settings: aimingScoped changed -> cfg", M.cfg.aimingScoped == "tpp")
+  check("settings: aimingScoped default reaches cfg", C.Get("perspective.aimingScoped") == "tpp" and M.cfg.aimingScoped == "tpp")
+  C.Set("perspective.aimingScoped", "fpp")
+  check("settings: aimingScoped changed -> cfg", M.cfg.aimingScoped == "fpp")
   local ds = C.settings.defs["perspective.shortScopeFpp"]
   check("settings: perspective.shortScopeFpp registered (bool, default false, label, desc)", ds ~= nil and ds.type == "bool"
     and ds.default == false and ds.label ~= nil and ds.desc ~= nil and ds.section == "perspective")

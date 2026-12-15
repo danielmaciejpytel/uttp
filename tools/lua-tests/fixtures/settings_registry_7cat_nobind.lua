@@ -132,14 +132,14 @@ return {
     ["mm.headLead"] = "true",
     ["mm.helperZeroWeightWriters"] = "true",
     ["mm.idleBreaks"] = "\"neutral\"",
-    ["mm.idleBreaksWeapon"] = "\"unarmed\"",
+    ["mm.idleBreaksWeapon"] = "\"always\"",
     ["mm.idleHold"] = "true",
     ["mm.keepStanceOnDraw"] = "true",
     ["mm.kneeFix"] = "true",
     ["mm.kneeHold"] = "true",
     ["mm.kneeOverFoot"] = "true",
     ["mm.lean"] = "true",
-    ["mm.leanCoverage"] = "\"wide\"",
+    ["mm.leanCoverage"] = "\"standard\"",
     ["mm.leanHead"] = "true",
     ["mm.leanHeadScale"] = "0.20000000000000001",
     ["mm.leanScale"] = "0.20000000000000001",
@@ -168,8 +168,8 @@ return {
     ["mm.walkToggleSpeed"] = "1.8999999999999999",
     ["mm.weaponUpper"] = "false",
     ["perspective.aiming"] = "\"tpp\"",
-    ["perspective.aimingScoped"] = "\"fpp\"",
-    ["perspective.animate"] = "true",
+    ["perspective.aimingScoped"] = "\"tpp\"",
+    ["perspective.animate"] = "false",
     ["perspective.blend"] = "0.80000000000000004",
     ["perspective.combat"] = "\"tpp\"",
     ["perspective.combatCut"] = "false",
@@ -333,9 +333,9 @@ return {
     "native UTPPSetMMFarJumpGravity(false)",
     "native UTPPSetMMCapsuleForecast(false)",
     "native UTPPSetMMAimRotation(true)",
-    "native UTPPSetMotionLeanCoverage(1)",
+    "native UTPPSetMotionLeanCoverage(0)",
     "native UTPPSetMMIdleBreaks(1)",
-    "native UTPPSetMMIdleBreaksWeapon(1)",
+    "native UTPPSetMMIdleBreaksWeapon(0)",
     "native UTPPSetMMStrideWarp(true)",
     "native UTPPSetMMFirmFeet(true)",
     "native UTPPSetMMFootYawLock(true)",
@@ -403,9 +403,9 @@ return {
     "apply mm.overlayInertialSwitch(true,\"ok\")",
     "apply mm.capsuleForecast(false,\"ok\")",
     "apply mm.aimRotation(true,\"ok\")",
-    "apply mm.leanCoverage(\"wide\",\"ok\")",
+    "apply mm.leanCoverage(\"standard\",\"ok\")",
     "apply mm.idleBreaks(\"neutral\",\"ok\")",
-    "apply mm.idleBreaksWeapon(\"unarmed\",\"ok\")",
+    "apply mm.idleBreaksWeapon(\"always\",\"ok\")",
     "apply mm.selectionGuards(true,\"ok\")",
     "apply mm.debug(false,\"ok\")",
     "apply camera.impl(true,\"ok\")",
@@ -469,7 +469,7 @@ return {
     "apply perspective.combat(\"tpp\",\"ok\")",
     "apply perspective.weaponDrawn(\"tpp\",\"ok\")",
     "apply perspective.aiming(\"tpp\",\"ok\")",
-    "apply perspective.aimingScoped(\"fpp\",\"ok\")",
+    "apply perspective.aimingScoped(\"tpp\",\"ok\")",
     "apply perspective.shortScopeFpp(false,\"ok\")",
     "apply perspective.meleeBlockTpp(true,\"ok\")",
     "apply perspective.vehicleKeepTpp(true,\"ok\")",
@@ -483,7 +483,7 @@ return {
     "apply perspective.scanner(false,\"ok\")",
     "apply perspective.toggleOverrides(false,\"ok\")",
     "apply perspective.sceneExit(1.5,\"ok\")",
-    "apply perspective.animate(true,\"ok\")",
+    "apply perspective.animate(false,\"ok\")",
     "apply perspective.blend(0.80000000000000004,\"ok\")",
     "apply perspective.minGap(0.5,\"ok\")",
     "apply perspective.log(true,\"ok\")",
@@ -640,9 +640,9 @@ return {
     "apply mm.overlayInertialSwitch(true,\"ok\")",
     "apply mm.capsuleForecast(false,\"ok\")",
     "apply mm.aimRotation(true,\"ok\")",
-    "apply mm.leanCoverage(\"wide\",\"ok\")",
+    "apply mm.leanCoverage(\"standard\",\"ok\")",
     "apply mm.idleBreaks(\"neutral\",\"ok\")",
-    "apply mm.idleBreaksWeapon(\"unarmed\",\"ok\")",
+    "apply mm.idleBreaksWeapon(\"always\",\"ok\")",
     "apply mm.selectionGuards(true,\"ok\")",
     "apply mm.debug(false,\"ok\")",
     "apply camera.impl(true,\"ok\")",
@@ -706,7 +706,7 @@ return {
     "apply perspective.combat(\"fpp\",\"ok\")",
     "apply perspective.weaponDrawn(\"tpp\",\"ok\")",
     "apply perspective.aiming(\"fpp\",\"ok\")",
-    "apply perspective.aimingScoped(\"fpp\",\"ok\")",
+    "apply perspective.aimingScoped(\"tpp\",\"ok\")",
     "apply perspective.shortScopeFpp(false,\"ok\")",
     "apply perspective.meleeBlockTpp(true,\"ok\")",
     "apply perspective.vehicleKeepTpp(true,\"ok\")",
@@ -720,7 +720,7 @@ return {
     "apply perspective.scanner(false,\"ok\")",
     "apply perspective.toggleOverrides(false,\"ok\")",
     "apply perspective.sceneExit(1.5,\"ok\")",
-    "apply perspective.animate(true,\"ok\")",
+    "apply perspective.animate(false,\"ok\")",
     "apply perspective.blend(0.80000000000000004,\"ok\")",
     "apply perspective.minGap(0.5,\"ok\")",
     "apply perspective.log(true,\"ok\")",
@@ -1904,7 +1904,7 @@ return {
     },
     ["mm.idleBreaksWeapon"] = {
       ["choices"] = "unarmed,always,holster",
-      ["default"] = "\"unarmed\"",
+      ["default"] = "\"always\"",
       ["hasApply"] = true,
       ["hold"] = false,
       ["onOff"] = false,
@@ -1961,7 +1961,7 @@ return {
     },
     ["mm.leanCoverage"] = {
       ["choices"] = "standard,wide",
-      ["default"] = "\"wide\"",
+      ["default"] = "\"standard\"",
       ["hasApply"] = true,
       ["hold"] = false,
       ["onOff"] = false,
@@ -2214,7 +2214,7 @@ return {
     },
     ["perspective.aimingScoped"] = {
       ["choices"] = "fpp,tpp",
-      ["default"] = "\"fpp\"",
+      ["default"] = "\"tpp\"",
       ["hasApply"] = true,
       ["hold"] = false,
       ["onOff"] = false,
@@ -2222,7 +2222,7 @@ return {
       ["type"] = "choice"
     },
     ["perspective.animate"] = {
-      ["default"] = "true",
+      ["default"] = "false",
       ["hasApply"] = true,
       ["hold"] = false,
       ["onOff"] = false,
@@ -2788,14 +2788,14 @@ return {
     ["mm.headLead"] = "true",
     ["mm.helperZeroWeightWriters"] = "true",
     ["mm.idleBreaks"] = "\"neutral\"",
-    ["mm.idleBreaksWeapon"] = "\"unarmed\"",
+    ["mm.idleBreaksWeapon"] = "\"always\"",
     ["mm.idleHold"] = "true",
     ["mm.keepStanceOnDraw"] = "true",
     ["mm.kneeFix"] = "true",
     ["mm.kneeHold"] = "true",
     ["mm.kneeOverFoot"] = "true",
     ["mm.lean"] = "true",
-    ["mm.leanCoverage"] = "\"wide\"",
+    ["mm.leanCoverage"] = "\"standard\"",
     ["mm.leanHead"] = "true",
     ["mm.leanHeadScale"] = "0.20000000000000001",
     ["mm.leanScale"] = "0.20000000000000001",
@@ -2824,8 +2824,8 @@ return {
     ["mm.walkToggleSpeed"] = "1.8999999999999999",
     ["mm.weaponUpper"] = "false",
     ["perspective.aiming"] = "\"tpp\"",
-    ["perspective.aimingScoped"] = "\"fpp\"",
-    ["perspective.animate"] = "true",
+    ["perspective.aimingScoped"] = "\"tpp\"",
+    ["perspective.animate"] = "false",
     ["perspective.blend"] = "0.80000000000000004",
     ["perspective.combat"] = "\"tpp\"",
     ["perspective.combatCut"] = "false",
@@ -3461,9 +3461,9 @@ return {
     "apply mm.overlayInertialSwitch(true,\"ok\")",
     "apply mm.capsuleForecast(false,\"ok\")",
     "apply mm.aimRotation(true,\"ok\")",
-    "apply mm.leanCoverage(\"wide\",\"ok\")",
+    "apply mm.leanCoverage(\"standard\",\"ok\")",
     "apply mm.idleBreaks(\"neutral\",\"ok\")",
-    "apply mm.idleBreaksWeapon(\"unarmed\",\"ok\")",
+    "apply mm.idleBreaksWeapon(\"always\",\"ok\")",
     "apply mm.selectionGuards(true,\"ok\")",
     "apply mm.debug(false,\"ok\")",
     "apply camera.impl(true,\"ok\")",
@@ -3526,7 +3526,7 @@ return {
     "apply perspective.combat(\"tpp\",\"ok\")",
     "apply perspective.weaponDrawn(\"tpp\",\"ok\")",
     "apply perspective.aiming(\"tpp\",\"ok\")",
-    "apply perspective.aimingScoped(\"fpp\",\"ok\")",
+    "apply perspective.aimingScoped(\"tpp\",\"ok\")",
     "apply perspective.shortScopeFpp(false,\"ok\")",
     "apply perspective.meleeBlockTpp(true,\"ok\")",
     "apply perspective.vehicleKeepTpp(true,\"ok\")",
@@ -3540,7 +3540,7 @@ return {
     "apply perspective.scanner(false,\"ok\")",
     "apply perspective.toggleOverrides(false,\"ok\")",
     "apply perspective.sceneExit(1.5,\"ok\")",
-    "apply perspective.animate(true,\"ok\")",
+    "apply perspective.animate(false,\"ok\")",
     "apply perspective.blend(0.80000000000000004,\"ok\")",
     "apply perspective.minGap(0.5,\"ok\")",
     "apply perspective.log(true,\"ok\")",
@@ -3558,7 +3558,7 @@ return {
     "apply vehicle.jumpOutSidePush(true,\"ok\")"
   },
   ["resetFile"] = "# UTPP settings (utpp_core 0.5.5): key=value, delete a line to restore its default\r\
-core.defaultsRevision=11\r\
+core.defaultsRevision=12\r\
 core.settingsReset=2\r\
 core.log=true\r\
 core.diagnosticLogs=off\r\
@@ -3681,9 +3681,9 @@ mm.farJumpGravity=false\r\
 mm.overlayInertialSwitch=true\r\
 mm.capsuleForecast=false\r\
 mm.aimRotation=true\r\
-mm.leanCoverage=wide\r\
+mm.leanCoverage=standard\r\
 mm.idleBreaks=neutral\r\
-mm.idleBreaksWeapon=unarmed\r\
+mm.idleBreaksWeapon=always\r\
 mm.selectionGuards=true\r\
 mm.debug=false\r\
 camera.impl=true\r\
@@ -3747,7 +3747,7 @@ perspective.sceneTier=3\r\
 perspective.combat=tpp\r\
 perspective.weaponDrawn=tpp\r\
 perspective.aiming=tpp\r\
-perspective.aimingScoped=fpp\r\
+perspective.aimingScoped=tpp\r\
 perspective.shortScopeFpp=false\r\
 perspective.meleeBlockTpp=true\r\
 perspective.vehicleKeepTpp=true\r\
@@ -3761,7 +3761,7 @@ perspective.traversal=false\r\
 perspective.scanner=false\r\
 perspective.toggleOverrides=false\r\
 perspective.sceneExit=1.5\r\
-perspective.animate=true\r\
+perspective.animate=false\r\
 perspective.blend=0.8\r\
 perspective.minGap=0.5\r\
 perspective.log=true\r\
@@ -4177,14 +4177,14 @@ vehicle.jumpOutSidePush=true\r\
     ["mm.headLead"] = "true",
     ["mm.helperZeroWeightWriters"] = "true",
     ["mm.idleBreaks"] = "\"neutral\"",
-    ["mm.idleBreaksWeapon"] = "\"unarmed\"",
+    ["mm.idleBreaksWeapon"] = "\"always\"",
     ["mm.idleHold"] = "true",
     ["mm.keepStanceOnDraw"] = "true",
     ["mm.kneeFix"] = "true",
     ["mm.kneeHold"] = "true",
     ["mm.kneeOverFoot"] = "true",
     ["mm.lean"] = "true",
-    ["mm.leanCoverage"] = "\"wide\"",
+    ["mm.leanCoverage"] = "\"standard\"",
     ["mm.leanHead"] = "true",
     ["mm.leanHeadScale"] = "0.20000000000000001",
     ["mm.leanScale"] = "1.1000000000000001",
@@ -4213,8 +4213,8 @@ vehicle.jumpOutSidePush=true\r\
     ["mm.walkToggleSpeed"] = "1.8999999999999999",
     ["mm.weaponUpper"] = "false",
     ["perspective.aiming"] = "\"fpp\"",
-    ["perspective.aimingScoped"] = "\"fpp\"",
-    ["perspective.animate"] = "true",
+    ["perspective.aimingScoped"] = "\"tpp\"",
+    ["perspective.animate"] = "false",
     ["perspective.blend"] = "0.80000000000000004",
     ["perspective.combat"] = "\"fpp\"",
     ["perspective.combatCut"] = "false",
@@ -4266,7 +4266,7 @@ vehicle.jumpOutSidePush=true\r\
     ["vehicle.safeTeleportExit"] = "true"
   },
   ["storedFile"] = "# UTPP settings (utpp_core 0.5.5): key=value, delete a line to restore its default\r\
-core.defaultsRevision=11\r\
+core.defaultsRevision=12\r\
 core.settingsReset=2\r\
 core.log=false\r\
 core.diagnosticLogs=off\r\
@@ -4389,9 +4389,9 @@ mm.farJumpGravity=false\r\
 mm.overlayInertialSwitch=true\r\
 mm.capsuleForecast=false\r\
 mm.aimRotation=true\r\
-mm.leanCoverage=wide\r\
+mm.leanCoverage=standard\r\
 mm.idleBreaks=neutral\r\
-mm.idleBreaksWeapon=unarmed\r\
+mm.idleBreaksWeapon=always\r\
 mm.selectionGuards=true\r\
 mm.debug=false\r\
 camera.impl=true\r\
@@ -4455,7 +4455,7 @@ perspective.sceneTier=3\r\
 perspective.combat=fpp\r\
 perspective.weaponDrawn=tpp\r\
 perspective.aiming=fpp\r\
-perspective.aimingScoped=fpp\r\
+perspective.aimingScoped=tpp\r\
 perspective.shortScopeFpp=false\r\
 perspective.meleeBlockTpp=true\r\
 perspective.vehicleKeepTpp=true\r\
@@ -4469,7 +4469,7 @@ perspective.traversal=false\r\
 perspective.scanner=false\r\
 perspective.toggleOverrides=false\r\
 perspective.sceneExit=1.5\r\
-perspective.animate=true\r\
+perspective.animate=false\r\
 perspective.blend=0.8\r\
 perspective.minGap=0.5\r\
 perspective.log=true\r\
