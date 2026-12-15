@@ -6,16 +6,16 @@
 Lokomocja oparta na Motion Matching, naturalne obroty ciała oraz precyzyjne celowanie i walka w trzeciej osobie w Cyberpunk 2077.</p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Cyberpunk_2077-2.5-FCEE0A?style=for-the-badge&labelColor=1a1a1a" alt="Cyberpunk 2077 2.5">
+  <img src="https://img.shields.io/badge/Cyberpunk_2077-2.50_%7C_2.51-FCEE0A?style=for-the-badge&labelColor=1a1a1a" alt="Cyberpunk 2077 2.50 and 2.51">
   <img src="https://img.shields.io/badge/Phantom_Liberty-required-FF2A6D?style=for-the-badge&labelColor=1a1a1a" alt="Wymagane Phantom Liberty">
-  <img src="https://img.shields.io/badge/version-0.2.5-00E5FF?style=for-the-badge&labelColor=1a1a1a" alt="Wersja 0.2.5">
+  <img src="https://img.shields.io/badge/version-0.2.5_%7C_0.2.51-00E5FF?style=for-the-badge&labelColor=1a1a1a" alt="Wersja 0.2.5 i 0.2.51">
 </p>
 <p align="center">
-  <img src="https://img.shields.io/badge/RED4ext-1.31.1-FCEE0A?style=flat-square&labelColor=1a1a1a" alt="RED4ext 1.31.1">
+  <img src="https://img.shields.io/badge/RED4ext-1.31.1_%7C_1.32.0-FCEE0A?style=flat-square&labelColor=1a1a1a" alt="RED4ext 1.31.1 | 1.32.0">
   <img src="https://img.shields.io/badge/redscript-0.5.32-00E5FF?style=flat-square&labelColor=1a1a1a" alt="redscript 0.5.32">
-  <img src="https://img.shields.io/badge/CET-1.38.1-FF2A6D?style=flat-square&labelColor=1a1a1a" alt="CET 1.38.1">
-  <img src="https://img.shields.io/badge/Codeware-1.21.4-FCEE0A?style=flat-square&labelColor=1a1a1a" alt="Codeware 1.21.4">
-  <img src="https://img.shields.io/badge/ArchiveXL-1.28.8-00E5FF?style=flat-square&labelColor=1a1a1a" alt="ArchiveXL 1.28.8">
+  <img src="https://img.shields.io/badge/CET-1.38.1_%7C_1.39.2-FF2A6D?style=flat-square&labelColor=1a1a1a" alt="CET 1.38.1 | 1.39.2">
+  <img src="https://img.shields.io/badge/Codeware-1.21.4_%7C_1.22.1-FCEE0A?style=flat-square&labelColor=1a1a1a" alt="Codeware 1.21.4 | 1.22.1">
+  <img src="https://img.shields.io/badge/ArchiveXL-1.28.8_%7C_1.29.1-00E5FF?style=flat-square&labelColor=1a1a1a" alt="ArchiveXL 1.28.8 | 1.29.1">
   <img src="https://img.shields.io/badge/Input_Loader-required-FF2A6D?style=flat-square&labelColor=1a1a1a" alt="Input Loader">
 </p>
 
@@ -36,14 +36,18 @@ Lokomocja oparta na Motion Matching, naturalne obroty ciała oraz precyzyjne cel
 ## Szybki start
 
 > [!NOTE]
+> **Wybierz paczkę do swojej wersji gry:** UTPP **0.2.5** jest do Cyberpunk 2077 **2.50**, a UTPP **0.2.51** do Cyberpunk 2077 **2.51**. Obie mają te same funkcje i te same ustawienia.
+>
 > Wersja 0.2.5 rozwija ruch z 0.2.0. Dodaje mądrzejsze przeskoki i wspinaczki, które nie przenikają już przez przeszkody, ślizg po masce, kamerę przyczepioną do V, losowe animacje postoju, stabilniejsze kolana i zatrzymania, brak T-pose po wczytaniu zapisu, szybsze prostowanie po zakrętach oraz ragdoll po potrąceniu przez pojazd. To nadal wczesna wersja; zobacz [listę zmian](CHANGELOG.md) i [znane problemy](#znane-problemy-w-025): garda oraz ciosy pięściami i ostrzami będą przebudowane w przyszłej wersji. Uwagi są bardzo mile widziane.
 
-1. Zainstaluj [wymagane komponenty](#wymagania): RED4ext, redscript, Cyber Engine Tweaks, Codeware, ArchiveXL i Input Loader.
-2. Zainstaluj UTPP przez Vortex (**Mod manager download**) albo rozpakuj archiwum do folderu gry.
+1. Zainstaluj [wymagane komponenty](#wymagania) do swojej wersji gry: RED4ext, redscript, Cyber Engine Tweaks, Codeware, ArchiveXL i Input Loader.
+2. Zainstaluj paczkę UTPP do swojej wersji gry przez Vortex (**Mod manager download**) albo rozpakuj archiwum do folderu gry.
 3. Uruchom grę i wczytaj zapis. V jest teraz widoczna w trzeciej osobie.
 4. Opcjonalnie dostosuj mod w **Mod Settings > Ultimate Third Person**.
 
 ## Co nowego w 0.2.5
+
+Wersja 0.2.51 to ta sama wersja moda do gry 2.51; wszystko poniżej dotyczy obu.
 
 Bazy Motion Matching są takie same jak w 0.2.0, z dodanymi animacjami postoju. Wersja 0.2.5 zmienia głównie sposób, w jaki V radzi sobie z przeszkodami, nogami, kamerą i wczytywaniem, oraz dodaje ragdoll po potrąceniu. Pełną listę zawiera [lista zmian](CHANGELOG.md).
 
@@ -53,7 +57,7 @@ Bazy Motion Matching są takie same jak w 0.2.0, z dodanymi animacjami postoju. 
 - **Kamera:** domyślnie jest przyczepiona do V, co ma zakończyć szarpanie V względem kamery przy długich klatkach. Unosi się też nad przeszkodą podczas przeskoku, przy ścianach i filarach najpierw przesuwa się z ramienia ku środkowi, zanim się przybliży, a stałe 4-stopniowe obrócenie rysowanego ciała zniknęło.
 - **Skoki i lądowania:** animacje skoku i lądowania zmieniają się rzadziej. Muśnięcie krawędzi nie odtwarza lądowania, spadek nie uruchamia nowej animacji skoku, a każde lądowanie odtwarza się raz.
 - **Zakręty:** gdy przestaniesz obracać myszą lub drążkiem podczas biegu, V od razu kończy zakręt i biegnie prosto.
-- **Animacje postoju:** po 3 sekundach stania lub kucania w miejscu V odtwarza krótką, losową animację postoju, np. przenosi ciężar ciała albo rozgląda się. Domyślnie **Neutral**; **Relaxed** to bardziej rozluźniona poza z własnym zestawem. Domyślnie odtwarzają się tylko z pustymi rękami; można też pozwolić im grać z wyjętą bronią albo kazać V najpierw ją schować.
+- **Animacje postoju:** po 3 sekundach stania lub kucania w miejscu V odtwarza krótką, losową animację postoju, np. przenosi ciężar ciała albo rozgląda się. Domyślnie **Neutral**; **Relaxed** to bardziej rozluźniona poza z własnym zestawem. Domyślnie odtwarzają się także z wyjętą bronią; można ograniczyć je do pustych rąk albo kazać V najpierw schować broń.
 - **Kolana, zatrzymania i starty:** kolana zostają nad postawionymi stopami, zabezpieczenie nie pozwala im ostro skręcać, animacja zatrzymania jest dobierana tak, by zaczynała się na postawionej stopie, a V rusza do biegu z gardy bez dodatkowych kroków. Gdy V na stojąco wyjmuje, unosi, celuje, opuszcza lub chowa broń palną, jej stopy zostają na miejscu, a długości kości jej ciała są zachowane, gdy animacja gry rozciąga stawy.
 - **Wczytanie zapisu:** V stoi w rozluźnionej pozie, dopóki gra nie zacznie jej poruszać, zamiast pokazywać czasem T-pose, a jej poza płynnie trwa, gdy gra tuż po wczytaniu dodaje części do jej ciała.
 - **Pięści i garda:** bez wroga w odległości około 3 m V uderza we własnym kierunku zamiast obracać się do kamery, w gardzie nogi przyjmują postawę bojową, a garda unosi się wolniej. Te animacje nie są ostateczne; zobacz znane problemy.
@@ -61,16 +65,22 @@ Bazy Motion Matching są takie same jak w 0.2.0, z dodanymi animacjami postoju. 
 - **Kontrola plików:** UTPP sprawdza raz, czy jego pliki do siebie pasują. Jeśli nie (np. po częściowej aktualizacji), komunikat prosi o ponowną instalację całego moda.
 - **Menu:** „Restore defaults” w Mod Settings przywraca teraz także opcje, których wartość domyślna jest ujemna, np. wysokość kamery.
 
+- **Celowanie przez lunetę:** V domyślnie zostaje w trzeciej osobie, także z karabinami snajperskimi i precyzyjnymi. Obraz wewnątrz lunety nie jest w trzeciej osobie rysowany; aby patrzeć przez lunetę, ustaw **Perspective while aiming with a scope** na First person.
+- **Przełączanie perspektywy:** zmiana między pierwszą a trzecią osobą jest domyślnie natychmiastowa.
+- **Wyłączona widoczność ciała:** animacje ruchu i walki wręcz w trzeciej osobie działają teraz także przy wyłączonej opcji **Use UTPP body visibility**.
+- **Wersje gry:** mod odnajduje swoje miejsca w grze po ich zawartości. W nieznanej mu wersji gry to, czego nie znajdzie, zostaje wyłączone, a gra uruchamia się i działa bez tego. Skrypty moda są teraz w `red4ext/plugins/UTPP/scripts` i ładują się tylko razem z pluginem.
+
 ### Nowe i zmienione ustawienia
 
 W **Mod Settings > Ultimate Third Person**:
 
 - **Vehicles > Ragdoll when hit by a vehicle** — nowa, domyślnie włączona.
 - **Camera > Quick straighten after turns**, **Steadier jump and landing animations**, **Keep leg stance when drawing a gun**, **Keep V's body proportions**, **Keep V posed while loading**, **Knees over planted feet** i **Keep V's knees natural** — nowe, wszystkie domyślnie włączone.
-- **Camera > Idle animations** — nowa: Neutral (domyślnie), Relaxed albo Off. **Idle animations with a weapon**: Only with empty hands (domyślnie), Also with a weapon drawn albo Put the weapon away first.
+- **Camera > Idle animations** — nowa: Neutral (domyślnie), Relaxed albo Off. **Idle animations with a weapon**: Also with a weapon drawn (domyślnie), Only with empty hands albo Put the weapon away first.
 - **Camera > Camera rise over obstacles (m)** — nowa; domyślnie 0,6, 0 wyłącza. **Camera moves toward the centre near walls** — nowa, domyślnie włączona.
 - **Interactions** (opcje zaawansowane) — nowe, wszystkie domyślnie włączone: **Climbing straight after a jump**, **Try other climb animations**, **Vault and climb from farther away**, **Vault into a drop**, **Finish vault and climb animations**, **Hands and body stay on obstacles**, **Vault low blocks the game measures as wide**, **Finish the vault before a drop**, **Keep facing direction during vaults**, **Keep running pace after climbs**, **Climb instead of passing through** i **Hood slide by UTPP**. **Vault slide side**: Auto (domyślnie) albo Game.
 - **Combat > Melee guard stance** i **Fists: punch in your own direction** — nowe, domyślnie włączone.
+- **Perspective while aiming with a scope** — teraz domyślnie Third person (było First person). **Animated transitions** — teraz domyślnie wyłączone (było włączone).
 
 Ustawienia „body yaw offset” i opcja kompensacji obrotu ciała na kamerze zostały usunięte; kompensacja jest zawsze włączona.
 
@@ -163,24 +173,26 @@ Poniższe wymagania są potrzebne do poprawnego działania UTPP.
 
 **Wymagana wersja gry**
 
-- **Cyberpunk 2077 w wersji 2.5**
+- **Cyberpunk 2077 w wersji 2.50** z UTPP **0.2.5** albo **w wersji 2.51** z UTPP **0.2.51**
 - **Dodatek Phantom Liberty**
 
 > [!IMPORTANT]
-> UTPP jest przeznaczony do gry w wersji 2.5 z Phantom Liberty. Starsze wersje gry nie są obsługiwane.
+> Steam, GOG i Epic aktualizują grę do najnowszej wersji. Numer wersji widać w menu głównym gry. Wersje gry starsze niż 2.50 nie są obsługiwane.
 
 **Wymagane frameworki i mody pomocnicze**
 
-- **RED4ext 1.31.1** — ładuje główny plugin UTPP.
-- **redscript 0.5.32** — wymagany przez skrypty UTPP.
-- **Cyber Engine Tweaks 1.38.1** — udostępnia logikę ustawień, kamery, ciała i pojazdów wykorzystywaną przez UTPP.
-- **Codeware 1.21.4** — udostępnia rozszerzenia API używane przez skrypty UTPP.
-- **ArchiveXL 1.28.8** — zapewnia dodatkową obsługę animacji i archiwów wykorzystywaną przez UTPP.
-- **Input Loader** (wersja 0.2.6) — zapewnia klawisz zmiany ramienia kamery; pozostałe funkcje działają bez niego.
-- **Mod Settings** (zalecany, wersja 0.2.30) — strona Ultimate Third Person w ustawieniach gry.
+| Framework | Gra 2.50 (UTPP 0.2.5) | Gra 2.51 (UTPP 0.2.51) | Do czego służy w UTPP |
+|---|---|---|---|
+| **RED4ext** | 1.31.1 | 1.32.0 | ładuje główny plugin UTPP |
+| **redscript** | 0.5.32 | 0.5.32 | skrypty UTPP |
+| **Cyber Engine Tweaks** | 1.38.1 | 1.39.2 | logika ustawień, kamery, ciała i pojazdów |
+| **Codeware** | 1.21.4 | 1.22.1 | rozszerzenia API dla skryptów UTPP |
+| **ArchiveXL** | 1.28.8 | 1.29.1 | dodatkowe animacje i archiwa |
+| **Input Loader** | 0.2.6 | 0.2.7 | klawisz zmiany ramienia kamery; pozostałe funkcje działają bez niego |
+| **Mod Settings** (zalecany) | 0.2.30 | 0.2.39 | strona Ultimate Third Person w ustawieniach gry |
 
 > [!WARNING]
-> UTPP 0.2.5 jest przeznaczony dla wersji podanych powyżej; wymagania są takie same jak w 0.2.0. Starsze nie będą działać z grą w wersji 2.5. Nowsze mogą działać, ale ich zgodność nie jest gwarantowana do czasu sprawdzenia.
+> Użyj kolumny swojej wersji gry: każde wydanie frameworka jest przygotowane dla jednej wersji gry, a RED4ext i Cyber Engine Tweaks do 2.50 nie działają z 2.51. Nowsze wersje przeznaczone do Twojej wersji gry mogą działać, ale ich zgodność nie jest gwarantowana do czasu sprawdzenia.
 
 Zainstaluj i zaktualizuj wymagane frameworki przed zgłoszeniem problemu z UTPP.
 
@@ -216,7 +228,9 @@ Nie używaj przestarzałych, zdublowanych ani wymieszanych wersji wymaganych fra
 > [!CAUTION]
 > Przy aktualizacji UTPP usuwaj stare pliki wyłącznie wtedy, gdy nakazuje to opis wydania. Nie mieszaj plików z różnych wersji UTPP.
 
-**Aktualizacja do 0.2.5:** zainstaluj 0.2.5 na posiadaną wersję i pozwól zastąpić wszystkie pliki. Nie trzeba usuwać żadnego pliku ze starszej wersji. Nie mieszaj plików z różnych wersji UTPP; jeśli pliki do siebie nie pasują, komunikat na ekranie poprosi o ponowną instalację całego moda. Wersja 0.2.5 nie przywraca ustawień. Przy przejściu z 0.2.0 trzy wartości domyślne zmieniają się jednorazowo przy pierwszym uruchomieniu: włączane są **Melee guard stance** i **Ragdoll when hit by a vehicle**, a kamera zostaje przyczepiona do V (opcja deweloperska „Camera as a separate world object” jest wyłączana). Mod nie odróżni wartości zapisanej jako stara domyślna od wybranej przez Ciebie, więc jeśli miałeś wyłączony ragdoll, wyłącz go ponownie w Mod Settings > Vehicles. Przy przejściu z dowolnej wersji 0.1.x ustawienia moda są jednorazowo przywracane do domyślnych przy pierwszym uruchomieniu, jak w 0.2.0, a komunikat na ekranie o tym informuje. Świeża instalacja nie wyświetla komunikatu. Dwa przypisania „Swap shoulder” pozostaną bez zmian.
+**Aktualizacja do 0.2.5 lub 0.2.51:** zainstaluj paczkę do swojej wersji gry na posiadaną wersję i pozwól zastąpić wszystkie pliki. Nie trzeba usuwać żadnego pliku ze starszej wersji. Nie mieszaj plików z różnych wersji UTPP; jeśli pliki do siebie nie pasują, komunikat na ekranie poprosi o ponowną instalację całego moda. Twoje ustawienia nie są resetowane. Przy przejściu z 0.2.0 część wartości domyślnych zmienia się jednorazowo przy pierwszym uruchomieniu: włączane są **Melee guard stance** i **Ragdoll when hit by a vehicle**, kamera zostaje przyczepiona do V (opcja deweloperska „Camera as a separate world object” jest wyłączana), **Perspective while aiming with a scope** zmienia się na Third person, **Animated transitions** jest wyłączane, a V pochyla się w zakrętach tylko wtedy, gdy idzie lub biegnie wyprostowana bez broni. Mod nie odróżni wartości zapisanej jako stara domyślna od wybranej przez Ciebie, więc jeśli miałeś wyłączony ragdoll, wyłącz go ponownie w Mod Settings > Vehicles. Przy przejściu z dowolnej wersji 0.1.x ustawienia moda są jednorazowo przywracane do domyślnych przy pierwszym uruchomieniu, jak w 0.2.0, a komunikat na ekranie o tym informuje. Świeża instalacja nie wyświetla komunikatu. Dwa przypisania „Swap shoulder” pozostaną bez zmian.
+
+**Gdy gra zaktualizuje się z 2.50 do 2.51:** zaktualizuj frameworki do wersji przeznaczonych dla 2.51 i zainstaluj UTPP 0.2.51 na 0.2.5. Ustawienia zostaną zachowane. Folder `r6/scripts/UTPP` zawiera od tej wersji tylko puste pliki i można go usunąć.
 
 **Pliki ragdolla:** wersja 0.2.5 dodaje `utpp_ragdoll.archive` i `utpp_ragdoll.archive.xl`, które podmieniają pliki szkieletu gracza z gry (zobacz [Zgodność z innymi modami](#zgodność-z-innymi-modami)). Aby obejść się bez ragdolla, wyłącz go w Mod Settings > Vehicles; oba pliki zostają zainstalowane.
 
@@ -302,7 +316,7 @@ Na potrzeby diagnozy sprawdzaj UTPP z wymaganymi zależnościami, bez dodatkowyc
 <details>
 <summary><b>Szczegóły</b></summary>
 
-Wersja 0.2.5 to piąte publiczne wydanie UTPP i nadal wczesny etap projektu.
+Wersja 0.2.5 (oraz 0.2.51, ta sama wersja do gry 2.51) to piąte publiczne wydanie UTPP i nadal wczesny etap projektu.
 
 Niektóre pozy, rodzaje broni, stany ciała, animacje fabularne i przejścia wymagają dalszego dopracowania. Efekt może też zależeć od konfiguracji postaci, broni i animacji.
 
@@ -328,7 +342,7 @@ Projekt rozwija się etapami, ze stałym naciskiem na jakość ruchu, ciągłoś
 <details>
 <summary><b>Szczegóły</b></summary>
 
-Te problemy są znane w wersji 0.2.5 i planowane do poprawy w kolejnych aktualizacjach. Nie musisz ich zgłaszać. Zmiany od wersji 0.2.0 opisano na [liście zmian](CHANGELOG.md). Lista obejmuje znane problemy z 0.2.0, które nadal obowiązują; nie wszystkie zostały ponownie sprawdzone.
+Te problemy są znane w wersjach 0.2.5 i 0.2.51 i planowane do poprawy w kolejnych aktualizacjach. Nie musisz ich zgłaszać. Zmiany od wersji 0.2.0 opisano na [liście zmian](CHANGELOG.md). Lista obejmuje znane problemy z 0.2.0, które nadal obowiązują; nie wszystkie zostały ponownie sprawdzone.
 
 - **Garda i ciosy wręcz:** postawa gardy oraz ciosy pięściami, Ostrzami Modliszkowymi i Rękami Goryla nie wyglądają jeszcze wystarczająco dobrze i zostaną przebudowane lub całkowicie zmienione w przyszłej wersji. Ruch nóg w gardzie i przy ruszaniu z niej został poprawiony, ale same animacje zostają bez zmian
 - Ragdoll po potrąceniu przez pojazd: sprawdzony w grze tylko z męskim ciałem V i samochodem. V z kobiecym ciałem i motocykle nie były sprawdzane w grze. Podczas wstawania dłoń lub palec może na chwilę zapaść się w podłogę o około 1 cm, najwyraźniej w dwóch z ośmiu zmierzonych upadków; w pierwszych chwilach wstawania palec może przejść pod podłogę
@@ -339,7 +353,7 @@ Te problemy są znane w wersji 0.2.5 i planowane do poprawy w kolejnych aktualiz
 - Kolana: zabezpieczenia ograniczają ostre skręty kolan, ale kolano może nadal mocno się zgiąć w pojedynczych klatkach, np. przy schodzeniu po schodach
 - Szybkie prostowanie po zakrętach: w niektórych stanach może nieco zwiększyć deformację łokcia lub barku
 - Celowanie: przy szarpnięciach kamery i szybkich obrotach lufa może nieco bardziej zostawać za celownikiem, ponieważ celowanie jest wygładzane
-- Głowa podążająca za kamerą: szyja V może się bardziej deformować, głównie u V z męskim ciałem (opcję można wyłączyć); pochylenie działające w większej liczbie stanów nieznacznie to powiększa
+- Głowa podążająca za kamerą: szyja V może się bardziej deformować, głównie u V z męskim ciałem (opcję można wyłączyć)
 - Stopy: przy ruszaniu V może częściej zmieniać nogę prowadzącą; przy części obrotów i krótkich stuknięciach w bok podczas celowania mogą pojawić się większe korekty lub ślizganie stóp, głównie u V z męskim ciałem
 - Stabilne stopy przy zwrotach i zatrzymaniach: obrót V z męskim ciałem w biegu może wyglądać nieco gorzej
 - Naturalny obrót ciała przy celowaniu w ruchu: przy niektórych ruszeniach stopy mogą bardziej się ślizgać, a część dużych zmian kierunku wypada gorzej
@@ -349,7 +363,8 @@ Te problemy są znane w wersji 0.2.5 i planowane do poprawy w kolejnych aktualiz
 - Młoty, monostruna, finiszery i obalenia zachowują oryginalne animacje gry
 - Walka dwiema broniami jest w pierwszej wersji: przeładowanie korzysta z podstawowej animacji, a postawa wymaga dopracowania
 - Kobieca sylwetka: widać ją, gdy V z kobiecym ciałem stoi i porusza się bez broni. Z wyjętą bronią, podczas wspinania i przeskoków oraz w animacjach odtwarzanych przez samą grę używana jest poprzednia sylwetka; przejście między nimi trwa ćwierć sekundy
-- Karabiny snajperskie: celowanie przez lunetę korzysta z widoku pierwszoosobowego; po zakończeniu celowania ten widok utrzymuje się jeszcze przez około sekundę, a kamera wraca do trzeciej osoby przez ciało V
+- Celowanie przez lunetę: w trzeciej osobie (domyślnie) obraz wewnątrz lunety nie jest rysowany. Po wybraniu First person widok pierwszoosobowy utrzymuje się jeszcze przez około sekundę po zakończeniu celowania
+- Lustra: w trzeciej osobie lustro, np. w mieszkaniu V, może pokazywać V bez twarzy lub głowy albo z niewłaściwymi włosami
 - Broń dwuręczna: V mocno pochyla się do przodu w ruchu, a kolby niektórych karabinów nie sięgają ramienia; górna część ciała może nieznacznie pochylić się i przesunąć na początku lub końcu celowania
 - Strzelby, karabiny snajperskie i precyzyjne oraz ciężkie karabiny maszynowe nie mają jeszcze animacji odrzutu UTPP
 - Przeładowanie: w niektórych animacjach karabinów łokieć ręki podtrzymującej broń może gwałtownie przeskoczyć na jedną klatkę

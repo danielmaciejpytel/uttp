@@ -2,16 +2,24 @@
 
 Changes of Ultimate Third Person Project, newest version first.
 
-## 0.2.5 - 2026-12-07
+## 0.2.51 - 2026-12-15
 
-For Cyberpunk 2077 2.5 with Phantom Liberty. The requirements are the same as for 0.2.0: RED4ext 1.31.1, redscript 0.5.32, Cyber Engine Tweaks 1.38.1, Codeware 1.21.4, ArchiveXL 1.28.8, Input Loader 0.2.6 and Mod Settings 0.2.30.
+For Cyberpunk 2077 2.51 with Phantom Liberty. It is version 0.2.5 for the new game version: the functions, the settings and the defaults are the same. For game 2.50 use 0.2.5.
 
-**Updating:** install 0.2.5 over the version you have and let it replace every file. No file of an older version has to be removed. 0.2.5 does not reset your settings. Coming from 0.2.0, three defaults change once at the first start (see Changed). Coming from any 0.1.x version, the settings are reset once to their defaults, as in 0.2.0. The new ragdoll replaces the player skeleton files of the game; see Notes.
+Requirements: RED4ext 1.32.0, redscript 0.5.32, Cyber Engine Tweaks 1.39.2, Codeware 1.22.1, ArchiveXL 1.29.1, Input Loader 0.2.7 and Mod Settings 0.2.39. The framework versions for game 2.50 do not run on 2.51.
+
+**Updating:** update the frameworks first, then install 0.2.51 over the version you have and let it replace every file. Coming from 0.2.5 your settings are kept and nothing changes. Coming from 0.2.0 or older, read the notes of 0.2.5 below; they apply here too.
+
+## 0.2.5 - 2026-12-15
+
+For Cyberpunk 2077 2.50 with Phantom Liberty; for game 2.51 use 0.2.51. The requirements are the same as for 0.2.0: RED4ext 1.31.1, redscript 0.5.32, Cyber Engine Tweaks 1.38.1, Codeware 1.21.4, ArchiveXL 1.28.8, Input Loader 0.2.6 and Mod Settings 0.2.30.
+
+**Updating:** install 0.2.5 over the version you have and let it replace every file. No file of an older version has to be removed. 0.2.5 does not reset your settings. Coming from 0.2.0, some defaults change once at the first start (see Changed). Coming from any 0.1.x version, the settings are reset once to their defaults, as in 0.2.0. The new ragdoll replaces the player skeleton files of the game; see Notes.
 
 ### Added
 
 - **Ragdoll when hit by a vehicle** (Vehicles, on): when a car or a motorcycle hits V, she is thrown as a physics ragdoll and gets up with a UTPP animation. Without the ragdoll files, or with the option off, the game's own knockdown plays. Files: `utpp_ragdoll.archive`, `utpp_ragdoll.archive.xl` and the get-up data.
-- **Idle animations** (on, Neutral): after V has stood or crouched still for 3 seconds she plays a short random idle animation. **Idle animations** can be Neutral, Relaxed (a more relaxed standing pose with its own set) or Off. **Idle animations with a weapon**: Only with empty hands (default), Also with a weapon drawn, or Put the weapon away first (V puts the weapon away after 3 seconds of standing still, not in combat, in a vehicle or in a scene, and never draws it again by herself).
+- **Idle animations** (on, Neutral): after V has stood or crouched still for 3 seconds she plays a short random idle animation. **Idle animations** can be Neutral, Relaxed (a more relaxed standing pose with its own set) or Off. **Idle animations with a weapon**: Also with a weapon drawn (default), Only with empty hands, or Put the weapon away first (V puts the weapon away after 3 seconds of standing still, not in combat, in a vehicle or in a scene, and never draws it again by herself).
 - **Hood slide by UTPP** (on): over a parked car the mod decides between its own slide over the hood (legs toward the car's front from either side), a hurdle and a climb onto the car. The mod's slide exists for female V sprinting with empty hands or fists; otherwise the game's slide stays.
 - **Climb instead of passing through** (on): when no smooth vault or slide fits an obstacle, V climbs onto it instead of passing through it.
 - **Vault and climb from farther away** (on): a jump pressed at a low obstacle that is still a little too far waits up to 0.4 s so that the game can vault or climb it.
@@ -34,6 +42,11 @@ For Cyberpunk 2077 2.5 with Phantom Liberty. The requirements are the same as fo
 
 ### Changed
 
+- **Aiming with a scope** stays in third person by default, also with sniper and precision rifles (Perspective while aiming with a scope: Third person, was First person). The picture inside the scope is not drawn in third person.
+- **Animated transitions** between first and third person are off by default (was on): every switch is an instant cut.
+- **Lean into turns** works by default only while V walks or runs upright without a weapon (was also with a weapon, while aiming and crouched). The developer option `mm.leanCoverage` brings the wide range back.
+- **Game versions:** the plugin recognises the game by its code instead of one exact version number and looks up unknown builds through the game's address table. What it cannot find or check stays off, and the game starts and runs without it. A message on the screen says so.
+- **Script folder:** the game scripts are in `red4ext/plugins/UTPP/scripts` and are loaded only together with the plugin. The files in `r6/scripts/UTPP` are empty now, and that folder may be deleted.
 - **Camera attached to V** by default: the camera is no longer a separate world object, which ends V jerking against the camera on long frames. The turn of V's body is always taken out of the camera; the switch for that compensation was removed. "Camera as a separate world object" is a developer option and is now off by default.
 - The constant turn of V's drawn body against the camera (4 degrees for female V) was removed, together with its settings.
 - **Stops:** the stop animation is picked so that it starts on the planted foot, and a fresh foot lock follows a toe that is still sliding.
@@ -41,11 +54,12 @@ For Cyberpunk 2077 2.5 with Phantom Liberty. The requirements are the same as fo
 - **Camera:** the trigger of the move toward the centre scales with the length of the camera boom; near a wall at a sprint the camera moves in earlier. The camera rises more over a vault into a drop.
 - The shadow stand-in mesh of the hairstyle is switched off while the third-person head is worn.
 - Mod Settings "Restore defaults" restores options whose default is a negative number (for example the camera height).
-- **Defaults changed once** when you update from 0.2.0 (only if the saved value is still the old default): Melee guard stance on, Ragdoll when hit by a vehicle on, the camera attached to V.
+- **Defaults changed once** when you update from 0.2.0 (only if the saved value is still the old default): Melee guard stance on, Ragdoll when hit by a vehicle on, the camera attached to V, Perspective while aiming with a scope: Third person, Animated transitions off, lean into turns only without a weapon.
 
 ### Fixed
 
 - **Loading a save:** V no longer shows the T-pose for a moment after loading.
+- **Body visibility off:** with "Use UTPP body visibility" switched off, the third-person movement and melee animations stayed off too, so the game's first-person fist animations played on V's body. They work now with the option on or off.
 - **Knees:** the knee of a planted foot no longer turns inwards when V stops or stands, and the knee turn is limited when a guard foot is released.
 - **Legs in the guard:** the legs no longer take extra steps or twist the knee between a standing strike and the guard.
 - **Jumps:** a one-frame jump of V against the camera and pose drops on out-of-order frame stamps were removed.
