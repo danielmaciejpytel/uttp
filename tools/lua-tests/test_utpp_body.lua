@@ -1495,6 +1495,33 @@ do
   M.body.frozen = "photomode"
   check("module: frozen -> vehicle step skipped", M.StepVehicle(1.2) == nil)
   M.body.frozen = nil
+  -- body.impl off: the camera's report opens the windows; the head the game takes away at the exit comes back
+  do
+    M.settings.enabled = false
+    M.body.wanted = false
+    local slot, asked = "tpp", 0
+    M.api.headSlot = function() return slot end
+    M.api.activateRep = function() asked = asked + 1; slot = "tpp"; return "test" end
+    M.SetFootIntent(false, "test")
+    check("body.impl off: first person -> no vehicle window", M.VehicleWanted() == false and M.StepVehicle(2.0) == nil)
+    M.SetFootIntent(true, "test")
+    vw.state, vw.mounted = 1, true
+    M.StepVehicle(2.1)
+    vw.state = 4
+    check("body.impl off: third person on foot reported -> exit window, representation kept", M.StepVehicle(2.2) == "exit"
+      and M.RepKeepWanted("exit") == true)
+    vw.state, vw.mounted = 0, false
+    check("body.impl off: the window goes on after the exit", M.StepVehicle(2.3) == "unmount")
+    slot = "fpp"
+    for i = 1, 20 do M.StepVehicle(2.3 + i * 0.02); M.guard:Step(2.3 + i * 0.02) end
+    check("body.impl off: the head lost at the exit is requested again", asked == 1 and slot == "tpp", tostring(asked))
+    M.settings.headGuard = false
+    check("body.impl off: head guard off -> representation not kept", M.RepKeepWanted("exit") == false)
+    M.settings.headGuard = true
+    M.SetFootIntent(false, "test")
+    M.settings.enabled = true
+    M.body.wanted = true
+  end
   check("module: Status carries the vehicle window state", string.find(M.Status(), "vehicle=", 1, true) ~= nil)
   M.body, M.guard, M.veh, M.api, M.core, M.settings.enabled = saved[1], saved[2], saved[3], saved[4], saved[5], saved[6]
   check("module: body.shadowProxy default off (no utpp_core)", M.Config().shadowProxy == false)

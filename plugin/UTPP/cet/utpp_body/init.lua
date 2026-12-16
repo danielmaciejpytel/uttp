@@ -1689,10 +1689,15 @@ end
 M.body = nil
 M.guard = nil
 M.veh = nil
--- vehicle windows only while UTPP wants the TPP body and the module is enabled
-function M.VehicleWanted()
-  return M.body ~= nil and M.body.wanted == true and M.Config().enabled == true
+-- V is meant to be in third person. With body.impl off the camera owns the representation and reports it (SetFootIntent): the
+-- game takes the third-person head away at a vehicle exit in that case too, so the head is guarded there as well (body.headGuard).
+function M.ThirdPersonWanted()
+  if M.body == nil then return false end
+  if M.Config().enabled then return M.body.wanted == true end
+  return M.body.footIntent == true
 end
+-- vehicle windows only while V is meant to be in third person
+function M.VehicleWanted() return M.ThirdPersonWanted() end
 function M.Attach(api, opts)
   M.api = api
   M.body = M.NewBody(api, M.Config, opts)
@@ -1723,7 +1728,7 @@ end
 -- the exit keep runs in the 'exit' window while UTPP wants the TPP body, unless the game drives the representation
 -- for a scene / takeover / external reason (the vehicle's own TPP camera does not count: its release is the trigger)
 function M.RepKeepWanted(reason)
-  if reason ~= "exit" or M.body == nil or M.body.wanted ~= true or not M.RepKeepEnabled() then return false end
+  if reason ~= "exit" or not M.ThirdPersonWanted() or not M.RepKeepEnabled() then return false end
   local g = M.body.gameReason
   return g == nil or g == "vehicleTPP"
 end
@@ -1778,7 +1783,7 @@ function M.SetRepKeep(on)
   M.settings.repKeep = on and true or false
   return M.RepKeepEnabled()
 end
-function M.RepKeepEnabled() return M.settings.repKeep ~= false and M.Config().enabled == true and M.HeadGuardEnabled() end
+function M.RepKeepEnabled() return M.settings.repKeep ~= false and M.HeadGuardEnabled() end
 function M.HeadGuardStatus() return M.guard and M.guard:StatusLine() or "headGuard not attached" end
 -- one-line console checks (in game): print(GetMod("utpp_body").HeadProbe())  -> slot, gender, which event / ItemID
 -- creation works (nothing is queued or equipped); print(GetMod("utpp_body").HeadRepair("event"|"item")) -> one repair
