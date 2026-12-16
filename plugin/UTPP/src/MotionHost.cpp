@@ -40,6 +40,7 @@
 #include "mm/CapsuleAcceleration.hpp"
 #include "mm/ChestAlign.hpp"
 #include "mm/FeedDump.hpp"
+#include "mm/BodyScale.hpp"
 #include "mm/FootLocker.hpp"
 #include "mm/GameIntegration.hpp"
 #include "mm/MeleeFullBody.hpp" // melee full body (2026-11-09)
@@ -690,6 +691,17 @@ int g_upperBody = -1;             // last feed: PSM.UpperBody (-1 = not reported
 bool g_mountCutOn = true;         // UTPPSetMMMountCut: vehicle PSM bit / MountingEvent -> weight 0 at once
 bool g_mountMuted = false;        // last feed: muted by the vehicle bit
 uint64_t g_mountCuts = 0, g_mountEventCuts = 0;
+bodyscale::Driver g_bodyScale;    // body height (mm/BodyScale.hpp): stepped once per feed, published for the hooks and the camera
+bodyscale::Inputs g_bodyScaleIn;  // ... with the state of the last feed
+float g_bodyScaleNow = 1.0f;      // the factor of this feed
+void BodyScaleResetLocked()
+{
+    g_bodyScale.Reset();
+    g_bodyScaleIn = {};
+    g_bodyScaleNow = 1.0f;
+    bodyscale::g_applied.store(1.0f, std::memory_order_relaxed);
+    bodyscale::g_stepTicks.store(0, std::memory_order_relaxed);
+}
 float g_mountEventLeft = 0.0f;    // s the MountingEvent keeps MM muted until the PSM vehicle bit arrives (max kMountEventHold)
 constexpr float kMountEventHold = 1.0f;
 float g_stanceClipMin = 4.0f;     // UTPPSetMMStanceClipMinSpeed: moving into-crouch transitions only from >= this capsule speed (0 = off)
@@ -1716,8 +1728,9 @@ const MotionSetFrame* MotionStepLocked(const FeedInput& aRaw, float aDt, float c
                            (g_meleeActive || g_meleeGuardGate.OnWithoutOwner() || g_meleeGuardTail || g_maskBlend.Weight() > 0.0f);
     raw.vehicleExitPose = g_vtExitSeedFeed != 0 && g_vtExitSeedFeed == g_feedCalls ? &g_vtExitSeedSnap : nullptr;
     raw.rootFeedSequence = g_feedCalls;
-    raw.capsuleDeltaCurrent[0] = capX * aDt;
-    raw.capsuleDeltaCurrent[1] = capY * aDt;
+    raw.bodyScale = g_bodyScaleNow;
+    raw.capsuleDeltaCurrent[0] = bodyscale::ToBody(capX * aDt, g_bodyScaleNow);
+    raw.capsuleDeltaCurrent[1] = bodyscale::ToBody(capY * aDt, g_bodyScaleNow);
     raw.capsuleYawDelta = capYaw;
     raw.meleeGuardFacing = g_meleeBlockHeld && !g_meleeBlockMoving && !raw.meleeOwnsBody && !g_meleeRagdollHold.Held();
     raw.capsuleYawAhead = g_yawAhead; // the pose is drawn with the capsule turned by the coming tick's request
@@ -2031,8 +2044,8 @@ void ApplyLegPipelineLocked(std::span<const BoneTransform> aPose, const LegConte
             g_footLock.SetSlip(g_catchupOn ? g_slipStart : 0.0f, g_slipHalflife);
             g_slipProfileOn = false;
         }
-        g_footLock.Update(aDt, std::isfinite(aIn.velWorld[0]) ? aIn.velWorld[0] : 0.0f,
-                          std::isfinite(aIn.velWorld[1]) ? aIn.velWorld[1] : 0.0f, aYaw, cl, cr, pose);
+        g_footLock.Update(aDt, bodyscale::ToBody(std::isfinite(aIn.velWorld[0]) ? aIn.velWorld[0] : 0.0f, g_bodyScaleNow),
+                          bodyscale::ToBody(std::isfinite(aIn.velWorld[1]) ? aIn.velWorld[1] : 0.0f, g_bodyScaleNow), aYaw, cl, cr, pose);
         g_lastFootLockUs = static_cast<double>(Qpc() - t1) * 1.0e6 / QpcFreq();
         pose = g_footLock.Output();
     }
@@ -2749,6 +2762,7 @@ void ResetSessionStateLocked()
 {
     ResetRuntimeLocked(); // body controller, latch, foot lock, offset root, weight, mask blend, vehicle exit window
     ResetDbPlaybackStateLocked();
+    BodyScaleResetLocked(); // body height: the next view shows the wanted size at once
     // load pose / T-pose watchdog (the setting and the boot heartbeat are settings / camera state: kept)
     g_bootPending = g_bootShown = g_bootSeeded = false;
     g_bootShowTicks = g_bootArmTicks = 0;
@@ -3352,6 +3366,7 @@ void OnDisarmed()
         g_motion->disarmed(); // UTPP-MOTION SEAM
     BootEndLocked("stopped by the disarm", false); // load pose: no player, no boot pose until the next arm
     g_realFeedsSinceArm = 0;
+    BodyScaleResetLocked(); // the next player may have another body and height
     g_weight.Reset();
     mm::vaulttorso::rt::OnDisarmed(); // vault torso limiter: forgets the rig and the episode (under g_mutex, like its Feed)
     mm::vaultshoulder::rt::OnDisarmed(); // vault shoulder limiter: the same
@@ -4114,6 +4129,38 @@ void PlatformLogLocked(const FeedInput& aRawIn, bool aConditioned)
     }
 }
 
+// Body height (mm/BodyScale.hpp): the factor of this frame, from the state this feed reports. Vehicles (from the mount event on), a ragdoll
+// and the get-up show V at the game's size.
+void BodyScalePublishLocked(float aDt, bool aStamp = true)
+{
+    g_bodyScaleIn.size = g_enabled ? bodyscale::SizeOf(integ::KnownBody()) : 1.0f; // the game's own animations: the game's size
+    g_bodyScale.Step(g_bodyScaleIn, aDt);
+    bodyscale::g_applied.store(g_bodyScale.Factor(), std::memory_order_relaxed);
+    if (aStamp)
+        bodyscale::g_stepTicks.store(Qpc(), std::memory_order_relaxed);
+    g_bodyScaleNow = bodyscale::Applied(); // 1 while the kinematics hook is not armed
+}
+void BodyScaleStepLocked(const FeedInput& aIn)
+{
+    bodyscale::Inputs& in = g_bodyScaleIn;
+    in.shown = aIn.tppActive;
+    in.quick = ragdoll::g_episode.State() != ragdoll::EpState::Idle || ragdoll::GetUpOwns();
+    in.rest = in.quick || (aIn.psmBlock & kPsmVehicle) != 0 || g_mountEventLeft > 0.0f;
+    BodyScalePublishLocked(aIn.dt);
+}
+// Without feeds (the load pose, a scene, a workspot, a mount, the mod's animations switched off) the factor goes on from here. The camera's
+// third-person permission may open the view (so the load pose and a scene start at V's size and the next feed has nothing to jump), never
+// close it: the vehicle hold takes the permission away while the way to the game's size still runs. Only that way counts as a fresh step
+// for the kinematics hook; in every other state without feeds the permission decides there.
+void BodyScaleStaleLocked(int64_t aNow, float aDt)
+{
+    const int64_t maxAge = g_hot.perspectiveWriteMaxAge.load(std::memory_order_acquire);
+    if (!g_bodyScaleIn.shown && maxAge > 0 && g_hot.perspectiveWrite.Allows(aNow, maxAge) && integ::KnownBody() >= 0 &&
+        (g_realFeedsSinceArm > 0 || g_bootAllowMode != 0)) // a save loaded inside a vehicle: the game's size
+        g_bodyScaleIn.shown = true;
+    BodyScalePublishLocked(aDt, g_bodyScaleIn.rest && g_bodyScale.Factor() != 1.0f);
+}
+
 void Feed(const FeedInput& aRawIn)
 {
     // Ragdoll episode (ragdoll/RagdollEpisode.hpp): while the engine owns V's body the feed carries the existing game-owned state of
@@ -4172,6 +4219,7 @@ void Feed(const FeedInput& aRawIn)
     }
     const FeedDumpScope dumpScope(aRaw); // batch 1b
     ++g_feedCalls;
+    BodyScaleStepLocked(aRaw);
     if (!aRawIn.synthetic)
         ragdoll::g_recoverWindow.Step(PsmDetailOf(aRawIn.psmBlock), aRawIn.dt); // section 5: opens when the knockdown detail ends
     if (!aRawIn.synthetic)
@@ -5154,6 +5202,8 @@ void Feed(const FeedInput& aRawIn)
             rate *= g_airDec.rate; // AIR HOLD stage: stride rate x holdRate while airborne (hold mode)
         if (g_airOwns && !g_airDec.rateIsMultiplier && g_airDec.effectiveMode == air::Mode::Clips)
             rate = g_airDec.rate; // AIR CLIPS stage: rise / descend warp of the forced air clip, recover rate of the land clip
+        if (!g_airOwns)
+            rate = bodyscale::ToBody(rate, g_bodyScaleNow); // a taller body takes the same way in fewer steps
         g_lastRate = rate;
         MatcherInput in;
         in.desiredVelocity[0] = dx * scale;
@@ -5568,9 +5618,9 @@ void Feed(const FeedInput& aRawIn)
             float animVel[2] = {avx * rate, avy * rate}; // matcher time -> real time
             if (motionf) // UTPP-MOTION SEAM: v2 root motion (real time)
                 animVel[0] = motionf->rootVel[0], animVel[1] = motionf->rootVel[1]; // UTPP-MOTION SEAM
-            const float capVel[2] = {cx, cy};
+            const float capVel[2] = {bodyscale::ToBody(cx, g_bodyScaleNow), bodyscale::ToBody(cy, g_bodyScaleNow)};
             if (motionf && motionf->travFrame) // UTPP-MOTION SEAM trav: the montage root is warped onto the capsule by v2; the offset
-                animVel[0] = cx, animVel[1] = cy; // UTPP-MOTION SEAM root must add no drift (cx / cy are sprint-capped: raw velocity drifted 0.3 m)
+                animVel[0] = capVel[0], animVel[1] = capVel[1]; // UTPP-MOTION SEAM root must add no drift (cx / cy are sprint-capped: raw velocity drifted 0.3 m)
             // 0.3.7: in game the capsule velocity turns at once to the stick direction while the body turns with a
             // 0.2 s smoothing (velChar 28 deg off the body in the 0.3.6 keyboard slalom). Heading lean: the visual body
             // springs towards the travel heading (offset yaw, <= maxYaw 15 deg); root warp: the animation root velocity is
@@ -5671,9 +5721,9 @@ void Feed(const FeedInput& aRawIn)
                     (void)g_offsetRoot.AdoptFrame(frame->rootOffsetX, frame->rootOffsetY, frame->rootOffsetYaw);
                 else
                 {
-                    const float cap[2] = {cx, cy};
-                    const float anim[2] = {frame->travFrame ? cx : frame->rootVel[0],
-                                           frame->travFrame ? cy : frame->rootVel[1]};
+                    const float cap[2] = {bodyscale::ToBody(cx, g_bodyScaleNow), bodyscale::ToBody(cy, g_bodyScaleNow)};
+                    const float anim[2] = {frame->travFrame ? cap[0] : frame->rootVel[0],
+                                           frame->travFrame ? cap[1] : frame->rootVel[1]};
                     g_offsetRoot.Update(dt, cap, yawStepDrawn, anim, frame->rootYawRate, g_effGate == 0);
                 }
                 g_offsetRoot.Apply(pose);
@@ -7172,6 +7222,8 @@ void Tick()
         g_simSilence += simDt;
     const float sinceFeed = g_lastFeedTicks ? static_cast<float>(static_cast<double>(now - g_lastFeedTicks) / QpcFreq()) : 1e9f;
     const bool stale = sinceFeed > kStaleFeedSeconds;
+    if (stale)
+        BodyScaleStaleLocked(now, dt);
     const bool off = !g_enabled || g_hot.fault.load(std::memory_order_acquire) || !g_hot.armed.load(std::memory_order_acquire);
     // r3b landing (see kLandDropoutS): the descent of a jump-out flight reached its predicted touchdown and the landing state gives no locomotion update -> feed the
     // touchdown from here, so the gate, the MM clock and the landing clip run from the contact instead of from the end of the game's landing state
@@ -8746,6 +8798,7 @@ void MountEvent(bool aIsCar)
     std::lock_guard lock(g_mutex);
     g_vtMountCar = aIsCar; // read by the VtBeginMountLocked of this event (or of the vehicle bit feed right after it)
     g_vtMountCarTicks = Qpc();
+    g_bodyScaleIn.rest = true; // also when no feed follows; the next feed reads its own state
     if (!g_mountCutOn)
         return;
     if (g_weight.Weight() > 0.0f)

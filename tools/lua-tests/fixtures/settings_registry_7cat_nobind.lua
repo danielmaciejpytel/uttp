@@ -5,6 +5,8 @@ return {
     ["body.garmentOffsets"] = "false",
     ["body.garments"] = "true",
     ["body.headGuard"] = "true",
+    ["body.heightFemale"] = "0",
+    ["body.heightMale"] = "0",
     ["body.hideFpp"] = "true",
     ["body.impl"] = "true",
     ["body.kneeGuard"] = "true",
@@ -310,6 +312,8 @@ return {
     "apply mm.orientWarp(true,\"ok\")",
     "apply mm.shoulderWidth(0,\"ok\")",
     "apply mm.feminineFigure(true,\"ok\")",
+    "apply body.heightMale(0,\"ok\")",
+    "apply body.heightFemale(0,\"ok\")",
     "native UTPPSetRigLengthGuard(true)",
     "apply body.rigLengthGuard(true,\"ok\")",
     "native UTPPSetMMLoadPose(true)",
@@ -596,6 +600,8 @@ return {
     "apply mm.orientWarp(true,\"ok\")",
     "apply mm.shoulderWidth(0,\"ok\")",
     "apply mm.feminineFigure(true,\"ok\")",
+    "apply body.heightMale(0,\"ok\")",
+    "apply body.heightFemale(0,\"ok\")",
     "native UTPPSetRigLengthGuard(true)",
     "apply body.rigLengthGuard(true,\"ok\")",
     "native UTPPSetMMLoadPose(true)",
@@ -787,6 +793,28 @@ return {
       ["onOff"] = false,
       ["section"] = "body",
       ["type"] = "bool"
+    },
+    ["body.heightFemale"] = {
+      ["default"] = "0",
+      ["hasApply"] = true,
+      ["hold"] = false,
+      ["max"] = 10,
+      ["min"] = -10,
+      ["onOff"] = false,
+      ["section"] = "animation",
+      ["step"] = 0.5,
+      ["type"] = "float"
+    },
+    ["body.heightMale"] = {
+      ["default"] = "0",
+      ["hasApply"] = true,
+      ["hold"] = false,
+      ["max"] = 10,
+      ["min"] = -10,
+      ["onOff"] = false,
+      ["section"] = "animation",
+      ["step"] = 0.5,
+      ["type"] = "float"
     },
     ["body.hideFpp"] = {
       ["default"] = "true",
@@ -2685,6 +2713,8 @@ return {
     ["body.garmentOffsets"] = "false",
     ["body.garments"] = "true",
     ["body.headGuard"] = "true",
+    ["body.heightFemale"] = "0",
+    ["body.heightMale"] = "0",
     ["body.hideFpp"] = "true",
     ["body.impl"] = "true",
     ["body.kneeGuard"] = "true",
@@ -3011,6 +3041,8 @@ return {
     "mm.orientWarp",
     "mm.shoulderWidth",
     "mm.feminineFigure",
+    "body.heightMale",
+    "body.heightFemale",
     "body.rigLengthGuard",
     "mm.loadPose",
     "mm.kneeOverFoot",
@@ -3233,6 +3265,8 @@ return {
     "mm.orientWarp",
     "mm.shoulderWidth",
     "mm.feminineFigure",
+    "body.heightMale",
+    "body.heightFemale",
     "body.rigLengthGuard",
     "mm.loadPose",
     "mm.kneeOverFoot",
@@ -3445,6 +3479,8 @@ return {
     "apply mm.orientWarp(true,\"ok\")",
     "apply mm.shoulderWidth(0,\"ok\")",
     "apply mm.feminineFigure(true,\"ok\")",
+    "apply body.heightMale(0,\"ok\")",
+    "apply body.heightFemale(0,\"ok\")",
     "apply body.rigLengthGuard(true,\"ok\")",
     "apply mm.loadPose(true,\"ok\")",
     "apply mm.kneeOverFoot(true,\"ok\")",
@@ -3667,6 +3703,8 @@ mm.slide=true\r\
 mm.orientWarp=true\r\
 mm.shoulderWidth=0\r\
 mm.feminineFigure=true\r\
+body.heightMale=0\r\
+body.heightFemale=0\r\
 body.rigLengthGuard=true\r\
 mm.loadPose=true\r\
 mm.kneeOverFoot=true\r\
@@ -3845,6 +3883,8 @@ vehicle.jumpOutSidePush=true\r\
       "mm.orientWarp",
       "mm.shoulderWidth",
       "mm.feminineFigure",
+      "body.heightMale",
+      "body.heightFemale",
       "body.rigLengthGuard",
       "mm.loadPose",
       "mm.kneeOverFoot",
@@ -4086,6 +4126,8 @@ vehicle.jumpOutSidePush=true\r\
     ["body.garmentOffsets"] = "false",
     ["body.garments"] = "true",
     ["body.headGuard"] = "true",
+    ["body.heightFemale"] = "0",
+    ["body.heightMale"] = "0",
     ["body.hideFpp"] = "true",
     ["body.impl"] = "true",
     ["body.kneeGuard"] = "true",
@@ -4381,6 +4423,8 @@ mm.slide=true\r\
 mm.orientWarp=true\r\
 mm.shoulderWidth=0\r\
 mm.feminineFigure=true\r\
+body.heightMale=0\r\
+body.heightFemale=0\r\
 body.rigLengthGuard=true\r\
 mm.loadPose=true\r\
 mm.kneeOverFoot=true\r\
@@ -4576,6 +4620,8 @@ other.module=42\r\
     "/utpp/animation|switch|mm.orientWarp",
     "/utpp/animation|float|mm.shoulderWidth",
     "/utpp/animation|switch|mm.feminineFigure",
+    "/utpp/animation|float|body.heightMale",
+    "/utpp/animation|float|body.heightFemale",
     "/utpp/animation|switch|body.rigLengthGuard",
     "/utpp/animation|switch|mm.loadPose",
     "/utpp/animation|switch|mm.kneeOverFoot",

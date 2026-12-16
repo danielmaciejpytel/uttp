@@ -130,6 +130,9 @@ inline constexpr uint8_t kHandsMelee = 3;  // another melee weapon in the hand: 
 
 struct Config
 {
+    // Factor the body is drawn with (mm/BodyScale.hpp): the clip's root track and hand offsets are planned at drawn size against the
+    // obstacle; the table, the climb class and the gate limits stay in game metres. 1 = the file's own lengths.
+    double bodyScale = 1.0;
     double climbMinMantleDepthM = 0.60; // [P] > 59 cm table edge
     // TR-dll: 0.5 -> 0.40. Field 2026-11: running Mid climbs (Mantle_1_0_run_*, ~0.33 s of clip between the aligned start and the arrival
     // against the game's 0.8 s Mid climb) want rate 0.37-0.45 and were all Rejected(rate); the clip then plays slower than the clip,
@@ -302,6 +305,35 @@ inline const char* ToString(StartResult r)
     return "?";
 }
 
+// A montage at the drawn size of the body: root track and hand offsets x aScale, everything the planner reads, without the pose data.
+inline TravMontage DrawnSize(const TravMontage& aM, double aScale)
+{
+    TravMontage m;
+    m.name = aM.name;
+    m.sequence = aM.sequence;
+    m.lengthS = aM.lengthS;
+    m.rateScale = aM.rateScale;
+    m.blendInS = aM.blendInS;
+    m.blendInOption = aM.blendInOption;
+    m.blendOutS = aM.blendOutS;
+    m.blendOutOption = aM.blendOutOption;
+    m.autoBlendOut = aM.autoBlendOut;
+    m.blendOutTriggerS = aM.blendOutTriggerS;
+    m.action = aM.action;
+    m.fps = aM.fps;
+    m.frames = aM.frames;
+    m.rootZFromRtz = aM.rootZFromRtz;
+    m.sections = aM.sections;
+    m.windows = aM.windows;
+    m.root = aM.root;
+    m.side = aM.side;
+    for (RootKey& k : m.root)
+        k.pos = k.pos * aScale;
+    for (TravWindow& w : m.windows)
+        w.offset = w.offset * aScale;
+    return m;
+}
+
 struct Plan
 {
     StartResult result = StartResult::BadInput;
@@ -309,6 +341,7 @@ struct Plan
                              // Rejected one ("rate", "step", "warp", = rejectReason); "" otherwise
     Decision decision;
     const TravMontage* montage = nullptr;
+    double bodyScale = 1.0; // Config::bodyScale of this plan (the contact pass measures the body at the same size)
     CpClimbClass climbClass = CpClimbClass::Low;
     double obstacleHeight = 0;
     double landingZ = 0;
@@ -807,7 +840,11 @@ inline Plan PlanOnce(const DecisionTable& aTable, const TraversalFile& aFile, co
         p.result = StartResult::MontageFailed;
         return p;
     }
-    const TravMontage& m = *p.montage;
+    TravMontage drawn; // the montage at drawn size (no pose data)
+    if (aCfg.bodyScale != 1.0)
+        drawn = DrawnSize(*p.montage, aCfg.bodyScale);
+    const TravMontage& m = aCfg.bodyScale != 1.0 ? drawn : *p.montage;
+    p.bodyScale = aCfg.bodyScale;
     const double faceYaw = YawOf(facing);
     const V3 ownerFwd = Forward(aC.yaw);
     p.climbClass = ClassifyCpObstacle(p.obstacleHeight, aT.highThreshold, aT.midThreshold);
@@ -934,7 +971,7 @@ inline Plan PlanOnce(const DecisionTable& aTable, const TraversalFile& aFile, co
                 // that of the clearance end
                 p.dropFinish = true;
                 rateEnd = end;
-                const ptrdiff_t mi = &m - aFile.montages.data();
+                const ptrdiff_t mi = p.montage - aFile.montages.data();
                 if (aCfg.exitSearchFrames && mi >= 0 && static_cast<size_t>(mi) < aCfg.exitSearchFrames->size())
                     p.endFrame = std::max(p.endFrame, (*aCfg.exitSearchFrames)[static_cast<size_t>(mi)]);
             }

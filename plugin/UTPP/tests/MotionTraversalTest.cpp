@@ -1671,6 +1671,62 @@ static void Mutations(const DecisionTable& aT, const TraversalFile& aF)
     }
 }
 
+// Body height (mm/BodyScale.hpp, Config::bodyScale): the same obstacles with V drawn 10 cm shorter and taller. The hand drawn at
+// root + factor x the clip's hand offset lies on the ledge, the game's destination and the gate limits stay those of the game's size, and
+// about as many plans start. Factor 1 = the plan of a config without the field, bit for bit.
+static void BodyHeights(const DecisionTable& aT, const TraversalFile& aF, const char* aRig)
+{
+    auto cases = ClimbCases();
+    const auto vs = VaultCases();
+    cases.insert(cases.end(), vs.begin(), vs.end());
+    int started[3] = {0, 0, 0};
+    double worst[3] = {0, 0, 0}, unscaled = 0;
+    bool dest = true, limits = true;
+    for (const Case& c : cases)
+        for (int k = 0; k < 3; ++k)
+        {
+            Config cfg = g_baseCfg;
+            cfg.bodyScale = k == 0 ? 0.9444 : k == 1 ? 1.0 : 1.0556;
+            const Plan p = PlanTraversal(aT, aF, c.o, c.c, GameTweaks{}, cfg);
+            if (p.result != StartResult::Ok)
+                continue;
+            ++started[k];
+            const bool climb = c.o.action == GameAction::Climb;
+            dest = dest && Len(p.gameDestination - GameExpect(c.o, c.c).dest) <= 1e-6;
+            const double lim = ExpectedStepLimit(c.c.speed, climb);
+            for (size_t f = static_cast<size_t>(p.startFrame) + 1; f < p.warped.size() && f <= static_cast<size_t>(p.endFrame); ++f)
+                limits = limits && PlanarLen(p.warped[f].pos - p.warped[f - 1].pos) <= lim;
+            const V3 facing{-c.o.collisionNormal.x, -c.o.collisionNormal.y, 0};
+            for (const TravWindow& w : p.montage->windows)
+            {
+                if (w.target == "BackFloor" || !c.o.hasHands)
+                    continue;
+                V3 want = w.contactBone == "LeftHand" ? c.o.leftHand : c.o.rightHand;
+                if (w.target == "BackLedge")
+                {
+                    want = want + facing * c.o.topExtent;
+                    want.z = c.o.topPoint.z;
+                }
+                const RootKey& r = p.warped[static_cast<size_t>(w.endFrame)];
+                V3 e = r.pos + RotZ(w.offset * cfg.bodyScale, r.yaw) - want;
+                V3 e1 = r.pos + RotZ(w.offset, r.yaw) - want;
+                if (w.ignoreZ)
+                    e.z = e1.z = 0;
+                worst[k] = std::max(worst[k], Len(e));
+                if (k == 2)
+                    unscaled = std::max(unscaled, Len(e1));
+            }
+        }
+    std::printf("%s body height -10 / 0 / +10 cm: %d / %d / %d of %d plans start, drawn hand off the ledge max %.3f / %.3f / %.3f m (without the "
+                "factor %.3f)\n",
+                aRig, started[0], started[1], started[2], static_cast<int>(cases.size()), worst[0], worst[1], worst[2], unscaled);
+    const std::string tag = std::string(aRig) + " body height: ";
+    Check(worst[0] <= kContactMax && worst[2] <= kContactMax, tag + "the drawn hand lies on the ledge at both ends");
+    Check(unscaled > kContactMax, tag + "control: the unscaled offset misses the ledge");
+    Check(dest && limits, tag + "the game's destination and the step limits hold");
+    Check(started[0] * 10 >= started[1] * 9 && started[2] * 10 >= started[1] * 9, tag + "at most a tenth fewer plans start");
+}
+
 // Obstacle contact (TraversalContact.hpp) on synthetic input: the box model, the way out of it, the curve smoothing and the
 // limits of the two-bone solve.
 static void ObstacleContactRules()
@@ -2094,6 +2150,7 @@ int main(int argc, char** argv)
         RunCase(table, files[i], MakeClimb(3.0, 0.0, 0.6, 0.0, true, false), rigs[i], false, tc);
         RunCase(table, files[i], MakeVault(0.05, 0.3, 0.0, 5.0, 0.8, 0.0), rigs[i], false, tv);
         VehicleRules(table, files[i], rigs[i]);
+        BodyHeights(table, files[i], rigs[i]);
         VaultRouting(table, files[i], rigs[i]);
         LegacyIdentity(table, files[i], rigs[i], i);
         StartWindowAndFoot(table, files[i], rigs[i]);

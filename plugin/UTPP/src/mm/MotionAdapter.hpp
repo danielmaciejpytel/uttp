@@ -302,6 +302,7 @@ struct MotionFeed
     float velWorld[3] = {0, 0, 0}; // m/s, z up (velWorld[2] = vertical velocity, already in the v1 feed)
     float move[2] = {0, 0};        // MoveX (right) / MoveY (forward), camera space
     float dt = 0.0f;
+    float bodyScale = 1.0f;        // FeedInput.bodyScale (mm/BodyScale.hpp); set by MotionDriver Step, not by MakeMotionFeed
     float cameraYawDeg = 0.0f;     // v1 FeedInput.cameraYawDeg (control rotation yaw; integ yaw convention, degrees)
     float playerYawDeg = 0.0f;     // v1 FeedInput.playerYawDeg (actor yaw = motion CharacterTransform rotation)
     int32_t psmDetailed = 0;      // DetailFromFeed(psmBlock raw, locoState)
@@ -2594,6 +2595,7 @@ inline motion::ChooserState MapToChooserCore(const MotionFeed& f, const MapConfi
             m.rateSpeedScale = 1.0f;
     }
     WriteRateSpeedScale(s, m.rateSpeedScale);
+    s.bodyScale = f.bodyScale;
     // mm.stairSteps: the stair flight under V (the matcher fits a stand loop's step to its treads; 0 = none)
     if (f.stairTreadM > 0.0f && f.stairWeight > 0.0f)
     {

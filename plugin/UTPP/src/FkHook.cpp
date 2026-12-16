@@ -196,7 +196,7 @@ void ApplyBodyHeightStages(mm::integ::PoseSnapshot& aSnapshot, int64_t aNow)
             return;
     }
     if (bodyHeight)
-        mm::bodyheight::rt::ApplyToSnapshot(aSnapshot, off);
+        mm::bodyheight::rt::ApplyToSnapshot(aSnapshot, mm::bodyscale::ToBody(off, mm::bodyscale::Applied()));
 }
 } // namespace
 
@@ -752,28 +752,26 @@ __declspec(noinline) void ApplyGuarded(uint8_t* aDesc, void* aRig, int64_t aNow)
         g_hot.enabled.store(false, std::memory_order_relaxed);
         g_hot.mmActive.store(false, std::memory_order_relaxed);
         g_hot.fault.store(true, std::memory_order_release);
+        mm::bodyscale::SetArmed(false); // no Root write any more: nothing may convert for it
         faulted = true;
     }
     if (faulted)
         faultreport::Finish(); // outside the handler block: a stack overflow gets its guard page back
 }
 
-// The fade belongs to the player's kinematics call (one animation job per frame).
-void BeginBodyScale(uint8_t* aDesc, bool aRagdollOwned, int64_t aNow, mm::bodyscale::RootWrite& aWrite)
+// The factor of this frame (stepped by the locomotion feed) on the Root of every pose of the player. Without a fresh feed (a scene, a
+// workspot) the camera's third-person permission decides alone, so a first-person body never keeps the factor.
+void BeginBodyScale(uint8_t* aDesc, int64_t aNow, mm::bodyscale::RootWrite& aWrite)
 {
-    static mm::bodyscale::Fade s_fade;
-    const float target = mm::bodyscale::g_target.load(std::memory_order_relaxed);
-    if (target == 1.0f && s_fade.value == 1.0f)
-        return;
-    const bool allowed = g_hot.armed.load(std::memory_order_acquire) && !g_hot.fault.load(std::memory_order_acquire) && !aRagdollOwned &&
-        g_hot.perspectiveWrite.Allows(aNow, g_hot.perspectiveWriteMaxAge.load(std::memory_order_relaxed));
-    const float scale = s_fade.Step(allowed, target, aNow, util::QpcFrequency());
-    mm::bodyscale::g_calls.fetch_add(1, std::memory_order_relaxed);
-    mm::bodyscale::g_last.store(scale, std::memory_order_relaxed);
+    namespace bs = mm::bodyscale;
+    const float scale = bs::Applied();
     if (scale == 1.0f || *reinterpret_cast<const uint32_t*>(aDesc + kDescCountOff) == 0)
         return;
+    const double age = double(aNow - bs::g_stepTicks.load(std::memory_order_relaxed)) / double(util::QpcFrequency());
+    if (age > bs::kStaleSeconds && !g_hot.perspectiveWrite.Allows(aNow, g_hot.perspectiveWriteMaxAge.load(std::memory_order_relaxed)))
+        return;
     const bool written = aWrite.Begin(*reinterpret_cast<float**>(aDesc + kDescBonesOff), scale);
-    (written ? mm::bodyscale::g_written : mm::bodyscale::g_refused).fetch_add(1, std::memory_order_relaxed);
+    (written ? bs::g_written : bs::g_refused).fetch_add(1, std::memory_order_relaxed);
 }
 } // namespace
 
@@ -815,7 +813,7 @@ void* FkDetour(void* aDesc, void* aRig)
     // Body scale: last write before the kinematics, taken back right after them (mm/BodyScale.hpp).
     mm::bodyscale::RootWrite bodyScale;
     if (aDesc && (mm::corewrite::Current() & mm::corewrite::kPlayerCall))
-        BeginBodyScale(static_cast<uint8_t*>(aDesc), owned, t0.QuadPart, bodyScale);
+        BeginBodyScale(static_cast<uint8_t*>(aDesc), t0.QuadPart, bodyScale);
     void* result = g_originalFK(aDesc, aRig);
     bodyScale.End();
     // FK of a descriptor ends its merge evaluation: the keep store must not outlive it (RdKeep.hpp). Deliberately outside

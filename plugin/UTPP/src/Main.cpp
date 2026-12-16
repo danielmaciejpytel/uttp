@@ -57,7 +57,7 @@
 #include "mm/MeleeBaseRuntime.hpp" // melee chest base correction (2026-11-13)
 #include "mm/MeleePoseRuntime.hpp" // melee full pose
 #include "mm/HeadLookRuntime.hpp" // head look layer
-#include "mm/BodyScale.hpp"      // body scale (UTPPSetBodyScale)
+#include "mm/BodyScale.hpp"      // body height (body.heightMale / body.heightFemale)
 #include "mm/RigLengthGuard.hpp" // rig length guard (body.rigLengthGuard)
 #include "mm/VaultShoulder.hpp" // vault shoulder limiter (2026-11-15)
 #include "mm/VaultTorso.hpp" // vault torso limiter (2026-11-10)
@@ -675,6 +675,7 @@ void LogOptionalFiles(const std::wstring& dir)
 void DisarmLocked()
 {
     g_hot.armed.store(false, std::memory_order_release);
+    utpp::mm::bodyscale::SetArmed(false);
     utpp::ragdollslot::OnDisarm(); // ragdoll episode aborted, keep store invalidated, slot cache dropped
     g_hot.perspectiveWrite.Reset();
     earlyruntime::Disarm();
@@ -794,6 +795,7 @@ int32_t ArmLocked(bool aLogAlways)
         utpp::mm::vaultshoulder::rt::OnArmed(info.metaRig, hashes, parents); // vault shoulder limiter: Spine3, shoulders, upper arms (fail closed)
         utpp::mm::riglength::rt::OnArmed(info.metaRig, hashes); // rig length guard: rigid bones by name (fail closed), lengths learned again
         g_hot.armed.store(true, std::memory_order_release);
+        utpp::mm::bodyscale::SetArmed(!g_hot.fault.load(std::memory_order_acquire));
         // load pose re-arm keep (the rig only grew, the published pose continues on the new map): the camera's third-person permission of
         // the moment before the re-arm stays (it still expires on its own), so the writers do not show the game pose until the camera's next
         // heartbeat
@@ -1793,6 +1795,14 @@ bool ReadPlayerTransform(RED4ext::Vector4& aPos, RED4ext::Quaternion& aRot)
 
 uint64_t g_aimTargetFails = 0; // game thread (logged on the first failure and every 600th)
 
+// World point in the player's model space, in body metres (mm/BodyScale.hpp): the one conversion of the aim, camera and look targets.
+utpp::mm::math::Vec3 WorldToBody(const utpp::mm::math::Vec3& aPos, const utpp::mm::math::Quat& aRot, const utpp::mm::math::Vec3& aWorld)
+{
+    const utpp::mm::math::Vec3 m = utpp::mm::aim::WorldToModel(aPos, aRot, aWorld);
+    const float scale = utpp::mm::bodyscale::Applied();
+    return scale == 1.0f ? m : m * (1.0f / scale);
+}
+
 // Called each frame by CET while the utpp_camera aim state is on (enabled = false once when it ends). The target point is
 // Q = camPos + norm(camFwd) * 60 m (aimofs::TargetDistance), converted to the player's model space here (fail closed: no player /
 // transform -> target invalid, no offset). 2026-10-30 aim point feed (utpp_camera CM.AIM_POINT, with mm.aimAtCrosshair): CET sends
@@ -1825,7 +1835,7 @@ void Native_SetAimTarget(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, vo
     if (ok)
     {
         const Vec3 p = Vec3{camPos.X, camPos.Y, camPos.Z} + fwd * aimofs::TargetDistance();
-        const Vec3 m = utpp::mm::aim::WorldToModel(Vec3{pos.X, pos.Y, pos.Z}, Quat{rot.i, rot.j, rot.k, rot.r}, p);
+        const Vec3 m = WorldToBody(Vec3{pos.X, pos.Y, pos.Z}, Quat{rot.i, rot.j, rot.k, rot.r}, p);
         model[0] = m.x;
         model[1] = m.y;
         model[2] = m.z;
@@ -1866,7 +1876,7 @@ void Native_SetCameraTarget(RED4ext::IScriptable *, RED4ext::CStackFrame *aFrame
     {
         const Vec3 world = Vec3{camPos.X, camPos.Y, camPos.Z} + fwd * aimofs::TargetDistance();
         const Vec3 actor =
-            utpp::mm::aim::WorldToModel(Vec3{pos.X, pos.Y, pos.Z}, Quat{rot.i, rot.j, rot.k, rot.r}, world);
+            WorldToBody(Vec3{pos.X, pos.Y, pos.Z}, Quat{rot.i, rot.j, rot.k, rot.r}, world);
         point[0] = actor.x;
         point[1] = actor.y;
         point[2] = actor.z;
@@ -2035,8 +2045,8 @@ void Native_SetHeadLook(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, boo
         valid = ReadPlayerTransform(pos, rot);
         if (valid)
         {
-            const Vec3 m = utpp::mm::aim::WorldToModel(Vec3{pos.X, pos.Y, pos.Z}, Quat{rot.i, rot.j, rot.k, rot.r},
-                                                       Vec3{target.X, target.Y, target.Z});
+            const Vec3 m = WorldToBody(Vec3{pos.X, pos.Y, pos.Z}, Quat{rot.i, rot.j, rot.k, rot.r},
+                                       Vec3{target.X, target.Y, target.Z});
             model[0] = m.x;
             model[1] = m.y;
             model[2] = m.z;
@@ -2584,21 +2594,29 @@ void Native_SetHelperZeroWeightWriters(RED4ext::IScriptable*, RED4ext::CStackFra
         *aOut = true;
 }
 
-// ---- body scale of the third-person player (mm/BodyScale.hpp); 1 = the game's size (default). Returns the accepted factor.
-void Native_SetBodyScale(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, float* aOut, int64_t)
+// ---- body height of the third-person player (mm/BodyScale.hpp; CET settings body.heightFemale / body.heightMale): centimetres against
+// the game's height, +-10, 0 = the game's height (default)
+void Native_SetBodyHeight(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, bool* aOut, int64_t)
 {
-    float scale = 1.0f;
-    RED4ext::GetParameter(aFrame, &scale);
+    float female = 0.0f, male = 0.0f;
+    RED4ext::GetParameter(aFrame, &female);
+    RED4ext::GetParameter(aFrame, &male);
     aFrame->code++;
     namespace bs = utpp::mm::bodyscale;
-    const float accepted = bs::Clamp(scale);
-    const float before = bs::g_target.exchange(accepted, std::memory_order_relaxed);
-    LogInfo("UTPPSetBodyScale(%.4f) -> %.4f; before: target %.4f last %.4f calls %llu written %llu refused %llu", scale, accepted, before,
-            bs::g_last.load(std::memory_order_relaxed), static_cast<unsigned long long>(bs::g_calls.exchange(0, std::memory_order_relaxed)),
+    const bool ok = bs::SetHeights(female, male);
+    LogInfo("UTPPSetBodyHeight(%.1f, %.1f) -> %d; before: factor %.4f, Root writes %llu, refused %llu", female, male, ok ? 1 : 0, bs::Applied(),
             static_cast<unsigned long long>(bs::g_written.exchange(0, std::memory_order_relaxed)),
             static_cast<unsigned long long>(bs::g_refused.exchange(0, std::memory_order_relaxed)));
     if (aOut)
-        *aOut = accepted;
+        *aOut = ok;
+}
+
+// The factor V's body is drawn with in this frame (1 = the game's size): the camera pivot height follows it.
+void Native_BodyScale(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, float* aOut, int64_t)
+{
+    aFrame->code++;
+    if (aOut)
+        *aOut = utpp::mm::bodyscale::Applied();
 }
 
 // ---- rig length guard (mm/RigLengthGuard.hpp; CET setting body.rigLengthGuard, default on)
@@ -4400,13 +4418,18 @@ void PostRegisterTypes()
         hz->SetReturnType("Bool");
         rtti->RegisterFunction(hz);
     }
-    // body scale
+    // body height
     {
-        auto* bs = utpp::sdk::CreateGlobal("UTPPSetBodyScale", "UTPPSetBodyScale", &Native_SetBodyScale);
-        bs->flags = flags;
-        bs->AddParam("Float", "scale");
-        bs->SetReturnType("Float");
-        rtti->RegisterFunction(bs);
+        auto* bh = utpp::sdk::CreateGlobal("UTPPSetBodyHeight", "UTPPSetBodyHeight", &Native_SetBodyHeight);
+        bh->flags = flags;
+        bh->AddParam("Float", "femaleCm");
+        bh->AddParam("Float", "maleCm");
+        bh->SetReturnType("Bool");
+        rtti->RegisterFunction(bh);
+        auto* bsc = utpp::sdk::CreateGlobal("UTPPBodyScale", "UTPPBodyScale", &Native_BodyScale);
+        bsc->flags = flags;
+        bsc->SetReturnType("Float");
+        rtti->RegisterFunction(bsc);
     }
     // rig length guard
     {

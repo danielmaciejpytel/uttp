@@ -176,6 +176,29 @@ struct PoseFrame
     LegFrame leg[2];
 };
 
+// World metres <-> body metres (mm/BodyScale.hpp). The stage works in world metres: its pose frame is drawn size, and its plan goes back to
+// the unscaled pose. Directions, rotations and shares do not change.
+inline void ScaleFrame(PoseFrame& aFrame, float aScale)
+{
+    aFrame.par.p = aFrame.par.p * aScale;
+    aFrame.pel.p = aFrame.pel.p * aScale;
+    for (LegFrame& l : aFrame.leg)
+    {
+        l.ga.p = l.ga.p * aScale, l.gb.p = l.gb.p * aScale, l.gc.p = l.gc.p * aScale;
+        l.ball = l.ball * aScale, l.heel = l.heel * aScale;
+        l.thigh *= aScale, l.shin *= aScale;
+    }
+}
+inline Plan PlanToBody(const Plan& aPlan, float aScale)
+{
+    Plan p = aPlan;
+    const float k = 1.0f / aScale;
+    for (FootPlane& f : p.foot)
+        f.x *= k, f.y *= k, f.h *= k, f.above *= k, f.planLift *= k, f.holdLift *= k;
+    p.pelvis *= k;
+    return p;
+}
+
 struct FootGoal
 {
     bool active = false;
@@ -562,9 +585,10 @@ public:
 
     // One update. aDt: s since the previous update; aSamples: the latest traces (nullptr: none); aAllowed: the stage may act; aPlatform: a
     // moving platform carries V (no ground placement); aDrawn: drawn world position of the character origin (x, y only with aHaveXY);
-    // aBodyOffset: the body height offset of this frame; aRig / aPose: the pose the plan is applied to (pelvis target).
+    // aBodyOffset: the body height offset of this frame; aRig / aPose: the pose the plan is applied to (pelvis target). aScale: the factor
+    // the body is drawn with (mm/BodyScale.hpp); the plan is in world metres (PlanToBody for the pose).
     const Plan& Step(float aDt, const Samples* aSamples, bool aAllowed, bool aPlatform, const float (&aDrawn)[3], bool aHaveXY,
-                     float aBodyOffset, const bodyheight::LegRig& aRig, const float* aPose, uint32_t aNumBones)
+                     float aBodyOffset, const bodyheight::LegRig& aRig, const float* aPose, uint32_t aNumBones, float aScale = 1.0f)
     {
         if (!std::isfinite(aDrawn[2]) || !std::isfinite(aBodyOffset))
         {
@@ -770,6 +794,8 @@ public:
             PoseFrame pf;
             if (Gather(aRig, aPose, aNumBones, pf))
             {
+                if (aScale != 1.0f)
+                    ScaleFrame(pf, aScale);
                 // floor estimate of the clip (its ground plane: the lowest ball of either foot, rising slowly) and the swing carry
                 const float low = std::fmin(pf.leg[0].ball.z, pf.leg[1].ball.z);
                 m_floor = (!m_haveFloor || !std::isfinite(m_floor)) ? low : std::fmin(low, m_floor + m_cfg.floorRise * dt);

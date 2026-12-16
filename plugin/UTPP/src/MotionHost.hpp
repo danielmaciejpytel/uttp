@@ -107,6 +107,9 @@ struct FeedInput
     // Recorded replays: the coming tick's turn in degrees (the next feed's yaw minus this one). NaN = the host derives it from its last
     // body yaw command (BodyYawCommand issued since the previous feed for the yaw of this feed).
     float yawAheadDeg = std::numeric_limits<float>::quiet_NaN();
+    // Native host -> MOTION only: the factor V's body is drawn with in this frame (mm/BodyScale.hpp; 1 = the game's size). The fields above
+    // stay in game units; capsuleDeltaCurrent alone is already in body metres.
+    float bodyScale = 1.0f;
     // Native host -> MOTION only: a turn exit window is open (mm/TurnExit.hpp, SetFastTurnExit; false with the setting off).
     bool turnExit = false;
 };

@@ -117,6 +117,10 @@
 --   mm.keepStanceOnDraw bool, default true ("Keep leg stance when drawing a gun"; DLL default off, sent with the other M.OPTIONS) -
 --                  while standing still with a handgun or a long gun (drawn, raised to the hip, aimed, lowered, holstered) the legs
 --                  and pelvis keep the unarmed stance (native UTPPSetMMKeepStanceOnDraw).
+--   body.heightMale / body.heightFemale float -10 .. 10, step 0.5, default 0 ("Height of male V (cm)" / "Height of female V (cm)" in Mod
+--                  Settings > Camera) - the height of V in the third-person view against the game's height, in centimetres. The whole body
+--                  is drawn larger or smaller about the floor point; in vehicles and during a ragdoll V has the game's height (native
+--                  UTPPSetBodyHeight, DLL default 0 / 0: nothing is called while both are 0). Motion off: the game's height.
 --   mm.uprightPosture bool, default false ("Straighter posture with a gun"; DLL default off, sent with the other M.OPTIONS) - with a
 --                  two-handed pistol or a long gun ready or aimed, standing or moving, V's back and neck are straighter (native
 --                  UTPPSetMMUprightPosture).
@@ -193,7 +197,7 @@ M.STATUS_PERIOD = 0.5  -- s between status reads while the debug window is shown
 
 -- wanted state (settings) and what the glue reported last; slide / orientWarp / lean / leanHead / stickSpeed / strideWarp start at the DLL defaults
 M.want = { enabled = false, pistol1h = false, pistolAuto = true, debug = false, aimGameUpper = false, slide = true, orientWarp = true,
-  lean = true, leanHead = true, leanScale = 0.2, leanHeadScale = 0.2, pelvisYawTrim = 2, shoulderNarrow = 2.5,
+  lean = true, leanHead = true, leanScale = 0.2, leanHeadScale = 0.2, pelvisYawTrim = 2, shoulderNarrow = 2.5, heightFemale = 0, heightMale = 0,
   feminineFigure = true, barrelLoop = true, walkSpeed = 1.9, minAnalogWalk = 0.82, stickSpeed = "fixed", walkByDefault = false, selectionGuards = true,
   aimWorldSmooth = true, neutralAim = true, pelvisPlacement = false, bodyHeightSmooth = true, groundFeet = true, stairSteps = false, handBackBlend = false, stepDownReach = false, farJumpGravity = false, capsuleForecast = false, aimRotation = true, leanCoverage = "standard", idleBreaks = "neutral", idleBreaksWeapon = "always",
   strideWarp = true, overlayInertialSwitch = true, firmFeet = true, footYawLock = true, turnFootPin = true,
@@ -205,7 +209,7 @@ M.want = { enabled = false, pistol1h = false, pistolAuto = true, debug = false, 
 -- stickSpeed start unknown (nil): the first apply sends the wanted value whatever the DLL holds
 M.rt = { sinceSync = 0, sinceStatus = 0, overlayOpen = false, status = "not read yet", applied = nil,
   nativeOnly = false, aimApplied = nil, slideApplied = nil, orientWarpApplied = nil,
-  leanApplied = nil, leanHeadApplied = nil, leanScaleApplied = nil, leanHeadScaleApplied = nil, pelvisYawTrimApplied = nil, shoulderNarrowApplied = 2.5,
+  leanApplied = nil, leanHeadApplied = nil, leanScaleApplied = nil, leanHeadScaleApplied = nil, pelvisYawTrimApplied = nil, shoulderNarrowApplied = 2.5, heightFemaleApplied = 0, heightMaleApplied = 0,
   feminineFigureApplied = true, barrelLoopApplied = nil, walkSpeedApplied = nil, minAnalogWalkApplied = nil, stickSpeedApplied = nil, walkByDefaultApplied = nil, aimPointApplied = nil,
   pistolAutoApplied = nil, selectionGuardsApplied = true, optionsApplied = {}, errors = 0 }
 
@@ -305,6 +309,7 @@ function M.Sync(api)
     if M.rt.aimPointApplied == true then M.ApplyAimPoint(api, false) end -- the crosshair point never without the motion barrel loop
     M.StopScriptOptions(api)
     M.StopWalkByDefault(api)
+    M.ApplyBodyHeight(api) -- the game's height
     if M.rt.applied ~= true then return "off" end
     -- switch off: through the glue when it exists, else the script global (which falls back to the native)
     local ok = callGlue(api, "SetEnabled", false)
@@ -351,6 +356,7 @@ function M.Sync(api)
     M.ApplyPelvisYawTrim(api)
     M.ApplyShoulderNarrow(api)
     M.ApplyFeminineFigure(api)
+    M.ApplyBodyHeight(api)
     M.ApplyWalkSpeed(api)
     M.ApplyMinAnalogWalk(api)
     M.rt.stickSpeedApplied = nil -- a fresh session: the script system starts in its own mode, the mode is sent to it and to the DLL
@@ -699,6 +705,44 @@ function M.SetShoulderNarrow(v, api)
   M.want.shoulderNarrow = shoulderCm(v)
   M.ApplyShoulderNarrow(api)
   return M.want.shoulderNarrow
+end
+-- Body height (body.heightFemale / body.heightMale): centimetres against the game's height, both bodies in one call (the DLL knows which
+-- one V is). A process-lifetime DLL value, default 0 / 0: nothing is called while it holds the wanted pair. With motion off the game's
+-- height is sent. nil / non-numeric / NaN -> 0; clamped to -10 .. 10 and snapped to 0.001 cm.
+M.HEIGHT_MAX_CM = 10
+local function heightCm(v)
+  local x = tonumber(v)
+  if x == nil or x ~= x then return 0 end
+  if x < -M.HEIGHT_MAX_CM then x = -M.HEIGHT_MAX_CM elseif x > M.HEIGHT_MAX_CM then x = M.HEIGHT_MAX_CM end
+  x = math.floor(x * 1000 + 0.5) / 1000
+  if x == 0 then x = 0 end -- -0 -> 0
+  return x
+end
+function M.ApplyBodyHeight(api)
+  local on = M.want.enabled == true
+  local f, m = on and M.want.heightFemale or 0, on and M.want.heightMale or 0
+  if M.rt.heightFemaleApplied == f and M.rt.heightMaleApplied == m then return true end
+  api = api or M.api
+  local ok, accepted
+  if api and api.setBodyHeight then
+    ok, accepted = pcall(api.setBodyHeight, f, m)
+  else
+    ok, accepted = pcall(function() return Game.UTPPSetBodyHeight(f, m) end)
+  end
+  if not ok or accepted == false then
+    M.rt.errors = M.rt.errors + 1
+    if M.rt.errors <= 3 then log("body height: native call failed") end
+    return false
+  end
+  M.rt.heightFemaleApplied, M.rt.heightMaleApplied = f, m
+  log("body height -> female " .. tostring(f) .. " cm, male " .. tostring(m) .. " cm (native call accepted)")
+  return true
+end
+function M.SetBodyHeight(body, v, api)
+  local key = body == "male" and "heightMale" or "heightFemale"
+  M.want[key] = heightCm(v)
+  M.ApplyBodyHeight(api)
+  return M.want[key]
 end
 -- Feminine figure (mm.feminineFigure, default on = the DLL default: nothing is called while the wanted value is what the DLL has).
 function M.ApplyFeminineFigure(api)
@@ -1158,6 +1202,18 @@ function M.RegisterSettings(core)
     desc = "Female V stands and moves with sloping, set-back shoulders, her arms closer to the body and her head a little lower. "
       .. "With a weapon her hands stay where the animation puts them. Off = the figure of the earlier versions. No effect on male V.",
     apply = function(v) M.SetFeminineFigure(v) end })
+  core.Register({ key = "body.heightMale", section = "animation", type = "float", default = 0, min = -10, max = 10, step = 0.5,
+    label = "Height of male V (cm)",
+    desc = "Makes male V taller or shorter in the third-person view, in centimetres. 0 (default) = the game's height. Steps, hands, aim "
+      .. "and camera follow the new height. In vehicles V returns to the game's height, so the head stays under the roof. Doors, "
+      .. "cover and hitting enemies work as before. No effect on female V or in first person.",
+    apply = function(v) M.SetBodyHeight("male", v) end })
+  core.Register({ key = "body.heightFemale", section = "animation", type = "float", default = 0, min = -10, max = 10, step = 0.5,
+    label = "Height of female V (cm)",
+    desc = "Makes female V taller or shorter in the third-person view, in centimetres. 0 (default) = the game's height. Steps, hands, "
+      .. "aim and camera follow the new height. In vehicles V returns to the game's height, so the head stays under the roof. Doors, "
+      .. "cover and hitting enemies work as before. No effect on male V or in first person.",
+    apply = function(v) M.SetBodyHeight("female", v) end })
   core.Register({ key = "body.rigLengthGuard", section = "animation", type = "bool", default = true,
     label = "Keep V's body proportions",
     desc = "When a game animation pulls V's joints apart (for example a slide or vault the game plays itself), V's waist, neck, "

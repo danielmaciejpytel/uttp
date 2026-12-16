@@ -1,11 +1,18 @@
-// Body scale of the third-person player (src/mm/BodyScale.hpp): the Root record gets the factor only between Begin and End, a record that
-// is not the unit transform is refused, and the factor moves at a limited rate at every frame rate.
+// Body height of the third-person player (src/mm/BodyScale.hpp): the Root record carries the factor only between Begin and End, the
+// centimetres of both bodies, the way to the game's size and back at every frame rate, and the world <-> body conversions of the ground
+// feet stage (the drawn feet stand on the same ground at every height).
 #include "../src/mm/BodyScale.hpp"
+#include "../src/mm/GroundFeet.hpp"
+#include "../src/mm/GroundFeetRuntime.hpp"
 
 #include <cstdio>
 #include <cstring>
 #include <limits>
+#include <string>
+#include <string_view>
+#include <vector>
 
+using namespace utpp::mm;
 using namespace utpp::mm::bodyscale;
 
 static int g_fail = 0;
@@ -15,51 +22,202 @@ static void Check(bool aOk, const char* aWhat)
     g_fail += aOk ? 0 : 1;
 }
 
-int main()
+static void RootRecord()
 {
-    const float unit[kRecordFloats] = {0, 0, 0, 1, 0, 0, 0, 1, 1, 1, 1, 0};
-    float root[kRecordFloats];
+    const float unit[12] = {0, 0, 0, 1, 0, 0, 0, 1, 1, 1, 1, 0};
+    float root[12];
     std::memcpy(root, unit, sizeof(root));
-    {
-        RootWrite w;
-        Check(w.Begin(root, 1.05f) && root[8] == 1.05f && root[9] == 1.05f && root[10] == 1.05f, "Begin writes one uniform factor");
-        Check(std::memcmp(root, unit, 8 * sizeof(float)) == 0 && root[11] == unit[11], "position, rotation and padding stay");
-        w.End();
-        Check(std::memcmp(root, unit, sizeof(root)) == 0, "End restores the record bit for bit");
-        root[8] = 1.5f;
-        w.End();
-        Check(root[8] == 1.5f, "a second End writes nothing");
-        std::memcpy(root, unit, sizeof(root));
-        Check(!w.Begin(root, 1.0f) && std::memcmp(root, unit, sizeof(root)) == 0, "factor 1 writes nothing");
-        Check(!w.Begin(nullptr, 1.05f), "no record: refused");
-        root[8] = 1.05f;
-        Check(!w.Begin(root, 1.05f), "a record that already carries a scale is refused");
-        std::memcpy(root, unit, sizeof(root));
-        root[1] = 0.2f;
-        Check(!w.Begin(root, 1.05f), "a Root away from the origin is refused");
-        root[1] = std::numeric_limits<float>::quiet_NaN();
-        Check(!w.Begin(root, 1.05f), "a broken record is refused");
-    }
-    Check(Clamp(2.0f) == kMax && Clamp(0.1f) == kMin && Clamp(std::numeric_limits<float>::quiet_NaN()) == 1.0f, "the factor is bounded");
-    const int64_t hz = 10'000'000;
+    RootWrite w;
+    Check(w.Begin(root, 1.05f) && root[8] == 1.05f && root[9] == 1.05f && root[10] == 1.05f, "Begin writes one uniform factor");
+    Check(std::memcmp(root, unit, 8 * sizeof(float)) == 0 && root[11] == unit[11], "position, rotation and padding stay");
+    w.End();
+    Check(std::memcmp(root, unit, sizeof(root)) == 0, "End restores the record bit for bit");
+    root[8] = 1.5f;
+    w.End();
+    Check(root[8] == 1.5f, "a second End writes nothing");
+    std::memcpy(root, unit, sizeof(root));
+    Check(!w.Begin(root, 1.0f) && std::memcmp(root, unit, sizeof(root)) == 0, "factor 1 writes nothing");
+    Check(!w.Begin(nullptr, 1.05f), "no record: refused");
+    root[8] = root[9] = root[10] = 0.98f;
+    Check(w.Begin(root, 1.05f) && std::fabs(root[9] - 0.98f * 1.05f) < 1e-6f, "a scale of the game is multiplied");
+    w.End();
+    Check(root[8] == 0.98f && root[10] == 0.98f, "... and comes back");
+    root[8] = 0.0f;
+    Check(!w.Begin(root, 1.05f), "a hidden (zero) Root is left alone");
+    std::memcpy(root, unit, sizeof(root));
+    root[1] = std::numeric_limits<float>::quiet_NaN();
+    Check(!w.Begin(root, 1.05f), "a broken record is refused");
+}
+
+static void Centimetres()
+{
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    Check(std::fabs((FactorOf(1, 10.0f) - 1.0f) * kStandingCm[1] - 10.0f) < 1e-3f && std::fabs((FactorOf(0, -10.0f) - 1.0f) * kStandingCm[0] + 10.0f) < 1e-3f,
+          "10 cm on the slider are 10 cm on the body");
+    Check(FactorOf(0, 0.0f) == 1.0f && FactorOf(-1, 10.0f) == 1.0f && FactorOf(2, 10.0f) == 1.0f && FactorOf(1, nan) == 1.0f,
+          "0 cm, an unknown body and a broken value are the game's size");
+    Check(FactorOf(1, 50.0f) == FactorOf(1, kMaxCm), "the range is bounded");
+    Check(SetHeights(-10.0f, 10.0f) && SizeOf(0) < 1.0f && SizeOf(1) > 1.0f && SizeOf(-1) == 1.0f, "each body has its own height");
+    Check(!SetHeights(nan, 0.0f) && SizeOf(0) < 1.0f, "a broken pair is refused and changes nothing");
+    SetHeights(0.0f, 0.0f);
+    g_applied.store(1.05f);
+    Check(Applied() == 1.0f, "not armed: every conversion sees the game's size");
+    SetArmed(true);
+    Check(Applied() == 1.05f, "armed: the stepped factor");
+    SetArmed(false);
+    g_applied.store(1.0f);
+}
+
+static void Ways()
+{
+    const float size = 1.055f;
     for (const int fps : {30, 60, 144})
     {
-        Fade f;
-        int64_t now = 1000;
-        float step = 0.0f, prev = f.Step(true, 1.10f, now, hz);
-        const bool startsAtGameSize = prev == 1.0f;
+        const float dt = 1.0f / static_cast<float>(fps);
+        Driver d;
+        Check(d.Step({false, false, false, size}, dt) == 1.0f, "first person: the game's size");
+        Check(d.Step({true, false, false, size}, dt) == size, "the third-person view opens at V's own size");
+        float prev = size, step = 0.0f, t = 0.0f;
+        while (d.Factor() != 1.0f && t < 2.0f)
+        {
+            const float v = d.Step({true, true, false, size}, dt);
+            step = std::fmax(step, prev - v);
+            prev = v;
+            t += dt;
+        }
+        Check(t <= kRestSeconds + 2.0f * dt && step <= 1.5f * (size - 1.0f) * dt / kRestSeconds + 1e-5f, "vehicle: a smooth way to the game's size");
+        for (int i = 0; i < fps; ++i)
+            prev = d.Step({true, false, false, size}, dt);
+        Check(prev == size, "on foot again: V's own size");
+        t = 0.0f;
+        while (d.Factor() != 1.0f && t < 2.0f)
+            d.Step({true, true, true, size}, dt), t += dt;
+        Check(t <= kQuickRestSeconds + 2.0f * dt, "ragdoll: the game's size within the quick way");
+        Driver v;
+        Check(v.Step({true, true, false, size}, dt) == 1.0f, "the view opens inside a vehicle: the game's size");
+        Driver m;
+        m.Step({true, false, false, 1.0f}, dt);
+        prev = 1.0f, step = 0.0f;
         for (int i = 0; i < fps; ++i)
         {
-            now += hz / fps;
-            const float v = f.Step(true, 1.10f, now, hz);
-            step = std::fmax(step, v - prev);
-            prev = v;
+            const float f = m.Step({true, false, false, size}, dt);
+            step = std::fmax(step, f - prev);
+            prev = f;
         }
-        Check(startsAtGameSize && prev == 1.10f && step <= kRatePerSecond / static_cast<float>(fps) + 1e-4f,
-              "the factor reaches the target within a second at a limited rate");
-        Check(f.Step(false, 1.10f, now + 1, hz) == 1.0f, "without permission the size is the game's at once");
-        Check(f.Step(true, 1.10f, now + 10 * hz, hz) == 1.0f, "a new permission starts from the game's size");
+        Check(prev == size && step <= kSizePerSecond * dt + 1e-5f, "a moved slider: a limited rate");
+        Check(m.Step({true, false, false, size}, std::numeric_limits<float>::quiet_NaN()) == size, "a broken time step changes nothing");
     }
+}
+
+struct LegDb
+{
+    std::vector<std::string> names{"Root", "Hips", "LeftUpLeg", "LeftLeg", "LeftFoot", "LeftToeBase", "RightUpLeg", "RightLeg", "RightFoot", "RightToeBase"};
+    std::vector<int32_t> parents{-1, 0, 1, 2, 3, 4, 1, 6, 7, 8};
+    bool Loaded() const { return true; }
+    uint32_t NumBones() const { return uint32_t(names.size()); }
+    int32_t BoneParent(uint32_t b) const { return parents[b]; }
+    std::string_view BoneName(uint32_t b) const { return names[b]; }
+};
+static std::vector<float> Stride(float aBendDeg, float aSwingDeg)
+{
+    std::vector<float> p(10 * 7, 0.0f);
+    auto set = [&](int b, math::Vec3 t, float deg) {
+        const math::Quat q = legik::AxisAngle({1, 0, 0}, deg * math::kPi / 180.f);
+        const float v[7] = {t.x, t.y, t.z, q.x, q.y, q.z, q.w};
+        std::memcpy(&p[size_t(b) * 7], v, sizeof(v));
+    };
+    set(0, {0, 0, 0}, 0);
+    set(1, {0, 0, .95f}, 0);
+    for (int s = 0; s < 2; ++s)
+    {
+        const int u = s == 0 ? 2 : 6;
+        const float sw = s == 0 ? aSwingDeg : -aSwingDeg;
+        set(u, {s == 0 ? .1f : -.1f, 0, -.05f}, aBendDeg + sw);
+        set(u + 1, {0, 0, -.44f}, -2 * aBendDeg);
+        set(u + 2, {0, 0, -.43f}, aBendDeg - sw);
+        set(u + 3, {0, .13f, -.05f}, 0);
+    }
+    return p;
+}
+
+// The published stage (trace points -> samples -> plan -> pose) on a slope and a step: the drawn balls keep the same distance to the ground
+// at every height, and the trace points lie under the drawn feet.
+static void GroundFeet()
+{
+    namespace gf = groundfeet;
+    LegDb db;
+    bodyheight::LegRig rig;
+    rig.Init(db);
+    const auto slope = [](float, float y) { return 0.2f * y; };
+    const auto step = [](float x, float) { return x > 0.0f ? 0.12f : 0.0f; };
+    for (int ground = 0; ground < 2; ++ground)
+    {
+        float gap[3][2] = {};
+        bool probes = true;
+        for (int k = 0; k < 3; ++k)
+        {
+            const float s = k == 0 ? 0.944f : k == 1 ? 1.0f : 1.056f;
+            g_applied.store(s);
+            SetArmed(true);
+            bodyheight::rt::PublishRig(rig);
+            gf::rt::SetEnabled(true);
+            const std::vector<float> pose = Stride(14.0f, 12.0f);
+            gf::PoseFrame f;
+            gf::Gather(rig, pose.data(), rig.numBones, f);
+            gf::rt::g_probe = gf::rt::Probe{}; // no lead from the other size
+            gf::rt::ProbeFromPose(pose.data(), rig.numBones);
+            for (int side = 0; side < 2; ++side)
+            {
+                float wx = 0, wy = 0;
+                probes = probes && gf::rt::ProbePoint(side, 3.0f, -2.0f, 0.0f, wx, wy) &&
+                    std::hypot(wx - 3.0f - s * f.leg[side].ball.x, wy + 2.0f - s * f.leg[side].ball.y) < 1e-4f;
+            }
+            gf::Stage stage;
+            std::vector<float> out;
+            for (int i = 0; i < 120; ++i)
+            {
+                gf::Samples smp;
+                smp.ticks = 1;
+                for (int side = 0; side < 2; ++side)
+                {
+                    const float x = s * f.leg[side].ball.x, y = s * f.leg[side].ball.y;
+                    const math::Vec3 n = legik::Norm(math::Vec3{0.0f, ground == 0 ? -0.2f : 0.0f, 1.0f});
+                    smp.foot[side] = gf::FootSample{1u, x, y, ground == 0 ? slope(x, y) : step(x, y), n.x, n.y, n.z};
+                }
+                const float drawn[3] = {0.0f, 0.0f, 0.0f};
+                gf::Plan plan = stage.Step(1.0f / 60.0f, &smp, true, false, drawn, true, 0.0f, rig, pose.data(), rig.numBones, s);
+                if (s != 1.0f)
+                    plan = gf::PlanToBody(plan, s);
+                out = pose;
+                gf::Apply(gf::Config{}, rig, out.data(), rig.numBones, plan, 0.0f);
+            }
+            gf::PoseFrame after;
+            gf::Gather(rig, out.data(), rig.numBones, after);
+            for (int side = 0; side < 2; ++side)
+            {
+                const math::Vec3 b = after.leg[side].ball * s;
+                gap[k][side] = b.z - (ground == 0 ? slope(b.x, b.y) : step(b.x, b.y)) - s * f.leg[side].ball.z;
+            }
+            gf::rt::SetEnabled(false);
+        }
+        std::printf("  %s: drawn ball above the ground, L / R (cm): %.2f %.2f | %.2f %.2f | %.2f %.2f\n", ground == 0 ? "slope" : "step",
+                    gap[0][0] * 100, gap[0][1] * 100, gap[1][0] * 100, gap[1][1] * 100, gap[2][0] * 100, gap[2][1] * 100);
+        Check(probes, "the trace points lie under the drawn feet");
+        bool same = true;
+        for (int side = 0; side < 2; ++side)
+            same = same && std::fabs(gap[0][side] - gap[1][side]) < 0.004f && std::fabs(gap[2][side] - gap[1][side]) < 0.004f;
+        Check(same, ground == 0 ? "slope: the drawn feet stand on the ground at every height" : "step: the drawn feet stand on the ground at every height");
+    }
+    SetArmed(false);
+    g_applied.store(1.0f);
+}
+
+int main()
+{
+    RootRecord();
+    Centimetres();
+    Ways();
+    GroundFeet();
     std::printf("body scale: %d failures\n", g_fail);
     return g_fail ? 1 : 0;
 }

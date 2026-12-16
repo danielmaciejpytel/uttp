@@ -106,7 +106,7 @@ for _, k in ipairs({ "mm.pelvisYawTrim", "mm.walkByDefault", "mm.walkToggleSpeed
   "camera.followHoldOnFlip", "vehicle.approachWalk", "mm.headLead", "mm.neutralAim", "traversal.jumpStartGround",
   "traversal.rejectedFallback", "traversal.finishClip", "traversal.obstacleContact", "traversal.obstacleReach", "traversal.dropVault",
   "traversal.trueDepthVault", "traversal.dropVaultFinish", "traversal.keepFacing", "traversal.exitKeepPace",
-  "traversal.slideSide", "traversal.noClipVault", "traversal.hoodSlide", "mm.steadyAirPicks", "mm.keepStanceOnDraw", "mm.uprightPosture", "body.rigLengthGuard", "mm.loadPose", "mm.kneeOverFoot", "body.kneeGuard", "mm.idleBreaks", "mm.idleBreaksWeapon" }) do
+  "traversal.slideSide", "traversal.noClipVault", "traversal.hoodSlide", "mm.steadyAirPicks", "mm.keepStanceOnDraw", "mm.uprightPosture", "body.heightMale", "body.heightFemale", "body.rigLengthGuard", "mm.loadPose", "mm.kneeOverFoot", "body.kneeGuard", "mm.idleBreaks", "mm.idleBreaksWeapon" }) do
   M.PACK_DEPENDENT[k] = true
 end
 -- applied: pack in force; requested: value of the setting; pending: a change waits for a safe moment; sent: what the game
@@ -619,6 +619,7 @@ local LAYOUT = {
   -- slide side" (traversal.trueDepthVault / dropVaultFinish / keepFacing / exitKeepPace, default on; traversal.slideSide,
   -- default Auto; all utpp_motion), then "Climb instead of passing through" (traversal.noClipVault, utpp_motion, default on)
   -- and "Hood slide by UTPP" (traversal.hoodSlide, utpp_motion, default on)
+  --   "Height of male V (cm)" and "Height of female V (cm)" (body.heightMale / body.heightFemale, utpp_motion, default 0), then
   --   "Shoulder width (female V, cm)" (mm.shoulderWidth, utpp_motion) last: the menu has no body category and the
   -- other options that shape how V looks in the third-person view are here; after them "Keep V's body proportions"
   -- (body.rigLengthGuard, utpp_motion: the bone lengths of the spine, neck, head, legs and arms are not stretched, default on)
@@ -630,7 +631,7 @@ local LAYOUT = {
   { "player", "frame", { "camera.sens", "camera.invertX", "camera.invertY", "camera.zoomUnarmed.enabled", "mm.pelvisYawTrim",
                          "mm.headLead", "mm.walkByDefault", "mm.walkToggleSpeed", "mm.minAnalogWalkSpeed",
                          "mm.strideWarp", "mm.firmFeet", "mm.groundFeet", "mm.stairSteps", "mm.footYawLock", "mm.turnFootPin", "mm.aimRootAccumulate", "mm.leanScale", "mm.leanHeadScale",
-                         "mm.fastTurnExit", "mm.steadyAirPicks", "mm.keepStanceOnDraw", "mm.uprightPosture", "mm.shoulderWidth", "mm.feminineFigure",
+                         "mm.fastTurnExit", "mm.steadyAirPicks", "mm.keepStanceOnDraw", "mm.uprightPosture", "body.heightMale", "body.heightFemale", "mm.shoulderWidth", "mm.feminineFigure",
                          "body.rigLengthGuard", "mm.loadPose", "mm.kneeOverFoot", "body.kneeGuard", "mm.idleBreaks",
                          "mm.idleBreaksWeapon" } },
   { "advanced", "frame", { "camera.idleOrbit", "camera.followHoldOnFlip", "camera.vaultRise", "camera.collision", "camera.sideRelief",

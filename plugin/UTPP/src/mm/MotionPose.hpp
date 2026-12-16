@@ -85,6 +85,8 @@ struct OverlayFrameInputs
     // Upright posture with a drawn two-handed gun (setting mm.uprightPosture; UprightPosture.hpp). false = the authored weapon posture
     // (bit-identical to before the setting).
     bool uprightPosture = false;
+    // Factor the body is drawn with (mm/BodyScale.hpp): the weapon keeps its size, so the support-hand grips on it are taken in body metres.
+    float bodyScale = 1.0f;
     float overlayWeight = 1.0f;           // 0 = output is the inertialized base pose exactly
     const gik::Grip* leftGrip = nullptr;  // WeaponRight-space left grip (cache or table); nullptr = no left IK
     const ov::Xf* rightTarget = nullptr;  // model-space RightHand target; nullptr = no right IK
@@ -1063,6 +1065,8 @@ private:
             gik::Grip authoredGrip;
             if (authored && m_rig.Valid(sk))
                 authoredGrip = gik::CacheGripFromGamePose(sk, *m_lay, m_rig);
+            if (aIn.bodyScale != 1.0f)
+                authoredGrip.t = authoredGrip.t * (1.0f / aIn.bodyScale);
             // rifle-grip-stock 2026-11-10 (SupportGrip.hpp): the long gun's own game grip on the handguard and the stock in the shoulder.
             // Weights = route gate (0.2 s, so a holster / hand-back / weapon switch never jumps) x the composed weight of the Rifle poses
             // (grip) / of the Rifle Aim poses (stock: only the aim pose is shouldered; in the overlay's Ready / Relaxed / sprint carry the
@@ -1121,6 +1125,15 @@ private:
                         supportW = m_release.f * m_release.routeW;
                     }
                 }
+            }
+            // the entry's weapon lengths in body metres; a copy, after the gate compared the entries themselves
+            sgrip::Entry sgScaled;
+            if (sgEntry && aIn.bodyScale != 1.0f)
+            {
+                sgScaled = *sgEntry;
+                sgScaled.t = sgScaled.t * (1.0f / aIn.bodyScale);
+                sgScaled.stockY /= aIn.bodyScale;
+                sgEntry = &sgScaled;
             }
 #else
             (void)stockW, (void)sgSlide, (void)sgReachApplied, (void)sgStockShift;

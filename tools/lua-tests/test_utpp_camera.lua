@@ -349,6 +349,27 @@ do
   local p3 = CM.pivotStep(CM.newPivot(), cfg, 1 / 60, V(0, 0, 0), 9)
   check("pivot: implausible eye height rejected", near(p3.z, cfg.eyeFallback))
 end
+-- V's drawn size (pv.bodyScale): the pivot height above the floor follows it, crouching too; nil / 1 = the plain height, bit for bit
+do
+  local cfg = CM.config()
+  local function heightOf(scale, crouch)
+    local pv, p = CM.newPivot(), nil
+    for _ = 1, 60 do pv.bodyScale = scale; p = CM.pivotStep(pv, cfg, 1 / 60, V(0, 0, 10), nil, crouch) end
+    return p.z - 10
+  end
+  check("pivot: a taller V lifts the camera pivot with the body", near(heightOf(1.0553), 1.55 * 1.0553) and near(heightOf(0.9447), 1.55 * 0.9447))
+  check("pivot: crouched the same factor", near(heightOf(1.0553, true), 1.05 * 1.0553))
+  check("pivot: no factor = the plain height", heightOf(nil) == heightOf(1) and near(heightOf(nil), 1.55))
+  local pv = CM.newPivot()
+  local last, jump = nil, 0
+  for i = 1, 120 do -- crouch during the way to the game's size: no jump
+    pv.bodyScale = i < 30 and 1.0553 or math.max(1, 1.0553 - (i - 30) * 0.0553 / 24)
+    local z = CM.pivotStep(pv, cfg, 1 / 60, V(0, 0, 10), nil, i > 35).z
+    if last then jump = math.max(jump, math.abs(z - last)) end
+    last = z
+  end
+  check("pivot: crouching on the way to the game's size does not jump", jump < 0.06, jump)
+end
 -- 0.1.3 capsule pivot (user report 6: the camera lowers as if V crouched whenever the game's FPP set plays)
 do
   local cfg = CM.config()

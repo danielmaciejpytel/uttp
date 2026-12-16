@@ -172,6 +172,7 @@
 #include <string_view>
 
 #include "../MutationSelect.hpp" // tests only: a runtime-selected mutation (UTPP_RUNTIME_MUTATION_VEHTRANS); production keeps the constexpr constant
+#include "BodyScale.hpp"
 #include "CoreWriteRecord.hpp"
 #include "GameIntegration.hpp"
 #include "GamePoseCapture.hpp"
@@ -1778,7 +1779,8 @@ inline uint32_t ApplyIfActive(uint8_t* aBones, uint32_t aCount, uint64_t aRig, i
     const uint32_t nb = s.numBones <= integ::kMaxMMBones ? s.numBones : integ::kMaxMMBones;
     const int32_t hips = detail::HipsOf(c);
     const float fpr = kMutation == 23 ? fpn : fp; // mutation 23: the rendered root ignores the cap (RootOffset still reports it)
-    const float rx = c.rootX * fpr, ry = c.rootY * fpr, ryaw = c.rootYaw * frYaw * detail::YawFactor(c, aNow);
+    const float bodyScale = bodyscale::Applied(); // the offset is a world length written into the body (1 once V sits)
+    const float rx = bodyscale::ToBody(c.rootX * fpr, bodyScale), ry = bodyscale::ToBody(c.rootY * fpr, bodyScale), ryaw = c.rootYaw * frYaw * detail::YawFactor(c, aNow);
     auto record = [&](uint32_t b) -> float* {
         const int32_t gi = s.gameIndex[b];
         return (gi < 0 || static_cast<uint32_t>(gi) >= aCount) ? nullptr

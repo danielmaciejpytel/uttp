@@ -852,6 +852,28 @@ do
     #t.travHood == 2 and t.travHood[2] == false and v.Sync(t.api) == "same" and #t.travHood == 2 and #t.travNoClip == 1)
 end
 
+-- body.heightMale / body.heightFemale: one native call with both values, only when the pair changes; motion off = the game's height
+do
+  local v, t = fresh(), mock()
+  local sent = {}
+  t.api.setBodyHeight = function(f, m) sent[#sent + 1] = { f, m } return true end
+  v.SetEnabled(true)
+  check("body height starts at the game's height: nothing is sent", v.Sync(t.api) == "enabled" and #sent == 0)
+  v.SetBodyHeight("male", 10, t.api)
+  check("male height is sent with the female one unchanged", #sent == 1 and sent[1][1] == 0 and sent[1][2] == 10)
+  v.SetBodyHeight("female", -10, t.api)
+  check("female height keeps the male one", #sent == 2 and sent[2][1] == -10 and sent[2][2] == 10)
+  check("a steady height is not sent again", v.Sync(t.api) == "same" and #sent == 2)
+  v.SetEnabled(false)
+  check("motion off sends the game's height", v.Sync(t.api) == "disabled" and #sent == 3 and sent[3][1] == 0 and sent[3][2] == 0)
+  v.SetEnabled(true)
+  check("motion on sends the wanted height again", v.Sync(t.api) == "enabled" and #sent == 4 and sent[4][1] == -10 and sent[4][2] == 10)
+  check("height is clamped to 10 cm, broken values are 0", v.SetBodyHeight("male", 99, t.api) == 10 and v.SetBodyHeight("male", -99, t.api) == -10
+    and v.SetBodyHeight("male", 0 / 0, t.api) == 0 and v.SetBodyHeight("male", "abc", t.api) == 0)
+  t.api.setBodyHeight = function() return false end
+  check("a refused call is not recorded", (function() v.SetBodyHeight("male", 5, t.api) return v.rt.heightMaleApplied ~= 5 end)())
+end
+
 -- mm.uprightPosture (M.OPTIONS, default off): sent when motion comes on, a change is sent once
 do
   local v, t = fresh(), mock()

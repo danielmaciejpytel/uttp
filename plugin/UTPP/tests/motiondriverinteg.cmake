@@ -111,6 +111,12 @@ foreach(_m "YAW_AHEAD;applied first: the derived turn stays 0" "ROOT_AHEAD;game 
     add_test(NAME utpp_bodyturn_ahead_host_mut_${_tag} COMMAND utpp_bodyturn_ahead_host_mut_${_tag} "${_utpp_mdmotion_data_native}" "${UTPP_MMDB_TEST_FILE}")
     set_tests_properties(utpp_bodyturn_ahead_host_mut_${_tag} PROPERTIES PASS_REGULAR_EXPRESSION "FAIL ${_what}")
 endforeach()
+# Body height at -10 / 0 / +10 cm on the real host and driver (tests/BodyHeightHostTest.cpp): planted feet of a steady walk, jog and strafe.
+utpp_test_exe(utpp_body_height_host_test tests/BodyHeightHostTest.cpp ${UTPP_MOTION_TRAV_OBJS}
+    DEFS WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE UTPP_MOTION_DRIVER_TEST_TRAV LIBS bcrypt)
+foreach(_body woman man)
+    add_test(NAME utpp_body_height_host_${_body} COMMAND utpp_body_height_host_test "${_utpp_mdmotion_data_native}" "${UTPP_MMDB_TEST_FILE}" ${_body})
+endforeach()
 # Facing while a ground dodge clip plays (tests/DodgeFacingHostTest.cpp, real host + driver, the baked Female dodge clips): the body yaw
 # commands hold under the clip, the turn resumes after the hand-back; test baseline and shipped option sets at 30 / 60 / 144 Hz.
 # Mutant DODGE_FACING 1 = the body keeps turning, 2 = the orientation warp keeps running under the clip; each MUST print its FAIL line.

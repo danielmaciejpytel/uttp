@@ -1315,6 +1315,14 @@ end
 -- running episode, they never start one). A DLL without the natives (or cfg.ragdollCam = false) gives nil = the old camera; a missing
 -- native is retried every 5 s (not every frame: a failing pcall builds an error string).
 local RAG_KNOCK_DETAILED = { [29] = true, [31] = true }
+-- The factor V's body is drawn with in this frame (Game.UTPPBodyScale, body height settings); nil = the game's size (also without the
+-- native): CM.pivotStep moves the pivot height with it.
+function M.BodyScale()
+  local ok, s = pcall(function() return Game.UTPPBodyScale() end)
+  s = ok and tonumber(s) or nil
+  if s == nil or s ~= s or s == 1 or s < 0.8 or s > 1.2 then return nil end
+  return s
+end
 -- Moving platform (elevator) under V for the camera pivot (CM.pivotAirInput): Game.UTPPMMOnMovingPlatform() is the flag of the last
 -- locomotion feed (IsOnMovingPlatform or the moving elevator state; false once the feeds stop). Held for platformHold s after it
 -- drops so a flicker at the cabin's start / stop does not switch the fast-fall rule. A missing native = no platform (logged once; retried
@@ -4503,6 +4511,7 @@ if type(registerForEvent) == "function" then
           mountArm = mshArm, mountKeep = mshKeep, -- mount pivot continuity
           jumpOut = vh.held and vh.exitHold == true, -- jump-out landing: the exit hold arms the pivot's jump-out mode (CM.jumpOutStep)
           vault = vaultIn, -- camera rise over obstacles (CM.vaultRiseStep)
+          bodyScale = M.BodyScale(), -- V's drawn size (body height settings): the pivot height follows it
           sideRelief = not vh.held and not mshMounted, -- side relief on foot only (CM.sideReliefStep)
           -- a hold that still shows the orbit (vehicle mount, before the pull-out override / release): the boom's
           -- pull-in by a car body is rate limited (cfg.vehHoldColRate m/s, 0 = instant)

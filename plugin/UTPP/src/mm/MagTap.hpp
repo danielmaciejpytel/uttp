@@ -60,7 +60,12 @@ enum class Kind : int
     Rifle = 1,  // overlay Rifle
 };
 
-inline Vec3 TargetOffset(Kind aKind) { return aKind == Kind::Rifle ? kRifleMagazine : kPistolMagWell; }
+// aBodyScale: the factor the body is drawn with (mm/BodyScale.hpp); the weapon keeps its size, so its lengths are taken in body metres.
+inline Vec3 TargetOffset(Kind aKind, float aBodyScale = 1.0f)
+{
+    const Vec3 t = aKind == Kind::Rifle ? kRifleMagazine : kPistolMagWell;
+    return aBodyScale == 1.0f ? t : t * (1.0f / aBodyScale);
+}
 
 // Slide roll-in (recording 2026-10-27 15:14: the refill comes with the first slide frames, when the rifle carry torso rolls ~35 deg and
 // the whole weapon moves; the gesture was lost in that motion): a NEW rifle gesture requested on a slide frame waits until the slide
@@ -171,7 +176,7 @@ struct ApplyResult
 };
 
 // Distance (m) of the LeftHand bone from the magazine target of aKind in this pose; < 0 = invalid rig / pose.
-inline float TargetDistance(const ov::Skeleton& aSk, const ov::Pose& aPose, const gik::Rig& aRig, Kind aKind)
+inline float TargetDistance(const ov::Skeleton& aSk, const ov::Pose& aPose, const gik::Rig& aRig, Kind aKind, float aBodyScale = 1.0f)
 {
     if (!aRig.Valid(aSk) || aPose.n != aSk.n)
         return -1.0f;
@@ -179,12 +184,13 @@ inline float TargetDistance(const ov::Skeleton& aSk, const ov::Pose& aPose, cons
     Vec3 pw, ph;
     gik::ModelOf(aSk, aPose, aRig.weaponRight, rw, pw);
     gik::ModelOf(aSk, aPose, aRig.left.hand, rh, ph);
-    const float d = gik::Len(pw + math::QuatRotate(rw, TargetOffset(aKind)) - ph);
+    const float d = gik::Len(pw + math::QuatRotate(rw, TargetOffset(aKind, aBodyScale)) - ph);
     return std::isfinite(d) ? d : -1.0f;
 }
 
 // Moves the left hand toward the magazine target of aKind by aWeight. aWeight <= kZeroWeight (or an invalid rig) = pose untouched.
-inline bool Apply(const ov::Skeleton& aSk, ov::Pose& aIo, const gik::Rig& aRig, Kind aKind, float aWeight, ApplyResult& aOut)
+inline bool Apply(const ov::Skeleton& aSk, ov::Pose& aIo, const gik::Rig& aRig, Kind aKind, float aWeight, ApplyResult& aOut,
+                  float aBodyScale = 1.0f)
 {
     aOut = ApplyResult{};
     const float w = ov::Clamp01(aWeight);
@@ -194,7 +200,7 @@ inline bool Apply(const ov::Skeleton& aSk, ov::Pose& aIo, const gik::Rig& aRig, 
     Vec3 pw, ph;
     gik::ModelOf(aSk, aIo, aRig.weaponRight, rw, pw);
     gik::ModelOf(aSk, aIo, aRig.left.hand, rh, ph);
-    const Vec3 target = pw + math::QuatRotate(rw, TargetOffset(aKind));
+    const Vec3 target = pw + math::QuatRotate(rw, TargetOffset(aKind, aBodyScale));
     if (!math::IsFinite(target))
         return false;
     aOut.targetDist = gik::Len(target - ph);

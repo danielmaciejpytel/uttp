@@ -573,6 +573,7 @@ void ApplyEarlyMapping(void* aGraph, void* aContext, unsigned int aLod)
         g_hot.mmActive.store(false, std::memory_order_relaxed);
         g_hot.perspectiveWrite.Reset();
         g_hot.fault.store(true, std::memory_order_release);
+        mm::bodyscale::SetArmed(false); // no Root write any more: nothing may convert for it
         earlyruntime::Disarm();
         faulted = true;
     }

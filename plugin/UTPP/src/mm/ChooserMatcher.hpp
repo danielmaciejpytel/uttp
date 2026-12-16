@@ -126,6 +126,9 @@ struct ChooserState
     // 1 loop clips only, 2 every pick but a start clip, 3 every pick but a reface start clip).
     float rateSpeedScale = 1.0f;
     int rateScaleScope = 0;
+    // Factor the body is drawn with (mm/BodyScale.hpp): the capsule speed per clip speed of the play rate is taken in body metres, the
+    // search keeps the game's speeds; 1 = off.
+    float bodyScale = 1.0f;
     // Steps fitted to stair treads (option mm.stairSteps, StairSteps.hpp): tread depth (m, 0 = no stairs), weight of the stair flight
     // [0, 1], the horizontal capsule speed (m/s) and the shortest step (fraction of the clip's own). A stand ground loop then plays at
     // the cadence of a whole number of treads per step (MatchResult::stairCadence); 0 / 0 = off, the rate is untouched.
@@ -2821,6 +2824,13 @@ public:
                 const float querySpeed = rateQueryScale != 1.0f ? rate.querySpeed / rateQueryScale : rate.querySpeed;
                 m_lastRateRatio = querySpeed * aState.rateSpeedScale / rate.poseSpeed; // rate2::Calculate querySpeedScale
                 m_cur.playRate = std::clamp(m_lastRateRatio, rateMin, m_cfg.maxPlayRate);
+            }
+            if (aState.bodyScale != 1.0f && aState.bodyScale > 0.0f && rate.valid && rate.channels > 0 && rate.poseSpeed > 1e-6f &&
+                m_cfg.maxPlayRate - rateMin > 1e-4f)
+            {
+                // after the bounds: the drawn clip speed (rate x factor x clip speed) is the one of the game's size, also at a bound
+                m_lastRateRatio /= aState.bodyScale;
+                m_cur.playRate /= aState.bodyScale;
             }
         }
         else

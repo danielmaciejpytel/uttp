@@ -2044,7 +2044,9 @@ function CM.pivotStep(pv, cfg, dt, playerPos, eyeZ, crouch, slide, aimW, fast, a
         pv.base, pv.vb = CM.smoothDamp(pv.base, z, pv.vb, smooth, dt)
       end
     end
-    pv.z, pv.vz, pv.height, pv.hh = pv.base + hh, 0, hh, hh
+    -- the body's drawn size (pv.bodyScale, 1 = the game's size) moves the pivot with it; the stored heights stay unscaled (blend starts)
+    local bs = pv.bodyScale
+    pv.z, pv.vz, pv.height, pv.hh = pv.base + ((bs == nil or bs == 1) and hh or hh * bs), 0, hh, hh
     -- the pivot xy (the jump-out follower / its decay; V's xy otherwise)
     local pxy, pyy = playerPos.x, playerPos.y
     if pin ~= true and (pv.joOn == true or pv.xyJ ~= nil) then pxy, pyy = CM.jumpOutXYStep(pv, cfg, dt, playerPos, pv.joOn == true)
@@ -2661,6 +2663,7 @@ function CM.solve(S, inp)
   local oyaw = CM.wrapDeg(inp.bodyYaw + CM.wrapDeg(yaw - inp.bodyYaw) * ew)
   local opitch = fppPitch + (pitch - fppPitch) * ew
   local aw = clamp(inp.aimW or (inp.aim and 1 or 0), 0, 1)
+  S.pivot.bodyScale = inp.bodyScale -- V's drawn size of this frame (settings body.heightMale / body.heightFemale); nil = the game's
   local pivot = CM.pivotStep(S.pivot, cfg, dt, inp.playerPos, inp.eyeZ, inp.crouch, inp.slide, aw, inp.stanceFast, inp.air,
     ragPhase == "on", -- (pinned during a ragdoll episode)
     (inp.jumpOut ~= nil or S.pivot.joOn) and ragPhase ~= "on" and { on = inp.jumpOut == true, ray = inp.raycast } or nil, -- jump-out landing mode

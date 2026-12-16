@@ -174,11 +174,18 @@ struct Space
 {
     V3 origin;      // world position of the model origin
     double yaw = 0; // world yaw of the model frame
+    double scale = 1; // factor the body is drawn with (mm/BodyScale.hpp): world = origin + RotZ(model) x scale
 };
-inline V3 ToWorld(const Space& aS, math::Vec3 aModel) { return aS.origin + RotZ(V3{aModel.x, aModel.y, aModel.z}, aS.yaw); }
+inline V3 ToWorld(const Space& aS, math::Vec3 aModel)
+{
+    const V3 d = RotZ(V3{aModel.x, aModel.y, aModel.z}, aS.yaw);
+    return aS.origin + (aS.scale == 1.0 ? d : d * aS.scale);
+}
 inline math::Vec3 ToModelDir(const Space& aS, const V3& aWorld)
 {
-    const V3 d = RotZ(aWorld, -aS.yaw);
+    V3 d = RotZ(aWorld, -aS.yaw);
+    if (aS.scale != 1.0)
+        d = d * (1.0 / aS.scale);
     return {static_cast<float>(d.x), static_cast<float>(d.y), static_cast<float>(d.z)};
 }
 inline math::Vec3 ToModel(const Space& aS, const V3& aWorld) { return ToModelDir(aS, aWorld - aS.origin); }
@@ -581,7 +588,7 @@ inline Track Build(const v2::Plan& aPlan, const v2::GameObstacle& aO, double aFe
         return t;
     auto space = [&](int f) {
         const RootKey& r = aPlan.warped[static_cast<size_t>(f)];
-        return Space{r.pos, r.yaw};
+        return Space{r.pos, r.yaw, aPlan.bodyScale};
     };
     const V3 back = t.box.facing * -1.0;
     // every covered clip frame is sampled once; the passes below work on copies
@@ -687,7 +694,9 @@ inline Track Build(const v2::Plan& aPlan, const v2::GameObstacle& aO, double aFe
                 const V3 shoulder = ToWorld(s, ModelOf(aRig, aPose, upper).p);
                 const V3 wrist = ToWorld(s, ModelOf(aRig, aPose, hand).p);
                 const V3 want = p.atWrist ? p.target : p.target + (wrist - ToWorld(s, detail::Palm(aRig, aPose, side)));
-                const double arm = legik::Len(aPose[low].p) + legik::Len(aPose[hand].p);
+                double arm = legik::Len(aPose[low].p) + legik::Len(aPose[hand].p);
+                if (s.scale != 1.0)
+                    arm *= s.scale;
                 const double allowed = std::max(kHeldReach * arm, Len(shoulder - want));
                 if (Len(shoulder + t.root[i] - want) <= allowed)
                     continue;

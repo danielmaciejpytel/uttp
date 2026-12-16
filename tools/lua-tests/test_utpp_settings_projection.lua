@@ -684,11 +684,12 @@ if not WRITE then
       and placeOf("mm.fastTurnExit") == "player/frame/190"
       and placeOf("mm.steadyAirPicks") == "player/frame/200" and placeOf("mm.keepStanceOnDraw") == "player/frame/210"
       and placeOf("mm.uprightPosture") == "player/frame/220"
-      and placeOf("mm.shoulderWidth") == "player/frame/230" and placeOf("mm.feminineFigure") == "player/frame/240"
-      and placeOf("body.rigLengthGuard") == "player/frame/250" and placeOf("mm.loadPose") == "player/frame/260"
-      and placeOf("mm.kneeOverFoot") == "player/frame/270" and placeOf("body.kneeGuard") == "player/frame/280"
-      and placeOf("mm.idleBreaks") == "player/frame/290" and placeOf("mm.idleBreaksWeapon") == "player/frame/300"
-      and placeOf("camera.idleOrbit") == "advanced/frame/310",
+      and placeOf("body.heightMale") == "player/frame/230" and placeOf("body.heightFemale") == "player/frame/240"
+      and placeOf("mm.shoulderWidth") == "player/frame/250" and placeOf("mm.feminineFigure") == "player/frame/260"
+      and placeOf("body.rigLengthGuard") == "player/frame/270" and placeOf("mm.loadPose") == "player/frame/280"
+      and placeOf("mm.kneeOverFoot") == "player/frame/290" and placeOf("body.kneeGuard") == "player/frame/300"
+      and placeOf("mm.idleBreaks") == "player/frame/310" and placeOf("mm.idleBreaksWeapon") == "player/frame/320"
+      and placeOf("camera.idleOrbit") == "advanced/frame/330",
       placeOf("mm.pelvisYawTrim") .. " " .. placeOf("mm.walkToggleSpeed") .. " " .. placeOf("mm.minAnalogWalkSpeed") .. " " .. placeOf("mm.strideWarp") .. " " .. placeOf("mm.firmFeet") .. " "
         .. placeOf("mm.groundFeet") .. " " .. placeOf("mm.footYawLock") .. " " .. placeOf("mm.turnFootPin") .. " " .. placeOf("mm.aimRootAccumulate") .. " " .. placeOf("mm.shoulderWidth") .. " " .. placeOf("camera.idleOrbit"))
     -- 2026-10-30 aim pitch plan: "Weapon aims at crosshair point" (mm.aimAtCrosshair, utpp_motion) after the crosshair colour, player level

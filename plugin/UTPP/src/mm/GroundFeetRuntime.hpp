@@ -16,6 +16,7 @@
 #include <string_view>
 
 #include "BodyHeightRuntime.hpp"
+#include "BodyScale.hpp"
 #include "GameIntegration.hpp"
 #include "GroundFeet.hpp"
 #include "StairSteps.hpp"
@@ -139,6 +140,9 @@ inline bool ProbePoint(int aSide, float aCapX, float aCapY, float aYaw, float& a
         return false;
     float wx = 0.0f, wy = 0.0f;
     math::Rot2(aYaw, g_probe.ball[aSide].x, g_probe.ball[aSide].y, wx, wy);
+    const float scale = bodyscale::Applied(); // the traces go under the drawn foot
+    if (scale != 1.0f)
+        wx *= scale, wy *= scale;
     wx += aCapX;
     wy += aCapY;
     float lx = 0.0f, ly = 0.0f, hx = 0.0f, hy = 0.0f;
@@ -167,6 +171,8 @@ inline bool ProbePoint(int aSide, float aCapX, float aCapY, float aYaw, float& a
     aOutY = wy + ly;
     float ex = 0.0f, ey = 0.0f;
     math::Rot2(aYaw, g_probe.heel[aSide].x, g_probe.heel[aSide].y, ex, ey);
+    if (scale != 1.0f)
+        ex *= scale, ey *= scale;
     g_probe.heelPoint[aSide][0] = aCapX + ex + hx;
     g_probe.heelPoint[aSide][1] = aCapY + ey + hy;
     g_probe.haveHeel[aSide] = std::isfinite(g_probe.heelPoint[aSide][0]) && std::isfinite(g_probe.heelPoint[aSide][1]);
@@ -190,9 +196,12 @@ inline bool BallWorld(int aSide, float aCapX, float aCapY, float aCapZ, float aY
         !std::isfinite(aYaw))
         return false;
     math::Rot2(aYaw, g_probe.ball[aSide].x, g_probe.ball[aSide].y, aOut[0], aOut[1]);
+    float height = g_probe.ball[aSide].z;
+    if (const float scale = bodyscale::Applied(); scale != 1.0f)
+        aOut[0] *= scale, aOut[1] *= scale, height *= scale;
     aOut[0] += aCapX;
     aOut[1] += aCapY;
-    aOut[2] = aCapZ + g_probe.ball[aSide].z;
+    aOut[2] = aCapZ + height;
     return true;
 }
 
@@ -315,6 +324,7 @@ inline bool StepAndApply(integ::PoseSnapshot& aSnap, int64_t aNow, int64_t aTick
     if (!(aSnap.weight > 0.0f) || integ::SnapshotLowerScale(aSnap) < 1.0f || !bodyheight::rt::g_rig.Read(rig) || !rig.Valid() ||
         aSnap.numBones != rig.numBones)
         return false;
+    const float scale = bodyscale::Applied(); // the stage works in world metres, the pose and the published plan in body metres
     Plan plan;
     bool havePlan = false;
     if (!g_stepLock.test_and_set(std::memory_order_acquire))
@@ -348,7 +358,9 @@ inline bool StepAndApply(integ::PoseSnapshot& aSnap, int64_t aNow, int64_t aTick
                 g_noSamples.fetch_add(1, std::memory_order_relaxed);
             const StageDiag before = s.stage.Diagnostics();
             plan = s.stage.Step(static_cast<float>(dt), have ? &smp : nullptr, (gate & 1u) != 0, (gate & 2u) != 0, aDrawn, aHaveXY,
-                                aBodyOffset, rig, aSnap.pose, aSnap.numBones);
+                                aBodyOffset, rig, aSnap.pose, aSnap.numBones, scale);
+            if (scale != 1.0f)
+                plan = PlanToBody(plan, scale);
             const StageDiag& after = s.stage.Diagnostics();
             g_sudden.fetch_add(after.sudden - before.sudden, std::memory_order_relaxed);
             g_rejected.fetch_add(after.rejected - before.rejected, std::memory_order_relaxed);
@@ -377,7 +389,7 @@ inline bool StepAndApply(integ::PoseSnapshot& aSnap, int64_t aNow, int64_t aTick
         g_identity.fetch_add(1, std::memory_order_relaxed);
         return false;
     }
-    const ApplyResult r = Apply(Config{}, rig, aSnap.pose, aSnap.numBones, plan, aBodyOffset); // the apply does not read the bias
+    const ApplyResult r = Apply(Config{}, rig, aSnap.pose, aSnap.numBones, plan, bodyscale::ToBody(aBodyOffset, scale)); // the apply does not read the bias
     if (!r.applied)
     {
         g_identity.fetch_add(1, std::memory_order_relaxed);

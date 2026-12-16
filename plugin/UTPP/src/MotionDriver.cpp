@@ -4,6 +4,7 @@
 #include "CommonUtil.hpp"
 #include "mm/AirState.hpp" // step-down constants shared with the chooser mapping (static_assert at the MapConfig setup)
 #include "mm/AuthoredRecoil.hpp"
+#include "mm/BodyScale.hpp"
 #include "mm/MeleeBodyId.hpp"
 #include "mm/MotionRootFrame.hpp"
 #include "mm/HeadLead.hpp"
@@ -3923,6 +3924,7 @@ motionpose::OverlayFrameInputs FrameInputsLocked(const Bundle& b, const motion::
     // Male V: same relaxed-1H idle stance policy as the female V (offline ablation 2026-11-06), without the feminine shoulder pass.
     in.maleIdlePistolStance = b.body == Body::Man;
     in.uprightPosture = g_uprightPosture;
+    in.bodyScale = bodyscale::Applied();
     in.keepStanceOnDraw = g_keepStanceOnDraw; // Pistol1H / Pistol2H / Rifle standing idle (Relaxed / Ready / Aim) keeps the locomotion lower body (both bodies)
     // Pistol1H / Relax / standing idle scope and movement/aim continuity use existing pose weights.
     const float *actorTarget =
@@ -4513,6 +4515,7 @@ void TravPlanInputsLocked(const Bundle& b, const TraversalEvent& e, uint8_t aLea
     cfg.trueDepthVault = g_travTrueDepthOn;
     cfg.dropVaultFinish = g_travDropFinishOn;
     cfg.exitSearchFrames = &b.travExitFrame;
+    cfg.bodyScale = bodyscale::Applied();
 #if defined(UTPP_MOTION_DRIVER_TEST_FAULTS) || defined(UTPP_MOTION_DRIVER_TEST_TRAV)
     cfg.forceMontage = g_testForceMontage;
     cfg.gate = g_testTravGate;
@@ -4769,7 +4772,9 @@ void TravYawBackLocked(Bundle& b, float aDt)
 // Root children of the published pose moved by a world offset of the visual root (character frame: entity yaw).
 void TravOffsetRootLocked(Bundle& b, const traversal::V3& aWorld, double aEntityYaw)
 {
-    const traversal::V3 loc = traversal::RotZ(aWorld, -aEntityYaw);
+    traversal::V3 loc = traversal::RotZ(aWorld, -aEntityYaw);
+    if (const float scale = bodyscale::Applied(); scale != 1.0f)
+        loc = loc * (1.0 / scale); // written into the body (mm/BodyScale.hpp); the stored offsets stay in world metres
     for (uint32_t i = kFirstBone; i < b.pose.size(); ++i)
         if (b.dbParents[i] >= 0 && b.dbParents[i] < static_cast<int32_t>(kFirstBone))
         {
@@ -5256,7 +5261,9 @@ bool TravFrameLocked(Bundle& b, const motionhost::FeedInput& aRaw, const motion:
     if (!g_trav.tail && g_trav.carry.active)
         off = off + g_trav.carry.Step(dt);
     g_trav.lastOffset = off;
-    const traversal::V3 loc = traversal::RotZ(off, -yaw); // world -> character frame (entity yaw)
+    traversal::V3 loc = traversal::RotZ(off, -yaw); // world -> character frame (entity yaw)
+    if (aRaw.bodyScale != 1.0f)
+        loc = loc * (1.0 / aRaw.bodyScale); // written into the body (mm/BodyScale.hpp); lastOffset stays in world metres
     // review major 2: the warped plan root also turns (owner yaw -> faceYaw = -collisionNormal over the warp windows, plus
     // the clip's own root turn); the montage pose is root-relative, so the root children rotate about the root by
     // (plan root yaw - entity yaw) before the translation: the published hand lands where the plan (probe) puts it
@@ -5291,7 +5298,7 @@ bool TravFrameLocked(Bundle& b, const motionhost::FeedInput& aRaw, const motion:
         const bool unarmed = held == ov::PoseOverlay::Default || held == ov::PoseOverlay::Injured;
         const bool allow[2] = {unarmed || held == ov::PoseOverlay::Pistol1H, unarmed};
         const traversal::contact::Applied applied =
-            traversal::contact::Apply(g_trav.contact, b.contactRig, b.pose.data(), traversal::contact::Space{TravV(g_trav.cap), yaw},
+            traversal::contact::Apply(g_trav.contact, b.contactRig, b.pose.data(), traversal::contact::Space{TravV(g_trav.cap), yaw, aRaw.bodyScale},
                                       mr.clipTime, allow, g_trav.hands, dt);
         g_trav.lastContact = applied.root;
         for (int side = 0; side < 2; ++side)
@@ -5739,7 +5746,7 @@ void MagTapStepLocked(Bundle& aB, bool aOwned, float aDt)
             {
                 ov::Pose p;
                 aB.eval.ToOv(aB.pose.data(), p);
-                travel = magtap::TargetDistance(aB.eval.Skel(), p, aB.eval.GripRig(), kind);
+                travel = magtap::TargetDistance(aB.eval.Skel(), p, aB.eval.GripRig(), kind, bodyscale::Applied());
                 g_magTapTravel = travel;
             }
             if (travel >= 0.0f && travel <= magtap::kMaxTravel)
@@ -5783,7 +5790,7 @@ void MagTapStepLocked(Bundle& aB, bool aOwned, float aDt)
         ov::Pose p;
         aB.eval.ToOv(aB.pose.data(), p);
         magtap::ApplyResult res;
-        if (magtap::Apply(aB.eval.Skel(), p, aB.eval.GripRig(), g_magTapKind, w, res))
+        if (magtap::Apply(aB.eval.Skel(), p, aB.eval.GripRig(), g_magTapKind, w, res, bodyscale::Applied()))
         {
             aB.eval.FromOv(p, aB.pose.data());
             ++g_magTapFrames;
@@ -6685,6 +6692,7 @@ bool StepLocked(const motionhost::FeedInput& aRaw, uint32_t aEffGate, float aDt)
     f.wantsToWalk = aRaw.haveExtra && aRaw.walkToggled;
     f.haveCapsuleZ = aRaw.haveExtra && std::isfinite(aRaw.capsulePos[2]); // speedconv::kStepHold
     f.capsuleZ = f.haveCapsuleZ ? aRaw.capsulePos[2] : 0.0f;
+    f.bodyScale = aRaw.bodyScale;
     // mm.stairSteps (mm/StairSteps.hpp): the stair flight under V from the ground traces of this frame (off: none). The fit needs the
     // stride warp to shorten the step, so without it the stairs are not handed on.
     if (mm::stairsteps::rt::Enabled())
@@ -7329,8 +7337,8 @@ bool StepLocked(const motionhost::FeedInput& aRaw, uint32_t aEffGate, float aDt)
     graph.previousVisualWorldYaw = b.root.PreviousVisualWorldYaw();
     graph.actorWorldYaw = aRaw.playerYawDeg * integ::kDegToRad;
     graph.targetWorldYaw = adapter::QuerySample(b.map.traj, .5f).yaw;
-    graph.velocityWorldX = b.lastVelocityWorld[0];
-    graph.velocityWorldY = b.lastVelocityWorld[1];
+    graph.velocityWorldX = bodyscale::ToBody(b.lastVelocityWorld[0], aRaw.bodyScale); // stride warp: against the clip's root speed
+    graph.velocityWorldY = bodyscale::ToBody(b.lastVelocityWorld[1], aRaw.bodyScale);
     b.eval.SetGraphInputs(graph);
     RootEvaluation rootEvaluation;
 #if defined(UTPP_MOTION_DRIVER_TEST_FAULTS) || defined(UTPP_MOTION_DRIVER_TEST_TRAV)
@@ -7567,6 +7575,8 @@ bool StepLocked(const motionhost::FeedInput& aRaw, uint32_t aEffGate, float aDt)
                                 std::isfinite(aRaw.velWorld[1]) ? aRaw.velWorld[1] : 0.0f,
                                 (std::isfinite(aRaw.playerYawDeg) ? aRaw.playerYawDeg : 0.0f) * integ::kDegToRad, g_dodgeSt.vel[0],
                                 g_dodgeSt.vel[1]);
+        for (float& v : g_dodgeSt.vel) // handed on as the clip's root velocity
+            v = bodyscale::ToBody(v, aRaw.bodyScale);
     }
     else
 #endif
