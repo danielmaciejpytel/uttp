@@ -108,6 +108,13 @@ do
   check("mouseUnit: default until 10 samples, then calibrated, override wins",
         near(CM.mouseUnit(c2, cfg, 0), cfg.degPerMouseUnit) and near(CM.mouseUnit(cal, cfg, 0), 0.15)
         and near(CM.mouseUnit(cal, cfg, 0.3), 0.3))
+  check("mouseUnit: the game's sensitivity setting wins over calibration and default, the override over both",
+        near(CM.mouseUnit(cal, cfg, 0, 5), 0.05) and near(CM.mouseUnit(c2, cfg, 0, 10), 0.1) and near(CM.mouseUnit(cal, cfg, 0.3, 5), 0.3)
+        and select(2, CM.mouseUnit(cal, cfg, 0, 5)) == "game setting")
+  check("mouseUnit: an unusable setting value is ignored", near(CM.mouseUnit(cal, cfg, 0, 0), 0.15) and near(CM.mouseUnit(cal, cfg, 0, "5"), 0.15)
+        and near(CM.mouseUnit(c2, cfg, 0, nil), 0.05))
+  local hx, hy = CM.inputDelta({ mouseX = 10, mouseY = 10 }, cfg, 1 / 60, 0.05, 0.02)
+  check("inputDelta: own vertical scale", near(hx, -0.5) and near(hy, 0.2), hy)
 end
 
 -- ================================================================ look modes

@@ -237,6 +237,13 @@ local function makeWorld(opts)
       GetCameraSystem = function() return camSys end,
       GetStaticEntitySystem = opts.wcam and function() return ses end or nil,
       GetSpatialQueriesSystem = function() return sqs end,
+      GetSettingsSystem = function() -- W.sens = the game's mouse sensitivity (nil = not readable)
+        return { GetVar = function(_, group, name)
+          W.sensReads = (W.sensReads or 0) + 1
+          if group ~= "/controls/fppcameramouse" or W.sens == nil then return nil end
+          return { GetValue = function() return W.sens[name] end }
+        end }
+      end,
       GetTransactionSystem = function() return ts end,
       GetBlackboardSystem = function()
         return { GetLocalInstanced = function() return bb(W.psm) end,
@@ -768,6 +775,7 @@ local function enterTiming(W, cam, maxFrames)
 end
 do
   local W = makeWorld()
+  W.sens = { FPP_MouseX = 10, FPP_MouseY = 10 } -- 0.1 deg per mouse unit
   W.psm.LocomotionDetailed = 1
   local C = loadCore(W)
   local cam = loadCamera(W)
@@ -1254,6 +1262,7 @@ end
 -- ================================================================ I) 0.1.3 return from aiming through utpp_perspective (rule "weapon")
 do
   local W = makeWorld()
+  W.sens = { FPP_MouseX = 10, FPP_MouseY = 10 } -- 0.1 deg per mouse unit
   W.psm.LocomotionDetailed = 1
   local C = loadCore(W)
   local st = { tpp = true, reason = "user", rule = nil, detail = nil, style = "blend" }
@@ -3079,6 +3088,7 @@ end
 -- corrected direction from the eye.
 do
   local W = lwWorld({ unlockTurn = true })
+  W.sens = { FPP_MouseX = 10, FPP_MouseY = 10 } -- 0.1 deg per mouse unit
   W.aimT = {}
   W.env.Game.UTPPSetAimTarget = function(pos, fwd, on) W.aimT[#W.aimT + 1] = { pos = pos, fwd = fwd, on = on } end
   local C = loadCore(W)
@@ -4798,6 +4808,47 @@ do
   frames(W, 0.5)
   check("SK2: no update errors", cam.stats.errors == 0 and count(W.lines, "update error") == 0)
   os.remove(settingsFile)
+end
+
+-- the third person camera turns by the game's own first person mouse sensitivity
+do
+  local W = makeWorld()
+  W.sens = { FPP_MouseX = 5, FPP_MouseY = 2 }
+  local C = loadCore(W)
+  local cam = loadCamera(W)
+  withEnv(W, function() W.handlers.onInit() end)
+  frames(W, 1.0)
+  withEnv(W, function() cam.Toggle("key") end)
+  frames(W, 1.5)
+  cam.FreeLook(true)
+  frames(W, 0.3)
+  local function turned(n)
+    local y = yawOfCam(W)
+    frames(W, 0.5, 60, function() action(W, "CameraMouseX", n) end)
+    frames(W, 0.3)
+    return CM.wrapDeg(yawOfCam(W) - y)
+  end
+  local t5 = turned(-10)
+  check("MS: sensitivity 5 -> 0.05 deg per unit (300 units = 15 deg)", math.abs(t5 - 15) < 0.2, t5)
+  check("MS: horizontal and vertical read apart, one log line", W.sensReads == 2
+        and count(W.lines, "mouse: game sensitivity 5 / 2 -> 0.0500 / 0.0200 deg per unit (game setting)") == 1, W.sensReads)
+  W.menu = true frames(W, 0.5) W.menu = false frames(W, 0.8)
+  check("MS: read again after a menu, nothing logged without a change", W.sensReads == 4
+        and count(W.lines, "mouse: game sensitivity") == 1, W.sensReads)
+  W.sens.FPP_MouseX = 10
+  frames(W, 0.5)
+  check("MS: no read between menus", W.sensReads == 4, W.sensReads)
+  W.menu = true frames(W, 0.5) W.menu = false frames(W, 0.8)
+  local t10 = turned(-10)
+  check("MS: changed in the menu -> used after it", W.sensReads == 6 and math.abs(t10 - 30) < 0.3, t10)
+  for _ = 1, 20 do CM.calibrate(cam.cal, 10, -3) end
+  check("MS: a calibration does not change the speed", math.abs((cam.MouseUnit()) - 0.1) < 1e-9, (cam.MouseUnit()))
+  cam.cal = CM.newCalibration()
+  W.sens = nil
+  W.menu = true frames(W, 0.5) W.menu = false frames(W, 0.8)
+  local t0 = turned(-10)
+  check("MS: setting not readable -> the game's default speed, no errors", math.abs(t0 - 15) < 0.2 and cam.stats.errors == 0
+        and count(W.lines, "deg per unit (default)") == 1, t0)
 end
 
 print = savedPrint

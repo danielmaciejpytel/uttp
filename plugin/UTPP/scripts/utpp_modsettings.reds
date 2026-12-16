@@ -193,7 +193,7 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.category.order", "2")
   @runtimeProperty("ModSettings.order", "11")
   @runtimeProperty("ModSettings.displayName", "Orbit sensitivity")
-  @runtimeProperty("ModSettings.description", "Free look / idle orbit speed.")
+  @runtimeProperty("ModSettings.description", "Third person mouse and stick speed. 1.0 = the mouse turns as fast as in first person (the game's own mouse sensitivity).")
   @runtimeProperty("ModSettings.min", "0.2")
   @runtimeProperty("ModSettings.max", "3.0")
   @runtimeProperty("ModSettings.step", "0.05")

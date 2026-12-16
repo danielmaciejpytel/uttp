@@ -246,7 +246,9 @@ end
 -- ================================================================ defaults (own values, tuned in game)
 CM.DEFAULTS = {
   -- input
-  degPerMouseUnit = 0.1,   -- until calibrated from the game's own body rotation (see Calibrate)
+  degPerMouseUnit = 0.05,  -- the game's own turn at its default mouse sensitivity (5.0); only while that setting cannot be read and
+                           -- nothing is calibrated yet (CM.mouseUnit)
+  degPerSensUnit = 0.01,   -- degrees per mouse unit for 1.0 of the game's first person mouse sensitivity (linear in the game)
   sens = 1.0, invertX = false, invertY = false,
   padDegPerSec = 170, padPitchScale = 0.7, padDeadzone = 0.12,
   pitchMin = -65, pitchMax = 55,
@@ -631,12 +633,13 @@ end
 
 -- ================================================================ input
 -- acc = { mouseX, mouseY (sum of this frame), padX, padY (current stick) } -> dyaw, dpitch (deg; + yaw = left)
-function CM.inputDelta(acc, cfg, dt, degPerUnit)
+-- degPerUnitY: own vertical scale (the game has a separate vertical sensitivity), nil = the horizontal one
+function CM.inputDelta(acc, cfg, dt, degPerUnit, degPerUnitY)
   local sx = (cfg.invertX and -1 or 1) * cfg.sens
   local sy = (cfg.invertY and -1 or 1) * cfg.sens
   local unit = degPerUnit or cfg.degPerMouseUnit
   local dyaw = -(acc.mouseX or 0) * unit * sx
-  local dpitch = (acc.mouseY or 0) * unit * sy
+  local dpitch = (acc.mouseY or 0) * (degPerUnitY or unit) * sy
   local function dz(v)
     v = v or 0
     local a = abs(v)
@@ -671,10 +674,13 @@ function CM.calibrate(cal, mouseX, bodyYawDelta, band, streak)
   if cal.value == nil then cal.value = ratio else cal.value = cal.value + (ratio - cal.value) * 0.1 end
   return cal.value
 end
-function CM.mouseUnit(cal, cfg, override)
-  if override and override > 0 then return override end
-  if cal and cal.value and cal.samples >= 10 then return cal.value end
-  return cfg.degPerMouseUnit
+-- Degrees per mouse unit: the manual override, else the game's own sensitivity setting (gameSens: third person turns as fast as first
+-- person), else the calibration, else the default. Second result: which one it was.
+function CM.mouseUnit(cal, cfg, override, gameSens)
+  if override and override > 0 then return override, "override" end
+  if type(gameSens) == "number" and gameSens > 0 and gameSens <= 100 then return gameSens * cfg.degPerSensUnit, "game setting" end
+  if cal and cal.value and cal.samples >= 10 then return cal.value, "calibrated" end
+  return cfg.degPerMouseUnit, "default"
 end
 -- game look sync evidence. ls = CM.newLookSync(); one sample per frame while the heading lock is
 -- wanted: s = { want, locked (FPP headingLocked read back), mouseX (units this frame), pad (stick input), bodyDelta,

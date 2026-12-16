@@ -163,6 +163,28 @@ M.S = CM.newSolver(M.cfg)
 M.blend = CM.newBlend(M.profiles[M.rt.profileIndex])
 M.shoulder = CM.newShoulder(1)
 M.cal = CM.newCalibration()
+-- The game's first person mouse sensitivity (horizontal / vertical), read once V is in the world and again after every menu (the
+-- player may have changed it there).
+M.gameMouse = { read = false, told = false, x = nil, y = nil }
+function M.ReadGameMouse()
+  local g = M.gameMouse
+  local function value(name)
+    local ok, v = pcall(function() return Game.GetSettingsSystem():GetVar("/controls/fppcameramouse", name):GetValue() end)
+    return ok and tonumber(v) or nil
+  end
+  local x, y = value("FPP_MouseX"), value("FPP_MouseY")
+  local changed = not g.told or x ~= g.x or y ~= g.y
+  g.read, g.told, g.x, g.y = true, true, x, y
+  if changed then
+    local ux, uy, src = M.MouseUnit()
+    M.Log(string.format("mouse: game sensitivity %s / %s -> %.4f / %.4f deg per unit (%s)", tostring(x), tostring(y), ux, uy, src))
+  end
+end
+-- degrees per mouse unit, horizontal and vertical, and where the horizontal one comes from
+function M.MouseUnit()
+  local ux, src = CM.mouseUnit(M.cal, M.cfg, M.rt.mouseScale, M.gameMouse.x)
+  return ux, (CM.mouseUnit(M.cal, M.cfg, M.rt.mouseScale, M.gameMouse.y)), src
+end
 M.core = nil
 M.stats = { frames = 0, writes = 0, rays = 0, errors = 0, reactivations = 0, cmds = {}, aimReturns = 0, flips = 0,
             menuNudges = 0, aimSwaps = 0, lockRelocks = 0, lockSkips = 0 }
@@ -2001,11 +2023,11 @@ function M.RegisterSettings(core)
   R({ key = "camera.audio", section = "camera", type = "bool", default = true, label = "Audio listener at the camera",
     desc = "The active camera also moves the audio listener.", apply = function(v) M.rt.audio = v end })
   R({ key = "camera.sens", section = "camera", type = "float", default = 1.0, min = 0.2, max = 3, step = 0.05,
-    label = "Orbit sensitivity", desc = "Free look / idle orbit speed.",
+    label = "Orbit sensitivity", desc = "Third person mouse and stick speed. 1.0 = the mouse turns as fast as in first person (the game's own mouse sensitivity).",
     apply = function(v) M.rt.sens = v end })
   R({ key = "camera.mouseScale", section = "camera", type = "float", default = 0, min = 0, max = 1, step = 0.005,
     format = "%.3f", label = "Mouse degrees per unit (0 = auto)",
-    desc = "0 = measured from how far the game turns V for the same mouse movement.",
+    desc = "0 = taken from the game's own first person mouse sensitivity.",
     apply = function(v) M.rt.mouseScale = v end })
   R({ key = "camera.invertX", section = "camera", type = "bool", default = false, label = "Invert horizontal orbit",
     apply = function(v) M.cfg.invertX = v end })
@@ -2267,7 +2289,7 @@ function M.Status()
     M.VERSION, tostring(M.Enabled()), T.state, T.w, tostring(T.want), tostring(T.quick),
     tostring(T.blocked), T.epoch, T.enters, T.exits, M.rt.profileIndex, M.rt.profileCount, tostring(p.name), p.distance,
     p.height, p.side, p.fov, M.rt.zoom, M.shoulder.s, tostring(S.look.free), tostring(M.cfg.pitchSource),
-    CM.mouseUnit(M.cal, M.cfg, M.rt.mouseScale), tostring(M.cal.value), M.cal.samples,
+    (M.MouseUnit()), tostring(M.cal.value), M.cal.samples,
     S.col.len and string.format("%.2f", S.col.len) or "-", S.col.hits, M.stats.rays, M.stats.writes, M.stats.errors,
     M.stats.reactivations, tostring(M.G and M.G.compState), tostring(M.G and M.G.repOwned),
     M.Perspective() and "utpp_perspective" or "own",
@@ -4022,6 +4044,7 @@ if type(registerForEvent) == "function" then
       elseif M.tppSig.sent == true then M.SignalTpp(false, "no player", G.clock) end
       G.present = 0
       IN.mouseX, IN.mouseY = 0, 0
+      M.gameMouse.read = false -- the setting may change in the main menu
       M.zuIn.wheel = 0 -- no wheel step survives a frame without a player
       return
     end
@@ -4047,6 +4070,7 @@ if type(registerForEvent) == "function" then
       elseif G.menuSince ~= nil then
         local dur = G.clock - G.menuSince
         G.menuSince = nil
+        M.gameMouse.read = false
         if M.rt.body and M.rt.poseNudge and CM.trActive(M.T) and G.repOwned then
           local list = G.nudges or {}
           list[#list + 1] = { t = G.clock + 0.1, why = "after menu close" }
@@ -4057,6 +4081,7 @@ if type(registerForEvent) == "function" then
           M.Log(string.format("menu closed after %.2f s: pose nudge scheduled +0.10 s / +0.50 s (camera.poseNudge)", dur))
         end
       end
+      if not freeze and not M.gameMouse.read then M.ReadGameMouse() end
       -- blocked reasons (5N step 4 owns the full rule set; MVP: cuts that keep the game consistent)
       local blocked, cut = nil, true
       local P = M.Perspective()
@@ -4332,12 +4357,12 @@ if type(registerForEvent) == "function" then
       local res = nil
       local rayFn = nil
       if (active or #cmds > 0) and camOK and not freeze then
-        local unit = CM.mouseUnit(M.cal, M.cfg, M.rt.mouseScale)
+        local unit, unitY = M.MouseUnit()
         local p = CM.aimCompose(CM.blendStep(M.blend, dt), A, M.cfg, M.aimFov) -- aim pose over the live profile
         p = CM.zoomUnarmedCompose(p, ZU) -- unarmed zoom step pose (never together with the weapon aim)
         local poseW = math.max(A.w, ZU.w)
         M.cfg.sens = (M.rt.sens or 1) * (p.sens or 1)
-        local dyaw, dpitch = CM.inputDelta(IN, M.cfg, dt, unit)
+        local dyaw, dpitch = CM.inputDelta(IN, M.cfg, dt, unit, unitY)
         if M.rt.trace == true then G.trDyaw, G.trDyawSum = dyaw, (G.trDyawSum or 0) + dyaw end -- trace
         -- FPP pitch frozen while our camera is active -> own pitch (logged once). Not while the game's look is
         -- written (its pitch is our own target then - no evidence about the game's mouse pitch)
@@ -4921,7 +4946,7 @@ if type(registerForEvent) == "function" then
           M.occ.blocked and 1 or 0, G.trDyaw or 0, G.trDyawSum or 0,
           view and string.format("%.1f/%.1f", view.yaw, view.pitch) or "-",
           G.trErr and string.format("%.2f", G.trErr) or "-", G.pred or 0, bodyDelta,
-          CM.mouseUnit(M.cal, M.cfg, M.rt.mouseScale), res and res.hits or 0, speed, G.wroteWorld and 1 or 0,
+          (M.MouseUnit()), res and res.hits or 0, speed, G.wroteWorld and 1 or 0,
           -- sync = on (camera = game look) | wait (set sent, not confirmed) | off | broken | noroute;
           -- lerr = shown yaw - game look yaw (deg, ~0 while on); lsend = param set sent (1/0)
           G.lookUsed and "on" or (G.ls.broken and "broken" or (not G.ls.sent and "off"
@@ -4995,7 +5020,7 @@ if type(registerForEvent) == "function" then
           G.clock, dt, M.T.state, M.T.w, tostring(M.T.blocked), bodyYaw, view and string.format("%.1f", view.pitch) or "-",
           res and string.format("%.1f", res.yaw) or "-", res and string.format("%.1f", res.pitch) or "-",
           res and string.format("%.2f", res.arm) or "-", res and string.format("%.2f", res.fullLen) or "-",
-          res and res.hits or 0, IN.mouseX, IN.mouseY, IN.padX, IN.padY, CM.mouseUnit(M.cal, M.cfg, M.rt.mouseScale),
+          res and res.hits or 0, IN.mouseX, IN.mouseY, IN.padX, IN.padY, (M.MouseUnit()),
           tostring(moving), tostring(M.S.look.free), speed))
       end
     end)
