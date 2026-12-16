@@ -82,6 +82,7 @@ struct Game
     bool reloading = false; // a reload the sprint would cancel
     int cancelled = 0;
     int64_t stateNs = 0; // state entry
+    bool heldIntoCrouch = false; // the key is still held since V last stood or ran
     bool wasHeld = false;
     PaceCore core;
 
@@ -129,6 +130,12 @@ struct Game
         return false;
     }
 
+    bool RefusesCrouchSprint(bool aHeld, int64_t aNow)
+    {
+        const int pace = Pace(aHeld, aNow);
+        return pace != 0 && (!aHeld || (pace != kPaceSprint && heldIntoCrouch));
+    }
+
     void EnterSprint(bool aHeld)
     {
         state = kSprint;
@@ -154,7 +161,11 @@ struct Game
         case kCrouch: // CrouchDecisions.ToSprint: one press or its release starts a sprint
             if (perk)
             {
-                if (option && !aHeld) // ToCrouchSprint wrap
+#if UTPP_PACE_MUTATION == 3
+                if (option && !aHeld)
+#else
+                if (RefusesCrouchSprint(aHeld, aNow)) // ToCrouchSprint wrap
+#endif
                 {
                     Pace(aHeld, aNow);
                     toggled = false;
@@ -179,7 +190,7 @@ struct Game
                 EnterSprint(aHeld);
             break;
         case kCrouchSprint: // the game ends it on a new press only
-            if (option && !aHeld)
+            if (RefusesCrouchSprint(aHeld, aNow))
                 state = kCrouch;
             break;
         case kSprint:
@@ -193,6 +204,7 @@ struct Game
         if (!aHeld)
             lock = false;
         const int pace = Pace(aHeld, aNow);
+        heldIntoCrouch = aHeld && (heldIntoCrouch || state == kStand || state == kSprint);
 #if UTPP_PACE_MUTATION != 2
         if (pace == kPaceSprint && state != kSprint && !reloading)
             lock = false;
@@ -321,6 +333,63 @@ int main()
             Check(g.state == kCrouchSprint, "perk: the held key is the crouch sprint" + at);
             SprintFrames(g, key, 900, 1200, fps, total);
             Check(g.state == kCrouch, "perk: the release ends the crouch sprint" + at);
+        }
+        {
+            Game g; // perk, crouch during a held run: V stays crouched, a new press is the crouch sprint
+            g.perk = true;
+            const std::vector<Span> key{{100, 1500}, {2000, 2900}};
+            SprintFrames(g, key, 0, 700, fps, total);
+            g.state = kCrouch;
+            g.stateNs = 700 * kMs;
+            SprintFrames(g, key, 700, 1400, fps, total);
+            Check(g.state == kCrouch, "perk, crouch out of a held run: V stays crouched" + at);
+            SprintFrames(g, key, 1400, 1900, fps, total);
+            Check(g.state == kCrouch, "perk, the key released in the crouch: V stays crouched" + at);
+            SprintFrames(g, key, 1900, 2800, fps, total);
+            Check(g.state == kCrouchSprint, "perk, a new press in the crouch: crouch sprint" + at);
+            g.state = kCrouch; // the game ends it (V stopped); the same hold, pressed in the crouch, goes on
+            SprintFrames(g, key, 2800, 2890, fps, total);
+            Check(g.state == kCrouchSprint, "perk, a hold that began in the crouch starts the crouch sprint again" + at);
+        }
+        {
+            Game g; // perk: a dodge, vault or fall out of the crouch sprint; the same hold goes on after it
+            g.perk = true;
+            g.state = kCrouch;
+            const std::vector<Span> key{{300, 3000}};
+            SprintFrames(g, key, 0, 1000, fps, total);
+            Check(g.state == kCrouchSprint, "perk: crouch sprint before the dodge" + at);
+            g.state = kJump;
+            SprintFrames(g, key, 1000, 1400, fps, total);
+            g.state = kCrouch;
+            g.stateNs = 1400 * kMs;
+            SprintFrames(g, key, 1400, 2000, fps, total);
+            Check(g.state == kCrouchSprint, "perk: the crouch sprint goes on after a crouched dodge" + at);
+        }
+        {
+            Game g; // perk, a held run, first person for a moment in the crouch: back in third person the crouch sprint ends
+            g.perk = true;
+            const std::vector<Span> key{{100, 3000}};
+            SprintFrames(g, key, 0, 700, fps, total);
+            g.state = kCrouch;
+            g.stateNs = 700 * kMs;
+            SprintFrames(g, key, 700, 1000, fps, total);
+            g.option = false;
+            SprintFrames(g, key, 1000, 1500, fps, total);
+            Check(g.state == kCrouchSprint, "option not applied: the game's crouch sprint" + at);
+            g.option = true;
+            SprintFrames(g, key, 1500, 2000, fps, total);
+            Check(g.state == kCrouch, "option applied again: the hold since the run ends it" + at);
+        }
+        {
+            Game g; // perk, the held sprint ends in a crouch (after the slide): it goes on as the crouch sprint
+            g.perk = true;
+            const std::vector<Span> key{{100, 200}, {300, 2000}};
+            SprintFrames(g, key, 0, 1000, fps, total);
+            Check(g.state == kSprint, "perk: the held second press sprints" + at);
+            g.state = kCrouch;
+            g.stateNs = 1000 * kMs;
+            SprintFrames(g, key, 1000, 1500, fps, total);
+            Check(g.state == kCrouchSprint, "perk: a held sprint goes on as the crouch sprint" + at);
         }
         {
             Game g; // a reload interrupts the held sprint: not cancelled, the sprint resumes after it

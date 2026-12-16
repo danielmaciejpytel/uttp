@@ -218,6 +218,10 @@ class ScenarioTests(unittest.TestCase):
                 presses = [(st.name, b.button) for st in sc.steps for b in st.buttons]
                 self.assertEqual(presses, [('pad_crouch', 'R3'), ('press', 'LS'), ('pad_uncrouch', 'R3')])
                 continue
+            if n == 'pace_run_crouch':   # crouch while the sprint button is held since a run, a new press, stand up again
+                presses = [(st.name, b.button) for st in sc.steps for b in st.buttons]
+                self.assertEqual(presses, [('run_crouch', 'LS'), ('run_crouch', 'R3'), ('press_again', 'LS'), ('pad_uncrouch', 'R3')])
+                continue
             if n == 'idle_breaks_crouch':   # crouches for the crouched idle and stands up again, nothing else
                 presses = [(st.name, b.button) for st in sc.steps for b in st.buttons]
                 self.assertEqual(presses, [('crouch', 'R3'), ('uncrouch', 'R3')])

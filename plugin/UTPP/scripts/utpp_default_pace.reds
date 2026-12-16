@@ -8,7 +8,8 @@
 //
 // The sprint: the game latches it on one press of the toggle key (SprintToggled) and never ends it on the release. The wraps below let it
 // start only while the second press is held and end it whenever it is not, whichever way it began (stand, crouch, after a ladder or a swim).
-// Crouched: a new press stands up and runs; with the crouch sprint perk the held key is the crouch sprint and its release ends it.
+// Crouched: a new press stands up and runs; with the crouch sprint perk the held key is the crouch sprint and its release ends it. The key
+// held since a run does neither: crouch always crouches. Only a held sprint goes on as the crouch sprint of the perk (after the slide).
 
 // Option value: 0 = the game's keys, 1 = walk by default on the keyboard. Resets the key state and the base
 // pace. False = unknown value (nothing changed). UTPPDefaultPaceMode: the stored value, 0 while V walks to a vehicle by herself (that walk
@@ -29,6 +30,9 @@ public native func UTPPPaceStatus() -> String
 
 @addField(PlayerPuppet)
 public let utppPaceLogged: Int32;
+// the sprint key is still held since V last stood or ran
+@addField(PlayerPuppet)
+public let utppPaceHeldIntoCrouch: Bool;
 
 // The option rules V's pace now.
 public func UTPPPaceApplies(player: ref<PlayerPuppet>) -> Bool {
@@ -91,6 +95,7 @@ public func UTPPPaceMayResume(scriptInterface: ref<StateGameScriptInterface>) ->
 // Every locomotion update, before the motion feed: true = V walks by the default pace in this state.
 public func UTPPPaceWalks(stateName: CName, stateContext: ref<StateContext>, scriptInterface: ref<StateGameScriptInterface>) -> Bool {
   let pace: Int32 = UTPPPaceRead(scriptInterface);
+  UTPPPaceTrackCrouch(scriptInterface.executionOwner as PlayerPuppet, stateName, UTPPPaceKeyHeld(scriptInterface));
   UTPPPaceTrace(scriptInterface.executionOwner as PlayerPuppet, pace, stateName);
   if pace == 0 {
     return false;
@@ -117,6 +122,36 @@ public func UTPPPaceWalks(stateName: CName, stateContext: ref<StateContext>, scr
     default:
       return true;
   }
+}
+
+// Only the upright states take a held key over. The others (crouch, slide, and the dodge, vault or fall out of a crouch) keep what it was,
+// so a press made in the crouch still counts as one after them.
+public func UTPPPaceTrackCrouch(player: ref<PlayerPuppet>, stateName: CName, held: Bool) -> Void {
+  if !IsDefined(player) {
+    return;
+  }
+  switch stateName {
+    case n"stand":
+    case n"sprint":
+    case n"aimWalk":
+      player.utppPaceHeldIntoCrouch = held;
+      break;
+    default:
+      player.utppPaceHeldIntoCrouch = player.utppPaceHeldIntoCrouch && held;
+  }
+}
+
+// The option applies and no crouch sprint is allowed: the key is up, or still held since a run (a held second press may go on).
+public func UTPPPaceRefusesCrouchSprint(const scriptInterface: ref<StateGameScriptInterface>) -> Bool {
+  let pace: Int32 = UTPPPaceRead(scriptInterface);
+  if pace == 0 {
+    return false;
+  }
+  if !UTPPPaceKeyHeld(scriptInterface) {
+    return true;
+  }
+  let player: ref<PlayerPuppet> = scriptInterface.executionOwner as PlayerPuppet;
+  return pace != 3 && IsDefined(player) && player.utppPaceHeldIntoCrouch;
 }
 
 // One log line per change of the pace, only while mm.trace is on.
@@ -173,10 +208,10 @@ protected const func ToSprint(const stateContext: ref<StateContext>, const scrip
   return wrappedMethod(stateContext, scriptInterface);
 }
 
-// Crouch sprint (perk): only while the key is held.
+// Crouch sprint (perk): only while the key is held, and not by the key held since a run.
 @wrapMethod(CrouchDecisions)
 protected const func ToCrouchSprint(const stateContext: ref<StateContext>, const scriptInterface: ref<StateGameScriptInterface>) -> Bool {
-  if UTPPPaceRead(scriptInterface) != 0 && !UTPPPaceKeyHeld(scriptInterface) {
+  if UTPPPaceRefusesCrouchSprint(scriptInterface) {
     stateContext.SetConditionBoolParameter(n"SprintToggled", false, true);
     stateContext.SetConditionBoolParameter(n"SprintHoldCanStartWithoutNewInput", false, true);
     return false;
@@ -189,7 +224,7 @@ protected const func ToCrouch(const stateContext: ref<StateContext>, const scrip
   if wrappedMethod(stateContext, scriptInterface) {
     return true;
   }
-  if UTPPPaceRead(scriptInterface) == 0 || UTPPPaceKeyHeld(scriptInterface) {
+  if !UTPPPaceRefusesCrouchSprint(scriptInterface) {
     return false;
   }
   stateContext.SetConditionBoolParameter(n"SprintToggled", false, true);
