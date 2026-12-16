@@ -4851,6 +4851,41 @@ do
         and count(W.lines, "deg per unit (default)") == 1, t0)
 end
 
+-- frame warping support: the separate plugin is told the pivot arm of the third person camera, in the camera's own axes
+do
+  local function start(orbit)
+    local W = makeWorld()
+    W.env.Game.AimWarpOrbit = orbit
+    loadCore(W)
+    local cam = loadCamera(W)
+    withEnv(W, function() W.handlers.onInit() end)
+    frames(W, 1.0)
+    return W, cam
+  end
+  local calls, arm = 0, nil
+  local W, cam = start(function(x, y, z) calls = calls + 1 arm = { x = x, y = y, z = z } end)
+  check("FW: nothing told in first person", calls == 0, calls)
+  withEnv(W, function() cam.Toggle("key") end)
+  frames(W, 1.5)
+  cam.FreeLook(true)
+  frames(W, 0.5)
+  local n0, w0, a0, y0 = calls, cam.stats.writes, arm, yawOfCam(W)
+  check("FW: the eye is behind the pivot", a0 ~= nil and a0.y < -0.5 and a0.y > -10, a0 and a0.y)
+  frames(W, 0.5, 60, function() action(W, "CameraMouseX", -50) end)
+  frames(W, 0.5)
+  check("FW: told once per camera write", calls > n0 and calls - n0 == cam.stats.writes - w0, calls - n0)
+  local moved = math.sqrt((arm.x - a0.x) ^ 2 + (arm.y - a0.y) ^ 2 + (arm.z - a0.z) ^ 2)
+  check("FW: the arm turns with the camera", math.abs(CM.wrapDeg(yawOfCam(W) - y0)) > 20 and moved < 0.05, moved)
+  check("FW: no errors", cam.stats.errors == 0, cam.stats.errors)
+
+  local tries = 0
+  local W2, cam2 = start(function() tries = tries + 1 error("no such function") end)
+  withEnv(W2, function() cam2.Toggle("key") end)
+  frames(W2, 1.5)
+  check("FW: plugin not there -> one try, the camera goes on without errors",
+        tries == 1 and cam2.stats.errors == 0 and cam2.stats.writes > 10, tries)
+end
+
 print = savedPrint
 print(string.format("utpp_camera CET load test: %d passed, %d failed", results.pass, results.fail))
 assert(results.fail == 0, "utpp_camera CET load test failed")

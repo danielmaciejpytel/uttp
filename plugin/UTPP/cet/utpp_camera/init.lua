@@ -414,6 +414,15 @@ function M.InsideHideRelease(why)
   if not M.insideHide.on then return false end
   return insideHideOff(why)
 end
+-- Frame warping (the separate AimWarp plugin, when it is installed) turns the finished picture: it has to turn this camera about
+-- its pivot, not about the eye. Told every frame: the eye from the pivot along the camera's right / forward / up axes (m).
+function M.TellOrbit(res)
+  if M.orbitUnavailable or res.pivot == nil then return end
+  if not pcall(function()
+    local arm = CM.qrot(CM.qconj(res.q), CM.sub(res.world, res.pivot))
+    Game.AimWarpOrbit(arm.x, arm.y, arm.z)
+  end) then M.orbitUnavailable = true end
+end
 
 -- Separate from the debounced script TPP state: a per-frame native write veto.
 -- No cached acknowledgement: false must always revoke a stale positive heartbeat.
@@ -4840,6 +4849,7 @@ if type(registerForEvent) == "function" then
           end)
           if okW then
             poseWriteSucceeded = true
+            if kind == "orbit" then M.TellOrbit(res) end
             poseWriteCamera = G.use
             M.stats.writes = M.stats.writes + 1
             -- kept for M.OnBodyStep (exact rewrite after utpp_bodyturn requested its step in this frame)
