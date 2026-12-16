@@ -236,6 +236,12 @@ int PickClip(const std::string& aStatus)
     return p == std::string::npos ? -1 : std::atoi(aStatus.c_str() + p + 10);
 }
 
+double StatusNumber(const std::string& aStatus, const char* aKey)
+{
+    const size_t p = aStatus.find(aKey);
+    return p == std::string::npos ? -1.0 : std::atof(aStatus.c_str() + p + std::strlen(aKey));
+}
+
 constexpr uint64_t kRigPtr = 0x1234567800ull;
 
 motionhost::FeedInput StandFeed()
@@ -273,6 +279,7 @@ std::vector<Frame> Replay(const std::vector<Row>& aRows, const Db& aDb)
     out.reserve(aRows.size());
     uint64_t seq = 0;
     const Row* prev = nullptr;
+    double trips = StatusNumber(motiondriver::Status(), " budgetTrips=");
     for (const Row& r : aRows)
     {
         motionhost::FeedInput f = StandFeed();
@@ -318,6 +325,13 @@ std::vector<Frame> Replay(const std::vector<Row>& aRows, const Db& aDb)
         fr.applied = motiondriver::ApplyToSnapshot(s);
         fr.pose.assign(s.pose, s.pose + size_t(aDb.bones) * 7);
         const std::string status = motiondriver::Status();
+        // a slow machine: the driver pauses the motion pose, so the steps measured in this replay are the pause, not the dodge
+        if (const double n = StatusNumber(status, " budgetTrips="); n != trips)
+        {
+            trips = n;
+            std::printf("INFO reason=budget: the feed budget tripped at t=%.3f (feedP95us=%.1f budget=%.0f), this replay has a pause of the motion pose\n",
+                        static_cast<double>(r.t), StatusNumber(status, " feedP95us="), StatusNumber(status, " budget="));
+        }
         fr.under = PickClip(status);
         const size_t modeAt = status.find(" mode=");
         fr.mode = modeAt == std::string::npos ? -1 : std::atoi(status.c_str() + modeAt + 6);
