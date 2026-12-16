@@ -4853,17 +4853,18 @@ end
 
 -- frame warping support: the separate plugin is told the pivot arm of the third person camera, in the camera's own axes
 do
-  local function start(orbit)
+  local function start(orbit, height)
     local W = makeWorld()
     W.env.Game.AimWarpOrbit = orbit
+    W.env.Game.AimWarpOrbitHeight = height
     loadCore(W)
     local cam = loadCamera(W)
     withEnv(W, function() W.handlers.onInit() end)
     frames(W, 1.0)
     return W, cam
   end
-  local calls, arm = 0, nil
-  local W, cam = start(function(x, y, z) calls = calls + 1 arm = { x = x, y = y, z = z } end)
+  local calls, arm, over = 0, nil, nil
+  local W, cam = start(function(x, y, z) calls = calls + 1 arm = { x = x, y = y, z = z } end, function(h) over = h end)
   check("FW: nothing told in first person", calls == 0, calls)
   withEnv(W, function() cam.Toggle("key") end)
   frames(W, 1.5)
@@ -4873,6 +4874,7 @@ do
   check("FW: the eye is behind the pivot", a0 ~= nil and a0.y < -0.5 and a0.y > -10, a0 and a0.y)
   frames(W, 0.5, 60, function() action(W, "CameraMouseX", -50) end)
   frames(W, 0.5)
+  check("FW: the pivot's height over V's feet", over ~= nil and over > 1.3 and over < 1.8, over)
   check("FW: told once per camera write", calls > n0 and calls - n0 == cam.stats.writes - w0, calls - n0)
   local moved = math.sqrt((arm.x - a0.x) ^ 2 + (arm.y - a0.y) ^ 2 + (arm.z - a0.z) ^ 2)
   check("FW: the arm turns with the camera", math.abs(CM.wrapDeg(yawOfCam(W) - y0)) > 20 and moved < 0.05, moved)
