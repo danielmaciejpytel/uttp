@@ -897,11 +897,18 @@ void OffIdentityCase(Rt& rt, const FeedFile& aF)
     RestoreDefaults();
     std::string why;
     Check(DefaultsInStatus(why), "A7 OFF-ID " + aF.name + ": defaults asserted from Status() before the case", why);
+    const std::string tripsBefore = StatusField(motiondriver::Status(), "budgetTrips=");
     const Run on = RunOnFeed(rt, aF);
     const std::string btAfter = StatusField(motiondriver::Status(), "btSwitch=");
     Check(btAfter == "1", "A7 OFF-ID " + aF.name + ": the body turn drove during the run (btSwitch=1 on its last Step)", "btSwitch=" + btAfter);
     motiondriver::SetH2Guard(false);
     const Run off = RunOnFeed(rt, aF);
+    // a slow machine: the driver pauses the motion pose in one of the two runs, so the frames that differ are the pause, not the guard
+    const std::string after = motiondriver::Status();
+    if (StatusField(after, "budgetTrips=") != tripsBefore)
+        std::printf("INFO reason=budget: the feed budget tripped in %s (budgetTrips %s -> %s, feedP95us=%s budget=%s), its runs have a pause of the motion pose\n",
+                    aF.name.c_str(), tripsBefore.c_str(), StatusField(after, "budgetTrips=").c_str(), StatusField(after, "feedP95us=").c_str(),
+                    StatusField(after, "budget=").c_str());
     RestoreDefaults();
     size_t diff = 0, first = SIZE_MAX, stepped = 0;
     for (size_t i = 0; i < on.out.size() && i < off.out.size(); ++i)
