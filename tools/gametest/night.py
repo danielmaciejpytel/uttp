@@ -3969,8 +3969,9 @@ class Night:
                     rejected=ch['rejected'])
         if ch['heading'] is None:
             info['result'] = 'no heading'
+            blocks = ', '.join(f'{r["offset"]:+.0f} deg {r["by"]} at {r["along_m"]} m' for r in ch['rejected'][:3])
             self.log(f'[clear] {where}: no camera heading keeps the {ch["route_m"]} m route clear by layout '
-                     f'(first blocks: {", ".join(f"{r["offset"]:+.0f} deg {r["by"]} at {r["along_m"]} m" for r in ch["rejected"][:3])}) '
+                     f'(first blocks: {blocks}) '
                      '-> look-ahead walk')
             return False
         if ch['offset']:
