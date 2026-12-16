@@ -3,7 +3,7 @@
 // The CET registry applies every option; utpp_core syncs these values both ways through utpp_modsettings_bridge.reds.
 // Without the Mod Settings framework the class is unused and the options stay in the Native Settings tab.
 // Defaults equal the registry's, except options with a negative default (redscript has no negative initializer): their
-// class default is 0 (marked below), which Mod Settings' "Restore defaults" shows; the first sync pushes the CET value.
+// class default is a placeholder off the step (marked below); utpp_core puts the real default in its place.
 
 // animation.pack: 0 = utpp, 1 = game
 public enum UTPPMS_animation_pack {
@@ -184,8 +184,8 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.min", "-0.5")
   @runtimeProperty("ModSettings.max", "1.0")
   @runtimeProperty("ModSettings.step", "0.01")
-  // class default 0.0 instead of the registry default -0.35 (redscript: no negative initializer)
-  public let camera_height: Float = 0.0;
+  // class default 0.004 instead of the registry default -0.35 (redscript: no negative initializer)
+  public let camera_height: Float = 0.004;
 
   // camera.sens
   @runtimeProperty("ModSettings.mod", "Ultimate Third Person")
@@ -365,7 +365,7 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.category.order", "2")
   @runtimeProperty("ModSettings.order", "29")
   @runtimeProperty("ModSettings.displayName", "Straighter posture with a gun")
-  @runtimeProperty("ModSettings.description", "V stands and moves with a straighter back and neck while a two-handed handgun, rifle, shotgun, SMG or other long gun is ready or aimed. One-handed aiming, crouching and reloading stay as they are. Off (default) = the weapon's own posture, leaning into the gun. No effect with the Game Animations pack.")
+  @runtimeProperty("ModSettings.description", "V stands and moves with a straighter back and neck while a two-handed handgun, rifle, shotgun, SMG or other long gun is ready or aimed, and does not fold over the gun when starting to run. With \"Keep leg stance when drawing a gun\" on, the feet of a moving V also stay on the ground with any gun in hand. Crouching and reloading stay as they are. Off (default) = the weapon's own posture, leaning into the gun. No effect with the Game Animations pack.")
   public let mm_uprightPosture: Bool = false;
 
   // body.heightMale

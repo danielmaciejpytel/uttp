@@ -7,8 +7,8 @@
 // stretches. The guard keeps the local translation DIRECTION of every bone on a fixed list and limits only its LENGTHENING beyond V's own
 // length:
 //   - ratio <= 1 + kInnerBand: untouched (bit for bit). Every shortening is untouched as well: authored clips compress the spine on purpose
-//     (motion matching landings Spine1 .. Spine3 about -25 %, the fists guard Spine3 0.81 .. 0.93, the -9 % Neck1 / Head dip at a release
-//     start), so a squash is never a rig fault;
+//     (landings Spine1 .. Spine3 about -25 %, the fists guard Spine3 0.81 .. 0.93), so a squash is left alone here. The host pose, whose
+//     database has shorter bones, gets V's lengths where it is made (mm/HostBodyLengths.hpp);
 //   - above it a soft knee (tanh) whose asymptote is kHardBand: ratio 1 + inner + (hard - inner) tanh((r - 1 - inner) / (hard - inner)),
 //     continuous with slope 1 at the inner edge, never beyond the hard band.
 // Band choice (the capture below): outside the game's vault / slide releases no listed bone is ever longer than x1.094 (melee clips

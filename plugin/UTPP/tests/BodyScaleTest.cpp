@@ -93,6 +93,7 @@ static void Ways()
         while (d.Factor() != 1.0f && t < 2.0f)
             d.Step({true, true, true, size}, dt), t += dt;
         Check(t <= kQuickRestSeconds + 2.0f * dt, "ragdoll: the game's size within the quick way");
+        Check(fps < 60 || t <= 0.0505f, "ragdoll: the game's size before the engine asks for the pose again");
         Driver v;
         Check(v.Step({true, true, false, size}, dt) == 1.0f, "the view opens inside a vehicle: the game's size");
         Driver m;

@@ -34,6 +34,19 @@ assert(not M.PoseWriteTppWanted(T, false, true, nil, true, {}, true), "missing p
 assert(not M.PoseWriteTppWanted(T, true, true, {}, true, {}, true), "menu/photo veto still wins on foot")
 assert(not M.PoseWriteTppWanted(T, false, false, {}, true, {}, true), "camera unavailable veto still wins on foot")
 assert(not M.PoseWriteTppWanted({state="leaving",want=false}, false, true, {}, true, {}, true), "state veto still wins on foot")
+-- an entry to third person: allowed with the first written camera frame, with the same vetoes; not before and not on the way out
+local E = {state = "entering", want = true}
+assert(M.PoseWriteTppWanted(E, false, true, {}, false, {}), "the pull-back of an entry shows V's pose")
+assert(not M.PoseWriteTppWanted({state = "entering", want = false}, false, true, {}, false, {}), "entry given up")
+assert(not M.PoseWriteTppWanted(E, true, true, {}, false, {}) and not M.PoseWriteTppWanted(E, false, false, {}, false, {})
+  and not M.PoseWriteTppWanted(E, false, true, nil, false, {}) and not M.PoseWriteTppWanted(E, false, true, {}, true, {}), "entry: the other vetoes")
+for _, command in ipairs({"fpp_on", "cam_off", "rep_off"}) do
+  assert(not M.PoseWriteTppWanted(E, false, true, {}, false, {command}), "entry: command veto " .. command)
+end
+for _, state in ipairs({"rep_wait", "leaving", "settle", "fpp"}) do
+  assert(not M.PoseWriteTppWanted({state = state, want = true}, false, true, {}, false, {}), "no write in " .. state)
+end
+assert(M.PoseWriteDeniedReason(E, false, true, {}, false, true) == nil)
 -- diagnostic: which clause vetoed
 assert(M.PoseWriteDeniedReason(T, false, true, {}, false, true) == nil and M.PoseWriteDeniedReason(T, false, true, {}, true, true) == nil)
 assert(M.PoseWriteDeniedReason(T, false, true, {}, true, false) == "held(mounted)")

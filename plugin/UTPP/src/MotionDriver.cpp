@@ -3684,6 +3684,28 @@ void OnDisarmed()
     g_slideHandling.store(false, std::memory_order_release); // disarmed: no Step will refresh it, the game owns the slide again
 }
 
+void Preload()
+{
+    static std::atomic<bool> s_off{false}; // a failed early start is left to Step, which has the fault guard
+    if (s_off.load(std::memory_order_relaxed))
+        return;
+    try
+    {
+        std::unique_lock lock(g_m, std::try_to_lock); // a running Step or worker: the next frame
+        if (!lock.owns_lock() || !g_enabled || g_faulted || g_rig == 0)
+            return;
+        EmitLoadDoneLocked();
+        const int32_t known = integ::KnownBody(); // -1 from a detach to the next report
+        if (known < 0 || (known == kBodyMan ? Body::Man : Body::Woman) != g_body)
+            return;
+        MaybeLoadLocked();
+    }
+    catch (...)
+    {
+        s_off.store(true, std::memory_order_relaxed);
+    }
+}
+
 namespace
 {
 // UTPP-MOTION SEAM trav ---------------------------------------------------------------------------------------------------
@@ -3923,7 +3945,7 @@ motionpose::OverlayFrameInputs FrameInputsLocked(const Bundle& b, const motion::
     in.bodyWoman = b.body == Body::Woman;
     // Male V: same relaxed-1H idle stance policy as the female V (offline ablation 2026-11-06), without the feminine shoulder pass.
     in.maleIdlePistolStance = b.body == Body::Man;
-    in.uprightPosture = g_uprightPosture;
+    in.uprightPosture = in.hipsFollowClip = in.readyLeanLimit = g_uprightPosture;
     in.bodyScale = bodyscale::Applied();
     in.keepStanceOnDraw = g_keepStanceOnDraw; // Pistol1H / Pistol2H / Rifle standing idle (Relaxed / Ready / Aim) keeps the locomotion lower body (both bodies)
     // Pistol1H / Relax / standing idle scope and movement/aim continuity use existing pose weights.

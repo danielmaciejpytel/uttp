@@ -892,6 +892,52 @@ int main(int argc, char** argv)
         (void)motiondriver::SetWeaponAction(0);
     }
 
+    // ---- 8i. Preload (every frame of the plugin): the reported body loads without a feed; nothing without an armed rig, a reported body or
+    // with the driver off; a body change during a load keeps the installed bundle.
+    {
+        const auto preload = [&](int aWantBody, int aWantLoads, const char* aWhat) {
+            const auto before = motiondriver::Loads();
+            motiondriver::Preload();
+            motiondriver::WaitLoader();
+            motiondriver::Preload(); // a second call starts nothing
+            motiondriver::WaitLoader();
+            int32_t b = -1;
+            const bool have2 = motiondriver::LoadedBody(b);
+            Check(have2 && b == aWantBody && motiondriver::Loads() == before + static_cast<unsigned long long>(aWantLoads), aWhat,
+                  std::to_string(b) + " loads " + std::to_string(motiondriver::Loads() - before));
+        };
+        motiondriver::SetRigBody(1);
+        preload(1, 1, "8i a body switch loads the new body without a Step");
+        motiondriver::SetRigBody(0);
+        motiondriver::SetRigBody(-1);
+        preload(1, 0, "8i no report of a body: no load");
+        motiondriver::SetRigBody(0);
+        motiondriver::SetEnabled(false);
+        preload(1, 0, "8i switched off: no load");
+        motiondriver::SetEnabled(true);
+        motiondriver::OnDisarmed();
+        preload(1, 0, "8i disarmed: no load");
+        motiondriver::OnArmed(kRigPtr, rw.hashes, rw.parents);
+        preload(0, 1, "8i armed again: the body loads");
+        motiondriver::TestWorkerPause(true);
+        motiondriver::SetRigBody(1);
+        const auto before = motiondriver::Loads();
+        motiondriver::Preload();
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+        while (!motiondriver::TestWorkerBlocked() && std::chrono::steady_clock::now() < deadline)
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        const bool blocked = motiondriver::TestWorkerBlocked();
+        motiondriver::SetRigBody(0);
+        motiondriver::TestWorkerResume();
+        motiondriver::TestWorkerPause(false);
+        motiondriver::WaitLoader();
+        Check(blocked, "8i the load of the other body runs", std::to_string(motiondriver::Loads() - before));
+        preload(0, 0, "8i back to the first body during a load: its bundle stays");
+        motiondriver::OnArmed(kRigPtr, rw.hashes, rw.parents);
+        n = RunFrames(10, kRigPtr, rw, 0, 0, finite, mapOk);
+        Check(n == 10 && finite && mapOk, "8i motion pose of the woman afterwards", std::to_string(n));
+    }
+
     // ---- 8b. commit A handovers on a snapshot with the v2 game bones (MarkedSnapshot maps to no v2 bone, so it never blends):
     // toggle off -> v2 -> v1 handover, toggle on -> v1 -> v2 hand-in, both over kDefaultHardOutTime of feed time.
     {

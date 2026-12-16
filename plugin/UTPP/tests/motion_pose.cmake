@@ -60,10 +60,11 @@ utpp_test_exe(utpp_mm_overlay_switch_test tests/OverlaySwitchTest.cpp src/mm/Mot
 add_test(NAME utpp_mm_overlay_switch_test COMMAND utpp_mm_overlay_switch_test ${UTPP_POSEV2_TEST_ARGS})
 # Upright posture with a drawn gun (mm.uprightPosture, off by default): posture, barrel, untouched states and the option fade on both bodies.
 # Mutations: 1 = never runs, 2 = head and arms not held, 3 = no fade of the option, 4 = stays in a reload, 5 = the pitch of a level segment is
-# trusted, 6 = the neck follows the spine too far, 7 = no rate limit; each must report a [FAIL] line.
+# trusted, 6 = the neck follows the spine too far, 7 = no rate limit, 8 = the weapon pose moves the hips of a moving V, 9 = the lean of the Ready
+# pose is not allowed for; each must report a [FAIL] line.
 utpp_test_exe(utpp_mm_upright_test tests/UprightPostureTest.cpp src/mm/UprightPosture.hpp src/mm/MotionPose.hpp)
 add_test(NAME utpp_mm_upright_test COMMAND utpp_mm_upright_test ${UTPP_POSEV2_TEST_ARGS})
-foreach(_m 1 2 3 4 5 6 7)
+foreach(_m 1 2 3 4 5 6 7 8 9)
   utpp_test_exe(utpp_mm_upright_mut${_m} tests/UprightPostureTest.cpp src/mm/UprightPosture.hpp src/mm/MotionPose.hpp DEFS UTPP_UPRIGHT_MUTATION=${_m})
   add_test(NAME utpp_mm_upright_mut${_m} COMMAND utpp_mm_upright_mut${_m} ${UTPP_POSEV2_TEST_ARGS})
   set_tests_properties(utpp_mm_upright_mut${_m} PROPERTIES PASS_REGULAR_EXPRESSION "\\[FAIL\\]")

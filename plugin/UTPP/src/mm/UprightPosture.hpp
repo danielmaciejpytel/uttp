@@ -23,6 +23,7 @@ inline constexpr float kPistolTrunkDeg = 8.0f, kPistolNeckDeg = 14.0f;
 inline constexpr float kRifleTrunkDeg = 5.0f, kRifleNeckDeg = 8.0f;
 inline constexpr float kFadeSeconds = 0.25f; // the option switched on / off, a traversal clip: 0 <-> 1
 inline constexpr float kTurnRateDeg = 150.0f; // deg/s, largest change of a turn (fast clips, weapon state changes)
+inline constexpr float kReadyTrunkMaxDeg = 15.0f, kReadyNeckMaxDeg = 20.0f; // largest turns of the lean limit in Ready
 inline constexpr float kPitchValidRise = 0.2f; // share of a segment's length that points up: full turn from here, none at 0
 
 struct Bones
@@ -57,10 +58,19 @@ inline Bones FindBones(int aCount, NameOf&& aName)
 struct Caps
 {
     float trunkDeg = 0.0f, neckDeg = 0.0f;
+    // Lean limit: the share of the standing Ready poses in the composition and the forward pitch those poses were made with.
+    float readyShare = 0.0f, readyTrunkDeg = 0.0f, readyNeckDeg = 0.0f;
+};
+
+// Forward pitch of the authored standing Ready poses, per weapon (Pistol2H, Rifle) and idle / moving.
+struct ReadyLean
+{
+    float trunkDeg[2][2] = {}, neckDeg[2][2] = {};
+    bool have[2][2] = {};
 };
 
 // Caps of the composed weapon poses (weights of the crossfade; an empty composition gives 0).
-inline Caps CapsOf(const ov::OverlayMachine& aMachine)
+inline Caps CapsOf(const ov::OverlayMachine& aMachine, const ReadyLean* aLean = nullptr)
 {
     Caps c;
     float sum = 0.0f;
@@ -80,9 +90,14 @@ inline Caps CapsOf(const ov::OverlayMachine& aMachine)
             c.trunkDeg += w * kPistolTrunkDeg, c.neckDeg += w * kPistolNeckDeg;
         else if (o == ov::PoseOverlay::Rifle)
             c.trunkDeg += w * kRifleTrunkDeg, c.neckDeg += w * kRifleNeckDeg;
+        const int gun = o == ov::PoseOverlay::Pistol2H ? 0 : o == ov::PoseOverlay::Rifle ? 1 : -1;
+        if (aLean && gun >= 0 && a == ov::AimState::Ready && aLean->have[gun][moving])
+            c.readyShare += w, c.readyTrunkDeg += w * aLean->trunkDeg[gun][moving], c.readyNeckDeg += w * aLean->neckDeg[gun][moving];
     }
+    if (c.readyShare > 0.0f)
+        c.readyTrunkDeg /= c.readyShare, c.readyNeckDeg /= c.readyShare;
     if (sum > 0.0f)
-        c.trunkDeg /= sum, c.neckDeg /= sum;
+        c.trunkDeg /= sum, c.neckDeg /= sum, c.readyShare /= sum;
     return c;
 }
 
@@ -133,7 +148,7 @@ inline bool Apply(const ov::Skeleton& aSk, const Bones& aB, const ov::Pose& aRef
 #endif
     if (!aB.Valid() || !(w > 0.0f))
         return false;
-    const bool capped = aCaps.trunkDeg > 1e-3f || aCaps.neckDeg > 1e-3f;
+    const bool capped = aCaps.trunkDeg > 1e-3f || aCaps.neckDeg > 1e-3f || aCaps.readyShare > 1e-3f;
     if (!capped && !(aState.have && (aState.trunkDeg != 0.0f || aState.neckDeg != 0.0f)))
     {
         aState = State{true};
@@ -149,13 +164,25 @@ inline bool Apply(const ov::Skeleton& aSk, const Bones& aB, const ov::Pose& aRef
         return false;
     const float trunkShare = PitchShare(p[aB.hips], p[aB.neck1]) * PitchShare(rp[aB.hips], rp[aB.neck1]);
     const float neckShare = PitchShare(p[aB.neck], p[aB.neck1]) * PitchShare(rp[aB.neck], rp[aB.neck1]);
-    const float wantTrunk = std::clamp(aOut.trunkExcessDeg, 0.0f, aCaps.trunkDeg) * trunkShare;
+    float wantTrunk = std::clamp(aOut.trunkExcessDeg, 0.0f, aCaps.trunkDeg) * trunkShare;
+    // Ready adds the lean of its stance to that of the clip, and a run start leans far already: V folded over the gun. The trunk and the
+    // neck may lean as far as the clip or as the Ready pose, whichever is more, not the sum. Standing, this rule turns nothing.
+#if defined(UTPP_UPRIGHT_MUTATION) && UTPP_UPRIGHT_MUTATION == 9
+    const float allowT = 0.0f, allowN = 0.0f; // mutation 9: the Ready pose's own lean is not allowed for
+#else
+    const float allowT = std::fmax(aCaps.readyTrunkDeg - PitchDeg(rp[aB.hips], rp[aB.neck1]), 0.0f);
+    const float allowN = std::fmax(aCaps.readyNeckDeg - PitchDeg(rp[aB.neck], rp[aB.neck1]), 0.0f);
+#endif
+    if (aCaps.readyShare > 1e-3f)
+        wantTrunk = std::fmax(wantTrunk, aCaps.readyShare * std::clamp(aOut.trunkExcessDeg - allowT, 0.0f, kReadyTrunkMaxDeg) * trunkShare);
     // the neck segment follows the spine turn: what is left of its excess, or back to the smaller bend of both poses
 #if defined(UTPP_UPRIGHT_MUTATION) && UTPP_UPRIGHT_MUTATION == 6
-    const float wantNeck = std::clamp(aOut.neckExcessDeg - wantTrunk, 0.0f, aCaps.neckDeg) * neckShare; // mutation 6: follows the spine too far
+    float wantNeck = std::clamp(aOut.neckExcessDeg - wantTrunk, 0.0f, aCaps.neckDeg) * neckShare; // mutation 6: follows the spine too far
 #else
-    const float wantNeck = std::clamp(std::fmax(aOut.neckExcessDeg, 0.0f) - wantTrunk, -wantTrunk, aCaps.neckDeg) * neckShare;
+    float wantNeck = std::clamp(std::fmax(aOut.neckExcessDeg, 0.0f) - wantTrunk, -wantTrunk, aCaps.neckDeg) * neckShare;
 #endif
+    if (aCaps.readyShare > 1e-3f)
+        wantNeck = std::fmax(wantNeck, aCaps.readyShare * std::fmin(std::fmax(aOut.neckExcessDeg, 0.0f) - allowN - wantTrunk, kReadyNeckMaxDeg) * neckShare);
     float step = std::isfinite(aDt) && aDt > 0.0f ? kTurnRateDeg * std::fmin(aDt, 0.1f) : 0.0f;
 #if defined(UTPP_UPRIGHT_MUTATION) && UTPP_UPRIGHT_MUTATION == 7
     step = 1e3f; // mutation 7: no rate limit

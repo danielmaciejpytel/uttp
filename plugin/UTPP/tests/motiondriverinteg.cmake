@@ -117,6 +117,25 @@ utpp_test_exe(utpp_body_height_host_test tests/BodyHeightHostTest.cpp ${UTPP_MOT
 foreach(_body woman man)
     add_test(NAME utpp_body_height_host_${_body} COMMAND utpp_body_height_host_test "${_utpp_mdmotion_data_native}" "${UTPP_MMDB_TEST_FILE}" ${_body})
 endforeach()
+# Bone lengths of the host pose (tests/HostBodyLengthsTest.cpp) with the full host database: its subset already has the female lengths.
+# Mutant 1 = the database's own skeleton is shown, 2 = its own step rate on the male body's shorter legs (the planted feet slide).
+utpp_test_exe(utpp_host_body_lengths_test tests/HostBodyLengthsTest.cpp ${UTPP_MOTION_TRAV_OBJS}
+    DEFS WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE UTPP_MOTION_DRIVER_TEST_TRAV LIBS bcrypt)
+foreach(_body woman man)
+    add_test(NAME utpp_host_body_lengths_${_body} COMMAND utpp_host_body_lengths_test "${_utpp_mdmotion_data_native}" "${UTPP_MMDB_FULL_TEST_FILE}" ${_body})
+endforeach()
+utpp_test_exe(utpp_host_body_lengths_mut1 tests/HostBodyLengthsTest.cpp src/MotionHost.cpp src/MotionDriver.cpp
+    DEFS WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE UTPP_MOTION_DRIVER_TEST_TRAV UTPP_HOST_LENGTHS_MUTATION=1 LIBS bcrypt)
+add_test(NAME utpp_host_body_lengths_mut1 COMMAND utpp_host_body_lengths_mut1 "${_utpp_mdmotion_data_native}" "${UTPP_MMDB_FULL_TEST_FILE}" man)
+set_tests_properties(utpp_host_body_lengths_mut1 PROPERTIES PASS_REGULAR_EXPRESSION "FAIL standing, released and back: V keeps the bone lengths")
+utpp_test_exe(utpp_host_body_lengths_mut2 tests/HostBodyLengthsTest.cpp src/MotionHost.cpp src/MotionDriver.cpp
+    DEFS WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE UTPP_MOTION_DRIVER_TEST_TRAV UTPP_HOST_LENGTHS_MUTATION=2 LIBS bcrypt)
+add_test(NAME utpp_host_body_lengths_mut2 COMMAND utpp_host_body_lengths_mut2 "${_utpp_mdmotion_data_native}" "${UTPP_MMDB_FULL_TEST_FILE}" man)
+set_tests_properties(utpp_host_body_lengths_mut2 PROPERTIES PASS_REGULAR_EXPRESSION "FAIL planted feet of the host pose hold")
+# Entry to third person (tests/ThirdPersonEntryHostTest.cpp): the whole pose on the first frame.
+utpp_test_exe(utpp_third_person_entry_host_test tests/ThirdPersonEntryHostTest.cpp ${UTPP_MOTION_TRAV_OBJS}
+    DEFS WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE UTPP_MOTION_DRIVER_TEST_TRAV LIBS bcrypt)
+add_test(NAME utpp_third_person_entry_host_test COMMAND utpp_third_person_entry_host_test "${_utpp_mdmotion_data_native}" "${UTPP_MMDB_FULL_TEST_FILE}")
 # Facing while a ground dodge clip plays (tests/DodgeFacingHostTest.cpp, real host + driver, the baked Female dodge clips): the body yaw
 # commands hold under the clip, the turn resumes after the hand-back; test baseline and shipped option sets at 30 / 60 / 144 Hz.
 # Mutant DODGE_FACING 1 = the body keeps turning, 2 = the orientation warp keeps running under the clip; each MUST print its FAIL line.

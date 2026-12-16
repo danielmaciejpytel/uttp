@@ -487,7 +487,7 @@ function M.AimPointEnabled() return CM.AIM_POINT.enabled == true end
 -- held = vehicle camera hold: it vetoes while V is mounted (the game's seated pose is wanted), not after the unmount
 -- (onFoot, optional, default unchanged): then the MM pose write is allowed again during the rest of the exit hold.
 function M.PoseWriteTppWanted(T, freeze, camOK, res, held, commands, onFoot)
-  if not T or T.state ~= "tpp" or T.want ~= true or freeze or not camOK or res == nil or (held and onFoot ~= true) then return false end
+  if not T or (T.state ~= "tpp" and T.state ~= "entering") or T.want ~= true or freeze or not camOK or res == nil or (held and onFoot ~= true) then return false end
   for _, command in ipairs(commands or {}) do
     if command == "fpp_on" or command == "cam_off" or command == "rep_off" then return false end
   end
@@ -509,7 +509,7 @@ end
 -- diagnostic: which clause of PoseWriteTppWanted vetoes the write ("ok" when none; "command" = a command veto)
 function M.PoseWriteDeniedReason(T, freeze, camOK, res, held, onFoot)
   if not T then return "noT" end
-  if T.state ~= "tpp" then return "state=" .. tostring(T.state) end
+  if T.state ~= "tpp" and T.state ~= "entering" then return "state=" .. tostring(T.state) end
   if T.want ~= true then return "want=false" end
   if freeze then return "freeze" end
   if not camOK then return "camNotOK" end
@@ -4696,7 +4696,8 @@ if type(registerForEvent) == "function" then
       if res == nil and not freeze then M.InsideHideRelease("camera inactive") end -- (C2)
       if res == nil and not freeze then CM.aimPointReset(M.apt) end -- no stale crosshair point P
       -- Revoke before a camera handoff. Positive permission is renewed only
-      -- after the update actually wrote a full TPP camera pose, never entering/leaving/FPP.
+      -- after the update actually wrote a TPP camera pose, the pull-back of an entry included (V's body is in view); never while
+      -- waiting for the rep, leaving, settling or in FPP.
       local poseWriteTpp = M.PoseWriteTppWanted(M.T, freeze, camOK, res, vh.held, cmds, vh.onFoot)
       -- diagnostic: which clause vetoes the write; one line per change, only during a vehicle hold or within 3 s after it
       do

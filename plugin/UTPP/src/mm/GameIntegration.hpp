@@ -285,6 +285,14 @@ private:
     bool m_hard = false;
 };
 
+// The previous feed was first person (its gate carried kGateTppInactive) and this feed shows V's body in third person: nothing of the body
+// was on screen, so there is no pose to fade from. Asks the effective gate: an entry in a jump, a strike or while aiming keeps a masked
+// reason in the raw gate. 0xFFFFFFFF = no feed since the reset (a save load has its own pose).
+inline bool FillOnThirdPersonEntry(uint32_t aGatePrev, uint32_t aEffGate, bool aTpp)
+{
+    return aTpp && aEffGate == 0 && aGatePrev != 0xFFFFFFFFu && (aGatePrev & kGateTppInactive) != 0;
+}
+
 // 0.5.6: PsmBlock diagnostic detail. scripts/utpp.reds 0.5.6 puts PSM.LocomotionDetailed + 1 into bits 16..23 when
 // kPsmDetailed is set (only then, so an older DLL still sees a non-zero mask exactly when it did before). The native
 // side strips these bits before the gate (PsmBlockBits) and keeps them for the trace (PsmDetailOf: -1 = not reported).

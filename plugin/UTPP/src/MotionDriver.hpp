@@ -626,6 +626,9 @@ void OnArmed(uint64_t aRig, const std::vector<uint64_t>& aGameHashes, const std:
 // v1 re-arm keep (MotionHooks::armedKeep): new rig and bone map, running state kept.
 void OnArmedKeep(uint64_t aRig, const std::vector<uint64_t>& aGameHashes, const std::vector<int16_t>& aGameParents);
 void OnDisarmed();
+// Every frame: starts loading the animations of V's body as soon as the body is known, not with the first locomotion feed (which a save load
+// sends only once the view is open). Nothing while disarmed, switched off or when the body is unchanged; never waits.
+void Preload();
 // aRaw = Feed's unconditioned input (6.10: raw locoState / psmBlock). True = a v2 pose is ready for this feed.
 bool Step(const motionhost::FeedInput& aRaw, uint32_t aEffGate, float aDt);
 // commit A: the v2 frame of the last Step for the v1 leg tail (false = layout differs from v1 -> v2 yields this feed).

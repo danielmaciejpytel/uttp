@@ -43,6 +43,7 @@
 #include "mm/BodyScale.hpp"
 #include "mm/FootLocker.hpp"
 #include "mm/GameIntegration.hpp"
+#include "mm/HostBodyLengths.hpp"
 #include "mm/MeleeFullBody.hpp" // melee full body (2026-11-09)
 #include "mm/MovingPlatform.hpp" // moving platform (elevator) feed conditioning
 #include "mm/VaultShoulder.hpp" // vault shoulder limiter (2026-11-15)
@@ -312,6 +313,7 @@ bt::TargetLatch g_latch;         // 0.3.1: world target held during a turn (no c
 
 // Phase 5.3 (0.3.3): offset root (visual body lags the capsule, spring back) and capsule acceleration matching.
 OffsetRoot g_offsetRoot;
+mm::hostlengths::HostLengths g_hostLengths; // bone lengths of V's body for the host matcher pose
 bool g_offsetRootOn = true;      // kill switch UTPPSetMMOffsetRoot (default on); off = 0.3.2 pose path
 OffsetRootConfig g_offsetCfg = []
 {
@@ -1531,6 +1533,8 @@ bool InitMatcherLocked()
     }
     if (ok)
         g_offsetRoot.Init(g_db, g_cfg.firstBodyBone, EffectiveOffsetCfgLocked()); // optional: failure = 0.3.2 pose path
+    if (ok)
+        (void)g_hostLengths.Init(g_db); // optional: failure = the database's own bone lengths
     {
         // leg chains for the body height stage (animation thread); an invalid rig leaves the stage without effect
         bodyheight::LegRig legRig;
@@ -2142,18 +2146,29 @@ std::span<const BoneTransform> BlendAirLandToGroundLocked(std::span<const BoneTr
     return {g_airLandGroundOutput.data(), g_airLandGroundBones};
 }
 
+// The host matcher's pose with the bone lengths of V's body (mm/HostBodyLengths.hpp). The matcher keeps its own skeleton for its search.
+std::span<const BoneTransform> HostBodyPoseLocked()
+{
+    const std::span<const BoneTransform> raw(g_matcher.Output().bones);
+#if defined(UTPP_HOST_LENGTHS_MUTATION) && UTPP_HOST_LENGTHS_MUTATION == 1
+    return raw; // mutation 1: the database's own skeleton
+#else
+    return g_hostLengths.Apply(raw, integ::KnownBody());
+#endif
+}
+
 // The pose PublishLocked writes: the output of the last leg-pipeline stage that runs (the only selector of the published pose).
 std::span<const BoneTransform> PipelineOutputLocked()
 {
     if (g_bootPending && g_bootShown) // load pose before the first feed: the seed reset the leg stages (identity outputs) - the matcher's own pose
-        return std::span<const BoneTransform>(g_matcher.Output().bones);
+        return HostBodyPoseLocked();
     if (!g_legPipelineOutput.empty())
         return g_legPipelineOutput;
     return g_footLock.Ready()                         ? g_footLock.Output()
            : g_chestOut                               ? std::span<const BoneTransform>(g_chestPose) // B2 strafe S2
            : (g_stanceOn && g_stanceGuard.Ready() && !g_stanceAirBypassed) ? g_stanceGuard.Output()
            : (g_offsetRootOn && g_offsetRoot.Ready()) ? g_offsetRoot.Output()
-                                                      : std::span<const BoneTransform>(g_matcher.Output().bones);
+                                                      : HostBodyPoseLocked();
 }
 
 void PublishLocked(float aWeight)
@@ -4882,6 +4897,7 @@ void Feed(const FeedInput& aRawIn)
     }
     else
         g_getUpBaseSeen = false;
+    bool entryFill = false; // entry to third person: decided here (g_gatePrev is overwritten below), filled at the weight update
     // vehicle batch W1 P2: exit hand-in only where MM keeps the body (open / held gate, TPP): weight 1 on this very feed (no
     // fade-in through the live post-exit game squat); otherwise the capture is dropped and the normal fade applies
     if (g_vtExitPending)
@@ -4947,7 +4963,10 @@ void Feed(const FeedInput& aRawIn)
             g_vtExitFillLive = false;
     }
     else
+    {
         g_vtExitFillLive = false;
+        entryFill = !ragdoll::GetUpOwns() && FillOnThirdPersonEntry(g_gatePrev, g_effGate, aIn.tppActive);
+    }
     UpdateAirLocked(aIn, psmDetail, dt, cx, cy, strafeS); // AIR HOLD stage (H1): after the hold block, before the matcher block
     // B2 strafe: AimWalk (unsupported locomotion state 0) is a standing aim - the legs query the stand clip set, not the last
     // stance (after a crouch the 0.6.2 mask path kept the crouch set while standing; crouch aim keeps locoState 2)
@@ -5204,6 +5223,12 @@ void Feed(const FeedInput& aRawIn)
             rate = g_airDec.rate; // AIR CLIPS stage: rise / descend warp of the forced air clip, recover rate of the land clip
         if (!g_airOwns)
             rate = bodyscale::ToBody(rate, g_bodyScaleNow); // a taller body takes the same way in fewer steps
+        float hostLegs = 1.0f; // the host pose on the legs of V's body: shorter legs take the same way in more steps
+#if !(defined(UTPP_HOST_LENGTHS_MUTATION) && (UTPP_HOST_LENGTHS_MUTATION == 1 || UTPP_HOST_LENGTHS_MUTATION == 2)) // mutation 2: the database's own step rate
+        if (!g_airOwns)
+            hostLegs = g_hostLengths.LegRatio(g_matcher.Output().bones, integ::KnownBody());
+#endif
+        rate /= hostLegs;
         g_lastRate = rate;
         MatcherInput in;
         in.desiredVelocity[0] = dx * scale;
@@ -5608,14 +5633,13 @@ void Feed(const FeedInput& aRawIn)
         g_bodyCtl.FeedAnimRate(g_rawAnimRate, dt);
         // Phase 5.3 offset root: visual root follows the animation root motion, spring back to the capsule. Runs
         // before the foot locker so the locks are placed under the visual body.
-        std::span<const BoneTransform> pose(g_matcher.Output().bones);
-        if (motionf) // UTPP-MOTION SEAM
-            pose = std::span<const BoneTransform>(motionf->pose, motionf->numBones); // UTPP-MOTION SEAM
+        std::span<const BoneTransform> pose = motionf ? std::span<const BoneTransform>(motionf->pose, motionf->numBones) // UTPP-MOTION SEAM
+                                                      : HostBodyPoseLocked();
         if (g_offsetRootOn && g_offsetRoot.Ready())
         {
             float avx = 0.0f, avy = 0.0f;
             g_matcher.RootVelocity(avx, avy);
-            float animVel[2] = {avx * rate, avy * rate}; // matcher time -> real time
+            float animVel[2] = {avx * rate * hostLegs, avy * rate * hostLegs}; // matcher time -> real time, on the legs of V's body
             if (motionf) // UTPP-MOTION SEAM: v2 root motion (real time)
                 animVel[0] = motionf->rootVel[0], animVel[1] = motionf->rootVel[1]; // UTPP-MOTION SEAM
             const float capVel[2] = {bodyscale::ToBody(cx, g_bodyScaleNow), bodyscale::ToBody(cy, g_bodyScaleNow)};
@@ -5746,7 +5770,9 @@ void Feed(const FeedInput& aRawIn)
     const bool baseMaskOwner = !g_legCtx.v2 && !g_motionHeldMatcher && !g_motionAirResetPending && !g_motionHandbackFeed &&
                              g_poseValid && g_airDec.action != air::Action::Reset;
     g_motionStepped = false; // UTPP-MOTION SEAM
-    const bool shown = g_weight.Weight() > 0.0f;
+    const bool shown = g_weight.Weight() > 0.0f; // false on an entry to third person: the masks take their value at once
+    if (entryFill && g_effGate == 0)
+        g_weight.Fill();
     const float w = g_weight.Update(g_effGate, dt, g_fade); // 0.6.2: masked reasons keep the lower body
     // AIR hold may leave the raw jump gate closed while the effective gate is open. Once AIR owns
     // the frame, release a stale previous upper mask so the land/ground legs are not partly hidden.

@@ -9,10 +9,14 @@
 //   4. the option switched on and off while aiming: no bone moves in one step, and off again is bit-identical to never on.
 //   5. weapon state changes with the option on (Ready, Aim, Relaxed, crouch, one hand, holster, a reload) at 30 / 60 / 144 fps: the turns
 //      fade, no step; the inertialized overlay switch is on, as in the game;
-//   6. vault, hurdle and turn clips: the pass adds no step to the neck where its pitch is not defined; a traversal clip fades the pass out.
+//   6. vault, hurdle and turn clips: the pass adds no step to the neck where its pitch is not defined; a traversal clip fades the pass out;
+//   7. the moving part of the option (hipsFollowClip, readyLeanLimit): hips and legs of a moving V are the clip's with every gun; a run and
+//      its start in Ready lean no further than the clip or the Ready pose; standing, crouching and the injured walk are bit-identical; a
+//      change of the weapon from Ready turns nothing more than without the limit. The sections above run without this part.
 // Mutations UTPP_UPRIGHT_MUTATION: 1 = the pass never runs (1 fails), 2 = the head and the arms are not held (1 / 3 fail), 3 = the option
 // has no fade (4 fails), 4 = the pass ignores the reload share (2 fails), 5 = the pitch of a level segment is trusted (6 fails), 6 = the
-// neck follows the spine past the locomotion pose (1 fails), 7 = the turns change without a rate limit (5 / 6 fail).
+// neck follows the spine past the locomotion pose (1 fails), 7 = the turns change without a rate limit (5 / 6 fail), 8 = the weapon pose
+// moves the hips of a moving V, 9 = the Ready pose's own lean is not allowed for (7 fails).
 #include "../src/mm/MotionPose.hpp"
 #include "../src/mm/VisualRootFrame.hpp"
 #include "TestFailFast.hpp"
@@ -471,6 +475,162 @@ void ClipChecks(Body& aB)
         aB.ev->Evaluate(dt, r, in, aB.out.data(), aB.n, &info);
     Check(info.uprightWeight == 1.0f && info.upright.applied, F("%s: it is back after the traversal clip", aB.tag.c_str()));
 }
+
+// 7. the part of the option for a moving V
+void MovingChecks(Body& aB)
+{
+    using O = ov::PoseOverlay;
+    const int bones = aB.ev->Skel().n;
+    const auto settle = [&](const State& s, bool aMoving, float aTime, ov::Pose& aOut, motionpose::FrameInfo& aInfo) {
+        auto in = Inputs(aB, s, true);
+        in.hipsFollowClip = in.readyLeanLimit = aMoving;
+        aB.ev->Reset();
+        motion::MatchResult r;
+        r.clip = aB.Clip(s.clip);
+        r.clipTime = aTime;
+        bool ok = r.clip >= 0;
+        for (int f = 0; f < 240 && ok; ++f)
+            ok = aB.ev->Evaluate(1.0f / 60.0f, r, in, aB.out.data(), aB.n, &aInfo);
+        aB.ev->ToOv(aB.out.data(), aOut);
+        return ok;
+    };
+    std::vector<int> lower;
+    for (int i = 0; i < bones; ++i)
+        for (const char* n : {"Hips", "LeftUpLeg", "LeftLeg", "LeftFoot", "LeftToeBase", "RightUpLeg", "RightLeg", "RightFoot", "RightToeBase"})
+            if (aB.ovf->BoneName(i) == n)
+                lower.push_back(i);
+    auto bare = std::make_unique<ov::Pose>(), off = std::make_unique<ov::Pose>(), on = std::make_unique<ov::Pose>();
+    motionpose::FrameInfo i0, i1, i2;
+    const char *idle = "M_Neutral_Stand_Idle_Loop", *walk = "M_Neutral_Walk_Loop_F", *run = "M_Neutral_Run_Loop_F", *start = "M_Neutral_Run_Start_F_Lfoot";
+    float worstPos = 0.0f, worstAngle = 0.0f, before = 0.0f;
+    bool ok = lower.size() == 9;
+    for (const O o : {O::Pistol1H, O::Pistol2H, O::Rifle})
+        for (const int aimState : {0, 1, 2})
+            for (const char* clip : {walk, run, start})
+            {
+                const State s{o, false, true, aimState > 0, aimState == 2, clip, clip}, plain{O::Default, false, true, false, false, clip, clip};
+                ok = ok && settle(plain, false, 0.6f, *bare, i0) && settle(s, false, 0.6f, *off, i1) && settle(s, true, 0.6f, *on, i2);
+                math::Vec3 p0[ov::kMaxBones], p1[ov::kMaxBones], p2[ov::kMaxBones];
+                math::Quat q0[ov::kMaxBones], q1[ov::kMaxBones], q2[ov::kMaxBones];
+                ov::MeshPositions(aB.ev->Skel(), *bare, p0, q0);
+                ov::MeshPositions(aB.ev->Skel(), *off, p1, q1);
+                ov::MeshPositions(aB.ev->Skel(), *on, p2, q2);
+                for (const int b : lower)
+                {
+                    before = std::max(before, gik::Len(p1[b] - p0[b]));
+                    worstPos = std::max(worstPos, gik::Len(p2[b] - p0[b]));
+                    worstAngle = std::max(worstAngle, ov::AngleDeg(q0[b], q2[b]));
+                }
+            }
+    Check(ok && worstPos < 0.001f && worstAngle < 0.1f && before > 0.05f,
+          F("%s moving with a gun: hips and legs of the clip, %.2f cm / %.2f deg off (weapon pose: %.1f cm)", aB.tag.c_str(), worstPos * 100, worstAngle,
+            before * 100));
+    for (const O o : {O::Pistol2H, O::Rifle})
+    {
+        const char* gun = o == O::Rifle ? "Rifle" : "Pistol2H";
+        const State still{o, false, false, true, false, idle, "Ready"};
+        // the authored Ready pose: standing, without the option
+        Settle(aB, still, false, *off, i0);
+        const Posture ready = aB.Measure(*off);
+        const auto gripOf = [&](const ov::Pose& aP) { // the support hand in the frame of the gun
+            math::Quat q;
+            math::Vec3 w, h;
+            math::Quat hq;
+            gik::ModelOf(aB.ev->Skel(), aP, aB.ev->GripRig().weaponRight, q, w);
+            gik::ModelOf(aB.ev->Skel(), aP, aB.ev->GripRig().left.hand, hq, h);
+            return math::QuatRotate(math::QuatInv(q), h - w);
+        };
+        const math::Vec3 held = gripOf(*off);
+        for (const char* clip : {start, run, walk})
+            for (const float time : {0.5f, 0.7f, 0.9f, 1.1f})
+            {
+                const State s{o, false, true, true, false, clip, clip}, plain{O::Default, false, true, false, false, clip, clip};
+                ok = settle(plain, false, time, *bare, i0) && settle(s, false, time, *off, i1) && settle(s, true, time, *on, i2);
+                const Posture u = aB.Measure(*bare), a = aB.Measure(*off), c = aB.Measure(*on);
+                const gik::Rig& rig = aB.ev->GripRig();
+                math::Quat q1[ov::kMaxBones], q2[ov::kMaxBones];
+                math::Vec3 p1[ov::kMaxBones], p2[ov::kMaxBones];
+                ov::MeshPositions(aB.ev->Skel(), *off, p1, q1);
+                ov::MeshPositions(aB.ev->Skel(), *on, p2, q2);
+                const float gunTurn = ov::AngleDeg(q1[rig.weaponRight], q2[rig.weaponRight]);
+                // the support hand against its place on the gun in the standing pose: a run takes the long gun to the end of the arm's reach
+                const float g1 = gik::Len(gripOf(*off) - held), g2 = gik::Len(gripOf(*on) - held);
+                const float h1 = p1[aB.b.head].z, h2 = p2[aB.b.head].z; // over the floor: the weapon pose also sinks the feet
+                std::printf("[moving %s %-8s %s %.1f s] trunk %.1f -> %.1f (unarmed %.1f, Ready %.1f)  head %.1f -> %.1f cm over the floor  gun turn %.2f deg, grip %.2f -> %.2f cm\n",
+                            aB.tag.c_str(), gun, clip, time, a.trunk, c.trunk, u.trunk, ready.trunk, h1 * 100, h2 * 100, gunTurn, g1 * 100, g2 * 100);
+                Check(ok && c.trunk < std::max(u.trunk, ready.trunk) + 5.0f && c.trunk > u.trunk - 1.0f && h2 > h1 + 0.01f,
+                      F("%s %s %s %.1f s: the lean of the clip or of Ready, not the sum", aB.tag.c_str(), gun, clip, time));
+                Check(gunTurn < 1.0f && g2 < 0.015f, F("%s %s %s %.1f s: gun %.2f deg, support hand %.2f cm from its place", aB.tag.c_str(), gun, clip, time, gunTurn, g2 * 100));
+            }
+    }
+    const State same[] = {{O::Pistol1H, false, false, true, true, idle, "Pistol1H Aim"},   {O::Pistol2H, false, false, true, false, idle, "Pistol2H Ready"},
+                          {O::Pistol2H, false, false, true, true, idle, "Pistol2H Aim"},   {O::Rifle, false, false, true, false, idle, "Rifle Ready"},
+                          {O::Rifle, false, false, true, true, idle, "Rifle Aim"},         {O::Pistol2H, true, true, true, true, walk, "Pistol2H crouch walk"},
+                          {O::Rifle, true, false, true, false, idle, "Rifle crouch Ready"}, {O::Injured, false, true, false, false, walk, "injured walk"},
+                          {O::Injured, true, false, false, false, idle, "injured crouch"}, {O::Default, false, true, false, false, run, "unarmed run"}};
+    for (const State& s : same)
+    {
+        ok = settle(s, false, 0.3f, *off, i1) && settle(s, true, 0.3f, *on, i2);
+        float worst = 0.0f;
+        for (int b = 0; b < bones; ++b)
+            worst = std::max(worst, ov::AngleDeg(off->b[b].r, on->b[b].r));
+        Check(ok && std::memcmp(off->b, on->b, sizeof(ov::Xf) * static_cast<size_t>(bones)) == 0,
+              F("%s %s: bit-identical with the part for moving (largest %.3f deg)", aB.tag.c_str(), s.name, worst));
+    }
+    // another weapon from the long gun in Ready, standing
+    const State from{O::Rifle, false, false, true, false, idle, "Rifle Ready"};
+    const State to[] = {{O::Pistol1H, false, false, true, false, idle, "Pistol1H Ready"}, {O::Pistol1H, false, false, false, false, idle, "Pistol1H Relaxed"},
+                        {O::Pistol1H, false, false, true, true, idle, "Pistol1H Aim"},   {O::Pistol2H, false, false, true, false, idle, "Pistol2H Ready"},
+                        {O::Default, false, false, false, false, idle, "holster"}};
+    for (const State& t : to)
+    {
+        std::vector<std::pair<float, float>> turns[2];
+        motion::MatchResult r;
+        r.clip = aB.Clip(idle);
+        r.clipTime = 0.3f;
+        for (int k = 0; k < 2; ++k)
+        {
+            aB.ev->Reset();
+            motionpose::FrameInfo info;
+            for (int f = 0; f < 240; ++f)
+            {
+                auto in = Inputs(aB, f < 150 ? from : t, true);
+                in.hipsFollowClip = in.readyLeanLimit = k == 1;
+                aB.ev->Evaluate(1.0f / 60.0f, r, in, aB.out.data(), aB.n, &info);
+                turns[k].emplace_back(info.upright.trunkDeg, info.upright.neckDeg);
+            }
+        }
+        float worst = 0.0f;
+        for (size_t f = 0; f < turns[0].size(); ++f)
+            worst = std::max({worst, std::fabs(turns[0][f].first - turns[1][f].first), std::fabs(turns[0][f].second - turns[1][f].second)});
+        Check(worst < 0.5f, F("%s Rifle Ready -> %s: the limit turns %.2f deg", aB.tag.c_str(), t.name, worst));
+    }
+    // starting and stopping to run in Ready: no step of the turns
+    for (const float fps : {30.0f, 60.0f, 144.0f})
+    {
+        const float dt = 1.0f / fps;
+        aB.ev->Reset();
+        motionpose::FrameInfo info;
+        float rate = 0.0f, prevT = 0.0f, prevN = 0.0f, t = 0.0f;
+        for (int f = 0; f < static_cast<int>(6.0f * fps); ++f)
+        {
+            const float now = static_cast<float>(f) * dt;
+            const bool moving = now >= 2.0f && now < 4.0f;
+            auto in = Inputs(aB, State{O::Rifle, false, moving, true, false}, true);
+            in.hipsFollowClip = in.readyLeanLimit = true;
+            motion::MatchResult r;
+            r.clip = aB.Clip(now < 2.0f ? idle : moving ? start : "M_Neutral_Run_Stop_F_Rfoot");
+            t = now < 2.0f ? 0.3f : moving ? std::min(now - 2.0f, 1.2f) : std::min(now - 4.0f, 1.2f);
+            r.clipTime = t;
+            aB.ev->Evaluate(dt, r, in, aB.out.data(), aB.n, &info);
+            if (f > static_cast<int>(1.0f * fps))
+                rate = std::max({rate, std::fabs(info.upright.trunkDeg - prevT) / dt, std::fabs(info.upright.neckDeg - prevN) / dt});
+            prevT = info.upright.trunkDeg;
+            prevN = info.upright.neckDeg;
+        }
+        Check(rate <= upright::kTurnRateDeg + 1.0f, F("%s %.0f fps, a run and its stop in Ready: turns change by at most %.0f deg/s", aB.tag.c_str(), fps, rate));
+    }
+}
 } // namespace
 
 int main(int argc, char** argv)
@@ -492,6 +652,7 @@ int main(int argc, char** argv)
         ToggleChecks(b);
         TransitionChecks(b);
         ClipChecks(b);
+        MovingChecks(b);
     }
     std::printf("upright posture: %d passed, %d failed\n", g_pass, g_fail);
     return g_fail == 0 ? 0 : 1;

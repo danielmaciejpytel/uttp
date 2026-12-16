@@ -1028,6 +1028,7 @@ bool OnRunningUpdate(RED4ext::CGameApplication*)
     utpp::locomotion::OnRunning(); // fallback if Enter was missed; no-op after the first call
     LogPendingFault(); // one atomic load while nothing is pending
     motionhost::Tick(); // every frame: fades the MM weight out when the script feed stops
+    motiondriver::Preload(); // the animations of V's body load behind the loading screen
     utpp::ragdollslot::OnFrame(); // ragdoll episode clock (cheap while idle)
     utpp::loothead::Tick(); // Phase 5N step 5: LootRange / HeadGuard (reverts when the TPP heartbeat stops)
     LogFkCountersIfDue(); // 2.5 port proof: FK counters, <= 1 line / 10 s, TPP only

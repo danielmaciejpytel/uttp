@@ -85,6 +85,11 @@ struct OverlayFrameInputs
     // Upright posture with a drawn two-handed gun (setting mm.uprightPosture; UprightPosture.hpp). false = the authored weapon posture
     // (bit-identical to before the setting).
     bool uprightPosture = false;
+    // Part of the same setting (the driver sets the three together). hipsFollowClip: with a drawn gun the hips of a moving V are the clip's,
+    // as they are standing with keepStanceOnDraw (no effect without it). readyLeanLimit: in Ready the trunk and the neck lean as far as the
+    // clip or the weapon pose, not the sum (upright::Apply; only with uprightPosture).
+    bool hipsFollowClip = false;
+    bool readyLeanLimit = false;
     // Factor the body is drawn with (mm/BodyScale.hpp): the weapon keeps its size, so the support-hand grips on it are taken in body metres.
     float bodyScale = 1.0f;
     float overlayWeight = 1.0f;           // 0 = output is the inertialized base pose exactly
@@ -506,6 +511,21 @@ public:
         }
         m_rig = gik::FindRig(sk.n, [&](int i) { return aOv->BoneName(i); });
         m_uprightBones = upright::FindBones(sk.n, [&](int i) { return aOv->BoneName(i); });
+        m_readyLean = upright::ReadyLean{};
+        for (int gun = 0; gun < 2 && m_uprightBones.Valid(); ++gun)
+            for (int moving = 0; moving < 2; ++moving)
+            {
+                const int p = m_poseOfKey[ov::PoseKey(gun == 0 ? ov::PoseOverlay::Pistol2H : ov::PoseOverlay::Rifle, ov::AimState::Ready, false, moving == 1)];
+                if (p < 0)
+                    continue;
+                m_ov->FramePose(m_ov->PoseAt(p).firstFrame, m_opSlots[0]);
+                math::Vec3 at[ov::kMaxBones];
+                math::Quat mq[ov::kMaxBones];
+                ov::MeshPositions(sk, m_opSlots[0], at, mq);
+                m_readyLean.trunkDeg[gun][moving] = upright::PitchDeg(at[m_uprightBones.hips], at[m_uprightBones.neck1]);
+                m_readyLean.neckDeg[gun][moving] = upright::PitchDeg(at[m_uprightBones.neck], at[m_uprightBones.neck1]);
+                m_readyLean.have[gun][moving] = true;
+            }
         m_forearmTwist.Build(sk, m_rig.left.lower, m_rig.left.hand, m_rig.right.lower, m_rig.right.hand);
         m_shootClavL = m_shootClavR = -1;
         m_pocketBone = -1;
@@ -775,6 +795,11 @@ private:
         {
             ToOv(m_base.data(), *m_L);
             m_keepStance = aIn.keepStanceOnDraw; // BuildLayerInputs / BuildTorsoSides: ov::KeepStanceLowerKey
+#if defined(UTPP_UPRIGHT_MUTATION) && UTPP_UPRIGHT_MUTATION == 8
+            m_hipsFollowClip = false; // mutation 8: the weapon pose moves the hips of a moving V
+#else
+            m_hipsFollowClip = aIn.hipsFollowClip;
+#endif
             info.curves = BuildLayerInputs();
             // swing gate (ov::LegSwingGate) on the crossfade's legs weight, before the idle pistol / air factors
             const float legsRaw = info.curves[ov::kLegs];
@@ -1157,7 +1182,8 @@ private:
                 const float reloadShare = ov::Clamp01(aIn.aoScale);
 #endif
                 if (m_uprightW > 0.0f &&
-                    upright::Apply(sk, m_uprightBones, *m_L, upright::CapsOf(fm), m_uprightW * w * reloadShare, aDt,
+                    upright::Apply(sk, m_uprightBones, *m_L, upright::CapsOf(fm, aIn.readyLeanLimit ? &m_readyLean : nullptr),
+                                   m_uprightW * w * reloadShare, aDt,
                                    m_uprightTurns, *m_lay,
                                    info.upright))
                     UTPP_STAGE_TRACE(Upright);
@@ -2231,7 +2257,7 @@ private:
             {
                 const int key = lk.key[i];
                 const int p = key >= 0 && key < kPoseKeys ? m_poseOfKey[key] : -1;
-                if (p < 0 || ov::KeepStanceLowerKey(m_keepStance, key)) // keep leg stance on draw: the key counts as keyless here
+                if (p < 0 || ov::KeepStanceLowerKey(m_keepStance, key, m_hipsFollowClip)) // keep leg stance on draw: the key counts as keyless here
                 {
                     lowNone += lk.w[i];
                     continue;
@@ -2426,7 +2452,7 @@ private:
                 m_ov->FrameCurves(p, m_ov->PoseAt(p).firstFrame, ck);
                 c.Accumulate(ck, g.w[j]);
                 op[no] = &m_lowSlots[k * 6 + no];
-                if (ov::KeepStanceLowerKey(m_keepStance, key))
+                if (ov::KeepStanceLowerKey(m_keepStance, key, m_hipsFollowClip))
                 {
                     lop[no] = m_L.get();
                     excluded = true;
@@ -2526,6 +2552,7 @@ private:
     // of the stand / crouch side when a key is excluded there (keep leg stance on draw, m_torsoLowerOn)
     std::unique_ptr<ov::Pose[]> m_torsoPoses;
     bool m_torsoLowerOn[2]{};
+    bool m_hipsFollowClip = false; // OverlayFrameInputs::hipsFollowClip of the current frame
     bool m_keepStance = false; // OverlayFrameInputs::keepStanceOnDraw of the current frame (ov::KeepStanceLowerKey)
     float m_torsoCurves[2][6]{};
     float m_torsoCrouch = 0.0f;
@@ -2541,6 +2568,7 @@ private:
     int m_neck = -1;
     bool m_figureOn = true, m_figureHave = false;
     float m_figureW = 0.0f;
+    upright::ReadyLean m_readyLean; // forward pitch of the authored Ready poses (Init)
     upright::Bones m_uprightBones; // mm.uprightPosture: bones and the fade of the option (no history: the target at once)
     bool m_uprightHave = false;
     float m_uprightW = 0.0f;

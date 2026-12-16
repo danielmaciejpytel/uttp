@@ -135,6 +135,17 @@ static void TestGateAndWeight()
 }
 
 
+static void TestThirdPersonEntry()
+{
+    bool fills = true, waits = true;
+    for (const uint32_t prev : {0x8u, 0x18u, 0x88u, 0x118u})
+        fills = fills && FillOnThirdPersonEntry(prev, 0, true) && !FillOnThirdPersonEntry(prev, kGatePsmBlock, true) && !FillOnThirdPersonEntry(prev, 0, false);
+    for (const uint32_t prev : {0x0u, 0x10u, 0x100u, 0x110u, 0xFFFFFFFFu})
+        waits = waits && !FillOnThirdPersonEntry(prev, 0, true);
+    Expect("entry to third person: full weight after a first-person feed with an open effective gate", fills);
+    Expect("entry to third person: none after a block in third person or a load", waits);
+}
+
 // 0.3.2 (Phase 5.2): PSM block gate signal and the gate fader (hard fade-out, reopen hold), 60 fps.
 static void TestGateFader()
 {
@@ -1181,6 +1192,7 @@ int main(int argc, char** argv)
            PsmDetailOf(weapon|oldFields) == 14 && PsmMeleeStateOf(weapon|oldFields) == 3 && PsmBlockBits(weapon|oldFields) == kPsmDetailed);
     TestYaw();
     TestGateAndWeight();
+    TestThirdPersonEntry();
     TestGateFader();
     Database db;
     bool haveDb = false;

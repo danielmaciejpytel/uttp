@@ -1324,7 +1324,10 @@ inline void PreserveIdlePistolLowerBody(const OverlayMachine& aMachine, bool aEl
 // fade of the key (move / stop, crossfade draw) and mixed the two stance sides during a crouch fade. Not style-scoped (both bodies).
 // Crouch and movement keep their authored lower body; the spine / head / arms keep the key. aOn false = no key is excluded
 // (bit-identical).
-inline bool KeepStanceLowerKey(bool aOn, int aKey)
+// aMoving (OverlayFrameInputs::hipsFollowClip): the moving keys of the same overlays as well. They carry layering_legs 0 with
+// layering_pelvis 1: the legs are the clip's, but the Hips took the height (up to 6 cm lower), the place and the heading of the weapon pose
+// and carried the legs along, so the planted feet went under the floor and slid when V started or stopped.
+inline bool KeepStanceLowerKey(bool aOn, int aKey, bool aMoving = false)
 {
 #if defined(UTPP_KEEPSTANCE_MUTATION) && UTPP_KEEPSTANCE_MUTATION == 1
     (void)aOn; (void)aKey; // mutation 1: the weapon stance replaces the legs as before
@@ -1334,7 +1337,7 @@ inline bool KeepStanceLowerKey(bool aOn, int aKey)
         return false;
     for (PoseOverlay o : {PoseOverlay::Pistol1H, PoseOverlay::Pistol2H, PoseOverlay::Rifle})
         for (AimState a : {AimState::Relaxed, AimState::Ready, AimState::Aiming})
-            if (aKey == PoseKey(o, a, false, false))
+            if (aKey == PoseKey(o, a, false, false) || (aMoving && aKey == PoseKey(o, a, false, true)))
                 return true;
     return false;
 #endif

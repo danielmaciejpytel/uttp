@@ -38,10 +38,11 @@ BRIDGE = STAGE / "plugin" / "UTPP" / "scripts" / "utpp_modsettings_bridge.reds"
 CLASS_NAME = "UTPPModSettings"
 VISIBLE_LEVELS = ("player", "advanced")
 # redscript 0.5 accepts only constant field initializers and a negative number is not one (INVALID_CONSTANT). Options with
-# a negative default get the in-range value nearest to 0 as the Mod Settings class default (reviewed list, anything else
-# fails). The class default is only used by Mod Settings' "Restore defaults" and before the first sync (utpp_core pushes
-# the CET value then), so only "Restore defaults" shows the placeholder.
-PLACEHOLDER_DEFAULTS = {"camera.height"}
+# a negative default get a placeholder as the Mod Settings class default (reviewed list, anything else fails): an in-range value
+# off the option's step, which a player cannot set, so utpp_core (MS_NEGATIVE_DEFAULT, the same value) knows it from a player's own 0
+# and puts the real default in its place. The class default is only used by Mod Settings' "Restore defaults" and before the first sync
+# (utpp_core pushes the CET value then).
+PLACEHOLDER_DEFAULTS = {"camera.height": 0.004}
 
 
 def dump_registry():
@@ -172,7 +173,7 @@ def render(reg):
     w("// The CET registry applies every option; utpp_core syncs these values both ways through utpp_modsettings_bridge.reds.")
     w("// Without the Mod Settings framework the class is unused and the options stay in the Native Settings tab.")
     w("// Defaults equal the registry's, except options with a negative default (redscript has no negative initializer): their")
-    w("// class default is 0 (marked below), which Mod Settings' \"Restore defaults\" shows; the first sync pushes the CET value.")
+    w("// class default is a placeholder off the step (marked below); utpp_core puts the real default in its place.")
     w("")
     enums = []
     for it in items:
@@ -224,11 +225,13 @@ def render(reg):
                 if key not in PLACEHOLDER_DEFAULTS:
                     raise SystemExit(f"{key}: negative default {default!r} (redscript cannot declare it; review and add the key "
                                      "to PLACEHOLDER_DEFAULTS)")
-                if not (it["min"] <= 0 <= it["max"]):
-                    raise SystemExit(f"{key}: placeholder default 0 is outside {it['min']}..{it['max']}")
+                placeholder = PLACEHOLDER_DEFAULTS[key]
+                steps = (placeholder - it["min"]) / step
+                if not is_float or not (it["min"] <= placeholder <= it["max"]) or abs(steps - round(steps)) < 0.01:
+                    raise SystemExit(f"{key}: placeholder default {placeholder} must be a float in {it['min']}..{it['max']} off the step {step}")
                 w("  // class default %s instead of the registry default %s (redscript: no negative initializer)"
-                  % (num(0, is_float), num(default, is_float)))
-                default = 0
+                  % (num(placeholder, is_float), num(default, is_float)))
+                default = placeholder
             w("  public let %s: %s = %s;" % (f, "Float" if is_float else "Int32", num(default, is_float)))
         elif t == "choice":
             ename, members = it["enum"]

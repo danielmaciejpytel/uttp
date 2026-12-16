@@ -123,7 +123,8 @@
 --                  UTPPSetBodyHeight, DLL default 0 / 0: nothing is called while both are 0). Motion off: the game's height.
 --   mm.uprightPosture bool, default false ("Straighter posture with a gun"; DLL default off, sent with the other M.OPTIONS) - with a
 --                  two-handed pistol or a long gun ready or aimed, standing or moving, V's back and neck are straighter (native
---                  UTPPSetMMUprightPosture).
+--                  UTPPSetMMUprightPosture). Moving with any gun, the hips and legs are those of the locomotion clip (with
+---                  mm.keepStanceOnDraw on, as standing), and in Ready the lean of the clip and of the weapon pose do not add up.
 --   body.rigLengthGuard bool, default true ("Keep V's body proportions"; DLL default on, sent by its own apply, not with
 --                  M.OPTIONS: it acts on every pose owner) - the local bone lengths of the spine, neck, head, legs, feet, forearms and
 --                  hands are not lengthened beyond V's own length band when a game animation pulls the joints apart; shortening
@@ -1346,8 +1347,8 @@ function M.RegisterSettings(core)
   core.Register({ key = "mm.uprightPosture", section = "animation", type = "bool", default = false,
     label = "Straighter posture with a gun",
     desc = "V stands and moves with a straighter back and neck while a two-handed handgun, rifle, shotgun, SMG or other long gun is "
-      .. "ready or aimed. One-handed aiming, crouching and reloading stay as they are. Off (default) = the weapon's own posture, "
-      .. "leaning into the gun.",
+      .. "ready or aimed, and does not fold over the gun when starting to run. With \"Keep leg stance when drawing a gun\" on, the "
+      .. "feet of a moving V also stay on the ground with any gun in hand. Crouching and reloading stay as they are. Off (default) = the weapon's own posture, leaning into the gun.",
     apply = function(v) M.SetOption("uprightPosture", v == true) end })
   core.Register({ key = "traversal.jumpStartGround", section = "animation", type = "bool", default = true,
     label = "Climbing straight after a jump",

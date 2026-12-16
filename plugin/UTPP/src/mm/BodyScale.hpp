@@ -30,7 +30,7 @@ namespace utpp::mm::bodyscale
 inline constexpr float kMaxCm = 10.0f;            // setting range, both directions
 inline constexpr float kStandingCm[2] = {180.0f, 180.8f}; // crown height of the rest pose, 0 female / 1 male (integ::KnownBody)
 inline constexpr float kRestSeconds = 0.4f;       // to the game's size (vehicle) and back to V's own
-inline constexpr float kQuickRestSeconds = 0.08f; // ... when the engine takes the body
+inline constexpr float kQuickRestSeconds = 0.033f; // ... when the engine takes the body (a ragdoll takes it 47 ms after the request at the earliest)
 inline constexpr float kSizePerSecond = 0.15f;    // a moved slider
 inline constexpr float kMaxStep = 0.1f;           // s, longest step used
 inline constexpr double kStaleSeconds = 0.5;      // without a feed for this long the camera's permission decides alone

@@ -7,7 +7,8 @@ namespace utpp::mm
 {
 // Camera-owned heartbeat. A single atomic publishes permission and its age
 // together: zero denies, a positive QPC timestamp allows only while fresh.
-// False is published BEFORE entering FPP; true only after entering full TPP.
+// False is published BEFORE entering FPP; true from the first written third-person camera frame on, also while the camera still pulls back
+// (V's body is in view then; withheld until the end, the game's own kneeling or standing base showed for that time).
 // The locomotion fade and delayed feed must never reopen this gate.
 class PerspectiveWriteGate
 {

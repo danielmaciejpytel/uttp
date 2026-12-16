@@ -530,27 +530,28 @@ local ok, err = pcall(function()
     and c17.Set("headLook.impl", true) == true and string.find(c17.Status(), "headLook=true", 1, true) ~= nil)
 
   -- ---------------------------------------------------------------- T18 "Restore defaults" with a negative default
-  -- redscript cannot declare a negative field default, so Mod Settings' class default of such an option is 0 (as camera.height);
-  -- its "Restore defaults" must still give the registry default, not 0. A player's own 0 stays 0.
+  -- redscript cannot declare a negative field default, so Mod Settings' class default of such an option is a placeholder off its step
+  -- (as camera.height); its "Restore defaults" must still give the registry default. A player's own 0 stays 0.
   os.remove(settingsFile)
   os.remove(baseFile)
   local c18 = newCore()
   c18.Register({ key = "t.height", section = "test", type = "float", default = -0.35, min = -0.5, max = 1.0, label = "Height" })
-  check("T18 class default of a negative default is 0", c18.ModSettingsClassDefault(c18.settings.defs["t.height"]) == 0
+  local ph = string.format("%.6f", c18.MS_NEGATIVE_DEFAULT)
+  check("T18 class default of a negative default is the placeholder", c18.ModSettingsClassDefault(c18.settings.defs["t.height"]) == 0.004
     and c18.ModSettingsClassDefault(c18.settings.defs["t.steps"]) == 3)
   c18.Set("t.height", 0.2)
   c18.Set("t.steps", 5)
-  local m18 = mockMS({ t_view = "1", t_steps = "3", t_height = "0.000000" })
+  local m18 = mockMS({ t_view = "1", t_steps = "3", t_height = ph })
   c18.msync.api = m18.api
   tick(c18, 1)
   check("T18 start: CET values pushed", m18.fields.t_height == "0.200000" and m18.fields.t_steps == "5"
     and next(c18.msync.dirty) == nil, m18.pushes[1])
   m18.open = true
   tick(c18, 2)
-  m18.fields.t_height, m18.fields.t_steps, m18.fields.t_view = "0.000000", "3", "1"  -- Restore defaults of the UTPP entry
+  m18.fields.t_height, m18.fields.t_steps, m18.fields.t_view = ph, "3", "1"  -- Restore defaults of the UTPP entry
   m18.open = false
   tick(c18, 2)
-  check("T18 restore defaults: the negative default comes back, not the placeholder 0", math.abs(c18.Get("t.height") + 0.35) < 1e-6
+  check("T18 restore defaults: the negative default comes back, not the placeholder", math.abs(c18.Get("t.height") + 0.35) < 1e-6
     and c18.Get("t.steps") == 3, tostring(c18.Get("t.height")))
   check("T18 restore defaults: the real default is pushed back to Mod Settings", m18.fields.t_height == "-0.350000"
     and next(c18.msync.dirty) == nil, m18.fields.t_height)
@@ -561,6 +562,39 @@ local ok, err = pcall(function()
   tick(c18, 2)
   check("T18 a player's own 0 is imported as 0", c18.Get("t.height") == 0 and c18.Get("t.steps") == 4
     and m18.fields.t_height == "0.000000", tostring(c18.Get("t.height")))
+  local function case(name, height, want, baseline, fields, edit)
+    os.remove(settingsFile)
+    os.remove(baseFile)
+    if baseline then
+      local fb = SAVED.open(baseFile, "w")
+      fb:write(baseline)
+      fb:close()
+    end
+    local c = newCore()
+    c.Register({ key = "t.height", section = "test", type = "float", default = -0.35, min = -0.5, max = 1.0, label = "Height" })
+    if height then c.Set("t.height", height) end
+    local m = mockMS(fields)
+    c.msync.api = m.api
+    tick(c, 4)
+    if edit then
+      m.open = true
+      tick(c, 2)
+      edit(m.fields)
+      m.open = false
+      tick(c, 4)
+    end
+    check("T18 " .. name, math.abs(c.Get("t.height") - want) < 1e-6 and math.abs(tonumber(m.fields.t_height) - want) < 1e-6,
+      tostring(c.Get("t.height")) .. " / " .. tostring(m.fields.t_height))
+  end
+  local function page(h) return { t_view = "1", t_steps = "3", t_height = h } end
+  case("restore, then another option changed before closing", 0.2, -0.35, nil, page(ph), function(f) f.t_height, f.t_steps = ph, "4" end)
+  case("every option at its default, the player sets 0", nil, 0, nil, page(ph), function(f) f.t_height = "0.000000" end)
+  case("only another option edited", 0.2, 0.2, nil, page(ph), function(f) f.t_steps = "4" end)
+  case("first sync keeps the own height", 0.2, 0.2, nil, page(ph))
+  case("a baseline without the option keeps the own height", 0.2, 0.2, "t.steps=3\nt.view=tpp\n", page(ph))
+  case("update, height at the default, saved in the menu file", -0.35, -0.35, "t.steps=3\nt.view=tpp\nt.height=-0.35\n", page("-0.350000"))
+  case("update, height at the default, not in the menu file", -0.35, -0.35, "t.steps=3\nt.view=tpp\nt.height=-0.35\n", page(ph))
+  case("update with an own 0 in the menu file", 0, 0, "t.steps=3\nt.view=tpp\nt.height=0\n", page("0.000000"))
 end)
 if not ok then check("no Lua error", false, err) end
 
