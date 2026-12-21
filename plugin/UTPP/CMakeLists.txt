@@ -158,6 +158,10 @@ utpp_test_exe(utpp_pose_trace_test tests/PoseTraceTest.cpp)
 add_test(NAME utpp_pose_trace_test COMMAND utpp_pose_trace_test "${CMAKE_CURRENT_BINARY_DIR}/pose-trace-test")
 add_test(NAME utpp_quat_selftest COMMAND utpp_quat_selftest)
 
+# ---- Offline FNV-1a 64 hash self-test (not shipped) ----
+utpp_test_exe(utpp_fnv1a64_test tests/Fnv1a64Test.cpp src/Fnv1a64.hpp)
+add_test(NAME utpp_fnv1a64_test COMMAND utpp_fnv1a64_test)
+
 # ---- Offline motion matching database reader/search self-test (not shipped) ----
 set(UTPP_MMDB_TEST_FILE "${CMAKE_CURRENT_SOURCE_DIR}/../../../Data/utpp_base_dense_subset.utppmm"
     CACHE FILEPATH "Baked .utppmm used by utpp_mmdb_selftest")
