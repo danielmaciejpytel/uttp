@@ -13,6 +13,7 @@ set(_utpp_label_areas
   camera    "Camera|gamelook|headlead|PerspectiveWriteGate|tpprepguard"
   input     "native_input|p1_stance_latency|dualwield_psm|default_pace"
   melee     "melee"
+  util      "fnv1a64"
 )
 set(_utpp_label_slow "^utpp_(mm_loco_test(_.*)?|motion_driver_integ_test|motion_driver_hipfire_weapons_.*|motion_driver_hipraise_.*|motion_driver_recoil_(profile|series|exit|switch|reach)_.*|mm_vehexit_loco_.*|motion_driver_shooter_mode_.*|CameraTargetRoot_.*|rest_offset_.*|FeminineWidthConsistency_.*|reload_rifle_domain_.*|mm_motion_pose_.*)$")
 
