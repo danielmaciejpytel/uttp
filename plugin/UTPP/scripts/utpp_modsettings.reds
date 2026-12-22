@@ -230,8 +230,8 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.category.order", "2")
   @runtimeProperty("ModSettings.order", "15")
   @runtimeProperty("ModSettings.displayName", "Walk by default (keyboard)")
-  @runtimeProperty("ModSettings.description", "V walks by default. Hold the sprint key to run; press it twice and hold to sprint; release it to walk again. The walk key (G) switches between walking and running by default. The same applies while aiming. Off (default) = the game's own keys. Keyboard only, on foot in third person; the gamepad and first person are unchanged. No effect with the Game Animations pack.")
-  public let mm_walkByDefault: Bool = false;
+  @runtimeProperty("ModSettings.description", "V walks by default. Hold the sprint key to run; press it twice and hold to sprint; release it to walk again. The walk key (G) switches between walking and running by default. The same applies while aiming. On by default; off = the game's own keys. Keyboard only, on foot in third person; the gamepad and first person are unchanged. No effect with the Game Animations pack.")
+  public let mm_walkByDefault: Bool = true;
 
   // mm.walkToggleSpeed
   @runtimeProperty("ModSettings.mod", "Ultimate Third Person")
@@ -365,8 +365,8 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.category.order", "2")
   @runtimeProperty("ModSettings.order", "29")
   @runtimeProperty("ModSettings.displayName", "Straighter posture with a gun")
-  @runtimeProperty("ModSettings.description", "V stands and moves with a straighter back and neck while a two-handed handgun, rifle, shotgun, SMG or other long gun is ready or aimed, and does not fold over the gun when starting to run. With \"Keep leg stance when drawing a gun\" on, the feet of a moving V also stay on the ground with any gun in hand. Crouching and reloading stay as they are. Off (default) = the weapon's own posture, leaning into the gun. No effect with the Game Animations pack.")
-  public let mm_uprightPosture: Bool = false;
+  @runtimeProperty("ModSettings.description", "V stands and moves with a straighter back and neck while a two-handed handgun, rifle, shotgun, SMG or other long gun is ready or aimed, and does not fold over the gun when starting to run. With \"Keep leg stance when drawing a gun\" on, the feet of a moving V also stay on the ground with any gun in hand. Crouching and reloading stay as they are. On by default; off = the weapon's own posture, leaning into the gun. No effect with the Game Animations pack.")
+  public let mm_uprightPosture: Bool = true;
 
   // body.heightMale
   @runtimeProperty("ModSettings.mod", "Ultimate Third Person")

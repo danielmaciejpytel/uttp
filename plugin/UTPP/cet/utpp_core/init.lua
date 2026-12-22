@@ -347,7 +347,7 @@ M.MIGRATED_KEYS = MIGRATED_KEYS
 -- default (it cannot be told from a value nobody chose); any other stored value is a choice and stays. Save writes the
 -- current revision, so the replacement happens once.
 M.DEFAULTS_REVISION_KEY = "core.defaultsRevision"
-M.DEFAULTS_REVISION = 12
+M.DEFAULTS_REVISION = 13
 M.DEFAULT_CHANGES = {
   { rev = 1, key = "melee.guard", from = false, to = true },
   { rev = 2, key = "body.shadowProxy", from = true, to = false },
@@ -371,6 +371,8 @@ M.DEFAULT_CHANGES = {
   { rev = 12, key = "perspective.animate", from = true, to = false },
   { rev = 12, key = "mm.leanCoverage", from = "wide", to = "standard" },
   { rev = 12, key = "mm.idleBreaksWeapon", from = "unarmed", to = "always" },
+  { rev = 13, key = "mm.walkByDefault", from = false, to = true },
+  { rev = 13, key = "mm.uprightPosture", from = false, to = true },
 }
 S.fileRevision = nil
 
@@ -593,7 +595,7 @@ local LAYOUT = {
   -- (distance, shoulder offset, FOV, height: ranks 1-4) come first, then these
   --   "Run pelvis yaw trim" (mm.pelvisYawTrim, registered by utpp_motion) after the camera controls, then
   --   "Head follows turns" (mm.headLead, registered below: hidden, the lean head layer takes the head) right after it;
-  --   "Walk by default (keyboard)" (mm.walkByDefault, utpp_motion: walk, hold sprint = run, double press = sprint; default off), then
+  --   "Walk by default (keyboard)" (mm.walkByDefault, utpp_motion: walk, hold sprint = run, double press = sprint; default on), then
   --   "Walk speed (m/s)" (mm.walkToggleSpeed, utpp_motion: capsule speed under the walk toggle) after it, then "Minimum walk
   -- speed (m/s)" (mm.minAnalogWalkSpeed, utpp_motion: capsule speed floor of a small stick tilt), then "Stride matching"
   -- (mm.strideWarp, utpp_motion: steps shortened to the movement speed so the feet slide less), then "Firm feet in turns and
@@ -607,7 +609,7 @@ local LAYOUT = {
   -- straighten after turns" (mm.fastTurnExit, utpp_motion: V runs straight as soon as a turn ends, default on), then
   -- "Steadier jump and landing animations" (mm.steadyAirPicks, utpp_motion, default on), then "Keep leg stance when drawing a gun"
   -- (mm.keepStanceOnDraw, utpp_motion: the feet stay put when a handgun or a rifle is drawn, raised, aimed or lowered standing still, default on),
-  -- then "Straighter posture with a gun" (mm.uprightPosture, utpp_motion: a straighter back and neck with a gun ready or aimed, default off)
+  -- then "Straighter posture with a gun" (mm.uprightPosture, utpp_motion: a straighter back and neck with a gun ready or aimed, default on)
   --   Advanced camera options: "Camera rise over obstacles (m)" (camera.vaultRise, utpp_camera, default 0.6; 0 = off), after
   -- "Camera collision" the option "Camera moves toward the centre near walls" (camera.sideRelief, default on). The
   -- advanced interaction options end with "Climbing straight after a jump" and "Try other climb animations"

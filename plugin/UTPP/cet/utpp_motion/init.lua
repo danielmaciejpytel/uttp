@@ -121,7 +121,7 @@
 --                  Settings > Camera) - the height of V in the third-person view against the game's height, in centimetres. The whole body
 --                  is drawn larger or smaller about the floor point; in vehicles and during a ragdoll V has the game's height (native
 --                  UTPPSetBodyHeight, DLL default 0 / 0: nothing is called while both are 0). Motion off: the game's height.
---   mm.uprightPosture bool, default false ("Straighter posture with a gun"; DLL default off, sent with the other M.OPTIONS) - with a
+--   mm.uprightPosture bool, default true ("Straighter posture with a gun"; DLL default off, sent with the other M.OPTIONS) - with a
 --                  two-handed pistol or a long gun ready or aimed, standing or moving, V's back and neck are straighter (native
 --                  UTPPSetMMUprightPosture). Moving with any gun, the hips and legs are those of the locomotion clip (with
 ---                  mm.keepStanceOnDraw on, as standing), and in Ready the lean of the clip and of the weapon pose do not add up.
@@ -176,7 +176,7 @@
 --                  The motion driver gets the same mode (native UTPPSetMotionStickSpeedMode 1 / 0, DLL default 1) for its prediction;
 --                  both are sent for every fresh session.
 --                  Third person, on the ground, stand / crouch, motion driving only; sprint, aim walk, walk toggle, Tier2 Slow, air: untouched.
---   mm.walkByDefault bool, default false - keyboard, third person, on foot: V walks at mm.walkToggleSpeed, the sprint key held = run,
+--   mm.walkByDefault bool, default true - keyboard, third person, on foot: V walks at mm.walkToggleSpeed, the sprint key held = run,
 --                  pressed twice (0.25 s) and held = sprint, the walk toggle key flips walk / run (native UTPPSetDefaultPace 1 / 0; reds
 --                  utpp_default_pace.reds). Aiming without the key keeps the game's aim walk. Off = the game's keys. Gamepad: untouched.
 --   mm.leanScale float 0 .. 2, default 0.2 (DLL default 0.2) - amount of the lean on the torso (1 = full strength; first argument of native UTPPSetMotionLeanParams(scale, headScale)).
@@ -199,12 +199,12 @@ M.STATUS_PERIOD = 0.5  -- s between status reads while the debug window is shown
 -- wanted state (settings) and what the glue reported last; slide / orientWarp / lean / leanHead / stickSpeed / strideWarp start at the DLL defaults
 M.want = { enabled = false, pistol1h = false, pistolAuto = true, debug = false, aimGameUpper = false, slide = true, orientWarp = true,
   lean = true, leanHead = true, leanScale = 0.2, leanHeadScale = 0.2, pelvisYawTrim = 2, shoulderNarrow = 2.5, heightFemale = 0, heightMale = 0,
-  feminineFigure = true, barrelLoop = true, walkSpeed = 1.9, minAnalogWalk = 0.82, stickSpeed = "fixed", walkByDefault = false, selectionGuards = true,
+  feminineFigure = true, barrelLoop = true, walkSpeed = 1.9, minAnalogWalk = 0.82, stickSpeed = "fixed", walkByDefault = true, selectionGuards = true,
   aimWorldSmooth = true, neutralAim = true, pelvisPlacement = false, bodyHeightSmooth = true, groundFeet = true, stairSteps = false, handBackBlend = false, stepDownReach = false, farJumpGravity = false, capsuleForecast = false, aimRotation = true, leanCoverage = "standard", idleBreaks = "neutral", idleBreaksWeapon = "always",
   strideWarp = true, overlayInertialSwitch = true, firmFeet = true, footYawLock = true, turnFootPin = true,
   aimRootAccumulate = true, fastTurnExit = true, travJumpStartGround = true, travRejectedFallback = true,
   travFinishClip = true, travObstacleContact = true, travObstacleReach = true, travDropVault = true, steadyAirPicks = true,
-  keepStanceOnDraw = true, uprightPosture = false, travTrueDepthVault = true, travDropVaultFinish = true, travKeepFacing = true,
+  keepStanceOnDraw = true, uprightPosture = true, travTrueDepthVault = true, travDropVaultFinish = true, travKeepFacing = true,
   travExitKeepPace = true, travSlideSide = "auto", travNoClipVault = true, travHoodSlide = true }
 -- aimGameUpper / slide / orientWarp / lean / leanHead / lean amounts / pelvis trim / barrel loop / walk speeds /
 -- stickSpeed start unknown (nil): the first apply sends the wanted value whatever the DLL holds
@@ -1249,12 +1249,12 @@ function M.RegisterSettings(core)
       .. "chest, head and feet keep their direction. The running animations carry the hips about 5 degrees to the right: about +5 "
       .. "squares them with the direction of travel (default 2). 0 = the animations as authored. Not while aiming or with a weapon drawn.",
     apply = function(v) M.SetPelvisYawTrim(v) end })
-  core.Register({ key = "mm.walkByDefault", section = "animation", type = "bool", default = false,
+  core.Register({ key = "mm.walkByDefault", section = "animation", type = "bool", default = true,
     label = "Walk by default (keyboard)",
     desc = "V walks by default. Hold the sprint key to run; press it twice and hold to sprint; release it to walk again. The walk "
       .. "key (G) switches between walking and running by default. The same applies while aiming. "
-      .. "Off (default) = the game's own keys. Keyboard only, on foot in third person; the gamepad and first person are unchanged.",
-    apply = function(v) M.SetWalkByDefault(v == true) end })
+      .. "On by default; off = the game's own keys. Keyboard only, on foot in third person; the gamepad and first person are unchanged.",
+    apply = function(v) M.SetWalkByDefault(v ~= false) end })
   core.Register({ key = "mm.walkToggleSpeed", section = "animation", type = "float", default = 1.9, min = 0, max = 3.5, step = 0.1,
     label = "Walk speed (m/s)",
     desc = "Speed of V's walk with the walk toggle (G) or Walk by default, the stick fully pushed (default 1.9). The game's own walk "
@@ -1344,12 +1344,12 @@ function M.RegisterSettings(core)
     desc = "While V stands still, the legs and feet stay where they were when V draws, raises, aims, lowers or holsters a "
       .. "handgun, rifle, shotgun, SMG or other gun (default). Off = V steps into the weapon's own leg stance.",
     apply = function(v) M.SetOption("keepStanceOnDraw", v ~= false) end })
-  core.Register({ key = "mm.uprightPosture", section = "animation", type = "bool", default = false,
+  core.Register({ key = "mm.uprightPosture", section = "animation", type = "bool", default = true,
     label = "Straighter posture with a gun",
     desc = "V stands and moves with a straighter back and neck while a two-handed handgun, rifle, shotgun, SMG or other long gun is "
       .. "ready or aimed, and does not fold over the gun when starting to run. With \"Keep leg stance when drawing a gun\" on, the "
-      .. "feet of a moving V also stay on the ground with any gun in hand. Crouching and reloading stay as they are. Off (default) = the weapon's own posture, leaning into the gun.",
-    apply = function(v) M.SetOption("uprightPosture", v == true) end })
+      .. "feet of a moving V also stay on the ground with any gun in hand. Crouching and reloading stay as they are. On by default; off = the weapon's own posture, leaning into the gun.",
+    apply = function(v) M.SetOption("uprightPosture", v ~= false) end })
   core.Register({ key = "traversal.jumpStartGround", section = "animation", type = "bool", default = true,
     label = "Climbing straight after a jump",
     desc = "A climb or vault that starts just after a jump uses the same traversal animations as one started from the ground "

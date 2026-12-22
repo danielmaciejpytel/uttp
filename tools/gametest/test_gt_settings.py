@@ -415,15 +415,15 @@ class SessionSettingsTests(unittest.TestCase):
               'mm.leanHeadScale': 0.3, 'mm.leanCoverage': 'wide', 'mm.orientWarp': False, 'mm.strideWarp': False, 'mm.footReplant': 'always',
               'mm.firmFeet': False, 'mm.footYawLock': False, 'mm.turnFootPin': True, 'mm.aimRootAccumulate': True, 'mm.bodyHeightSmooth': False, 'mm.neutralAim': False, 'mm.aimWorldSmooth': False, 'bodyturn.aimJog': False,
               'bodyturn.aimJogSpeed': 3.8, 'bodyturn.aimSmooth': False, 'bodyturn.shooterMode': True, 'mm.overlayInertialSwitch': False,
-              'mm.keepStanceOnDraw': False, 'mm.uprightPosture': True, 'body.heightMale': 6, 'body.heightFemale': -4, 'mm.kneeOverFoot': False, 'body.kneeGuard': False, 'melee.guardFullBody': False, 'mm.idleBreaks': 'relaxed'}
+              'mm.keepStanceOnDraw': False, 'mm.uprightPosture': False, 'body.heightMale': 6, 'body.heightFemale': -4, 'mm.kneeOverFoot': False, 'body.kneeGuard': False, 'melee.guardFullBody': False, 'mm.idleBreaks': 'relaxed'}
     LOCO = {'mm.walkByDefault': False, 'mm.walkToggleSpeed': 1.9, 'mm.minAnalogWalkSpeed': 0.82, 'mm.stickSpeed': 'fixed', 'mm.lean': True, 'mm.leanHead': True, 'mm.leanScale': 0.2,
             'mm.leanHeadScale': 0.2, 'mm.leanCoverage': 'standard', 'mm.orientWarp': True, 'mm.strideWarp': True,
             'mm.footReplant': 'crouch', 'mm.firmFeet': True, 'mm.footYawLock': True, 'mm.turnFootPin': True, 'mm.aimRootAccumulate': True, 'mm.bodyHeightSmooth': True, 'mm.neutralAim': True, 'mm.aimWorldSmooth': True,
             'bodyturn.aimJog': True, 'bodyturn.aimJogSpeed': 3.85, 'bodyturn.aimSmooth': True, 'bodyturn.shooterMode': False,
-            'mm.overlayInertialSwitch': True, 'mm.keepStanceOnDraw': True, 'mm.uprightPosture': False, 'body.heightMale': 0, 'body.heightFemale': 0, 'mm.kneeOverFoot': True, 'body.kneeGuard': True,
+            'mm.overlayInertialSwitch': True, 'mm.keepStanceOnDraw': True, 'mm.uprightPosture': True, 'body.heightMale': 0, 'body.heightFemale': 0, 'mm.kneeOverFoot': True, 'body.kneeGuard': True,
             'melee.guardFullBody': True}
-    LOCO_TEXT = ('locomotion walkByDefault=false walkToggleSpeed=1.9 minAnalogWalkSpeed=0.82 stickSpeed=fixed lean=true leanHead=true leanScale=0.2 leanHeadScale=0.2 leanCoverage=standard orientWarp=true '
-                 'strideWarp=true footReplant=crouch firmFeet=true footYawLock=true turnFootPin=true aimRootAccumulate=true bodyHeightSmooth=true neutralAim=true aimWorldSmooth=true aimJog=true aimJogSpeed=3.85 aimSmooth=true shooterMode=false overlayInertialSwitch=true keepStanceOnDraw=true uprightPosture=false heightMale=0 heightFemale=0 kneeOverFoot=true kneeGuard=true guardFullBody=true')
+    LOCO_TEXT = ('locomotion walkToggleSpeed=1.9 minAnalogWalkSpeed=0.82 stickSpeed=fixed lean=true leanHead=true leanScale=0.2 leanHeadScale=0.2 leanCoverage=standard orientWarp=true '
+                 'strideWarp=true footReplant=crouch firmFeet=true footYawLock=true turnFootPin=true aimRootAccumulate=true bodyHeightSmooth=true neutralAim=true aimWorldSmooth=true aimJog=true aimJogSpeed=3.85 aimSmooth=true shooterMode=false overlayInertialSwitch=true keepStanceOnDraw=true uprightPosture=true heightMale=0 heightFemale=0 kneeOverFoot=true kneeGuard=true guardFullBody=true')
 
     def test_plans(self):
         self.assertEqual(dict(gs.session_plan('author')),
@@ -454,9 +454,10 @@ class SessionSettingsTests(unittest.TestCase):
             self.assertEqual(gs.SHIPPED_DEFAULTS[key], value, key)
         # the baseline pins name registered options; the registered default is the shipped value the record compares with
         for key, _ in gs.BASELINE_PINS:
-            m = re.search(r'Register\(\{\s*key\s*=\s*"' + re.escape(key) + r'".*?default\s*=\s*"([^"]*)"', text, re.S)
+            m = re.search(r'Register\(\{\s*key\s*=\s*"' + re.escape(key) + r'".*?default\s*=\s*("[^"]*"|\w+)', text, re.S)
             self.assertIsNotNone(m, key)
-            self.assertEqual(gs.SHIPPED_DEFAULTS[key], m.group(1), key)
+            raw = m.group(1)
+            self.assertEqual(gs.SHIPPED_DEFAULTS[key], raw.strip('"') if raw.startswith('"') else raw == 'true', key)
         # every lean option of the motion module is pinned
         leans = set(re.findall(r'key\s*=\s*"(mm\.lean\w*)"', text))
         self.assertTrue(leans and leans <= set(gs.LOCO_KEYS), leans)
@@ -486,14 +487,14 @@ class SessionSettingsTests(unittest.TestCase):
                          ['perspective.scene', 'camera.side'])
         line = gs.settings_line('author', dict(gs.session_plan('author')))
         self.assertEqual(line, 'settings author: differ from the shipped defaults: perspective.blend 0.6 (shipped 0.8); ' + self.LOCO_TEXT +
-                         '; baseline pins mm.idleBreaks=off')
+                         '; baseline pins mm.idleBreaks=off mm.walkByDefault=False')
         self.assertNotIn('mm.pelvisYawTrim', line)
         # a key whose default the harness does not know cannot be called equal: it is listed as unknown
         unknown = gs.differs_from_shipped({'camera.aim.side': 0.5})
         self.assertEqual([(d['key'], d['shipped']) for d in unknown], [('camera.aim.side', None)])
         self.assertIn('camera.aim.side 0.5 (shipped unknown)', gs.settings_line('author', {'camera.aim.side': 0.5}))
         self.assertEqual(gs.settings_line('shipped', dict(gs.session_plan('shipped'))),
-                         'settings shipped: all as shipped; ' + self.LOCO_TEXT + '; baseline pins mm.idleBreaks=off')
+                         'settings shipped: all as shipped; ' + self.LOCO_TEXT + '; baseline pins mm.idleBreaks=off mm.walkByDefault=False')
         # a baseline pin switched back on (--option mm.idleBreaks=neutral) is the registered default again: neither listed nor pinned
         self.assertEqual(gs.differs_from_shipped({'mm.idleBreaks': 'neutral'}), [])
         self.assertEqual(gs.settings_line('shipped', {'mm.idleBreaks': 'neutral'}), 'settings shipped: all as shipped')

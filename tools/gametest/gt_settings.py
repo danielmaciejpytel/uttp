@@ -45,19 +45,20 @@ SETTINGS_MODES = (SETTINGS_AUTHOR, SETTINGS_SHIPPED)
 # drawn changes the feet of every standing draw / holster: pinned too. The knee over the planted foot and the knee guard change the knee
 # direction of every planted leg: pinned too. The standing guard stance (melee.guardFullBody) sets the legs of every standing fists
 # guard and strike: pinned too.
-LOCO_VALUES = (('mm.walkByDefault', False), ('mm.walkToggleSpeed', 1.9), ('mm.minAnalogWalkSpeed', 0.82), ('mm.stickSpeed', 'fixed'), ('mm.lean', True), ('mm.leanHead', True), ('mm.leanScale', 0.2),
+LOCO_VALUES = (('mm.walkToggleSpeed', 1.9), ('mm.minAnalogWalkSpeed', 0.82), ('mm.stickSpeed', 'fixed'), ('mm.lean', True), ('mm.leanHead', True), ('mm.leanScale', 0.2),
                ('mm.leanHeadScale', 0.2), ('mm.leanCoverage', 'standard'), ('mm.orientWarp', True), ('mm.strideWarp', True),
                ('mm.footReplant', 'crouch'), ('mm.firmFeet', True), ('mm.footYawLock', True), ('mm.turnFootPin', True), ('mm.aimRootAccumulate', True),
                ('mm.bodyHeightSmooth', True),
                ('mm.neutralAim', True), ('mm.aimWorldSmooth', True), ('bodyturn.aimJog', True),
                ('bodyturn.aimJogSpeed', 3.85), ('bodyturn.aimSmooth', True), ('bodyturn.shooterMode', False),
-               ('mm.overlayInertialSwitch', True), ('mm.keepStanceOnDraw', True), ('mm.uprightPosture', False), ('body.heightMale', 0), ('body.heightFemale', 0), ('mm.kneeOverFoot', True), ('body.kneeGuard', True),
+               ('mm.overlayInertialSwitch', True), ('mm.keepStanceOnDraw', True), ('mm.uprightPosture', True), ('body.heightMale', 0), ('body.heightFemale', 0), ('mm.kneeOverFoot', True), ('body.kneeGuard', True),
                ('melee.guardFullBody', True))
 LOCO_KEYS = tuple(k for k, _ in LOCO_VALUES)
 # Baseline pins: options that change what the scenario baselines recorded before them measured are set to these values in both modes
 # (not their registered defaults); the run record names them. The idle animations (mm.idleBreaks, registered default neutral) change
 # every standing or crouching stretch longer than 3 s. The idle scenarios switch them on with --option mm.idleBreaks=neutral | relaxed.
-BASELINE_PINS = (('mm.idleBreaks', 'off'),)
+# Walk by default (registered default on) turns a held movement key into a walk; the scenarios run unless they ask for it.
+BASELINE_PINS = (('mm.idleBreaks', 'off'), ('mm.walkByDefault', False))
 AUTHOR_VALUES = (('mm.pelvisYawTrim', 2), ('camera.side', 1), ('mm.shinobiBonusReload', True),
                  ('perspective.scene', False), ('perspective.blend', 0.6)) + LOCO_VALUES
 # registered defaults (the `default =` of each Register call; camera.side = the shoulder offset of the camera's fixed profile);
@@ -65,7 +66,7 @@ AUTHOR_VALUES = (('mm.pelvisYawTrim', 2), ('camera.side', 1), ('mm.shinobiBonusR
 # difference cannot be named)
 SHIPPED_DEFAULTS = {'mm.pelvisYawTrim': 2, 'camera.side': 1, 'mm.shinobiBonusReload': True,
                     'perspective.scene': False, 'perspective.blend': 0.8, **dict(LOCO_VALUES), 'mm.idleBreaks': 'neutral',
-                    'mm.idleBreaksWeapon': 'always'}
+                    'mm.idleBreaksWeapon': 'always', 'mm.walkByDefault': True}
 
 
 def session_plan(mode: str, overrides: dict | None = None) -> list[tuple[str, object]]:

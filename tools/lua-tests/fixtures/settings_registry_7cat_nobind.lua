@@ -167,8 +167,8 @@ return {
     ["mm.strideWarp"] = "true",
     ["mm.trace"] = "false",
     ["mm.turnFootPin"] = "true",
-    ["mm.uprightPosture"] = "false",
-    ["mm.walkByDefault"] = "false",
+    ["mm.uprightPosture"] = "true",
+    ["mm.walkByDefault"] = "true",
     ["mm.walkToggleSpeed"] = "1.8999999999999999",
     ["mm.weaponUpper"] = "false",
     ["perspective.aiming"] = "\"tpp\"",
@@ -324,8 +324,8 @@ return {
     "apply body.kneeGuard(true,\"ok\")",
     "native UTPPSetMotionPelvisYawTrim(2)",
     "apply mm.pelvisYawTrim(2,\"ok\")",
-    "native UTPPSetDefaultPace(0)",
-    "apply mm.walkByDefault(false,\"ok\")",
+    "native UTPPSetDefaultPace(1)",
+    "apply mm.walkByDefault(true,\"ok\")",
     "native UTPPSetMotionWalkSpeed(1.8999999999999999)",
     "apply mm.walkToggleSpeed(1.8999999999999999,\"ok\")",
     "native UTPPSetMotionMinAnalogWalk(0.81999999999999995)",
@@ -366,7 +366,7 @@ return {
     "native UTPPSetDropVault(true)",
     "native UTPPSetMMSteadyAirPicks(true)",
     "native UTPPSetMMKeepStanceOnDraw(true)",
-    "native UTPPSetMMUprightPosture(false)",
+    "native UTPPSetMMUprightPosture(true)",
     "apply mm.strideWarp(true,\"ok\")",
     "apply mm.firmFeet(true,\"ok\")",
     "apply mm.footYawLock(true,\"ok\")",
@@ -387,7 +387,7 @@ return {
     "apply mm.fastTurnExit(true,\"ok\")",
     "apply mm.steadyAirPicks(true,\"ok\")",
     "apply mm.keepStanceOnDraw(true,\"ok\")",
-    "apply mm.uprightPosture(false,\"ok\")",
+    "apply mm.uprightPosture(true,\"ok\")",
     "apply traversal.jumpStartGround(true,\"ok\")",
     "apply traversal.rejectedFallback(true,\"ok\")",
     "apply traversal.finishClip(true,\"ok\")",
@@ -611,7 +611,7 @@ return {
     "native UTPPSetKneeGuard(true)",
     "apply body.kneeGuard(true,\"ok\")",
     "apply mm.pelvisYawTrim(2,\"ok\")",
-    "apply mm.walkByDefault(false,\"ok\")",
+    "apply mm.walkByDefault(true,\"ok\")",
     "apply mm.walkToggleSpeed(1.8999999999999999,\"ok\")",
     "apply mm.minAnalogWalkSpeed(0.81999999999999995,\"ok\")",
     "apply mm.strideWarp(true,\"ok\")",
@@ -628,7 +628,7 @@ return {
     "apply mm.fastTurnExit(true,\"ok\")",
     "apply mm.steadyAirPicks(true,\"ok\")",
     "apply mm.keepStanceOnDraw(true,\"ok\")",
-    "apply mm.uprightPosture(false,\"ok\")",
+    "apply mm.uprightPosture(true,\"ok\")",
     "apply traversal.jumpStartGround(true,\"ok\")",
     "apply traversal.rejectedFallback(true,\"ok\")",
     "apply traversal.finishClip(true,\"ok\")",
@@ -2221,7 +2221,7 @@ return {
       ["type"] = "bool"
     },
     ["mm.uprightPosture"] = {
-      ["default"] = "false",
+      ["default"] = "true",
       ["hasApply"] = true,
       ["hold"] = false,
       ["onOff"] = false,
@@ -2229,7 +2229,7 @@ return {
       ["type"] = "bool"
     },
     ["mm.walkByDefault"] = {
-      ["default"] = "false",
+      ["default"] = "true",
       ["hasApply"] = true,
       ["hold"] = false,
       ["onOff"] = false,
@@ -2875,8 +2875,8 @@ return {
     ["mm.strideWarp"] = "true",
     ["mm.trace"] = "false",
     ["mm.turnFootPin"] = "true",
-    ["mm.uprightPosture"] = "false",
-    ["mm.walkByDefault"] = "false",
+    ["mm.uprightPosture"] = "true",
+    ["mm.walkByDefault"] = "true",
     ["mm.walkToggleSpeed"] = "1.8999999999999999",
     ["mm.weaponUpper"] = "false",
     ["perspective.aiming"] = "\"tpp\"",
@@ -3486,7 +3486,7 @@ return {
     "apply mm.kneeOverFoot(true,\"ok\")",
     "apply body.kneeGuard(true,\"ok\")",
     "apply mm.pelvisYawTrim(2,\"ok\")",
-    "apply mm.walkByDefault(false,\"ok\")",
+    "apply mm.walkByDefault(true,\"ok\")",
     "apply mm.walkToggleSpeed(1.8999999999999999,\"ok\")",
     "apply mm.minAnalogWalkSpeed(0.81999999999999995,\"ok\")",
     "apply mm.strideWarp(true,\"ok\")",
@@ -3503,7 +3503,7 @@ return {
     "apply mm.fastTurnExit(true,\"ok\")",
     "apply mm.steadyAirPicks(true,\"ok\")",
     "apply mm.keepStanceOnDraw(true,\"ok\")",
-    "apply mm.uprightPosture(false,\"ok\")",
+    "apply mm.uprightPosture(true,\"ok\")",
     "apply traversal.jumpStartGround(true,\"ok\")",
     "apply traversal.rejectedFallback(true,\"ok\")",
     "apply traversal.finishClip(true,\"ok\")",
@@ -3626,7 +3626,7 @@ return {
     "apply vehicle.jumpOutSidePush(true,\"ok\")"
   },
   ["resetFile"] = "# UTPP settings (utpp_core 0.5.5): key=value, delete a line to restore its default\r\
-core.defaultsRevision=12\r\
+core.defaultsRevision=13\r\
 core.settingsReset=2\r\
 core.log=true\r\
 core.diagnosticLogs=off\r\
@@ -3710,7 +3710,7 @@ mm.loadPose=true\r\
 mm.kneeOverFoot=true\r\
 body.kneeGuard=true\r\
 mm.pelvisYawTrim=2\r\
-mm.walkByDefault=false\r\
+mm.walkByDefault=true\r\
 mm.walkToggleSpeed=1.9\r\
 mm.minAnalogWalkSpeed=0.82\r\
 mm.strideWarp=true\r\
@@ -3727,7 +3727,7 @@ mm.leanHeadScale=0.2\r\
 mm.fastTurnExit=true\r\
 mm.steadyAirPicks=true\r\
 mm.keepStanceOnDraw=true\r\
-mm.uprightPosture=false\r\
+mm.uprightPosture=true\r\
 traversal.jumpStartGround=true\r\
 traversal.rejectedFallback=true\r\
 traversal.finishClip=true\r\
@@ -4288,8 +4288,8 @@ vehicle.jumpOutSidePush=true\r\
     ["mm.strideWarp"] = "true",
     ["mm.trace"] = "true",
     ["mm.turnFootPin"] = "true",
-    ["mm.uprightPosture"] = "false",
-    ["mm.walkByDefault"] = "false",
+    ["mm.uprightPosture"] = "true",
+    ["mm.walkByDefault"] = "true",
     ["mm.walkToggleSpeed"] = "1.8999999999999999",
     ["mm.weaponUpper"] = "false",
     ["perspective.aiming"] = "\"fpp\"",
@@ -4346,7 +4346,7 @@ vehicle.jumpOutSidePush=true\r\
     ["vehicle.safeTeleportExit"] = "true"
   },
   ["storedFile"] = "# UTPP settings (utpp_core 0.5.5): key=value, delete a line to restore its default\r\
-core.defaultsRevision=12\r\
+core.defaultsRevision=13\r\
 core.settingsReset=2\r\
 core.log=false\r\
 core.diagnosticLogs=off\r\
@@ -4430,7 +4430,7 @@ mm.loadPose=true\r\
 mm.kneeOverFoot=true\r\
 body.kneeGuard=true\r\
 mm.pelvisYawTrim=2\r\
-mm.walkByDefault=false\r\
+mm.walkByDefault=true\r\
 mm.walkToggleSpeed=1.9\r\
 mm.minAnalogWalkSpeed=0.82\r\
 mm.strideWarp=true\r\
@@ -4447,7 +4447,7 @@ mm.leanHeadScale=0.2\r\
 mm.fastTurnExit=true\r\
 mm.steadyAirPicks=true\r\
 mm.keepStanceOnDraw=true\r\
-mm.uprightPosture=false\r\
+mm.uprightPosture=true\r\
 traversal.jumpStartGround=true\r\
 traversal.rejectedFallback=true\r\
 traversal.finishClip=true\r\

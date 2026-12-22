@@ -292,8 +292,8 @@ do
     ws ~= nil and ws.type == "float" and ws.default == 1.9 and ws.min == 0 and ws.max == 3.5 and ws.step == 0.1
     and ws.section == "animation" and #ws.label <= 38 and type(ws.desc) == "string" and ws.desc:find("(G)", 1, true) ~= nil, ws and ws.label)
   local wd = defs["mm.walkByDefault"]
-  check("registered mm.walkByDefault: bool, off by default, animation section, label <= 38 chars, desc names the sprint key and the gamepad",
-    wd ~= nil and wd.type == "bool" and wd.default == false and wd.section == "animation" and #wd.label <= 38
+  check("registered mm.walkByDefault: bool, on by default, animation section, label <= 38 chars, desc names the sprint key and the gamepad",
+    wd ~= nil and wd.type == "bool" and wd.default == true and wd.section == "animation" and #wd.label <= 38
     and wd.desc:find("sprint key", 1, true) ~= nil and wd.desc:find("gamepad", 1, true) ~= nil, wd and wd.label)
   local mw = defs["mm.minAnalogWalkSpeed"]
   check("registered mm.minAnalogWalkSpeed: float 0..1.6 step 0.01, default 0.82, animation section, label <= 38 chars",
@@ -874,15 +874,15 @@ do
   check("a refused call is not recorded", (function() v.SetBodyHeight("male", 5, t.api) return v.rt.heightMaleApplied ~= 5 end)())
 end
 
--- mm.uprightPosture (M.OPTIONS, default off): sent when motion comes on, a change is sent once
+-- mm.uprightPosture (M.OPTIONS, default on): sent when motion comes on, a change is sent once
 do
   local v, t = fresh(), mock()
   v.SetEnabled(true)
-  check("straighter posture with a gun starts off and is sent when motion comes on",
-    v.want.uprightPosture == false and v.Sync(t.api) == "enabled" and #t.upright == 1 and t.upright[1] == false)
-  v.SetOption("uprightPosture", true, t.api)
-  check("straighter posture with a gun switched on is sent once",
-    #t.upright == 2 and t.upright[2] == true and v.Sync(t.api) == "same" and #t.upright == 2)
+  check("straighter posture with a gun starts on and is sent when motion comes on",
+    v.want.uprightPosture == true and v.Sync(t.api) == "enabled" and #t.upright == 1 and t.upright[1] == true)
+  v.SetOption("uprightPosture", false, t.api)
+  check("straighter posture with a gun switched off is sent once",
+    #t.upright == 2 and t.upright[2] == false and v.Sync(t.api) == "same" and #t.upright == 2)
 end
 
 -- mm.keepStanceOnDraw (M.OPTIONS, default on, DLL default off): sent when motion comes on, a change is sent once
