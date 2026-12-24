@@ -42,6 +42,7 @@
 #include "OverlayFile.hpp"
 #include "SupportGrip.hpp"
 #include "UprightPosture.hpp"
+#include "StandingPosture.hpp"
 
 namespace utpp::mm::motionpose
 {
@@ -85,6 +86,9 @@ struct OverlayFrameInputs
     // Upright posture with a drawn two-handed gun (setting mm.uprightPosture; UprightPosture.hpp). false = the authored weapon posture
     // (bit-identical to before the setting).
     bool uprightPosture = false;
+    // Natural standing posture (setting mm.naturalStance; StandingPosture.hpp), unarmed and with a gun. false = the posture of the clips
+    // (bit-identical to before the setting).
+    bool naturalStance = false;
     // Part of the same setting (the driver sets the three together). hipsFollowClip: with a drawn gun the hips of a moving V are the clip's,
     // as they are standing with keepStanceOnDraw (no effect without it). readyLeanLimit: in Ready the trunk and the neck lean as far as the
     // clip or the weapon pose, not the sum (upright::Apply; only with uprightPosture).
@@ -292,6 +296,8 @@ struct FrameInfo
     } figure;
     upright::Result upright;   // upright posture pass of this frame (mm.uprightPosture)
     float uprightWeight = 0.0f; // its option fade
+    standing::Result standing;  // natural standing posture of this frame (mm.naturalStance)
+    float standingWeight = 0.0f; // its option fade
     ov::ClavicleLimitResult clavicleLimit; // mesh-space arm clavicle deviation of this frame before the limit
     ov::ClavicleTransientResult clavicleTransient; // transient bound of the clavicles (gate 1 = free, pose untouched)
     ov::SupportHandKeepResult supportKeep;         // support hand re-solved onto the weapon after the clavicle bounds
@@ -511,6 +517,16 @@ public:
         }
         m_rig = gik::FindRig(sk.n, [&](int i) { return aOv->BoneName(i); });
         m_uprightBones = upright::FindBones(sk.n, [&](int i) { return aOv->BoneName(i); });
+        {
+            math::Quat rest[ov::kMaxBones];
+            for (uint32_t i = 0; i < m_n; ++i)
+            {
+                const auto& r = m_db->RigRest(i);
+                if (m_dbToOv[i] >= 0 && m_dbToOv[i] < sk.n)
+                    rest[m_dbToOv[i]] = math::QuatNormalize(math::Quat{r.qx, r.qy, r.qz, r.qw});
+            }
+            m_standingBones = standing::FindBones(sk, rest, [&](int i) { return aOv->BoneName(i); });
+        }
         m_readyLean = upright::ReadyLean{};
         for (int gun = 0; gun < 2 && m_uprightBones.Valid(); ++gun)
             for (int moving = 0; moving < 2; ++moving)
@@ -561,6 +577,7 @@ public:
         m_figureHave = false;
         m_uprightHave = false;
         m_uprightTurns = upright::State{};
+        m_standingHave = false;
         m_ready = true;
         return true;
     }
@@ -641,6 +658,7 @@ public:
         m_figureHave = false;
         m_uprightHave = false;
         m_uprightTurns = upright::State{};
+        m_standingHave = false;
         m_supportGate.Reset();
         m_reachShift = 0.0f;
         m_reachShiftHave = false;
@@ -946,6 +964,19 @@ private:
                 CaptureStageDelta(*m_L, *m_lay, info.composeDelta);
                 CaptureStageBones(*m_lay, feminineBefore);
             }
+            // Natural standing posture (mm.naturalStance): the fade of the option. The pass itself runs after the upright pass; the woman's
+            // shoulder passes below take their amounts for it now.
+            {
+                // not over a traversal clip: its own torso motion carries V over the obstacle
+                const float target = aIn.naturalStance && !aIn.montageBase ? 1.0f : 0.0f;
+                const float step = std::isfinite(aDt) && aDt > 0.0f ? std::fmin(aDt, 0.1f) / standing::kFadeSeconds : 0.0f;
+#if defined(UTPP_STANDING_MUTATION) && UTPP_STANDING_MUTATION == 6
+                m_standingHave = false; // mutation 6: no fade of the option
+#endif
+                m_standingW = m_standingHave ? std::fmin(m_standingW + step, std::fmax(m_standingW - step, target)) : target;
+                m_standingHave = true;
+                info.standingWeight = m_standingW;
+            }
             // Contact-preserving feminine posture, before authored grip/AO/action bases.
             // Both hands and weapon attachments must survive the complete bilateral solve.
             if (aIn.bodyWoman && m_rig.Valid(sk))
@@ -996,7 +1027,7 @@ private:
                     if (m_femHave)
                         for (int side = 0; side < 2; ++side) limit[side] = m_femPrev[side] + step;
                     femshoulder::Options options;
-                    options.amount = m_femAmount;
+                    options.amount = std::fmax(m_femAmount - standing::kNarrowLessM * m_standingW, std::fmin(m_femAmount, 0.0f));
                     options.maxWeight = limit;
                     options.hold = &m_femHold; // RETURN HOLD (amount > 2.5 cm per side only; dll-shoulder-brake 2026-11-09)
                     options.dt = std::isfinite(aDt) && aDt > 0.0f ? std::fmin(aDt, 0.1f) : 0.0f;
@@ -1038,10 +1069,13 @@ private:
                     const float step = std::isfinite(aDt) && aDt > 0.0f ? std::fmin(aDt, 0.1f) / kFigureSeconds : 0.0f;
                     m_figureW = m_figureHave ? std::fmin(m_figureW + step, std::fmax(m_figureW - step, target)) : target;
                     m_figureHave = true;
+                    femfigure::Amounts amounts;
+                    amounts.downDeg += (standing::kFigureDownDeg - amounts.downDeg) * m_standingW;
+                    amounts.backDeg += (standing::kFigureBackDeg - amounts.backDeg) * m_standingW;
                     femfigure::Result figure;
                     info.figure.ran = true;
                     info.figure.applied = femfigure::Apply(sk, *m_lay, *m_tmp, m_rig, m_spine3, m_shootClavL, m_shootClavR, m_neck,
-                                                           m_figureW, 1.0f, contactParams, figure) && figure.applied;
+                                                           m_figureW, 1.0f, contactParams, figure, amounts) && figure.applied;
                     info.figure.weight = m_figureW;
                     info.figure.freeShare = freeShare;
                     for (int side = 0; side < 2; ++side)
@@ -1187,6 +1221,24 @@ private:
                                    m_uprightTurns, *m_lay,
                                    info.upright))
                     UTPP_STAGE_TRACE(Upright);
+                if (standing::Apply(sk, m_standingBones, m_rig, fm, aIn.bodyWoman ? standing::kWoman : standing::kMan,
+                                    m_standingW * w * reloadShare, aIn.machine.airW, *m_lay, info.standing))
+                {
+                    UTPP_STAGE_TRACE(Standing);
+                    // While the hold of the support hand fades in or out, the grip IK gets the contact of the moved pose for the open
+                    // share: the captured contact alone would take the hand to the gun in one frame.
+                    if (authoredGrip.valid && info.standing.holdL < 1.0f)
+                    {
+                        gik::Grip now = gik::CacheGripFromGamePose(sk, *m_lay, m_rig);
+                        if (aIn.bodyScale != 1.0f)
+                            now.t = now.t * (1.0f / aIn.bodyScale);
+                        if (now.valid)
+                        {
+                            authoredGrip.t = now.t + (authoredGrip.t - now.t) * info.standing.holdL;
+                            authoredGrip.r = math::QuatNlerpShortest(now.r, authoredGrip.r, info.standing.holdL);
+                        }
+                    }
+                }
             }
             // motionfix item 2: aim offset (sweep + spine yaw + hand fix), alpha = AimingWeight
 #if !defined(UTPP_POSEV2_AO_MUTATION) || UTPP_POSEV2_AO_MUTATION != 1
@@ -2573,6 +2625,9 @@ private:
     bool m_uprightHave = false;
     float m_uprightW = 0.0f;
     upright::State m_uprightTurns;
+    standing::Bones m_standingBones; // mm.naturalStance: bones and the fade of the option (no history: the target at once)
+    bool m_standingHave = false;
+    float m_standingW = 0.0f;
     ov::OverlayMachine m_machine;
     ov::OverlayMachine m_machineFade; // SetOverlayInertialSwitch: the crossfades of m_machine (FadeMachine)
     ov::StyleWeightTable m_styleTable;

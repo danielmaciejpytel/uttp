@@ -146,6 +146,11 @@ local function mock()
       t.upright[#t.upright + 1] = on
       return true
     end,
+    setNaturalStance = function(on)
+      t.naturalStance = t.naturalStance or {}
+      t.naturalStance[#t.naturalStance + 1] = on
+      return true
+    end,
     setKeepStanceOnDraw = function(on)
       t.keepStance = t.keepStance or {}
       t.keepStance[#t.keepStance + 1] = on
@@ -883,6 +888,17 @@ do
   v.SetOption("uprightPosture", false, t.api)
   check("straighter posture with a gun switched off is sent once",
     #t.upright == 2 and t.upright[2] == false and v.Sync(t.api) == "same" and #t.upright == 2)
+end
+
+-- mm.naturalStance (M.OPTIONS, default off): sent when motion comes on, a change is sent once
+do
+  local v, t = fresh(), mock()
+  v.SetEnabled(true)
+  check("natural standing posture starts off and is sent when motion comes on",
+    v.want.naturalStance == false and v.Sync(t.api) == "enabled" and #t.naturalStance == 1 and t.naturalStance[1] == false)
+  v.SetOption("naturalStance", true, t.api)
+  check("natural standing posture switched on is sent once",
+    #t.naturalStance == 2 and t.naturalStance[2] == true and v.Sync(t.api) == "same" and #t.naturalStance == 2)
 end
 
 -- mm.keepStanceOnDraw (M.OPTIONS, default on, DLL default off): sent when motion comes on, a change is sent once

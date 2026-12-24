@@ -32,6 +32,7 @@ const char* StageName(st::Stage aStage)
     case st::Stage::Feminine: return "Feminine";
     case st::Stage::OverlaySwitch: return "OverlaySwitch";
     case st::Stage::Upright: return "Upright";
+    case st::Stage::Standing: return "Standing";
     case st::Stage::AimOffset: return "AimOffset";
     case st::Stage::BarrelLoop: return "BarrelLoop";
     case st::Stage::SupportGrip: return "SupportGrip";
@@ -144,6 +145,7 @@ int main(int argc, char** argv)
     Check(IndexOf(off.last, st::Stage::GripIK) > IndexOf(off.last, st::Stage::AimOffset), "off: the grip IK runs after the aim offset");
     Check(count(off, st::Stage::GameUpper) == 0, "off: no hand-back to the game");
     Check(count(off, st::Stage::Upright) == 0, "off: no upright posture pass (mm.uprightPosture is off by default)");
+    Check(count(off, st::Stage::Standing) == 0, "off: no standing posture pass (mm.naturalStance is off by default)");
     const float yawOff = AoYaw();
     const motiondriver::BarrelProbe bp = motiondriver::TestBarrelProbe();
     std::printf("  off: aoYaw %.2f applied weight %.3f barrel loop %d measured %d error before %.2f after %.2f deg\n", yawOff,
@@ -183,6 +185,19 @@ int main(int argc, char** argv)
     Check(upright.ordered == upright.frames, "upright: every frame keeps the layer order");
     Check(count(upright, st::Stage::Upright) == upright.frames, "upright: the pass runs on every aimed frame");
     Check(IndexOf(upright.last, st::Stage::AimOffset) > IndexOf(upright.last, st::Stage::Upright), "upright: the aim offset runs after it");
+
+    // 5. mm.naturalStance on as well: after the upright pass, before the aim offset
+    motiondriver::SetNaturalStance(true);
+    Seen standing;
+    Check(feed(120, standing), "ADS with the natural standing posture");
+    std::printf("  standing: last frame %s (frames %d, with the pass %d)\n", TraceText(standing.last).c_str(), standing.frames,
+                count(standing, st::Stage::Standing));
+    Check(standing.ordered == standing.frames, "standing: every frame keeps the layer order");
+    Check(count(standing, st::Stage::Standing) == standing.frames, "standing: the pass runs on every aimed frame");
+    Check(IndexOf(standing.last, st::Stage::Standing) > IndexOf(standing.last, st::Stage::Upright) &&
+              IndexOf(standing.last, st::Stage::AimOffset) > IndexOf(standing.last, st::Stage::Standing),
+          "standing: it runs between the upright pass and the aim offset");
+    motiondriver::SetNaturalStance(false);
     motiondriver::SetUprightPosture(false);
 
     motiondriver::SetAimTarget(false, false, nullptr);

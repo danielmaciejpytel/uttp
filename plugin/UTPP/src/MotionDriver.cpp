@@ -398,6 +398,7 @@ float g_neutralAoPitchDeg = 0.0f; // last camera-target pitch, held while only t
 int32_t g_handBackBlendReq = -1; // SetHandBackBlend: -1 = the build default of the blend stack, else 0 / 1
 bool g_overlayInertialSwitchOn = true; // SetOverlayInertialSwitch (default on, like the setting)
 bool g_uprightPosture = false; // SetUprightPosture (CET mm.uprightPosture; default off)
+bool g_naturalStance = false; // SetNaturalStance (CET mm.naturalStance; default off)
 bool g_keepStanceOnDraw = false; // SetKeepStanceOnDraw (DLL default off; the setting mm.keepStanceOnDraw defaults on and is sent by CET)
 int32_t g_strideWarpReq = 1;     // SetStrideWarp: 0 / 1 (starts on like the setting mm.strideWarp); -1 = the build default of the blend stack
 bool g_stepDownReachOn = adapter::kStepDownReachDefault; // SetStepDownReach (chooser mapping + runtime air state)
@@ -2755,6 +2756,13 @@ bool SetUprightPosture(bool aOn)
     return true;
 }
 
+bool SetNaturalStance(bool aOn)
+{
+    std::lock_guard lock(g_m);
+    g_naturalStance = aOn;
+    return true;
+}
+
 bool SetStrideWarp(bool aOn)
 {
     std::lock_guard lock(g_m);
@@ -3946,6 +3954,7 @@ motionpose::OverlayFrameInputs FrameInputsLocked(const Bundle& b, const motion::
     // Male V: same relaxed-1H idle stance policy as the female V (offline ablation 2026-11-06), without the feminine shoulder pass.
     in.maleIdlePistolStance = b.body == Body::Man;
     in.uprightPosture = in.hipsFollowClip = in.readyLeanLimit = g_uprightPosture;
+    in.naturalStance = g_naturalStance && !g_meleeMasked; // the game's melee upper body was made for the hips of the clip
     in.bodyScale = bodyscale::Applied();
     in.keepStanceOnDraw = g_keepStanceOnDraw; // Pistol1H / Pistol2H / Rifle standing idle (Relaxed / Ready / Aim) keeps the locomotion lower body (both bodies)
     // Pistol1H / Relax / standing idle scope and movement/aim continuity use existing pose weights.

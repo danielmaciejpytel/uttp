@@ -15,6 +15,7 @@ enum class Stage : uint8_t
     Feminine,
     OverlaySwitch,
     Upright,
+    Standing,
     AimOffset,
     BarrelLoop,
     SupportGrip,

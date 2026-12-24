@@ -148,6 +148,7 @@ return {
     ["mm.loadPose"] = "true",
     ["mm.minAnalogWalkSpeed"] = "0.81999999999999995",
     ["mm.motionDriver"] = "true",
+    ["mm.naturalStance"] = "false",
     ["mm.neutralAim"] = "true",
     ["mm.orientWarp"] = "true",
     ["mm.overlayInertialSwitch"] = "true",
@@ -367,6 +368,7 @@ return {
     "native UTPPSetMMSteadyAirPicks(true)",
     "native UTPPSetMMKeepStanceOnDraw(true)",
     "native UTPPSetMMUprightPosture(true)",
+    "native UTPPSetMMNaturalStance(false)",
     "apply mm.strideWarp(true,\"ok\")",
     "apply mm.firmFeet(true,\"ok\")",
     "apply mm.footYawLock(true,\"ok\")",
@@ -388,6 +390,7 @@ return {
     "apply mm.steadyAirPicks(true,\"ok\")",
     "apply mm.keepStanceOnDraw(true,\"ok\")",
     "apply mm.uprightPosture(true,\"ok\")",
+    "apply mm.naturalStance(false,\"ok\")",
     "apply traversal.jumpStartGround(true,\"ok\")",
     "apply traversal.rejectedFallback(true,\"ok\")",
     "apply traversal.finishClip(true,\"ok\")",
@@ -629,6 +632,7 @@ return {
     "apply mm.steadyAirPicks(true,\"ok\")",
     "apply mm.keepStanceOnDraw(true,\"ok\")",
     "apply mm.uprightPosture(true,\"ok\")",
+    "apply mm.naturalStance(false,\"ok\")",
     "apply traversal.jumpStartGround(true,\"ok\")",
     "apply traversal.rejectedFallback(true,\"ok\")",
     "apply traversal.finishClip(true,\"ok\")",
@@ -2061,6 +2065,14 @@ return {
       ["section"] = "motion",
       ["type"] = "bool"
     },
+    ["mm.naturalStance"] = {
+      ["default"] = "false",
+      ["hasApply"] = true,
+      ["hold"] = false,
+      ["onOff"] = false,
+      ["section"] = "animation",
+      ["type"] = "bool"
+    },
     ["mm.neutralAim"] = {
       ["default"] = "true",
       ["hasApply"] = true,
@@ -2856,6 +2868,7 @@ return {
     ["mm.loadPose"] = "true",
     ["mm.minAnalogWalkSpeed"] = "0.81999999999999995",
     ["mm.motionDriver"] = "true",
+    ["mm.naturalStance"] = "false",
     ["mm.neutralAim"] = "true",
     ["mm.orientWarp"] = "true",
     ["mm.overlayInertialSwitch"] = "true",
@@ -3066,6 +3079,7 @@ return {
     "mm.steadyAirPicks",
     "mm.keepStanceOnDraw",
     "mm.uprightPosture",
+    "mm.naturalStance",
     "traversal.jumpStartGround",
     "traversal.rejectedFallback",
     "traversal.finishClip",
@@ -3290,6 +3304,7 @@ return {
     "mm.steadyAirPicks",
     "mm.keepStanceOnDraw",
     "mm.uprightPosture",
+    "mm.naturalStance",
     "traversal.jumpStartGround",
     "traversal.rejectedFallback",
     "traversal.finishClip",
@@ -3504,6 +3519,7 @@ return {
     "apply mm.steadyAirPicks(true,\"ok\")",
     "apply mm.keepStanceOnDraw(true,\"ok\")",
     "apply mm.uprightPosture(true,\"ok\")",
+    "apply mm.naturalStance(false,\"ok\")",
     "apply traversal.jumpStartGround(true,\"ok\")",
     "apply traversal.rejectedFallback(true,\"ok\")",
     "apply traversal.finishClip(true,\"ok\")",
@@ -3728,6 +3744,7 @@ mm.fastTurnExit=true\r\
 mm.steadyAirPicks=true\r\
 mm.keepStanceOnDraw=true\r\
 mm.uprightPosture=true\r\
+mm.naturalStance=false\r\
 traversal.jumpStartGround=true\r\
 traversal.rejectedFallback=true\r\
 traversal.finishClip=true\r\
@@ -3904,6 +3921,7 @@ vehicle.jumpOutSidePush=true\r\
       "mm.steadyAirPicks",
       "mm.keepStanceOnDraw",
       "mm.uprightPosture",
+      "mm.naturalStance",
       "traversal.jumpStartGround",
       "traversal.rejectedFallback",
       "traversal.finishClip",
@@ -4269,6 +4287,7 @@ vehicle.jumpOutSidePush=true\r\
     ["mm.loadPose"] = "true",
     ["mm.minAnalogWalkSpeed"] = "0.81999999999999995",
     ["mm.motionDriver"] = "false",
+    ["mm.naturalStance"] = "false",
     ["mm.neutralAim"] = "true",
     ["mm.orientWarp"] = "true",
     ["mm.overlayInertialSwitch"] = "true",
@@ -4448,6 +4467,7 @@ mm.fastTurnExit=true\r\
 mm.steadyAirPicks=true\r\
 mm.keepStanceOnDraw=true\r\
 mm.uprightPosture=true\r\
+mm.naturalStance=false\r\
 traversal.jumpStartGround=true\r\
 traversal.rejectedFallback=true\r\
 traversal.finishClip=true\r\
@@ -4638,6 +4658,7 @@ other.module=42\r\
     "/utpp/animation|switch|mm.steadyAirPicks",
     "/utpp/animation|switch|mm.keepStanceOnDraw",
     "/utpp/animation|switch|mm.uprightPosture",
+    "/utpp/animation|switch|mm.naturalStance",
     "/utpp/animation|switch|traversal.jumpStartGround",
     "/utpp/animation|switch|traversal.rejectedFallback",
     "/utpp/animation|switch|traversal.finishClip",

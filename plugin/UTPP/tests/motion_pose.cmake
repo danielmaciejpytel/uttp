@@ -69,6 +69,16 @@ foreach(_m 1 2 3 4 5 6 7 8 9)
   add_test(NAME utpp_mm_upright_mut${_m} COMMAND utpp_mm_upright_mut${_m} ${UTPP_POSEV2_TEST_ARGS})
   set_tests_properties(utpp_mm_upright_mut${_m} PROPERTIES PASS_REGULAR_EXPRESSION "\\[FAIL\\]")
 endforeach()
+# Natural standing posture (mm.naturalStance, off by default): posture, kept feet / gaze / barrel, untouched legs in motion, fades on both
+# bodies. Mutations: 1 = never runs, 2 = the standing part stays in motion, 3 = the head turns with the chest, 4 = the legs go with the hips,
+# 5 = the gun goes with the shoulders, 6 = no fade of the option; each must report a [FAIL] line.
+utpp_test_exe(utpp_mm_standing_test tests/StandingPostureTest.cpp src/mm/StandingPosture.hpp src/mm/MotionPose.hpp)
+add_test(NAME utpp_mm_standing_test COMMAND utpp_mm_standing_test ${UTPP_POSEV2_TEST_ARGS})
+foreach(_m 1 2 3 4 5 6)
+  utpp_test_exe(utpp_mm_standing_mut${_m} tests/StandingPostureTest.cpp src/mm/StandingPosture.hpp src/mm/MotionPose.hpp DEFS UTPP_STANDING_MUTATION=${_m})
+  add_test(NAME utpp_mm_standing_mut${_m} COMMAND utpp_mm_standing_mut${_m} ${UTPP_POSEV2_TEST_ARGS})
+  set_tests_properties(utpp_mm_standing_mut${_m} PROPERTIES PASS_REGULAR_EXPRESSION "\\[FAIL\\]")
+endforeach()
 # Feminine shoulder width consistency (2026-11-02): every clip x weapon pose through the real evaluator; narrowing step bound, reach
 # limits as smooth per-side weights, contacts unchanged. Mutation 1 = atomic pass (legacy fail-closed), 2 = no rise limiter:
 # each MUST report a FAIL line.
