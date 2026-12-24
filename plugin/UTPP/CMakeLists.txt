@@ -485,7 +485,8 @@ add_custom_target(utpp_package_probe ALL
 
 # ---- 0.6.3 aim offset (self-contained block appended for a trivial merge) ----
 target_sources(UTPP PRIVATE src/mm/AimOffset.cpp src/mm/AimOffset.hpp src/mm/AimOffsetRuntime.hpp)
-utpp_test_exe(utpp_aimoffset_test tests/AimOffsetTest.cpp src/mm/AimOffset.hpp src/mm/GameIntegration.hpp src/mm/MMMath.hpp)
+utpp_test_exe(utpp_aimoffset_test tests/AimOffsetTest.cpp src/mm/AimOffset.cpp src/mm/AimOffset.hpp src/mm/GameIntegration.hpp src/mm/MMMath.hpp
+  DEFS WIN32_LEAN_AND_MEAN NOMINMAX)
 add_test(NAME utpp_aimoffset_test COMMAND utpp_aimoffset_test)
 # rebuild.cmd runs a fixed list of test executables; this one runs as a post-build step (a failure fails the build).
 add_custom_command(TARGET utpp_aimoffset_test POST_BUILD COMMAND utpp_aimoffset_test VERBATIM)

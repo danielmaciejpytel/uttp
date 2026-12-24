@@ -12,7 +12,9 @@
 //  - every frame of every two-weapon run: the arms stay on the driver's pose (upperScale > 0.99) and no shot event wait expires
 //    (a left shot raises the weapon action 8 without a right pulse);
 //  - holster during a left kick: the left hand difference has no step larger than the reference bound (the kick fades with the mirror);
-//  - one weapon drawn: every published pose is bit-identical with and without the left feed, and the left feed is counted dropped.
+//  - one weapon drawn: every published pose is bit-identical with and without the left feed, and the left feed is counted dropped;
+//  - two weapons put away during a stretch without the third-person pose (first person, longer than 0.25 s): the left hand comes back on
+//    the pose of the one weapon, as in a run that had one weapon all along.
 // States: hip fire and aimed fire, standing and moving, both bodies; profile pairs: Liberty in both hands (2 / 2), the pair of the
 // in-game dual wield runs (Liberty right, Lexington left: 2 / 6) and Lexington in both hands (6 / 6). The shot pulse is fed between
 // two frames with the weapon action 8 raised on the frame before (the action edge, then the shot event).
@@ -81,14 +83,14 @@ constexpr double kSettleS = 2.0, kRecordS = 1.2, kShotS = 0.217, kHolsterAtS = 0
 
 // Child: <exe> --dual-child <data> <db> <out> <hz> <case>. Case tokens: single | dual, -aim, -move, -man, -pl<N> / -pr<N> (profiles),
 // the shots -right / -left / -both / -none, -leftfeed (single weapon: the left feed is called too), -holster (two weapons put away
-// 0.05 s after the shot).
+// 0.05 s after the shot), -gap (0.3 s of first person before the recorded frames, one weapon after it).
 int DualChildMain(const std::string& aData, const std::string& aDb, const std::string& aOut, int aHz, const std::string& aCase)
 {
     const bool man = Has(aCase, "-man"), aim = Has(aCase, "-aim"), moving = Has(aCase, "-move");
     bool dual = Has(aCase, "dual");
     const bool shotRight = Has(aCase, "-right") || Has(aCase, "-both"), shotLeft = Has(aCase, "-left") || Has(aCase, "-both");
     const bool leftFeed = shotLeft || Has(aCase, "-leftfeed");
-    const bool holster = Has(aCase, "-holster");
+    const bool holster = Has(aCase, "-holster"), gap = Has(aCase, "-gap");
     const int32_t profileLeft = ProfileToken(aCase, "-pl"), profileRight = ProfileToken(aCase, "-pr");
     // "-early<N>": the shot pulses come N frames BEFORE the weapon action 8 (a shot event ahead of the action publication)
     const size_t earlyAt = aCase.find("-early");
@@ -130,13 +132,13 @@ int DualChildMain(const std::string& aData, const std::string& aDb, const std::s
     motionhost::SetHoldPose(true);
     const float dt = 1.0f / static_cast<float>(aHz);
     uint32_t weaponBits = 0;
-    bool simClock = false;
+    bool simClock = false, tpp = true;
     auto feed = [&]() {
         if (simClock)
             motiondriver::TestAdvanceRecoilClock(dt);
         motionhost::FeedInput in;
         in.locoState = mm::integ::kLocoStand;
-        in.tppActive = true;
+        in.tppActive = tpp;
         in.dt = dt;
         in.haveAir = true;
         in.onGround = true;
@@ -193,6 +195,15 @@ int DualChildMain(const std::string& aData, const std::string& aDb, const std::s
     const std::string settled = motiondriver::Status();
     out << "SETTLED mirror=" << StatusField(settled, "dualMirror=") << " profileReady=" << StatusField(settled, "recoilProfileReady=")
         << " wait=" << StatusField(settled, "shotWaitExpired=") << "\n";
+    if (gap)
+    {
+        tpp = false;
+        for (int i = 0; i < aHz / 3; ++i)
+            feed();
+        Sleep(300); // the mirror tells a gap by the real clock
+        dual = false;
+        tpp = true;
+    }
     const int record = static_cast<int>(std::lround(kRecordS * aHz)), shotFrames = static_cast<int>(std::lround(kShotS * aHz));
     const int holsterAt = static_cast<int>(std::lround(kHolsterAtS * aHz));
     for (int i = 0; i < record; ++i)
@@ -434,6 +445,10 @@ int main(int argc, char** argv)
     std::vector<ChildRef> earlyKids;
     for (const std::string& e : earlies)
         earlyKids.push_back(SubmitModeChild("dualwielddriver", L"--dual-child", data, v1, L" 60 " + Wide(e), baseExists));
+    std::vector<ChildRef> gapKids; // two weapons / one weapon before the gap
+    for (const char* body : {"", "-man"})
+        for (const char* before : {"dual-none-gap", "single-none-gap"})
+            gapKids.push_back(SubmitModeChild("dualwielddriver", L"--dual-child", data, v1, L" 60 " + Wide(std::string(before) + body), baseExists));
     std::vector<ChildRef> singleKids;
     for (const std::string& s : singles)
         singleKids.push_back(SubmitModeChild("dualwielddriver", L"--dual-child", data, v1, L" 60 " + Wide(s), baseExists));
@@ -529,6 +544,18 @@ int main(int argc, char** argv)
               "upper min " + Fmt(MinOf(r.upper)) + " | " + r.head + " | " + r.end);
         Check(FieldOf(r.end, "dualLeftKickFrames=") != "0" && FieldOf(r.end, "dualLeftShot=") == "1/0",
               earlies[i] + ": the early left shot is accepted and kicks", r.end);
+    }
+    for (size_t i = 0; i + 1 < gapKids.size(); i += 2)
+    {
+        const std::string tag = std::string("two weapons put away in first person") + (i ? " (man)" : "");
+        const DualRun two = ReadRun(gapKids[i]), one = ReadRun(gapKids[i + 1]);
+        Check(two.ok && one.ok, tag + ": both children ran", two.head + " | " + one.head);
+        if (!two.ok || !one.ok)
+            continue;
+        const auto off = HandDiff(two, one, 0);
+        Check(two.head.find("mirror=1.00") != std::string::npos && MaxOf(off) <= 5.0f,
+              tag + ": back in third person the left hand is on the pose of the one weapon (<= 5 cm from a run with one weapon all along)",
+              "largest distance " + Fmt(MaxOf(off)) + " cm, first frame " + Fmt(off.front()) + " cm | " + two.head);
     }
     for (size_t i = 0; i + 1 < singles.size(); i += 2)
     {

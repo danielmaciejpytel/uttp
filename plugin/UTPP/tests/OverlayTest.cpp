@@ -1207,10 +1207,68 @@ static void TestHipFirePosePolicy()
     Check(!hold.Active(), "hipfire: unequip clears hold");
 }
 
+// A short aim (below aimingMinTime) of a weapon lowered in one hand and aimed with two: the inputs name the one-handed pose again on the
+// frame the aim ends, while the machine holds Aiming until aimingMinTime. The two-handed pose stays with it, so no one-handed aim pose
+// shows up between the two; the change to the one-handed pose comes with the aim exit.
+static void TestShortTwoHandAim()
+{
+    for (int hz : {30, 60, 144})
+        for (bool instant : {false, true})
+        {
+            const float dt = 1.0f / static_cast<float>(hz);
+            OverlayMachine m;
+            m.instantSwitch = instant;
+            OverlayInputs in;
+            in.overlay = PoseOverlay::Pistol1H;
+            in.wantsReady = true;
+            for (int i = 0; i < hz; ++i)
+                m.Update(in, dt);
+            in.overlay = PoseOverlay::Pistol2H;
+            in.wantsToAim = true;
+            for (int i = 0; i < hz / 5; ++i)
+                m.Update(in, dt);
+            Check(m.aim == AimState::Aiming && m.overlay == PoseOverlay::Pistol2H, "short aim: raised with two hands");
+            in.overlay = PoseOverlay::Pistol1H;
+            in.wantsToAim = false;
+            float oneHandAim = 0.0f, exitAt = -1.0f;
+            for (int i = 0; i < 2 * hz; ++i)
+            {
+                m.Update(in, dt);
+                for (int k = 0; k < m.poses.count; ++k)
+                {
+                    PoseOverlay o;
+                    AimState a;
+                    bool c, mv;
+                    DecodePoseKey(m.poses.key[k], o, a, c, mv);
+                    if (o == PoseOverlay::Pistol1H && a == AimState::Aiming)
+                        oneHandAim = std::max(oneHandAim, m.poses.w[k]);
+                }
+                if (exitAt < 0.0f && m.aim != AimState::Aiming)
+                    exitAt = static_cast<float>(i + 1) * dt;
+                Check(m.aim == AimState::Aiming || m.overlay == PoseOverlay::Pistol1H, "short aim: one-handed again with the aim exit");
+            }
+            const std::string at = " at " + std::to_string(hz) + " Hz" + (instant ? " (inertialized switch)" : "");
+            Check(oneHandAim == 0.0f, "short aim: no one-handed aim pose, weight " + std::to_string(oneHandAim) + at);
+            Check(exitAt > 0.0f && exitAt <= m.times.aimingMinTime, "short aim: the aim ends after aimingMinTime, " + std::to_string(exitAt) + " s" + at);
+            // another weapon class in that time is a weapon change, not the end of the aim: it is taken at once
+            OverlayMachine w;
+            w.instantSwitch = instant;
+            in.overlay = PoseOverlay::Pistol2H;
+            in.wantsToAim = true;
+            for (int i = 0; i < hz / 5; ++i)
+                w.Update(in, dt);
+            in.overlay = PoseOverlay::Rifle;
+            in.wantsToAim = false;
+            w.Update(in, dt);
+            Check(w.overlay == PoseOverlay::Rifle, "short aim: a change to a rifle is not held back");
+        }
+}
+
 int main(int argc, char** argv)
 {
     TestSynthetic();
     TestHipFirePosePolicy();
+    TestShortTwoHandAim();
     if (argc > 1)
         TestData(argv[1], kRigIdentityWomanOv, "woman");
     if (argc > 2)

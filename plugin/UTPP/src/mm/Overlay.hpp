@@ -865,8 +865,10 @@ struct OverlayTimes
     // CR-5 (recording 2026-10-31 22:56:34.98, crouch walk -> stop with Pistol2H): the arm regions are OP + D_LS(B -> L). At the crouch stop
     // B switched Crouch_Move -> Crouch_Idle in moveSwitch (0.1 s) while the locomotion pose L inertializes over 0.5 s (the torso came upright
     // in ~0.25 s), so the arm delta - and the pistol - snapped in ~3 frames (Pistol2H has one crouch pose: OP did not move). A move <-> idle
-    // change of B in a SETTLED crouch takes crouchMoveSwitch (the visible body settle); stand keeps moveSwitch (tuned there), a stance fade
-    // and a move change inside it keep their times. The legs / pelvis crouch share (LowerBodyKeys) does not change: both keys are crouch.
+    // change of B in the crouch takes crouchMoveSwitch (the visible body settle); a settled stand keeps moveSwitch (tuned there). A move
+    // change inside a stance fade takes crouchMoveSwitch too: it restarts the fade of B, and moveSwitch pushed the rest of the crouch /
+    // stand difference (up to 39 deg in the arms) through in 0.1 s. In a settled crouch the legs / pelvis crouch share (LowerBodyKeys)
+    // does not change: both keys are crouch.
     // Mutation 3 (UTPP_LOCOHIP_MUTATION) = moveSwitch in the crouch too.
     float crouchMoveSwitch = 0.3f;
 };
@@ -952,6 +954,10 @@ struct OverlayMachine
             families.Reset(static_cast<int>(family));
             return;
         }
+        // A short aim of a weapon that is lowered in one hand and aimed with two: the aim stays up until aimingMinTime, so the two-handed
+        // pose stays with it and changes together with the aim exit, instead of a one-handed aim pose in between.
+        const PoseOverlay wantOverlay = aim == AimState::Aiming && !aIn.wantsToAim && timeInAim + aDt <= times.aimingMinTime &&
+                overlay == PoseOverlay::Pistol2H && aIn.overlay == PoseOverlay::Pistol1H ? overlay : aIn.overlay;
         float poseTime = times.poseSwitch;
         BlendCurve poseCurve = BlendCurve::Linear;
         // Quick ADS can pass through Ready while the previous 1H pose is still fading out.
@@ -959,7 +965,7 @@ struct OverlayMachine
         for (int i = 0; i < poses.count; ++i)
             fadingPistol1HTo2H = fadingPistol1HTo2H ||
                 (poses.w[i] > 0.005f && poses.key[i] / 12 == static_cast<int>(PoseOverlay::Pistol1H));
-        fadingPistol1HTo2H = fadingPistol1HTo2H && aIn.overlay == PoseOverlay::Pistol2H && aIn.wantsToAim;
+        fadingPistol1HTo2H = fadingPistol1HTo2H && wantOverlay == PoseOverlay::Pistol2H && aIn.wantsToAim;
         // P9 A: the hands fade of a hip RAISE that is still running (hipRaiseFade: started by the Ready -> Aiming change of a hip shot, or the
         // continuation of that fade after a key change inside it): a crouch / move / slide key change inside it must not restart the hands at
         // poseSwitch (0.2 s) - they would reach Aim 0.18 - 0.22 s after the shot, not 0.1 s, and the AO alpha (aimW) would run ahead of them.
@@ -986,7 +992,7 @@ struct OverlayMachine
 #endif
         bool hipRaiseStart = false, handsGuard = false;
         // aim state machine, evaluated before the overlay change so its blend time wins
-        const bool canAim = CanAim(aIn.overlay);
+        const bool canAim = CanAim(wantOverlay);
         timeInAim += aDt;
         AimState next = aim;
         float t = 0.0f;
@@ -1062,7 +1068,7 @@ struct OverlayMachine
                     t = std::max(t, times.pistol1HTo2HAim);
                 // HIP-1: an overlay change on the raise frame (1H Relaxed -> resolved 2H Aim) fades the hands linearly over
                 // max(t, poseSwitch) below; the AO alpha must take the same curve, not run ahead of them on the SineOut
-                if (aim == AimState::Relaxed && aIn.overlay != overlay)
+                if (aim == AimState::Relaxed && wantOverlay != overlay)
                 {
                     tc = BlendCurve::Linear;
                     t = std::max(t, times.poseSwitch);
@@ -1079,12 +1085,12 @@ struct OverlayMachine
             poseTime = t;
             poseCurve = tc;
         }
-        const bool overlayChanged = aIn.overlay != overlay;
+        const bool overlayChanged = wantOverlay != overlay;
         if (overlayChanged)
         {
             if (fadingPistol1HTo2H)
                 poseTime = std::max(poseTime, times.pistol1HTo2HAim);
-            overlay = aIn.overlay;
+            overlay = wantOverlay;
             // A simultaneous Aim -> Ready and 2H -> 1H change must not shorten the 0.5 s aim exit.
             poseTime = std::max(poseTime, times.poseSwitch);
             poseCurve = BlendCurve::Linear;
@@ -1093,14 +1099,14 @@ struct OverlayMachine
         {
             float bt = aIn.crouch != crouch ? times.stanceSwitch : times.moveSwitch;
 #if !(defined(UTPP_LOCOHIP_MUTATION) && UTPP_LOCOHIP_MUTATION == 3)
-            // CR-5: only `moving` changes in a settled crouch (every B weight on a crouch key: no stance fade running)
-            if (aIn.crouch == crouch && crouch)
+            // CR-5: only `moving` changes, in the crouch or while a crouch -> stand fade of B still runs
+            if (aIn.crouch == crouch)
             {
                 float s = 0.0f;
                 for (int i = 0; i < bases.count; ++i)
                     if (bases.key[i] & 2)
                         s += bases.w[i];
-                if (s >= 0.999f)
+                if (crouch || s > 0.001f)
                     bt = times.crouchMoveSwitch;
             }
 #endif

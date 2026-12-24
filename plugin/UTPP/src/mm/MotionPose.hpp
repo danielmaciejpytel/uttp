@@ -849,6 +849,9 @@ private:
 #if !(defined(UTPP_JOARMS_MUTATION) && UTPP_JOARMS_MUTATION == 4) // mutation 4: MotionPose does not apply jumpOutArmW
             ov::FadeArmsInJumpOutFlight(aIn.machine.jumpOutArmW, info.curves); // r9: the arms of a jump-out flight follow the jump clip, not the weapon pose
 #endif
+            m_handCurves = info.curves;
+            if (m_ovSwitchOn)
+                HandCurvesOfFade(aIn.machine.jumpOutArmW);
             ov::LayerInputs li;
             li.L = m_L.get();
             li.B = m_B.get();
@@ -891,8 +894,9 @@ private:
             UTPP_STAGE_TRACE(Layering);
             KeepLowerFootHeight(li, info);
             // Mesh-space arms put the whole locomotion Spine3 deviation into the clavicle (Turn_180 aim-align, heavy
-            // landing, slide: 59-84 deg -> shoulder skin balloon). MEASUREMENT ONLY: the runtime limit (180 deg) never engages
-            // (MeshArmClavicleLimit.hpp STATUS); the deviation goes to FrameInfo::clavicleLimit and the trace.
+            // landing, slide: 59-84 deg -> shoulder skin balloon). Bounded at kMeshArmClavicleRuntimeLimitDeg with a soft knee: the
+            // clavicle turns back, the arms keep their mesh rotation. The deviation before the limit goes to FrameInfo::clavicleLimit
+            // and the trace.
             if (li.OP && li.B)
             {
                 // support hand on the weapon: anchored to the right hand before the clavicle bounds move each shoulder on its own
@@ -1364,7 +1368,7 @@ private:
                     (authored ? (authoredGrip.valid ? &authoredGrip : nullptr) : aIn.leftGrip);
                 if (left && left->valid) info.gripTarget = *left;
                 info.gripFromOverlay = authored && authoredGrip.valid;
-                gik::GripInputs gi = gik::InputsFromCurves(info.curves, left, aIn.rightTarget);
+                gik::GripInputs gi = gik::InputsFromCurves(m_handCurves, left, aIn.rightTarget);
                 gi.coupleWeaponHands = info.gripFromOverlay;
                 if (oneHandShoot) gi.handIkL = 0;
                 ov::Xf gripBefore[kPoseDiagnosticBoneNames.size()];
@@ -1820,6 +1824,29 @@ public:
     }
 
 private:
+    // Inertialized overlay switch: the hand restore after the aim offset and the grip IK run after the switch blend, so their curves
+    // take the crossfade weights (FadeMachine) in m_handCurves; the pose keys, and with them these curves, swap in one frame.
+    void HandCurvesOfFade(float aJumpOutArmW)
+    {
+        ov::Curves c;
+        for (int i = 0; i < m_machineFade.poses.count; ++i)
+        {
+            const int key = m_machineFade.poses.key[i];
+            const int p = key >= 0 && key < kPoseKeys ? m_poseOfKey[key] : -1;
+            if (p < 0)
+                continue;
+            ov::Curves k;
+            m_ov->FrameCurves(p, m_ov->PoseAt(p).firstFrame, k);
+            c.Accumulate(k, m_machineFade.poses.w[i]);
+        }
+        ov::FadeArmsInJumpOutFlight(aJumpOutArmW, c);
+        for (const int h : {int(ov::kHandL), int(ov::kHandR), int(ov::kHandIKL), int(ov::kHandIKR)})
+        {
+            m_handCurves.v[h] = c.v[h];
+            m_handCurves.present = (m_handCurves.present & ~(1u << h)) | (c.present & (1u << h));
+        }
+    }
+
     // motionfix item 2 (report 3.11 / 3.12, motion ABP order): on the layered pose m_lay
     //   (a) OPB Aiming: the overlay's AO sweep at u = SweepTimeFromPitch(pitch) as a mesh-space additive, alpha = AimingWeight;
     //   (b) spine rotation (Enable_SpineRotation branch; the Aim poses carry SpineRot = 1): clamp(yaw, +-kAimSpineYawClampDeg)
@@ -1844,10 +1871,11 @@ private:
         m_gridActive = false;
         const float aimW = ov::Clamp01(m_machine.AimingWeight());
         aInfo.aoWeight = aimW;
-        // The external (traversal montage) base never carries a latch: it had no AO without a target before.
-        if (aIn.montageBase && !aIn.haveAim)
+        // The external (traversal montage) base takes no new angles without a target. An aim offset that is still applied when the
+        // montage starts (or when the aim ends inside it) fades out in kAoHandbackFadeSeconds instead of ending in one frame.
+        const bool montageLost = aIn.montageBase && !aIn.haveAim;
+        if (montageLost && !m_aoFilter.Valid())
         {
-            m_aoFilter.Reset();
             m_barrel.ResetApplied(); // the learned biases stay
             return false;
         }
@@ -1856,7 +1884,7 @@ private:
         // one drives the Aiming AO, else the camera's; no barrel bias without a target.
         const bool neutral = aIn.neutralAoWeight > 0.0f && std::isfinite(aIn.neutralAoWeight);
         const bool targetLive = aIn.haveAim && aimW > ov::kZeroWeight;
-        const bool neutralOnly = neutral && !targetLive;
+        const bool neutralOnly = neutral && !targetLive && !montageLost;
         const float a = neutral ? std::max(aimW, ov::Clamp01(aIn.neutralAoWeight)) : aimW;
         const bool srcHave = neutralOnly ? true : aIn.haveAim;
         const float srcYaw = neutralOnly ? aIn.neutralAoYawDeg : aIn.aimYawDeg;
@@ -1871,8 +1899,11 @@ private:
         // world aim target (default off): the angles were recomputed from the world direction for this root, the jump band ran on it
         const bool worldTracked = !neutralOnly && aIn.aimSmoothDeltaValid;
         const float yawRate = neutralOnly && m_gridReady ? kNeutralGridYawRateDegPerSec : kAoYawRateDegPerSec;
-        const bool have = m_aoFilter.Step(srcHave, a, srcYaw, srcPitch, aDt, kYawClampDeg,
-                                          aIn.machine.overlay == ov::PoseOverlay::Rifle ? 1 : 0, aIn.aoSuppress, ao, worldTracked, yawRate);
+        // A change of the angle source (aim target <-> neutral) catches up like a weapon class change: the neutral pitch has a dead
+        // band the aim pitch does not have, and the weight stays at 1 across the hand-over.
+        const int context = (aIn.machine.overlay == ov::PoseOverlay::Rifle ? 1 : 0) + (neutralOnly ? 2 : 0);
+        const bool have = m_aoFilter.Step(srcHave, a, srcYaw, srcPitch, aDt, kYawClampDeg, context, aIn.aoSuppress || montageLost, ao,
+                                          worldTracked, yawRate);
         if (!have || a <= ov::kZeroWeight)
             return neutralOnly;
         float alpha = ao.release < 1.0f ? std::min(a, ao.release) : a; // = a bit for bit while a target drives the AO
@@ -2053,7 +2084,7 @@ private:
                           kAimSpineYawClampDeg * math::kPi / 180.0f);
 #endif
 #if !defined(UTPP_POSEV2_AO_MUTATION) || UTPP_POSEV2_AO_MUTATION != 2
-        ov::RestoreHandsAfterAO(aSk, *m_aoPre, m_clavL, m_clavR, aInfo.curves, *m_lay);
+        ov::RestoreHandsAfterAO(aSk, *m_aoPre, m_clavL, m_clavR, m_handCurves, *m_lay);
 #endif
         aInfo.aoApplied = true;
         return neutralOnly;
@@ -2630,6 +2661,7 @@ private:
     float m_standingW = 0.0f;
     ov::OverlayMachine m_machine;
     ov::OverlayMachine m_machineFade; // SetOverlayInertialSwitch: the crossfades of m_machine (FadeMachine)
+    ov::Curves m_handCurves;          // the curves of this evaluation with the hand weights of FadeMachine (HandCurvesOfFade)
     ov::StyleWeightTable m_styleTable;
     idlebreak::Controller m_idle;
     gik::Rig m_rig;

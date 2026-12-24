@@ -325,7 +325,7 @@ int main()
                                      ": the base pose B moves by at most dt / 0.3 s per frame (" + std::to_string(maxB) + ")" + at);
         }
         {
-            // unchanged: the stand move change (0.1 s), the stance change (1.0 s) and a move change inside a stance fade (0.1 s)
+            // unchanged: the settled stand move change (0.1 s) and the stance change (1.0 s)
             OverlayMachine m;
             OverlayInputs in;
             in.overlay = PoseOverlay::Pistol2H;
@@ -344,10 +344,40 @@ int main()
                 m.Update(in, dt);
             in.moving = in.hasVelocity = true;
             m.Update(in, dt);
-            const bool inStance = m.bases.duration == m.times.moveSwitch;
-            Check(stand && stance && inStance, "CR-5: stand move change, stance change and a move change inside the stance fade keep "
-                                               "moveSwitch / stanceSwitch" + at);
+            const bool inStance = m.bases.duration == m.times.crouchMoveSwitch;
+            Check(stand && stance && inStance, "CR-5: a settled stand move change and the stance change keep moveSwitch / stanceSwitch, a move "
+                                               "change inside the stance fade takes crouchMoveSwitch" + at);
         }
+        // a move change inside a stance fade (crouch or stand up, then walk off / stop) restarts the fade of B: the crouch share that is
+        // left goes at the crouch rate, in the arms it is up to 39 deg of crouch / stand difference
+        for (bool crouch : {true, false})
+            for (bool start : {true, false})
+            {
+                OverlayMachine m;
+                OverlayInputs in;
+                in.overlay = PoseOverlay::Pistol2H;
+                in.crouch = !crouch;
+                in.moving = in.hasVelocity = !start;
+                for (int i = 0; i < 2 * hz; ++i)
+                    m.Update(in, dt);
+                in.crouch = crouch;
+                for (int i = 0; i < hz / 5; ++i)
+                    m.Update(in, dt);
+                const auto share = [&] { return m.bases.WeightOf(BaseKey(true, false)) + m.bases.WeightOf(BaseKey(true, true)); };
+                in.moving = in.hasVelocity = start;
+                float maxStep = 0.0f, prev = share();
+                for (int i = 0; i < hz; ++i)
+                {
+                    m.Update(in, dt);
+                    maxStep = std::max(maxStep, std::fabs(share() - prev));
+                    prev = share();
+                }
+                const float limit = dt / 0.3f + 0.005f; // moveSwitch: 0.8 * dt / 0.1
+                Check(maxStep <= limit && std::fabs(prev - (crouch ? 1.0f : 0.0f)) < 1e-3f,
+                      std::string("CR-5: ") + (start ? "start" : "stop") + " 0.2 s into the " + (crouch ? "crouch" : "stand-up") +
+                          ": the crouch share of B moves by at most dt / 0.3 s per frame (" + std::to_string(maxStep) + ", limit " +
+                          std::to_string(limit) + ")" + at);
+            }
     }
     std::printf("locohip: %d PASS %d FAIL\n", g_pass, g_fail);
     return g_fail ? 1 : 0;

@@ -3069,6 +3069,40 @@ int main(int argc, char** argv)
                 Check(motiondriver::SetOverlayInputs(2, 1, false, false), "12d7h back to Pistol1H Ready");
                 mm::integ::PoseSnapshot sSettle;
                 (void)stepIdle(2, sSettle);
+                // 12d7h) a reload end with one 150 ms frame in it: the hand-back envelope ends before the contact correction (which takes at
+                //        most 50 ms per frame). Once the arms are back on V's own pose they stay there: the incoming scale (the host's aim
+                //        mask, 0.5 here) never shows again while the correction fades out.
+                {
+                    (void)motiondriver::SetOverlayInputs(1, 1, false, false);
+                    mm::integ::PoseSnapshot s;
+                    for (int i = 0; i < 60; ++i)
+                        (void)step(0, s);
+                    (void)motiondriver::SetWeaponAction(2);
+                    for (int i = 0; i < 40; ++i)
+                        (void)step(0, s);
+                    (void)motiondriver::SetWeaponAction(0);
+                    float last = 0.0f, drop = 0.0f;
+                    int tailOnly = 0;
+                    bool applied = true;
+                    for (int i = 0; i < 30; ++i)
+                    {
+                        motionhost::FeedInput f = WalkFeed();
+                        f.velWorld[1] = f.move[1] = 0.0f;
+                        f.psmBlock = mm::integ::kPsmWeaponKnown | mm::integ::kPsmWeaponDrawn;
+                        f.dt = i == 7 ? 0.15f : 1.0f / 60.0f;
+                        (void)motiondriver::Step(f, 0, f.dt);
+                        s = MarkedSnapshot(kRigPtr);
+                        applied = motiondriver::ApplyToSnapshot(s) && applied;
+                        drop = std::fmax(drop, last - s.upperScale);
+                        tailOnly += s.upperScale >= 1.0f && s.reloadContactsWeight > 0.0f;
+                        last = s.upperScale;
+                    }
+                    Check(applied && tailOnly > 0 && drop <= 1.0e-6f && last == 1.0f,
+                          "12d7h rifle reload end with one long frame: the arms do not go back to the incoming scale while the correction fades",
+                          "largest drop " + std::to_string(drop) + ", frames with the correction on V's own arms " + std::to_string(tailOnly));
+                }
+                Check(motiondriver::SetOverlayInputs(2, 1, false, false), "12d7h back to Pistol1H Ready");
+                (void)stepIdle(2, sSettle);
             }
             Check(motiondriver::SetWeaponAction(8), "12d Shoot action accepted");
             mm::integ::PoseSnapshot sShoot;
@@ -3137,6 +3171,29 @@ int main(int argc, char** argv)
             motiondriver::SetWeaponAction(0);
             Check(hipStep(1, post) && post.upperScale == 1.0f,
                   "12e hipfire postshot hold returns authored upper, no permanent native fallback");
+            // the hold after the shot goes on over a stretch without the third-person pose (first person: the gate is closed): 0.2 s of it
+            // keep the raised pose, 3 s do not bring it back
+            for (const bool longGap : {false, true})
+            {
+                motiondriver::SetWeaponAction(8);
+                (void)hipStep(2, post);
+                motiondriver::SetWeaponAction(0);
+                (void)hipStep(2, post);
+                const std::string held = StatusField(motiondriver::Status(), " hipFirePose=");
+                for (int i = 0; i < (longGap ? 180 : 12); ++i)
+                {
+                    motionhost::FeedInput feed = WalkFeed();
+                    feed.velWorld[1] = feed.move[1] = 0.0f;
+                    feed.psmBlock = mm::integ::kPsmWeaponKnown | mm::integ::kPsmWeaponDrawn;
+                    feed.tppActive = false;
+                    motiondriver::Step(feed, mm::integ::kGateTppInactive, feed.dt);
+                }
+                (void)hipStep(1, post);
+                const std::string back = StatusField(motiondriver::Status(), " hipFirePose=");
+                Check(held == "1" && back == (longGap ? "0" : "1"),
+                      std::string("12e hip-fire hold over a first-person stretch of ") + (longGap ? "3 s: over" : "0.2 s: still held"),
+                      "before " + held + ", after " + back);
+            }
             motiondriver::SetShootTransferEnabled(false);
             motiondriver::SetWeaponAction(8);
             Check(hipStep(1, optOut) && optOut.upperScale == 1.0f,

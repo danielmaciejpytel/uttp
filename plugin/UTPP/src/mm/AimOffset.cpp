@@ -60,6 +60,9 @@ std::atomic<uint32_t> g_rigFk{0};
 std::atomic_flag g_busy = ATOMIC_FLAG_INIT;
 aim::Controller g_ctrl;
 int64_t g_lastApply = 0;
+float g_lastTarget[3] = {0, 0, 0}; // target of the last live frame
+float g_endFade = 1.0f;            // weight of the correction after the end of an aim
+constexpr float kAimEndFadeSeconds = 0.2f; // below aim::kMaxTargetAge
 
 // diagnostics
 std::atomic<uint64_t> g_calls{0}, g_applied{0}, g_skipped{0}, g_resets{0}, g_targetCalls{0}, g_targetInvalid{0}, g_busySkips{0};
@@ -208,7 +211,12 @@ void Apply(uint8_t* aBones, uint32_t aCount, void* aRig, float aMMWeight, float 
     if (p.maxYawDeg == 0.0f && p.maxPitchDeg == 0.0f)
         guard |= aim::kGuardDisabled;
 
-    if (guard != 0)
+    const float dt = g_lastApply != 0 ? Age(aNowTicks, g_lastApply) : 0.0f;
+    // Only the aim itself ended (state and target feed): the last correction fades out with the game's upper body instead of ending in
+    // one frame, and fades back in when the aim returns inside the fade. Every other guard ends it at once.
+    const bool aimEnded = guard != 0 && (guard & ~uint32_t(aim::kGuardNotAim | aim::kGuardNoTarget)) == 0 && g_ctrl.Has();
+    g_endFade = g_ctrl.Has() ? aim::Clampf(g_endFade + (aimEnded ? -dt : dt) / kAimEndFadeSeconds, 0.0f, 1.0f) : 1.0f;
+    if (guard != 0 && !(aimEnded && g_endFade > 0.0f))
     {
         if (g_ctrl.Has())
             g_resets.fetch_add(1, std::memory_order_relaxed);
@@ -219,14 +227,19 @@ void Apply(uint8_t* aBones, uint32_t aCount, void* aRig, float aMMWeight, float 
         g_busy.clear(std::memory_order_release);
         return;
     }
-    const float dt = g_lastApply != 0 ? Age(aNowTicks, g_lastApply) : 0.0f;
     if (dt > aim::kMaxTargetAge)
         g_ctrl.Reset(); // long gap (pause, loading): start again from 0
     g_lastApply = aNowTicks;
-    const float weight = aim::GamePoseShare(aMMWeight, aUpperScale);
+    if (!aimEnded)
+    {
+        for (int k = 0; k < 3; ++k)
+            g_lastTarget[k] = t.target[k];
+    }
+    const float weight = aim::GamePoseShare(aMMWeight, aUpperScale) * g_endFade;
     aim::Result r;
-    const mm::math::Vec3 target{t.target[0], t.target[1], t.target[2]};
-    if (!g_ctrl.Apply(aBones, aCount, rm.rig, p, target, weight, dt, r))
+    const mm::math::Vec3 target{g_lastTarget[0], g_lastTarget[1], g_lastTarget[2]};
+    // dt 0 holds the smoothed command: it does not follow the lowering gun
+    if (!g_ctrl.Apply(aBones, aCount, rm.rig, p, target, weight, aimEnded ? 0.0f : dt, r))
     {
         g_lastApply = 0;
         g_skipped.fetch_add(1, std::memory_order_relaxed);

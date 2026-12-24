@@ -631,6 +631,7 @@ const void* g_derollBundle = nullptr;
 float g_derollAppliedDeg = 0.0f; // roll removed from the published MM pose this Step (status)
 float g_depitchAppliedDeg = 0.0f; // Spine3->Neck lean removed from it (status)
 bool g_rollHoldStepped = false; // the roll hold was advanced by the main path of this Step
+bool g_hipHoldStepped = false;  // the same for the hip-fire pose hold
 bool g_reloadNowStep = false; // `reload` of the last Step: PSM reload action with a weapon overlay, not released (pistols: envelope / roll hold)
 bool g_slideTorsoReloadStep = false; // the reload of the last Step gets the slide torso uprighting (pistol or rifle, SlideTorsoReload)
 bool g_reloadRifleStep = false;      // ... and it is a rifle reload (RifleSlideExitLatch)
@@ -5711,6 +5712,8 @@ void DualWieldMirrorStepLocked(Bundle& b, const motionpose::FrameInfo& aInfo, fl
     g_dualMirrorNs = now;
     const bool wanted = b.dualMirror.Valid() && ov::DualWieldMirrorWanted(OverlayLocked(), DualWieldNow()) && g_weaponAction != 2;
     const float ramp = g_dualMirrorRamp.Step(wanted, aDt, gap);
+    if (gap && !wanted)
+        g_dualMirrorFollow.Reset(); // the two weapons were put away during the gap: nothing to fade from (as the ramp)
     const float armR = (aInfo.curves.present & (1u << ov::kArmR)) != 0 ? aInfo.curves[ov::kArmR] : 0.0f;
     g_dualMirrorW = dualmirror::ShownWeight(ramp, armR, g_reloadUpperWeight);
     const float aim = std::isfinite(aInfo.aoWeight) ? std::fmin(1.0f, std::fmax(0.0f, aInfo.aoWeight)) : 0.0f;
@@ -6301,7 +6304,8 @@ idlebreak::Inputs IdleBreakInputsLocked(const Bundle& b, const motion::ChooserSt
     in.moving = aCs.movementState == 1;
     in.inAir = aCs.movementMode != 0 || b.map.slideActive;
     in.turnInPlace = aCs.shouldTurnInPlace || aCs.stationaryAimTurn || aCs.stationaryShotTurn || aCs.restTurn;
-    in.busy = aBusy || rag::GetUpOwns() || g_guGraceLeft > 0.0f || aCs.dodge || g_aimingNow || g_reloadUpperWeight > 0.0f || g_release || aRaw.meleeOwnsBody || aRaw.meleeUpperMasked ||
+    in.busy = aBusy || rag::GetUpOwns() || g_guGraceLeft > 0.0f || aCs.dodge || g_aimingNow || g_weaponAction == 8 || g_hipFirePoseHold.Active() ||
+              g_reloadUpperWeight > 0.0f || g_release || aRaw.meleeOwnsBody || aRaw.meleeUpperMasked ||
               aRaw.meleeGuardFacing || g_dodgeSt.noContactLeft > 0.0f;
     // OverlayLocked() shows a drawn melee weapon (fists, arm cyberware) as Default between strikes: read the script's Game overlay instead
     const ov::PoseOverlay o = OverlayLocked();
@@ -6510,7 +6514,7 @@ bool StepLocked(const motionhost::FeedInput& aRaw, uint32_t aEffGate, float aDt)
         const bool rifle = g_pose == static_cast<int32_t>(ov::PoseOverlay::Rifle);
         g_slideTorsoReloadStep = reload_contacts_runtime::SlideTorsoReload(reload, pistol, rifle);
         g_reloadRifleStep = g_slideTorsoReloadStep && rifle;
-        g_rollHoldStepped = false;
+        g_rollHoldStepped = g_hipHoldStepped = false;
     }
     // Every return below (traversal montage, Skip, yield) still advances the roll hold, so it can neither freeze nor
     // leave a stale `active` that blocks the reset on the next reload edge. The normal path steps it with the real roll.
@@ -6525,6 +6529,13 @@ bool StepLocked(const motionhost::FeedInput& aRaw, uint32_t aEffGate, float aDt)
                 g_slideDeRoll.Step(dt, false, 0.0f); // the torso counter-roll releases too (the pose of such a frame is not edited)
                 g_rifleSlideLatch.Reset(); g_slideCarryAim.Reset();
                 g_derollAppliedDeg = g_depitchAppliedDeg = 0.0f;
+            }
+            if (!g_hipHoldStepped && std::isfinite(dt) && dt > 0.0f)
+            {
+                // the hip-fire pose hold only ages on a skipped feed (first person, a closed gate); a Shoot state that runs on stays one shot
+                const bool sameShot = g_hipFirePoseHold.inShot && g_weaponAction == 8;
+                g_hipFirePoseHold.Step(g_weaponAction == 2 ? 2 : 0, dt, true);
+                g_hipFirePoseHold.inShot = sameShot;
             }
         }
     } rollHoldGuard{aDt};
@@ -6670,6 +6681,7 @@ bool StepLocked(const motionhost::FeedInput& aRaw, uint32_t aEffGate, float aDt)
         // publish without a v2 pose: pure v1, or the v2 -> v1 handover blend still running), never the pure held v2 pose
         b.map = adapter::MapState{}; g_stationaryShotTurn.Reset();
         g_rootYawDeg = aRaw.playerYawDeg;
+        g_worldAim.Reset(); // world aim direction: not the one from before the gap
         g_hl.Reset(); // head lead: a re-entry starts without a carried correction
         g_hlHaveApply = false;
         g_pt.Reset(); // pelvis trim: the weight fades in again
@@ -6793,6 +6805,7 @@ bool StepLocked(const motionhost::FeedInput& aRaw, uint32_t aEffGate, float aDt)
     g_hipFirePoseHold.Step(hipHoldAction, dt, !g_release && ov::RangedPose(OverlayLocked()) &&
         f.haveWeapon && f.weaponDrawn, adapter::PsmSprint(f.psmDetailed), hipHoldAction == 8 && g_weaponAction != 8,
         holdGrounded || exitWindowPose); // the exit window deliberately shows the pose through the jump-out (quick fix 2026-10-23)
+    g_hipHoldStepped = true;
     // motion WantsToWalk = the game's walk toggle (PSM permanent bool WalkToggled, batch 1b UTPPFeedLocomotionExtra; raw flag,
     // the game clears it on sprint / combat). An older script without the extra call: false (as before).
     f.wantsToWalk = aRaw.haveExtra && aRaw.walkToggled;
@@ -8383,7 +8396,9 @@ bool ApplyLocked(integ::PoseSnapshot& aSnap)
             aSnap.lowerScale = 1.0f;
         }
     }
-    if (reloadHandback)
+    // The correction tail alone (a long frame ends the hand-back envelope before it): the arms stay on V's own pose, not on the
+    // incoming scale, which is the host's aim mask.
+    if (reloadHandback || (reloadCorrectionTail && !meleeUpper))
     {
         // Smooth BOTH authored influences; smoothing correction alone leaves
         // the native upper-mask envelope's nonzero endpoint velocity intact.
