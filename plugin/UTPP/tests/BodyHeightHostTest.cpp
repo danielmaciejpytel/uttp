@@ -6,6 +6,8 @@
 #include "MotionDriverIntegrationTest.cpp"
 #undef main
 #include "../src/mm/BodyScale.hpp"
+#include "../src/mm/GroundFeetRuntime.hpp"
+namespace utpp::motionhost { void SetGroundFeet(bool aOn); }
 namespace bs = utpp::mm::bodyscale;
 namespace
 {
@@ -200,6 +202,42 @@ int main(int argc, char** argv)
         f.tppActive = false;
         motionhost::Feed(f);
         Check(bs::Applied() == 1.0f, "first person: the game's size");
+    }
+    // the ground feet gate while V runs down stairs (about 1 m/s down, on the ground) and in a jump, a fall and a lift
+    {
+        const auto open = [&](float aSpeed, float aVz, bool aGround, int aFeeds) {
+            ResetBase(rig);
+            motiondriver::SetEnabled(true);
+            motionhost::SetGroundFeet(true);
+            motionhost::FeedInput f;
+            f.tppActive = true;
+            f.locoState = mm::integ::kLocoStand;
+            f.haveAir = f.onGround = true;
+            f.dt = kDt;
+            f.psmBlock = mm::integ::kPsmWeaponKnown;
+            f.velWorld[1] = aSpeed;
+            f.move[1] = aSpeed > 0.0f ? 1.0f : 0.0f;
+            int n = 0;
+            for (int i = 0; i < 60 + aFeeds; ++i)
+            {
+                if (i >= 60) // the sink speed of a flight swings around its mean
+                    f.velWorld[2] = aVz * (1.0f + 0.3f * std::sin(static_cast<float>(i))), f.onGround = aGround;
+                motiondriver::FeedAirFromInput(f);
+                motionhost::Feed(f);
+                n += i >= 60 && mm::groundfeet::rt::GateOpen();
+            }
+            motionhost::SetGroundFeet(false);
+            return n;
+        };
+        const int level = open(3.5f, 0.0f, true, 60), stairs = open(3.5f, -1.0f, true, 60), sprint = open(6.5f, -2.0f, true, 60);
+        const int rise = open(3.5f, 2.0f, true, 60), fall = open(3.5f, -2.0f, false, 60), lift = open(0.0f, -2.0f, true, 60),
+                  deep = open(3.5f, -7.0f, true, 60);
+        char d[200];
+        std::snprintf(d, sizeof d, "open feeds of 60: level %d, stairs down at a run %d, at a sprint %d; rising %d, falling %d, lowered in place %d, 7 m/s down %d",
+                      level, stairs, sprint, rise, fall, lift, deep);
+        std::printf("INFO %s ground feet gate, %s\n", bodyName.c_str(), d);
+        Check(level == 60 && stairs == 60 && sprint == 60, "running down stairs keeps the feet on the ground placement", d);
+        Check(rise == 0 && fall == 0 && lift == 0 && deep == 0, "a jump, a fall and a lift end it", d);
     }
     // without feeds: the host's tick goes on (real clock)
     {

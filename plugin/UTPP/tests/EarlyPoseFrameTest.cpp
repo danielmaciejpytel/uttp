@@ -14,6 +14,7 @@
 #include "../src/FkHook.hpp"
 #include "../src/PoseHook.hpp"
 #include "../src/State.hpp"
+#include "../src/mm/BodyHeightRuntime.hpp"
 #include "../src/mm/CoreWriteRecord.hpp"
 #include "../src/mm/GameIntegration.hpp"
 #include "../src/mm/NativeReloadContactsRuntime.hpp"
@@ -270,6 +271,7 @@ struct FrameOut
     std::array<uint64_t, size_t(br::Outcome::Count)> outcome{};   // coverage delta per outcome (all rows)
     std::vector<float> bones;
     uint64_t earlyApplied = 0, mmApplied = 0, rcOwnerOk = 0, rcCaptured = 0, rcFinish = 0;
+    uint64_t legStages = 0; // runs of the leg stages (body height / ground feet; without a player transform each run counts as noSource)
 };
 FrameOut RunFrame(const FrameSpec& f)
 {
@@ -279,6 +281,7 @@ FrameOut RunFrame(const FrameSpec& f)
     const auto e0 = er::ReadCounters();
     const uint64_t mm0 = g_hot.mmAppliedCalls.value.load(), rc0 = g_hot.rcOwnerOk.value.load(), cap0 = g_hot.rcCaptured.value.load(),
                    fin0 = g_hot.rcFinishWritten.value.load();
+    const uint64_t stages0 = mm::bodyheight::rt::g_noSource.load();
     const int64_t t = Now();
     g_hot.mmActive.store(f.mmActive);
     g_hot.perspectiveWrite.Publish(!f.firstPerson, t);
@@ -308,6 +311,7 @@ FrameOut RunFrame(const FrameSpec& f)
             const uint64_t d = cov1.byWriter[w][o] - cov0.byWriter[w][o];
             out.rowCalls[w] += d; out.outcome[o] += d;
         }
+    out.legStages = mm::bodyheight::rt::g_noSource.load() - stages0;
     out.bones = g_bones;
     out.earlyApplied = er::ReadCounters().applied - e0.applied;
     out.mmApplied = g_hot.mmAppliedCalls.value.load() - mm0;
@@ -551,6 +555,9 @@ int main(int argc, char** argv)
     // normal locomotion frame: one early write under Mapping, one FK-side write under FK; the helpers are recomputed on the published path
     check(m.normal.earlyApplied == 1 && m.normal.mmApplied == 1 && k.normal.earlyApplied == 0 && k.normal.mmApplied == 1,
           "normal: exactly one motion write per frame (Mapping: early job, FK: FK call)");
+    check(m.normal.legStages == 1 && k.normal.legStages == 1 && m.noMain.legStages == 0,
+          "the leg stages run once per frame, with the main job only (Mapping " + std::to_string(m.normal.legStages) + ", FK " +
+              std::to_string(k.normal.legStages) + ", no main job " + std::to_string(m.noMain.legStages) + ")");
     check(Writers(k.normal) == cw::Bit(cw::kDriver) && k.normal.outcome[size_t(br::Outcome::Committed)] == 1,
           "normal (FK control): driver writer, helpers committed");
     Same("normal", m.normal, k.normal, true);

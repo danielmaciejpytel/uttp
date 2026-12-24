@@ -1586,6 +1586,7 @@ struct LegContext
     bool airOwned = false;           // the air area owns the feed with its contacts at 0 (airborne without a physics-only ground loss)
     float contactScale = 1.0f;       // air area: landing ramp 0 -> 1 of the FootLocker contacts (1 with the air area off / grounded)
     bool placementAllowed = false;   // gate open, no hold, |vz| < the debounce's maxVertical, stand / crouch / sprint (crouch C2)
+    bool groundedLoco = false;       // the same without the vz limit
     int32_t stance = 0;              // conditioned locomotion state (1 stand, 2 crouch, 3 sprint; 0 other)
     float contact[2] = {0.0f, 0.0f}; // CONT of the played frame (FootLocker::SampleContact, left / right)
     int32_t clip = -1;               // playing clip after the matcher update (-1 none)
@@ -1646,8 +1647,8 @@ LegContext ComputeLegContextLocked(const FeedInput& aIn, float aCapsuleSpeed)
     // A v2->v1 handback resets AirState on the next feed. That reset can transiently report Ground/contactScale=1
     // despite a fresh physics probe still saying airborne: never plant feet or run ground pelvis placement there.
     const bool physicsAir = g_airSetting != 3 && aIn.haveAir && !aIn.onGround;
-    c.placementAllowed = !physicsAir && g_effGate == 0 && !g_holdActive && std::fabs(c.vz) < g_gateDebounceCfg.maxVertical &&
-                         aIn.locoState >= kLocoStand && aIn.locoState <= kLocoSprint;
+    c.groundedLoco = !physicsAir && g_effGate == 0 && !g_holdActive && aIn.locoState >= kLocoStand && aIn.locoState <= kLocoSprint;
+    c.placementAllowed = c.groundedLoco && std::fabs(c.vz) < g_gateDebounceCfg.maxVertical;
     // AIR HOLD stage: from the air decision of this feed (UpdateAirLocked ran before the matcher block): no plants in the air,
     // contacts ramp back after the touchdown. Air area off / grounded: false / 1 (the sampled contacts exactly).
     c.airOwned = g_airOwns && g_airDec.contactScale <= 0.0f;
@@ -2103,8 +2104,11 @@ void ApplyLegPipelineLocked(std::span<const BoneTransform> aPose, const LegConte
     }
     if (g_groundFeetOn)
     {
-        // ground feet gate: the body height gate (ground locomotion, no traversal frame, third person)
-        g_groundFeetAllowed = aCtx.placementAllowed && !aCtx.airborne && !(aCtx.v2 && (g_motionFrame.travFrame || g_motionFrame.liftedRoot)) && aIn.tppActive;
+        // ground feet gate: the body height gate (ground locomotion, no traversal frame, third person), and also a descent on the ground
+        // above its vertical limit: stairs down at a run sink at about 1 m/s, the gate would flicker there and leave the feet off the steps
+        const float down = g_groundFeetAllowed ? 4.0f : 3.0f; // m/s
+        const bool descent = aCtx.groundedLoco && aIn.haveAir && aIn.onGround && aCtx.capsuleSpeed > 0.5f && aCtx.vz < 0.0f && aCtx.vz > -down;
+        g_groundFeetAllowed = (aCtx.placementAllowed || descent) && !aCtx.airborne && !(aCtx.v2 && (g_motionFrame.travFrame || g_motionFrame.liftedRoot)) && aIn.tppActive;
         const uint64_t tp = g_offsetRoot.Diagnostics().teleports;
         if (tp != g_groundFeetTeleports)
         {
@@ -2262,7 +2266,7 @@ void PublishLocked(float aWeight)
         g_groundFeetReset = false;
     }
     if (groundfeet::rt::WantsProbe()) // stage or recorder: the balls the script traces under before the next feed
-        groundfeet::rt::ProbeFromPose(g_snap.pose, g_snap.numBones);
+        groundfeet::rt::ProbeFromPose(g_snap.pose, g_snap.numBones, g_lastFeed.dt);
     g_mmPose.Publish(g_snap);
     g_hot.mmActive.store(g_snap.weight > 0.0f, std::memory_order_release);
     if (handInNow && g_snap.weight > 0.0f)

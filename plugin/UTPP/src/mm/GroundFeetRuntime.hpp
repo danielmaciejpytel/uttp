@@ -32,7 +32,7 @@ inline integ::SeqlockBuffer<Plan> g_plan;           // plan of the last stage up
 inline std::atomic<float> g_bias{0.0f};              // m, calibration (Config::bias)
 inline constexpr double kSameFrameSeconds = 0.0005;
 inline constexpr double kSampleMaxAge = 0.25;         // s, older traces are not used
-inline constexpr float kProbeFloorRise = 0.001f;     // m per publish, largest rise of the probe's floor estimate
+inline constexpr float kProbeFloorRise = 0.06f;      // m/s, largest rise of the probe's floor estimate
 
 struct Stepper
 {
@@ -40,6 +40,7 @@ struct Stepper
     int64_t lastTicks = 0;
     uint32_t serial = 0;
     float bias = 0.0f;
+    int64_t closedTicks = 0; // last update with the gate closed: older traces are of the ground before it
 };
 inline Stepper g_stepper;
 inline std::atomic_flag g_stepLock = ATOMIC_FLAG_INIT;
@@ -93,8 +94,9 @@ struct Probe
     bool valid = false;
     math::Vec3 ball[2];         // model space, the published pose
     math::Vec3 heel[2];         // model space, the published pose (the ankle without a heel bone)
-    float floor = 0.0f;         // model z of the clip's floor (lowest ball of either foot, rising kProbeFloorRise per publish)
+    float floor = 0.0f;         // model z of the clip's floor (lowest ball of either foot, rising at most kProbeFloorRise)
     bool haveFloor = false;
+    float dt = 1.0f / 60.0f;    // s, time step of the published feed (the time a foot took between two trace points)
     float world[2][2] = {};     // the last world point handed out per foot
     bool haveWorld[2] = {false, false};
     float heelPoint[2][2] = {}; // the heel trace point of the last ProbePoint per foot (world x, y)
@@ -102,9 +104,12 @@ struct Probe
 };
 inline Probe g_probe;
 
-// Game thread, at a publish: the balls of the published feet.
-inline void ProbeFromPose(const float* aPose, uint32_t aNumBones)
+// Game thread, at a publish (after PublishGate): the balls of the published feet. aDt: time step of the feed (s).
+inline void ProbeFromPose(const float* aPose, uint32_t aNumBones, float aDt = 1.0f / 60.0f)
 {
+    g_probe.dt = std::isfinite(aDt) && aDt > 0.0f ? std::clamp(aDt, 1.0f / 300.0f, 1.0f / 20.0f) : 1.0f / 60.0f;
+    if (!GateOpen())
+        g_probe.haveWorld[0] = g_probe.haveWorld[1] = false; // no points while closed: the first one after it has no motion to lead by
     bodyheight::LegRig rig;
     PoseFrame f;
     if (!WantsProbe() || !bodyheight::rt::g_rig.Read(rig) || !Gather(rig, aPose, aNumBones, f))
@@ -119,18 +124,19 @@ inline void ProbeFromPose(const float* aPose, uint32_t aNumBones)
         g_probe.heel[s] = f.leg[s].heel;
     }
     const float low = std::fmin(f.leg[0].ball.z, f.leg[1].ball.z);
-    g_probe.floor = g_probe.haveFloor && std::isfinite(g_probe.floor) ? std::fmin(low, g_probe.floor + kProbeFloorRise) : low;
+    g_probe.floor = g_probe.haveFloor && std::isfinite(g_probe.floor) ? std::fmin(low, g_probe.floor + kProbeFloorRise * g_probe.dt) : low;
     g_probe.haveFloor = std::isfinite(g_probe.floor);
 }
 
 // World point (x, y) to trace under for foot aSide with the capsule the pose will be drawn with (aCap, aYaw rad: world = cap + Rz(yaw)
 // model). A foot that moved since the last point is led by one more step of that motion (a swinging foot; at most 0.3 m) and by up to
-// kProbeToe further along it (full from kProbeToeMove of motion per point) while it is high in the swing (the ball between
+// kProbeToe further along it (full from kProbeToeSpeed, none below kProbeMinSpeed) while it is high in the swing (the ball between
 // Config::swingLow and swingHigh above the clip's floor: the share the stage keeps only clearance for), so a swinging foot sees a step
 // riser under its toe before the ball reaches it. A foot at rest or about to land is traced under its ball. The heel trace point of the
 // same foot (HeelPoint) is its published heel led by the same step (without the toe lead).
 inline constexpr float kProbeToe = 0.08f;     // m
-inline constexpr float kProbeToeMove = 0.05f; // m
+inline constexpr float kProbeToeSpeed = 3.0f; // m/s
+inline constexpr float kProbeMinSpeed = 0.6f; // m/s
 inline bool ProbePoint(int aSide, float aCapX, float aCapY, float aYaw, float& aOutX, float& aOutY)
 {
     if (aSide < 0 || aSide > 1)
@@ -151,14 +157,15 @@ inline bool ProbePoint(int aSide, float aCapX, float aCapY, float aYaw, float& a
         lx = wx - g_probe.world[aSide][0];
         ly = wy - g_probe.world[aSide][1];
         const float l = std::sqrt(lx * lx + ly * ly);
-        if (l < 0.01f || !std::isfinite(l))
+        const float speed = l / g_probe.dt;
+        if (speed < kProbeMinSpeed || !std::isfinite(l))
             lx = ly = 0.0f;
         else
         {
             const Config c{};
             const float above = g_probe.haveFloor ? g_probe.ball[aSide].z - g_probe.floor : 0.0f;
             const float u = std::clamp((above - c.swingLow) / (c.swingHigh - c.swingLow), 0.0f, 1.0f);
-            const float toe = kProbeToe * std::fmin(l / kProbeToeMove, 1.0f) * (u * u * (3.0f - 2.0f * u));
+            const float toe = kProbeToe * std::fmin(speed / kProbeToeSpeed, 1.0f) * (u * u * (3.0f - 2.0f * u));
             const float lead = std::fmin(l, 0.3f);
             hx = lx * (lead / l), hy = ly * (lead / l);
             lx *= (lead + toe) / l, ly *= (lead + toe) / l;
@@ -351,8 +358,10 @@ inline bool StepAndApply(integ::PoseSnapshot& aSnap, int64_t aNow, int64_t aTick
         }
         else if (s.lastTicks == 0 || dt >= kSameFrameSeconds)
         {
+            if ((gate & 3u) != 1u)
+                s.closedTicks = aNow;
             Samples smp;
-            const bool have = g_samples.Read(smp) && smp.ticks != 0 && aTicksPerSecond > 0 &&
+            const bool have = g_samples.Read(smp) && smp.ticks != 0 && smp.ticks > s.closedTicks && aTicksPerSecond > 0 &&
                               double(aNow - smp.ticks) / double(aTicksPerSecond) <= kSampleMaxAge && (smp.serial == (gate >> 8));
             if (!have)
                 g_noSamples.fetch_add(1, std::memory_order_relaxed);
