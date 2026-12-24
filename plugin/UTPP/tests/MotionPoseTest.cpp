@@ -2739,7 +2739,9 @@ static void TestBarrelPitch(const char* aTag, motionpose::PoseEvaluator& ev, con
         // the crouch idle aim of the grid now carries the bound): woman 8fad9302239b47fd -> da3905ff8c1161c9, man 7c613f7456bfb4be ->
         // de75f3d473bf5c9f. The previous values are reproduced bit for bit by a build with -DUTPP_CLAVLIMIT_MUTATION=6 (the bound compiled
         // out, 555 / 555 passed).
-        const uint64_t want = aMan ? 0xde75f3d473bf5c9full : 0xda3905ff8c1161c9ull;
+        // woman re-recorded 2026-12-24 as DATA IDENTITY (her feet at the resting pitch of her rig, tools/mmbake/foot_rest_pitch.py):
+        // da3905ff8c1161c9 -> 6cb9bf8f5236f540; the previous value is reproduced bit for bit by the same build on the files before that.
+        const uint64_t want = aMan ? 0xde75f3d473bf5c9full : 0x6cb9bf8f5236f540ull;
         Check(digestOff == want, F("%s 10: loop-off output == the build before the loop, bit for bit (digest %016llx, recorded "
                                    "%016llx)", aTag, static_cast<unsigned long long>(digestOff),
                                    static_cast<unsigned long long>(want)));

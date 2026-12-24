@@ -1157,7 +1157,7 @@ uint64_t RunDigest(const Run& aR)
 // by a build with StanceGuardConfig::poleMode 0 (the capsule forward pole).
 // Re-recorded 2026-12-24 as DATA IDENTITY (the woman's feet at the resting pitch of her rig, tools/mmbake/foot_rest_pitch.py): the
 // previous 0x22670b666a274b99 is reproduced bit for bit (5/5 PASS) by the same build on the databases before that change.
-constexpr uint64_t kBarrelLoopOffDigest = 0xeb13b55141dad117ull;
+constexpr uint64_t kBarrelLoopOffDigest = 0x7ad11f630ea09c28ull;
 void BarrelCase(Rt& rt)
 {
     RestoreDefaults();
