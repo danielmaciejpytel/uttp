@@ -2314,6 +2314,7 @@ inline motion::ChooserState MapToChooserCore(const MotionFeed& f, const MapConfi
         if (c.speedConverterMaxTurnDeg > 0.0f && c.speedConverterMaxTurnDeg < 180.0f)
             lim.maxTurnCos = std::cos(c.speedConverterMaxTurnDeg / motiontraj::kRad2Deg);
         lim = speedconv::StanceLimits(lim, c.speedConverter, rot == motiontraj::RotationMode::Strafe, motiontraj::MotionGroundFriction(c.cmc, gait, sp));
+        lim.capSpeed = d.maxSpeed;
         motiontraj::V3 velConv = velHold; // speedconv::kLanding: a touch-down spike is replaced (the converter's input only)
         if (c.speedConverter & speedconv::kLanding) // speedconv_air.hpp: the converter also runs through the landing
             active = (speedconv::LandingFeed(m.speedConverterLanding, m.speedConverter, velConv, acc, mode == 1,

@@ -1016,6 +1016,11 @@ bool g_liveHistPushed = false;    // a published pose arrived since the last sea
 namespace motiontrav = utpp::mm::traversal::v2;
 inline constexpr float kTravBlendIn = 0.2f;  // [P] s, inertialized entry into the montage pose (motion montage blend-in 0.25)
 inline constexpr float kTravBlendOut = 0.2f; // [P] s, inertialized handback to MM
+// the bones the obstacle contact turns (TravRun::limbTurn)
+constexpr int kTravLimbs[] = {traversal::contact::kLUpLeg, traversal::contact::kLLeg,     traversal::contact::kLFoot,
+                              traversal::contact::kRUpLeg, traversal::contact::kRLeg,     traversal::contact::kRFoot,
+                              traversal::contact::kLArm,   traversal::contact::kLForeArm, traversal::contact::kLHand,
+                              traversal::contact::kRArm,   traversal::contact::kRForeArm, traversal::contact::kRHand};
 // States of one event: havePending (not planned yet) -> planned (plan made, waits for the PSM detail == action; planOk) ->
 // episode (detail reached with an Ok plan: active while the montage plays, then MM after the hand-back until the detail
 // leaves 8 / 9) or yielding (plan not Ok, or any v2 skip during the episode: v1 path for the rest of the episode).
@@ -1050,6 +1055,7 @@ struct TravRun
     traversal::V3 lastOffset;      // world offset published by the last montage frame
     float tailCarryHS = 0.0f;       // horizontal fade time a tail that ended still had left
     double tailCapZ = 0.0, tailHeading = 0.0;
+    double tailTurnFrom = -1.0;     // tail time since which the velocity is off tailHeading (< 0 = it is not)
     // obstacle contact: the planned event's geometry, the track built at the episode start, the applied hand weights and the
     // world root displacement of the last montage frame (a hand-back carries it out with the offset)
     motiontrav::GameObstacle obstacle;
@@ -1057,6 +1063,11 @@ struct TravRun
     traversal::contact::Track contact;
     traversal::contact::HandState hands;
     traversal::V3 lastContact;
+    // ... and the turn it gave the arm and leg bones of that frame. The motion blend starts from the pose without it, so what a montage
+    // that is cut short still had fades out over the blend (TravLimbFadeLocked).
+    math::Quat limbTurn[std::size(kTravLimbs)];
+    bool haveLimbTurn = false;
+    float limbFadeT = -1.0f; // s since the handback (< 0 = none)
 };
 TravRun g_trav;
 bool g_travObstacleContactOn = true; // SetTraversalObstacleContact: supporting hand on the obstacle, body kept outside it
@@ -1483,7 +1494,6 @@ void TravResetLocked(bool aDropPending)
         g_trav.havePending = true;
     g_trav.planned = g_trav.planOk = g_trav.episode = false;
     g_trav.active = g_trav.yielding = g_trav.first = g_trav.handbackNext = g_trav.frame = false;
-    g_trav.noContactLeft = 0.0f;
     g_trav.tail = false;
     g_travProbe.tail = false;
     g_dodgeSt.player.Reset(); // a dodge clip never outlives a disable / body switch / bundle swap
@@ -1504,6 +1514,9 @@ void TravResetLocked(bool aDropPending)
         g_trav.havePending = false;
         g_trav.yawBackT = -1.0f; // dropped (disable / body switch / bundle): no handback turn pending
         g_trav.carry.Reset();    // ... and no offset fading out
+        g_trav.haveLimbTurn = false;
+        g_trav.limbFadeT = -1.0f;
+        g_trav.noContactLeft = 0.0f; // it belongs to the blend-out of the montage, which outlives the end of the episode
     }
     g_travProbe.active = g_travProbe.yielding = false;
     SetVehVaultEvt(false); // vault torso limiter: the episode is over (a re-planned event sets it again)
@@ -4820,6 +4833,21 @@ void TravCarryLocked(Bundle& b, const motionhost::FeedInput& aRaw, float aDt)
     g_travProbe.carry[2] = static_cast<float>(v.z);
 }
 
+// After a hand-back: the turn the obstacle contact gave the limbs on the last montage frame fades out with the motion blend.
+void TravLimbFadeLocked(Bundle& b, float aDt)
+{
+    if (g_trav.limbFadeT < 0.0f || !b.contactRig.ok)
+        return;
+    const float u = std::fmin(1.0f, g_trav.limbFadeT / kTravBlendOut);
+    const float w = 1.0f - u * u * (3.0f - 2.0f * u);
+    g_trav.limbFadeT = u >= 1.0f ? -1.0f : g_trav.limbFadeT + aDt;
+    for (size_t k = 0; k < std::size(kTravLimbs); ++k)
+    {
+        math::Quat& q = b.pose[static_cast<size_t>(b.contactRig.id[kTravLimbs[k]])].q;
+        q = math::QuatNormalize(math::QuatMul(q, math::QuatNlerpShortest(math::Quat{}, g_trav.limbTurn[k], w)));
+    }
+}
+
 void TravTailLogLocked(const char* aWhat, const char* aWhy)
 {
     if (!g_log)
@@ -4851,6 +4879,11 @@ motiontrav::TailInputs TravTailInputsLocked(const motionhost::FeedInput& aRaw, i
     in.capsuleDropM = g_trav.tailCapZ - capZ;
     in.elapsedS = g_trav.releaseTail.Elapsed();
     in.dropFinish = g_trav.plan.dropFinish;
+    if (!motiontrav::TailTurned(in, kTravRelease))
+        g_trav.tailTurnFrom = -1.0;
+    else if (g_trav.tailTurnFrom < 0.0)
+        g_trav.tailTurnFrom = in.elapsedS;
+    in.turnConfirmed = g_trav.tailTurnFrom >= 0.0 && in.elapsedS - g_trav.tailTurnFrom >= kTravRelease.turnHoldS;
     return in;
 }
 
@@ -4878,6 +4911,7 @@ bool TravReleaseStepLocked(const motionhost::FeedInput& aRaw, int aDetail)
         const motiontrav::Plan& p = g_trav.plan;
         g_trav.releaseTail.Begin(p, g_trav.lastOffset, g_travProbe.poseTime, kTravRelease);
         g_trav.tailCapZ = g_trav.cap[2]; // capsule of the last montage frame
+        g_trav.tailTurnFrom = -1.0;
         g_trav.tailHeading = p.warped[static_cast<size_t>(std::clamp(p.endFrame, 0, static_cast<int>(p.warped.size()) - 1))].yaw;
         const motiontrav::TailInputs in = TravTailInputsLocked(aRaw, aDetail);
         if (motiontrav::TailAbortReason(in, kTravRelease)[0])
@@ -5312,10 +5346,14 @@ bool TravFrameLocked(Bundle& b, const motionhost::FeedInput& aRaw, const motion:
         }
     // obstacle contact, on the final montage pose in the character frame (world = capsule + RotZ(model, entity yaw)): the
     // supporting hand rests on the obstacle top and the body stays outside it. A drawn weapon keeps its hand(s).
+    TravLimbFadeLocked(b, dt); // an earlier montage's, as the offset above
     g_trav.lastContact = {};
+    g_trav.haveLimbTurn = false;
     g_travProbe.contactHandW[0] = g_travProbe.contactHandW[1] = 0.0f;
     if (g_trav.contact.valid && g_travObstacleContactOn)
     {
+        for (size_t k = 0; k < std::size(kTravLimbs); ++k)
+            g_trav.limbTurn[k] = math::QuatInv(b.pose[static_cast<size_t>(b.contactRig.id[kTravLimbs[k]])].q);
         const ov::PoseOverlay held = b.eval.Machine().overlay;
         const bool unarmed = held == ov::PoseOverlay::Default || held == ov::PoseOverlay::Injured;
         const bool allow[2] = {unarmed || held == ov::PoseOverlay::Pistol1H, unarmed};
@@ -5323,6 +5361,9 @@ bool TravFrameLocked(Bundle& b, const motionhost::FeedInput& aRaw, const motion:
             traversal::contact::Apply(g_trav.contact, b.contactRig, b.pose.data(), traversal::contact::Space{TravV(g_trav.cap), yaw, aRaw.bodyScale},
                                       mr.clipTime, allow, g_trav.hands, dt);
         g_trav.lastContact = applied.root;
+        for (size_t k = 0; k < std::size(kTravLimbs); ++k)
+            g_trav.limbTurn[k] = math::QuatMul(g_trav.limbTurn[k], b.pose[static_cast<size_t>(b.contactRig.id[kTravLimbs[k]])].q);
+        g_trav.haveLimbTurn = true;
         for (int side = 0; side < 2; ++side)
             g_travProbe.contactHandW[side] = static_cast<float>(applied.arm[side].weight);
     }
@@ -6610,6 +6651,8 @@ bool StepLocked(const motionhost::FeedInput& aRaw, uint32_t aEffGate, float aDt)
         g_trav.lastOffset = {};
         g_trav.lastContact = {};
         g_trav.tailCarryHS = 0.0f;
+        g_trav.haveLimbTurn = false;
+        g_trav.limbFadeT = -1.0f;
     }
     // air: AirFeed from SetAirFeed (valid only on the Step it was sent for). Not probed (-2): the last hit, dead-reckoned
     // with the feed vz while airborne; a miss (-1) or landing clears it.
@@ -6641,6 +6684,11 @@ bool StepLocked(const motionhost::FeedInput& aRaw, uint32_t aEffGate, float aDt)
         travHandback = true; // montage ended while the detail is still 8 / 9 (v2 MM keeps the episode: still owned)
         g_trav.handbackNext = false;
     }
+    if (travHandback && !reentry && g_trav.haveLimbTurn)
+    {
+        g_trav.limbFadeT = 0.0f;
+        g_trav.haveLimbTurn = false;
+    }
     // the visual root does not snap back onto the capsule; the obstacle root displacement fades out also with the tail off
     if (travHandback && !reentry && (g_travFinishClipOn || traversal::Len(g_trav.lastContact) > 1e-4))
     {
@@ -6654,6 +6702,8 @@ bool StepLocked(const motionhost::FeedInput& aRaw, uint32_t aEffGate, float aDt)
     {
         // native get-up hand-off (or an aborted get-up): MM restarts like after a traversal (fresh search, root / locomotion /
         // pelvis trim / body offset reset) while BlendFromHeldSpan fades the held get-up pose into it
+        if (!travHandback)
+            g_trav.lastYaw = 0.0f; // no montage ended here: there is no montage yaw to turn back
         travHandback = true;
         g_guHandOffEntry = false;
     }
@@ -7625,6 +7675,7 @@ bool StepLocked(const motionhost::FeedInput& aRaw, uint32_t aEffGate, float aDt)
 #endif
     TravYawBackLocked(b, dt); // UTPP-MOTION SEAM trav: verifier round 2, handback turn of the last montage root yaw
     TravCarryLocked(b, aRaw, dt);
+    TravLimbFadeLocked(b, dt);
     g_airDiag.landBypassArmed = bypassArmed;
     g_airDiag.landBypassConsumed = bypassArmed && !b.eval.IgnoreDeficitArmed();
     g_airDiag.landBypasses += g_airDiag.landBypassConsumed ? 1u : 0u;
@@ -8118,7 +8169,11 @@ bool ApplyLocked(integ::PoseSnapshot& aSnap)
             const bool shortGrace = g_guHeldValid && !g_guGapHeld;
 #endif
             if (nowNs - g_guYieldSinceNs > (shortGrace ? 100000000 : 300000000)) // before the first Step-driven pose: the first Step is still due
+            {
                 GetUpEndLocked("motion-yield", true);
+                if (g_guTailLeft > 0.0f && g_guHeldValid) // the tail starts on this publish: no frame of the bare base pose
+                    (void)BlendFromHeldSpan(aSnap, g_guHeld, g_guTailLeft, rag::kProbeHandBackS);
+            }
             else if (g_guInHandOff && g_guShownValid)
                 (void)BlendFromHeldSpan(aSnap, g_guShown, rag::kGuBlendOutS, rag::kGuBlendOutS); // hold exactly what was shown
             else if (g_guHeldValid)

@@ -331,6 +331,19 @@ void TestSettle()
     for (int i = 0; i <= 50; ++i)
         f = forced.Update(i * 0.1, 1.0f);
     Check(f, "a body that never calms down is forced settled at the maximum");
+
+    // a pause in the middle of the fall: the time without calls counts for neither clock
+    SettleDetector paused;
+    paused.Begin(0.0);
+    bool early = paused.Update(0.6, 3.0f) || paused.Update(0.7, 3.0f);
+    paused.Shift(10.0);
+    early = early || paused.Update(10.8, 3.0f);
+    Check(!early, "a 10 s pause at high speed does not settle the body");
+    early = paused.Update(10.9, 0.0f) || paused.Update(11.0, 0.0f);
+    paused.Shift(10.0);
+    early = early || paused.Update(21.05, 0.0f);
+    Check(!early, "a pause does not run the hold time out");
+    Check(paused.Update(21.5, 0.0f), "settled once the body was calm for the hold time without the pause");
 }
 
 void SetPose(float (&h)[3], float (&s)[3], float (&l)[3], float (&r)[3], const float (&u)[3], const float (&lr)[3], float aHipZ)
@@ -375,15 +388,19 @@ void TestFaceUp()
     Check(classify(sideUp, sideRight) == -1, "lying on the side is unknown");
     Check(classify(standUp, right) == -1, "standing is not face up / down");
 
-    // a rig whose leg order is mirrored: the standing reference fixes the sign
+    // the drawn body stands turned 180 deg from the entity when the reference is taken: the lying poses read the same
     PelvisTracker m;
     SetPose(h, s, l, r, standUp, left, 1.0f);
     m.SetReference(h, s, l, r);
+    Check(m.HasReference() && m.ReferenceSign() == 1.0f, "a standing pose turned away from the entity keeps the sign");
     float hh[3], ss[3], ll[3], rr[3];
-    SetPose(hh, ss, ll, rr, headBack, left, 0.2f);
+    SetPose(hh, ss, ll, rr, headFwd, right, 0.2f);
     m.Feed(hh, ss, ll, rr, 1000, 1000);
     PelvisSnapshot p;
-    Check(m.Read(p, 1050, 1000) && m.FaceUp(p) == 1, "a mirrored rig is signed against its own standing pose");
+    Check(m.Read(p, 1050, 1000) && m.FaceUp(p) == 0, "lying on the belly is face down after a turned standing reference");
+    SetPose(hh, ss, ll, rr, headBack, right, 0.2f);
+    m.Feed(hh, ss, ll, rr, 1000, 1000);
+    Check(m.Read(p, 1050, 1000) && m.FaceUp(p) == 1, "lying on the back is face up after a turned standing reference");
     Check(!m.Read(p, 1600, 1000), "a sample older than 0.5 s is not fresh");
 
     // no reference -> unknown

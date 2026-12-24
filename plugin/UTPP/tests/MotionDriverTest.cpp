@@ -259,11 +259,11 @@ int RunFrames(int aN, uint64_t aRig, const Rig& aR, uint32_t aEffGate, uint32_t 
     return applied;
 }
 
-// trav task A: one Step standing still with a PSM detail (-1 = none); true = a v2 pose
-bool TravStep(int aDetail, uint32_t aEffGate = 0)
+// trav task A: one Step standing still (aVelY: capsule speed along +Y) with a PSM detail (-1 = none); true = a v2 pose
+bool TravStep(int aDetail, uint32_t aEffGate = 0, float aVelY = 0.0f)
 {
     motionhost::FeedInput f = WalkFeed();
-    f.velWorld[1] = 0.0f;
+    f.velWorld[1] = aVelY;
     f.move[1] = 0.0f;
     if (aDetail >= 0)
         f.psmBlock = mm::integ::kPsmDetailed | (static_cast<uint32_t>(aDetail + 1) << mm::integ::kPsmDetailShift);
@@ -1942,6 +1942,24 @@ int main(int argc, char** argv)
         const motiondriver::TraversalProbe pb = motiondriver::ProbeTraversal();
         (void)TravStep(-1);
         const bool afterEnd = motiondriver::OwnsTraversal();
+        // the detail left 8 a few feeds after the hand-back: the blend-out from the montage still runs, so no foot contacts yet
+        int32_t contactIndex[mm::integ::kMaxMMBones];
+        for (uint32_t i = 0; i < mm::integ::kMaxMMBones; ++i)
+            contactIndex[i] = (i >= motiondriver::kFirstBone && i < rw.bones) ? static_cast<int32_t>(i) : -1;
+        std::array<mm::BoneTransform, mm::integ::kMaxMMBones> contactBuf{};
+        auto contactNow = [&] {
+            motionhost::MotionSetFrame fr{};
+            fr.buf = contactBuf.data();
+            fr.bufCap = static_cast<uint32_t>(contactBuf.size());
+            return motiondriver::Frame(contactIndex, rw.bones, fr) ? std::fmax(fr.contact[0], fr.contact[1]) : -1.0f;
+        };
+        const float contactInBlend = contactNow();
+        for (int i = 0; i < 40; ++i)
+            (void)TravStep(-1);
+        const float contactAfter = contactNow();
+        Check(contactInBlend == 0.0f && contactAfter > 0.5f,
+              "8g task A: no foot contacts while the montage blends out, also once the detail has left 8 (they return afterwards)",
+              std::to_string(contactInBlend) + " / " + std::to_string(contactAfter));
         char d[320];
         std::snprintf(d, sizeof d, "before %d, event %d (accepted +%llu result %d from poses %d montage %s), owned %d/%d steps (motion pose %d), handback %d, montage frames %llu, after detail left 8: %d",
                       before ? 1 : 0, atEvent ? 1 : 0, static_cast<unsigned long long>(pa.accepted - p0.accepted), pa.lastResult,
@@ -1965,7 +1983,7 @@ int main(int argc, char** argv)
                 double maxStep = 0.0, atRelease = 0.0, left = 0.0;
                 bool ownedInTail = false;
             };
-            auto run = [&](bool aOn, int aReleaseDetail, int aNewEventAt, int aAbortAt, int aAbortDetail) {
+            auto run = [&](bool aOn, int aReleaseDetail, int aNewEventAt, int aAbortAt, int aAbortDetail, int aBackFeeds = 0) {
                 for (int i = 0; i < 80; ++i)
                     (void)TravStep(-1);
                 motiondriver::SetTraversalFinishClip(aOn);
@@ -1975,8 +1993,8 @@ int main(int argc, char** argv)
                 Run r;
                 double prev[3] = {0, 0, 0};
                 uint64_t frames = s0.frames;
-                auto step = [&](int aDetail, bool aMeasure) {
-                    (void)TravStep(aDetail);
+                auto step = [&](int aDetail, bool aMeasure, float aVelY = 0.0f) {
+                    (void)TravStep(aDetail, 0, aVelY);
                     const motiondriver::TraversalProbe q = motiondriver::ProbeTraversal();
                     double now[3];
                     for (int k = 0; k < 3; ++k)
@@ -2007,7 +2025,7 @@ int main(int argc, char** argv)
                     int detail = aAbortAt >= 0 && i >= aAbortAt ? aAbortDetail : aReleaseDetail;
                     if (aNewEventAt >= 0 && i >= aNewEventAt && i < aNewEventAt + 12)
                         detail = 8; // the game's second climb follows at once
-                    step(detail, true);
+                    step(detail, true, i < aBackFeeds ? -4.0f : 0.0f);
                 }
                 const motiondriver::TraversalProbe s1 = motiondriver::ProbeTraversal();
                 r.tails = s1.tails - s0.tails;
@@ -2029,6 +2047,14 @@ int main(int argc, char** argv)
             Check(on.tails == 1 && on.tailSteps > 3 && on.end == "landed" && on.handbacks == 1 && !on.ownedInTail &&
                       on.atRelease > 0.1 && on.maxStep < 0.05 && on.left < 1e-4,
                   "8g finish clip: released climb plays on as a tail to the end, one hand-back, offset continuous and gone", text(on));
+            const Run push = run(true, 1, -1, -1, 0, 2);
+            Check(push.tails == 1 && push.end == "landed" && push.tailSteps == on.tailSteps && push.handbacks == 1 && push.maxStep < 0.05 &&
+                      push.left < 1e-4,
+                  "8g finish clip: the capsule is pushed back for two feeds at the release: the tail still plays to the end", text(push));
+            const Run turned = run(true, 1, -1, -1, 0, 60);
+            Check(turned.tails == 1 && turned.end == "turn" && turned.tailSteps >= 5 && turned.tailSteps < on.tailSteps && turned.handbacks == 1 &&
+                      turned.left < 1e-4,
+                  "8g finish clip: moving away for longer than the hold time ends the tail", text(turned));
             const Run off = run(false, 1, -1, -1, 0);
             Check(off.tails == 0 && off.tailSteps == 0 && off.handbacks == 1 && off.maxStep > 0.1 && std::fabs(off.maxStep - off.atRelease) < 1e-6 && off.left < 1e-4,
                   "8g finish clip off: hand-back at the release, nothing carried (the offset steps in one feed)", text(off));
@@ -2086,6 +2112,47 @@ int main(int argc, char** argv)
             std::snprintf(dc, sizeof dc, "plant %d, max hand weight %.2f", plant ? 1 : 0, w);
             Check(!plant && w == 0.0f, "8g obstacle contact off: no track, the montage pose is left as it is", dc);
             motiondriver::SetTraversalObstacleContact(true);
+            // the climb is cut short while the hand is held on the obstacle: the arm does not jump to the pose without the contact (no
+            // bone turns faster at the cut or in the blend after it than the montage itself moved)
+            {
+                for (int i = 0; i < 80; ++i)
+                    (void)TravStep(-1);
+                motiondriver::SetTraversalFinishClip(false);
+                motiondriver::TestForceTraversal(mantle, false);
+                (void)motiondriver::FeedTraversal(ClimbEvent(0.6f, 1.0f));
+                std::array<mm::BoneTransform, mm::integ::kMaxMMBones> prevPose{};
+                auto turnStep = [&] { // largest local turn of a bone since the last call (deg)
+                    float worst = 0.0f;
+                    (void)contactNow();
+                    for (uint32_t i = motiondriver::kFirstBone; i < rw.bones; ++i)
+                    {
+                        const mm::math::Quat q = mm::math::QuatMul(mm::math::QuatInv(prevPose[i].q), contactBuf[i].q);
+                        worst = std::fmax(worst, 2.0f * std::atan2(std::sqrt(q.x * q.x + q.y * q.y + q.z * q.z), std::fabs(q.w)) * 57.29578f);
+                    }
+                    prevPose = contactBuf;
+                    return worst;
+                };
+                float held = 0.0f, before = 0.0f, cut = 0.0f, after = 0.0f;
+                (void)TravStep(8);
+                (void)turnStep(); // the first pose to compare with
+                for (int i = 0; i < 60 && held < 0.95f; ++i)
+                {
+                    (void)TravStep(8);
+                    before = std::fmax(before, turnStep());
+                    const motiondriver::TraversalProbe q = motiondriver::ProbeTraversal();
+                    held = q.active ? std::max(q.contactHandW[0], q.contactHandW[1]) : 0.0f;
+                }
+                (void)TravStep(18);
+                cut = turnStep();
+                for (int i = 0; i < 20; ++i)
+                {
+                    (void)TravStep(18);
+                    after = std::fmax(after, turnStep());
+                }
+                std::snprintf(dc, sizeof dc, "hand weight %.2f, largest bone turn per feed: before %.1f, at the cut %.1f, after %.1f deg", held, before, cut, after);
+                Check(held >= 0.95f && cut < before && after < before, "8g obstacle contact: a climb cut short with a held hand lets go of it over the blend", dc);
+                motiondriver::SetTraversalFinishClip(true);
+            }
             for (int i = 0; i < 80; ++i)
                 (void)TravStep(-1);
             motiondriver::TestForceTraversal(mantle, false);

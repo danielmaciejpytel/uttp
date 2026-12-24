@@ -67,6 +67,9 @@ struct Limits
     float maxTurnCos = -1.0f;
     // the game speed falling below this share of the previous feed's game speed with the input held is a stall (a wall): reset
     float stallRatio = 0.5f;
+    // cm/s: the speed the current gait can reach (0 = unknown). A stall also ends at stallRatio of it: a V who walks on after running
+    // into a wall never gets back to half of the running speed.
+    float capSpeed = 0.0f;
 };
 
 struct State
@@ -165,7 +168,8 @@ inline motiontraj::V3 Step(State& s, motiontraj::V3 aGame, bool aInput, bool aAc
     if (aInput && target < l.stallRatio * s.gamePrevSpeed && s.stallSpeed <= 0.0f)
         s.stallSpeed = s.gamePrevSpeed;
     const float stallSpeed = s.stallSpeed;
-    const bool stall = stallSpeed > 0.0f && aInput && target < l.stallRatio * stallSpeed;
+    const float stallRef = l.capSpeed > 0.0f ? std::min(stallSpeed, l.capSpeed) : stallSpeed;
+    const bool stall = stallSpeed > 0.0f && aInput && target < l.stallRatio * stallRef;
     if (stall)
     {
         Reset(s, aGame);

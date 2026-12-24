@@ -91,6 +91,58 @@ int main()
         Check(std::fabs(SizeXY(o) - 60.0f) < 1.0e-3f, "late_step_not_held", SizeXY(o));
     }
     {
+        // a step up into a wall: the capsule stops with the input held -> the game velocity, not a run on the spot
+        Run r;
+        r.Steady();
+        r.Feed(150.0f, 0.10f);
+        r.Feed(80.0f);
+        float maxOut = 0.0f;
+        for (int k = 0; k < 40; ++k)
+            maxOut = std::fmax(maxOut, SizeXY(r.Feed(20.0f)));
+        Check(std::fabs(maxOut - 20.0f) < 1.0e-3f, "stopped_after_step_game_speed", maxOut);
+    }
+    {
+        // a lasting slowdown (run to walk with the input held), then a stair step with a dip: held at the walk speed. The second run slows
+        // down on a step, so its hold runs out first.
+        for (int onStep = 0; onStep < 2; ++onStep)
+        {
+            Run r;
+            for (int k = 0; k < 30; ++k)
+                r.Feed(500.0f);
+            r.Feed(200.0f, onStep ? 0.10f : 0.0f);
+            float speed = 0.0f;
+            for (int k = 0; k < 120; ++k) // 2 s of walking
+                speed = SizeXY(r.Feed(200.0f));
+            Check(std::fabs(speed - 200.0f) < 1.0e-3f, "lasting_slowdown_game_speed", speed);
+            float minHeld = 1.0e9f;
+            minHeld = std::fmin(minHeld, SizeXY(r.Feed(90.0f, 0.10f)));
+            for (int k = 0; k < 6; ++k)
+                minHeld = std::fmin(minHeld, SizeXY(r.Feed(90.0f)));
+            Check(minHeld > 190.0f && minHeld < 210.0f, "step_after_slowdown_held", minHeld);
+        }
+    }
+    {
+        // the same slope (2.4 m/s of height) with a slowdown on it at 60 and at 30 fps: no step, the game velocity; a stair step of 14 cm
+        // is held at both rates
+        for (const float dt : {1.0f / 60.0f, 1.0f / 30.0f})
+        {
+            sc::StepHoldState s;
+            float z = 0.0f;
+            V3 o{};
+            for (float e = 0.0f; e < 0.5f; e += dt)
+                o = sc::StepHoldVelocity(s, V3{0.0f, 600.0f, 0.0f}, z += 2.4f * dt, true, true, dt);
+            float maxOut = 0.0f;
+            for (float e = 0.0f; e < 0.3f; e += dt)
+                maxOut = std::fmax(maxOut, SizeXY(sc::StepHoldVelocity(s, V3{0.0f, 300.0f, 0.0f}, z += 1.2f * dt, true, true, dt)));
+            Check(std::fabs(maxOut - 300.0f) < 1.0e-3f, dt > 0.02f ? "slope_no_step_30fps" : "slope_no_step_60fps", maxOut);
+            sc::StepHoldState t;
+            for (float e = 0.0f; e < 0.5f; e += dt)
+                sc::StepHoldVelocity(t, V3{0.0f, 238.0f, 0.0f}, 0.0f, true, true, dt);
+            const V3 held = sc::StepHoldVelocity(t, V3{0.0f, 100.0f, 0.0f}, 0.14f, true, true, dt);
+            Check(SizeXY(held) > 230.0f, dt > 0.02f ? "stair_step_held_30fps" : "stair_step_held_60fps", SizeXY(held));
+        }
+    }
+    {
         // a turn through a step dip (a pivot meeting a stair step): the game velocity
         Run r;
         r.Steady();

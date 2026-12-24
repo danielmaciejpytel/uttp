@@ -20,9 +20,12 @@ namespace utpp::mm::speedconv
 {
 inline constexpr int kStepHold = 1024; // MapConfig::speedConverter bit: hold the query speed through a stair step dip
 
-inline constexpr float kStepMinM = 0.06f;            // capsule height change within one feed that counts as a step (m)
+inline constexpr float kStepMinM = 0.06f;            // capsule height change within one feed that counts as a step (m), at 60 fps and above
+inline constexpr float kStepMinRateMS = 3.6f;        // below 60 fps: the height change per second a slope stays under at a sprint (m/s) ...
+inline constexpr float kStepMinMaxM = 0.12f;         // ... up to this change (m), still below a stair step, which comes within one feed
 inline constexpr float kStepWindowS = 0.2f;          // a dip within this time of a step (either order) is a step dip
 inline constexpr float kDipRatio = 0.8f;             // below this share of the speed before it the horizontal speed is a dip
+inline constexpr float kStoppedRatio = 0.2f;         // below this share of the speed before the dip the capsule was stopped (a wall behind the step)
 inline constexpr float kHoldS = 0.3f;                // longest hold of the speed before the dip
 inline constexpr float kReleaseDecelCmS2 = 500.0f;   // after the hold: the held speed follows the game speed down at this rate
 inline constexpr float kSpeedFilterS = 0.1f;         // time constant of the speed before a dip (cm/s filter of the undipped speed)
@@ -40,7 +43,7 @@ struct StepHoldState
     bool dipping = false;     // the game speed is below kDipRatio * refSpeed
     float sinceDip = 0.0f;    // s since the dip started
     bool stepDip = false;     // the current dip is a step dip (held)
-    bool turned = false;      // the current dip left the direction before it (not held)
+    bool turned = false;      // the rest of the current dip is not held: it left the direction before it, was a stop, or the hold is over
     motiontraj::V3 dipDir{};  // the direction before the dip
     float heldSpeed = 0.0f;   // the held query speed (cm/s); 0 = not holding
     motiontraj::V3 heldDir{}; // its direction (the game direction while it moves)
@@ -62,7 +65,7 @@ inline motiontraj::V3 StepHoldVelocity(StepHoldState& s, motiontraj::V3 aGame, f
 {
     using motiontraj::V3;
     const bool zOk = aHaveZ && std::isfinite(aCapsuleZ);
-    const bool step = zOk && s.havePrevZ && std::fabs(aCapsuleZ - s.prevZ) >= kStepMinM;
+    const bool step = zOk && s.havePrevZ && std::fabs(aCapsuleZ - s.prevZ) >= std::clamp(kStepMinRateMS * aDt, kStepMinM, kStepMinMaxM);
     s.havePrevZ = zOk;
     s.prevZ = zOk ? aCapsuleZ : 0.0f;
     const float game = motiontraj::SizeXY(aGame);
@@ -106,8 +109,16 @@ inline motiontraj::V3 StepHoldVelocity(StepHoldState& s, motiontraj::V3 aGame, f
 #endif
     if (game > motiontraj::kHasVelocity && motiontraj::Dot(motiontraj::SafeNormal(V3{aGame.x, aGame.y, 0.0f}), s.dipDir) < kStraightCos)
         s.turned = true;
+    if (game < kStoppedRatio * s.refSpeed)
+        s.turned = true;
     if (!s.stepDip || s.turned)
-        return aGame; // a dip without a step (a stop, a wall) or with a turn: the game velocity
+    {
+        // a dip without a step (a stop, a wall) or with a turn: the game velocity. Once no step can belong to it any more the lower
+        // speed becomes the new reference, so a lasting slowdown (run to walk) does not keep later steps from being held.
+        if (s.sinceDip > kStepWindowS)
+            s.refSpeed += (game - s.refSpeed) * std::min(aDt / kSpeedFilterS, 1.0f);
+        return aGame;
+    }
     if (game > motiontraj::kHasVelocity)
         s.heldDir = motiontraj::SafeNormal(V3{aGame.x, aGame.y, 0.0f});
 #if UTPP_SPEED_CONVERTER_MUTATION == 51
@@ -120,6 +131,7 @@ inline motiontraj::V3 StepHoldVelocity(StepHoldState& s, motiontraj::V3 aGame, f
     if (s.heldSpeed <= game)
     {
         s.heldSpeed = 0.0f;
+        s.turned = true;
         return aGame;
     }
     return V3{s.heldDir.x * s.heldSpeed, s.heldDir.y * s.heldSpeed, aGame.z};
