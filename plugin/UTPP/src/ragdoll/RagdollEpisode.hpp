@@ -421,6 +421,15 @@ public:
         m_startAt = aStart;
         m_belowSince = -1.0;
     }
+    // The caller did not run for aGap seconds (menu, pause): that time counts for neither clock.
+    void Shift(double aGap)
+    {
+        if (!m_started || !(aGap > 0.0))
+            return;
+        m_startAt += aGap;
+        if (m_belowSince >= 0.0)
+            m_belowSince += aGap;
+    }
     bool Update(double aNow, float aSpeed)
     {
         if (!m_started)
@@ -454,7 +463,7 @@ private:
 struct PelvisSnapshot
 {
     float pos[3] = {0, 0, 0};     // Hips, model space after FK
-    float normal[3] = {0, 0, 0};  // belly normal, signed against the standing reference
+    float normal[3] = {0, 0, 0};  // belly normal (points out of the belly)
     float speed = 0.0f;           // m/s, smoothed
     int64_t ticks = 0;
     bool valid = false;
@@ -473,7 +482,7 @@ inline bool BellyNormal(const float aHips[3], const float aSpine[3], const float
     return true;
 }
 
-// 1 face up (belly normal up), 0 face down, -1 on the side / unknown. aNormalZ already signed against the standing pose.
+// 1 face up (belly normal up), 0 face down, -1 on the side / unknown.
 inline int ClassifyFaceUp(float aNormalZ, float aDeadZone = 0.5f)
 {
     if (!std::isfinite(aNormalZ))
@@ -494,17 +503,18 @@ public:
     static constexpr double kRestartGapS = 0.3; // a longer gap restarts the filter
     static constexpr double kFreshS = 0.5;      // age limit of a readable sample
 
-    // A standing-pose sample: fixes the sign of the belly normal (model forward = +Y) and marks the reference known.
+    // A standing-pose sample: marks the reference known. BellyNormal points out of the belly for any heading of the hips; the
+    // drawn body can stand turned far away from the entity (+Y), so the sample's direction in the entity frame says nothing about the sign.
     void SetReference(const float aHips[3], const float aSpine[3], const float aLUp[3], const float aRUp[3])
     {
         float n[3];
         if (!BellyNormal(aHips, aSpine, aLUp, aRUp, n))
             return;
-        m_sign.store(n[1] >= 0.0f ? 1.0f : -1.0f, std::memory_order_relaxed);
+        m_sign.store(1.0f, std::memory_order_relaxed);
         m_signSet.store(true, std::memory_order_relaxed);
     }
     bool HasReference() const { return m_signSet.load(std::memory_order_relaxed); }
-    float ReferenceSign() const { return m_sign.load(std::memory_order_relaxed); } // +1 / -1; valid when HasReference()
+    float ReferenceSign() const { return m_sign.load(std::memory_order_relaxed); } // +1; valid when HasReference()
 
     void Feed(const float aHips[3], const float aSpine[3], const float aLUp[3], const float aRUp[3], int64_t aTicks, int64_t aHz)
     {

@@ -1063,6 +1063,8 @@ static void ReleaseRules(const DecisionTable& aT, const TraversalFile& aF, const
     x.velY = 0.0;
     x.velX = 3.9;
     Check(why(x) == "turn", r + " release: a 90 degree turn ends the tail");
+    x.turnConfirmed = false;
+    Check(why(x).empty() && TailTurned(x, rc), r + " release: a turn that has not lasted yet keeps the tail");
     x = in;
     x.velY = 0.0;
     Check(why(x).empty(), r + " release: standing still keeps the tail");

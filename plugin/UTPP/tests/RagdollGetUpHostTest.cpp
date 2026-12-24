@@ -72,6 +72,7 @@ struct RunOut
     bool hitchApplied = false;
     int hitchState = -9;
     std::vector<std::array<float, 3>> headW; // per feed: world Head (engine frame)
+    float handbackYaw = 0.0f;                // largest montage turn applied to the motion pose during the run (rad)
 };
 
 constexpr float kDt = 1.0f / 60.0f;
@@ -96,7 +97,9 @@ enum class Tele
     Never        // no teleport at all: engine and feed stay at the pre frame
 };
 
-RunOut RunGetUp(const Rig& aRig, bool aCapsuleJump, int aAbortAtFeed, Tele aTele = Tele::SameAtOnce, int aStale = 0, bool aGap = false, int aHitchMs = 0)
+// aYieldAtFeed: from this feed on the motion driver yields every feed (released pose), as in a budget pause.
+RunOut RunGetUp(const Rig& aRig, bool aCapsuleJump, int aAbortAtFeed, Tele aTele = Tele::SameAtOnce, int aStale = 0, bool aGap = false, int aHitchMs = 0,
+                int aYieldAtFeed = -1)
 {
     RunOut r;
     const SimClock simClock;
@@ -283,11 +286,61 @@ RunOut RunGetUp(const Rig& aRig, bool aCapsuleJump, int aAbortAtFeed, Tele aTele
         }
         if (i == aAbortAtFeed)
             motiondriver::GetUpAbort("test-abort");
+        if (i == aYieldAtFeed)
+            motiondriver::SetOverlayInputs(0, 0, true, false);
         r.s.push_back(feed(kKnock));
+        r.handbackYaw = std::fmax(r.handbackYaw, std::fabs(motiondriver::ProbeTraversal().handbackYaw));
     }
+    motiondriver::SetOverlayInputs(0, 0, false, false);
     r.statusEnd = motiondriver::RagdollGetUpStatus();
     r.ownsAfter = rag::GetUpOwns();
     return r;
+}
+
+// A climb whose wall is turned 0.5 rad against the entity, played to its end with the entity standing still: the montage's last root yaw is off
+// the entity yaw. Returns the turn applied at its own hand-back (rad).
+float RunTurnedClimb(const Rig& aRig)
+{
+    motiondriver::SetEnabled(false);
+    Check(ResetBase(aRig), "real host (re)initialized (turned climb)");
+    motiondriver::SetEnabled(true);
+    (void)motiondriver::Step({}, 0, kDt);
+    motiondriver::WaitLoader();
+    const auto feed = [](int aDetail) {
+        motionhost::FeedInput f;
+        f.dt = kDt;
+        f.tppActive = true;
+        f.haveAir = true;
+        f.onGround = true;
+        f.locoState = mm::integ::kLocoStand;
+        f.psmBlock = aDetail < 0 ? 0u : mm::integ::kPsmDetailed | (static_cast<uint32_t>(aDetail + 1) << mm::integ::kPsmDetailShift);
+        f.haveExtra = true;
+        motiondriver::FeedAirFromInput(f);
+        motionhost::Feed(f);
+    };
+    for (int i = 0; i < 40; ++i)
+        feed(-1);
+    const float cx = -std::sin(0.5f), cy = std::cos(0.5f); // climb direction
+    motiondriver::TraversalEvent e;
+    e.action = 8;
+    e.topPoint[0] = 0.6f * cx, e.topPoint[1] = 0.6f * cy, e.topPoint[2] = 1.0f;
+    e.collisionNormal[0] = -cx, e.collisionNormal[1] = -cy;
+    e.topExtent = 0.8f;
+    e.obstacleEnd[0] = 1.4f * cx, e.obstacleEnd[1] = 1.4f * cy, e.obstacleEnd[2] = 1.0f;
+    e.behindPoint[0] = 1.7f * cx, e.behindPoint[1] = 1.7f * cy;
+    e.inputDirection[0] = cx, e.inputDirection[1] = cy;
+    e.ownerForward[1] = 1.0f;
+    e.climbSpeedModifier = 1.0f;
+    motiondriver::TestForceTraversal("AM_M_Neutral_Traversal_Mantle_1_0_stand_F_Lfoot", false);
+    const bool fed = motiondriver::FeedTraversal(e);
+    float turn = 0.0f;
+    for (int i = 0; i < 180; ++i)
+    {
+        feed(8);
+        turn = std::fmax(turn, std::fabs(motiondriver::ProbeTraversal().handbackYaw));
+    }
+    motiondriver::TestForceTraversal("", true);
+    return fed ? turn : -1.0f;
 }
 
 float Dist3(const float* a, const float* b) { return std::sqrt((a[0] - b[0]) * (a[0] - b[0]) + (a[1] - b[1]) * (a[1] - b[1]) + (a[2] - b[2]) * (a[2] - b[2])); }
@@ -521,6 +574,35 @@ int main(int argc, char** argv)
         Check(mid.s.size() > size_t(at + 14) && mid.s[size_t(at)].state == -1 && !mid.ownsAfter, "abort in HandOff: state -1, owner flag cleared", mid.statusEnd);
         Check(midStep <= baseStep * 1.6f + 0.01f, "abort in HandOff: no frame steps more than the hand-off blend does (the tail starts from the shown pose)",
               std::to_string(midStep) + " vs " + std::to_string(baseStep));
+    }
+
+    // motion yields in the middle of the get-up: the pose is held for 0.1 s, then fades out. No publish in between shows the bare base pose.
+    {
+        const int at = 60;
+        const RunOut y = RunGetUp(rig, false, -1, Tele::SameAtOnce, 0, false, 0, at);
+        int back = 0;
+        float whole = 0.0f;
+        if (y.s.size() > size_t(at + 30))
+        {
+            whole = Dist3(y.s[size_t(at + 30)].hipsLocal, y.s[size_t(at - 1)].hipsLocal);
+            for (int i = at; i < at + 30; ++i) // the fade only ever moves away from the held pose
+                back += Dist3(y.s[size_t(i + 1)].hipsLocal, y.s[size_t(at - 1)].hipsLocal) + 0.02f < Dist3(y.s[size_t(i)].hipsLocal, y.s[size_t(at - 1)].hipsLocal) ? 1 : 0;
+        }
+        std::printf("INFO motion yield: hips held -> base %.3f m, publishes that jump back to the held pose %d, status %s\n", static_cast<double>(whole), back,
+                    y.statusEnd.c_str());
+        Check(whole > 0.05f && back == 0 && !y.ownsAfter && y.statusEnd.find("lastEnd=motion-yield") != std::string::npos,
+              "motion yield: the held get-up pose fades into the base pose without a frame of the bare base pose before it",
+              std::to_string(back) + " of " + std::to_string(whole));
+    }
+
+    // a climb with a turned root earlier in the session leaves nothing behind for the hand-off of a later get-up
+    {
+        const float turn = RunTurnedClimb(rig);
+        const RunOut after = RunGetUp(rig, false, -1);
+        std::printf("INFO turned climb: hand-back turn %.3f rad, turn in the get-up afterwards %.3f rad\n", static_cast<double>(turn),
+                    static_cast<double>(after.handbackYaw));
+        Check(turn > 0.1f && after.statusEnd.find("lastEnd=done") != std::string::npos && after.handbackYaw == 0.0f,
+              "the get-up hand-off does not apply the root turn of an earlier climb", std::to_string(turn) + " / " + std::to_string(after.handbackYaw));
     }
 
     motiondriver::SetEnabled(false);

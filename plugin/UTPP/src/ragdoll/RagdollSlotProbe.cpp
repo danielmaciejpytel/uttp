@@ -54,6 +54,7 @@ namespace
 constexpr size_t kComponentTable = 0xA6950; // A + i*8 -> entRagdollComponent*
 constexpr size_t kSlotTable = 0x8A940;      // A + i*0x30 -> pose slot
 constexpr size_t kSlotSize = 0x30;
+constexpr size_t kComponentCount = 0xAA950; // uint32: registered components; the job runs 0..count-1
 constexpr uint32_t kMaxIndex = 4096; // sanity cap of the scanned range
 constexpr int kMaxExamples = 6;
 
@@ -176,6 +177,21 @@ bool SehGate(const uint8_t* aSys, uint32_t aIndex, bool& aKnown)
     }
 }
 
+// Number of registered components; UINT32_MAX when unreadable (nothing is concluded from it then).
+uint32_t SehComponentCount(const uint8_t* aSys)
+{
+    __try
+    {
+        uint32_t n = 0;
+        std::memcpy(&n, aSys + kComponentCount, sizeof(n));
+        return n;
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER)
+    {
+        return UINT32_MAX;
+    }
+}
+
 void DropSlotCache()
 {
     g_selfIndex.store(-1, std::memory_order_release);
@@ -193,7 +209,15 @@ void TrackPlayerSlot(const uint8_t* aSys, uint32_t aIndex)
     if (cached >= 0)
     {
         if (static_cast<uint32_t>(cached) != aIndex)
-            return; // another ragdoll: nothing to do once V's slot is known
+        {
+            // Another ragdoll. A removed entry is replaced by the LAST one: V's entry can move down while the old index is past the
+            // end and never ticked again, so the cache is dropped here (V is found again by owner on the next pass).
+            int32_t expected = cached;
+            if (static_cast<uint32_t>(cached) >= SehComponentCount(aSys) &&
+                g_selfIndex.compare_exchange_strong(expected, -1, std::memory_order_acq_rel))
+                g_cacheDrops.fetch_add(1, std::memory_order_relaxed);
+            return;
+        }
         const void* comp = SehComponent(aSys, aIndex);
         if (!comp || comp != g_selfComp.load(std::memory_order_relaxed) || SehOwnerHash(comp) != player)
         {
@@ -584,6 +608,8 @@ ragdoll::SmoothSpeed g_worldSpeed;
 ragdoll::SettleDetector g_settle;
 float g_lastWorldSpeed = 0.0f;
 uint64_t g_settleEpisodes = 0;
+double g_lastSettleCallS = 0.0;             // time of the previous StepWorldSpeed of the running episode
+constexpr double kSettleCallGapS = 1.0;     // the 10 Hz script tick stood still this long: menu or pause (the first call comes ~0.55 s after the start)
 
 // Steps the filter with the entity transform: world pelvis = entityPos + entityRot * Hips model position. false = no running episode /
 // no fresh pelvis sample (speed 0 / last value).
@@ -605,7 +631,12 @@ bool StepWorldSpeed(const RED4ext::Vector4& aEntity, const RED4ext::Quaternion& 
         g_worldSpeed.Reset();
         g_settle.Reset();
         g_settle.Begin(ragdoll::g_episode.StartedAt()); // the minimum / maximum clock runs from the episode start, not the first call
+        g_lastSettleCallS = ragdoll::g_episode.StartedAt();
     }
+    const double callS = NowS();
+    if (callS - g_lastSettleCallS > kSettleCallGapS)
+        g_settle.Shift(callS - g_lastSettleCallS); // the paused time does not settle a body that is still falling
+    g_lastSettleCallS = callS;
     ragdoll::PelvisSnapshot p;
     if (!g_pelvis.Read(p, QpcNow(), QpcHz()))
     {
@@ -680,6 +711,10 @@ bool ReadPlayerOverlay(bool& aKnown)
         return false;
     __try
     {
+        uint32_t count = 0;
+        std::memcpy(&count, sys + kComponentCount, sizeof(count));
+        if (static_cast<uint32_t>(i) >= count)
+            return false; // past the end: a removal leaves the old pointer and gate byte there
         const void* comp = nullptr;
         std::memcpy(&comp, sys + kComponentTable + static_cast<size_t>(i) * 8, sizeof(comp));
         if (comp != self)

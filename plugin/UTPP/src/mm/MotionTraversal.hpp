@@ -1496,6 +1496,7 @@ struct ReleaseConfig
     double minTailS = 0.02;       // less montage time left than this: hand back at once
     double turnDeg = 60.0;        // [P] capsule velocity this far off the clip's end heading: V turned away
     double turnMinSpeedMs = 1.5;  // [P] slower than this no turn is judged
+    double turnHoldS = 0.10;      // [P] a turn lasts at least this long: the game can push the capsule back for 1-2 feeds as its vault ends
     double fallM = 0.45;          // [P] capsule this far below its release height: a real fall
     double fadeMinS = 0.30;       // [P] horizontal offset fade: at least this long ...
     double fadePerM = 0.40;       // [P] ... and this long per metre of offset
@@ -1604,10 +1605,21 @@ struct TailInputs
     bool newTraversal = false; // another traversal event is waiting
     double velX = 0, velY = 0; // world, m/s
     double heading = 0;        // yaw of the clip at its end frame, rad (forward = (-sin, cos))
+    bool turnConfirmed = true; // the velocity has been off the heading for ReleaseConfig::turnHoldS (the caller keeps the time)
     double capsuleDropM = 0;   // capsule height at the release - capsule height now
     double elapsedS = 0;
     bool dropFinish = false;   // the tail of a drop vault (Plan::dropFinish): the capsule's fall is expected, not an abort
 };
+
+// The velocity of this feed points away from the clip's end heading.
+inline bool TailTurned(const TailInputs& aIn, const ReleaseConfig& aCfg)
+{
+    const double speed = std::hypot(aIn.velX, aIn.velY);
+    if (!std::isfinite(speed) || speed <= aCfg.turnMinSpeedMs)
+        return false;
+    const double along = (-std::sin(aIn.heading) * aIn.velX + std::cos(aIn.heading) * aIn.velY) / speed;
+    return along < std::cos(aCfg.turnDeg * 3.14159265358979323846 / 180.0);
+}
 
 // "" = the tail goes on, otherwise the reason it ends.
 inline const char* TailAbortReason(const TailInputs& aIn, const ReleaseConfig& aCfg)
@@ -1622,13 +1634,8 @@ inline const char* TailAbortReason(const TailInputs& aIn, const ReleaseConfig& a
         return "crouch";
     if (!aIn.dropFinish && aIn.capsuleDropM > aCfg.fallM)
         return "fall";
-    const double speed = std::hypot(aIn.velX, aIn.velY);
-    if (std::isfinite(speed) && speed > aCfg.turnMinSpeedMs)
-    {
-        const double along = (-std::sin(aIn.heading) * aIn.velX + std::cos(aIn.heading) * aIn.velY) / speed;
-        if (along < std::cos(aCfg.turnDeg * 3.14159265358979323846 / 180.0))
-            return "turn";
-    }
+    if (aIn.turnConfirmed && TailTurned(aIn, aCfg))
+        return "turn";
     if (aIn.elapsedS > aCfg.maxTailS)
         return "time";
     return "";

@@ -336,6 +336,16 @@ int main()
         for (int i = 0; i < 3; ++i)
             rec = speedconv::Step(w0, V3{0.0f, 500.0f, 0.0f}, true, true, dt, lim, false, true);
         Check("converter: the stall ends once the speed recovers", w0.stallSpeed == 0.0f && rec.y > 0.0f);
+        // a sprint into a wall, then on at a walk with the input still held: the walk never gets back to half of the sprint speed
+        speedconv::State w1 = s;
+        speedconv::Limits walk = lim;
+        walk.capSpeed = 200.0f;
+        for (int i = 0; i < 30; ++i)
+            speedconv::Step(w1, V3{0.0f, 700.0f, 0.0f}, true, true, dt, lim, false, true);
+        speedconv::Step(w1, V3{0.0f, 80.0f, 0.0f}, true, true, dt, walk, false, true);
+        const bool atWall = w1.stallSpeed > 0.0f;
+        speedconv::Step(w1, V3{0.0f, 200.0f, 0.0f}, true, true, dt, walk, false, true);
+        Check("converter: the stall ends when V walks on at the speed of the gait", atWall && w1.stallSpeed == 0.0f);
         // steady-speed filter: a held speed is steady, a start ramp is not
         speedconv::State f0;
         bool steady = false, ramp = false;

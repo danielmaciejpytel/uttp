@@ -348,6 +348,10 @@ public func UTPPRgUnsafe(player: ref<PlayerPuppet>) -> String {
   if NotEquals(why, "") {
     return why;
   }
+  // only the third-person camera follows the simulated body: first person keeps the game's own knockdown
+  if !UTPPIsTppActive(game) {
+    return "first person";
+  }
   let bb: ref<IBlackboard> = player.GetPlayerStateMachineBlackboard();
   let psm: ref<PlayerStateMachineDef> = GetAllBlackboardDefs().PlayerStateMachine;
   if bb.GetInt(psm.Takedown) != 0 {
