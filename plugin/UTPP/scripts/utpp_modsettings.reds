@@ -795,7 +795,7 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.category.order", "4")
   @runtimeProperty("ModSettings.order", "72")
   @runtimeProperty("ModSettings.displayName", "Use UTPP interaction reach")
-  @runtimeProperty("ModSettings.description", "In third person, vehicle doors and seats offer their prompt when V stands next to them, and doors, terminals and conversations react to the screen centre instead of an exact look-at line. Reach around V is unchanged; first person is unaffected.")
+  @runtimeProperty("ModSettings.description", "In third person, vehicle doors and seats offer their prompt when V stands next to them, without an exact look at the seat. Reach around V is unchanged; first person is unaffected.")
   public let interactRange_impl: Bool = true;
 
   // headLook.impl

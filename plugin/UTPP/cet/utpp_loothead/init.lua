@@ -6,8 +6,9 @@
 --   lootRange.scale window size relative to the vanilla loot drop window (0.5 .. 2.0)
 --   headGuard.impl  "Use UTPP head guard"   on | off (default on; site found by signature at load; FAILED -> inert, see Status)
 --   interactRange.impl  "Use UTPP interaction reach"  on | off (default on): third person only - vehicle seats offer their
---                   prompt when V stands at the door, devices / doors / NPC talk use a screen-centre window
---   interactRange.scale  window size for devices / doors / talk (0.5 .. 2.0)
+--                   prompt when V stands at the door; devices / doors / NPC talk still need the look at the object and
+--                   have to lie in a screen-centre window as well
+--   interactRange.scale  size of that window (0.5 .. 2.0)
 -- Console:
 --   print(GetMod("utpp_loothead").Status())
 --   print(GetMod("utpp_loothead").Probe(4.0))  -- interaction descriptors of the look-at object and of entities near V
@@ -160,13 +161,13 @@ local function register(core)
   core.RegisterSection("interact", "Interactions")
   core.Register({ key = "interactRange.impl", section = "interact", type = "bool", default = true,
     label = "Use UTPP interaction reach",
-    desc = "In third person, vehicle doors and seats offer their prompt when V stands next to them, and doors, terminals "
-      .. "and conversations react to the screen centre instead of an exact look-at line. Reach around V is unchanged; "
-      .. "first person is unaffected.",
+    desc = "In third person, vehicle doors and seats offer their prompt when V stands next to them, without an exact look at "
+      .. "the seat. Reach around V is unchanged; first person is unaffected.",
     apply = function(v) M.SetInteractRange(v) end })
   core.Register({ key = "interactRange.scale", section = "interact", type = "float", default = 1.0, min = 0.5, max = 2.0,
     step = 0.05, format = "%.2f", label = "Interaction window size",
-    desc = "Size of the screen-centre window for doors, terminals and conversations, relative to the game's dropped-item window.",
+    desc = "Size of the screen-centre window that doors, terminals and people to talk to have to lie in, relative to the game's "
+      .. "dropped-item window. They also need the look at them, so a larger window adds no reach.",
     apply = function(v) M.SetInteractScale(v) end })
 end
 

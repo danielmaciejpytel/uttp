@@ -14,9 +14,10 @@
 // Not touched: FPP (UTPPIsTppActive false -> the original result stays), vehicles in TPP (IsVehicleInTPP keeps vanilla's
 // own handling), melee / no-weapon controllers (weapon not ranged).
 //
-// Limits: UpdateCrosshairState runs on crosshair-state changes and OnPreIntro only, so a CET TPP switch while the aim is
-// held takes effect at the next state change (release / re-aim). Log: one line per change of the applied state,
-// "[utpp_crosshair] tppAim=1 (hipfire)" / "tppAim=0" (utpp.reds UTPPLogLine).
+// UpdateCrosshairState runs on crosshair-state changes and OnPreIntro only. Two more events during a held aim:
+// - the view changes between first and third person: utpp.reds SetTppOverride -> UTPPCrosshairOnTppSignal re-runs the state;
+// - the optical camouflage ends: the game calls OnState_Aim directly (SetCamoActiveOnPlayer wrap below).
+// Log: one line per change of the applied state, "[utpp_crosshair] tppAim=1 (hipfire)" / "tppAim=0" (utpp.reds UTPPLogLine).
 // Requires utpp.reds (UTPPIsTppActive, UTPPLogLine).
 
 @addField(gameuiCrosshairBaseGameController)
@@ -49,6 +50,10 @@ protected final func UpdateCrosshairState() -> Void {
   if !this.IsActive() {
     return;
   }
+  let state: ref<UTPPCrosshairState> = UTPPCrosshairStateOf(this.GetGame());
+  if IsDefined(state) {
+    state.m_shown = this;
+  }
   let want: Bool = this.UTPPWantsTppAimCrosshair();
   if want {
     this.OnState_HipFire();
@@ -62,5 +67,33 @@ protected final func UpdateCrosshairState() -> Void {
     } else {
       UTPPLogLine("[utpp_crosshair] tppAim=0");
     }
+  }
+  if IsDefined(state) {
+    // the game may have hidden or shown the crosshair root: the accessibility centre dot follows
+    state.RefreshCentreDot();
+  }
+}
+
+// The end of the optical camouflage hides the crosshair of a held aim without UpdateCrosshairState.
+@wrapMethod(gameuiCrosshairBaseGameController)
+public final func SetCamoActiveOnPlayer(value: Bool) -> Void {
+  wrappedMethod(value);
+  if !value && this.IsActive() && this.UTPPWantsTppAimCrosshair() {
+    this.OnState_HipFire();
+  }
+}
+
+@addMethod(gameuiCrosshairBaseGameController)
+public final func UTPPCrosshairPerspectiveChanged() -> Void {
+  if this.IsActive() && Equals(this.GetCrosshairState(), gamePSMCrosshairStates.Aim) {
+    this.UpdateCrosshairState();
+  }
+}
+
+// utpp.reds UTPPPerspectiveState.SetTppOverride: the TPP signal changed (the new value is already stored).
+public func UTPPCrosshairOnTppSignal(game: GameInstance) -> Void {
+  let state: ref<UTPPCrosshairState> = UTPPCrosshairStateOf(game);
+  if IsDefined(state) && IsDefined(state.m_shown) {
+    state.m_shown.UTPPCrosshairPerspectiveChanged();
   }
 }

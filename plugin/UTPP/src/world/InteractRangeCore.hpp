@@ -23,6 +23,8 @@
 //            seat sphere around V (no range increase). Fallback / option: the screen window below.
 //   Device, Talk  gameinteractionsDistanceFromScreenCenterPredicate with the vanilla loot drop window (0.65 x 0.65,
 //            curvature 1, maxPriorityBoundsFactor 0.4) times a user scale - the same window CDPR uses for dropped items.
+//            Their groups are not in the non-look-at list below, so the object still has to be the look-at candidate: the
+//            window can only narrow these prompts, not widen them.
 // Payload while only the vtable is swapped (phase 1, <= minGap): the LookAt ints read as floats are 0 or denormals,
 // i.e. an empty window / priority ~0, same as LootRange.
 //

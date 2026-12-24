@@ -245,6 +245,8 @@ public class UTPPPerspectiveState extends ScriptableSystem {
     // render-plane policy (utpp_itemplane.reds, always shipped with this file): every edge of the TPP signal
     // re-syncs it, here and not in the global wrapper (CET's fallback route calls this method directly).
     UTPPItemPlaneOnTppSignal(this.GetGameInstance(), active);
+    // a held aim keeps its crosshair state, so the crosshair has to be told about the new view (utpp_crosshair.reds)
+    UTPPCrosshairOnTppSignal(this.GetGameInstance());
     return true;
   }
 

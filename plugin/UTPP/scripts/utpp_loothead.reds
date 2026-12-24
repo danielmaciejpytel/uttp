@@ -51,7 +51,8 @@ public native func UTPPHeadGuardReasons() -> Int32
 // layers of devices / doors / NPC talk is replaced (UTPP.dll, src/world/InteractRangeCore.hpp):
 //   vehicles  -> the vanilla seat sphere around V alone decides (engine AlwaysSame predicate, priority 1.0); the seat
 //                group is also listed as "not look-at gated" in the descriptor's load-time classification while morphed,
-//   devices, doors, NPC talk -> the game's own screen-centre window (as for dropped items) x user scale.
+//   devices, doors, NPC talk -> the game's own screen-centre window (as for dropped items) x user scale; their groups are not in
+//                that list, so the object still has to be the look-at candidate as well.
 // Reach around V is unchanged; first person = vanilla. Default OFF in the natives; the CET module utpp_loothead turns it on
 // (setting interactRange.impl). Kill: UTPPInteractRangeKill(), file utpp_interactrange.disable next to UTPP.dll.
 // print(Game.UTPPInteractRangeStatus())
@@ -148,6 +149,19 @@ public func OnUpdate(timeDelta: Float, stateContext: ref<StateContext>, scriptIn
 // the MM feed; redscript chains all wraps). VaultEvents has no OnUpdate override and is covered by the wrap above.
 @wrapMethod(ClimbEvents)
 public func OnUpdate(timeDelta: Float, stateContext: ref<StateContext>, scriptInterface: ref<StateGameScriptInterface>) -> Void {
+  UTPPLootHeadTick(scriptInterface);
+  wrappedMethod(timeDelta, stateContext, scriptInterface);
+}
+
+// The same for the two other on-foot states that can outlast the 0.5 s and do not call super.OnUpdate.
+@wrapMethod(SuperheroLandEvents)
+public func OnUpdate(timeDelta: Float, stateContext: ref<StateContext>, scriptInterface: ref<StateGameScriptInterface>) -> Void {
+  UTPPLootHeadTick(scriptInterface);
+  wrappedMethod(timeDelta, stateContext, scriptInterface);
+}
+
+@wrapMethod(GrappleBreakFreeEvents)
+protected func OnUpdate(timeDelta: Float, stateContext: ref<StateContext>, scriptInterface: ref<StateGameScriptInterface>) -> Void {
   UTPPLootHeadTick(scriptInterface);
   wrappedMethod(timeDelta, stateContext, scriptInterface);
 }

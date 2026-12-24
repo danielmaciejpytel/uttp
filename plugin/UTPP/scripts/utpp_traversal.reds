@@ -23,7 +23,7 @@
 //    vault is refused: the game's slide moves the capsule through the obstacle with its collision off and the body passes through
 //    it. The press then goes on to the game's climb onto the obstacle (played by the mod's mantle), or, when the game allows no
 //    climb there, to a plain jump (from which the game can still climb) or nothing: V never passes through. The verdict is kept
-//    for the same obstacle for a moment, and the climb no longer waits for a vault of a refused obstacle.
+//    for the same obstacle for a moment, and the climb no longer waits for a vault of a refused obstacle. Third person only.
 // Console: Game.UTPPSetObstacleReach(bool), Game.UTPPSetDropVault(bool), Game.UTPPSetJumpProbeLog(bool),
 // Game.UTPPObstacleStatus(). Menu: CET settings traversal.obstacleReach / traversal.dropVault (utpp_motion sends them to every
 // new game session); the jump probe log is part of "Diagnostic logs".
@@ -44,8 +44,9 @@ public native func UTPPMMTraversalSlideSide() -> Int32
 public native func UTPPFeedTraversalHood(vehicleForward: Vector4, hands: Int32, s0: Vector4, s1: Vector4, s2: Vector4, s3: Vector4,
                                          s4: Vector4) -> Void
 // DLL: verdict on the game vault of this frame, planned with the values UTPPFeedTraversal (+ obstacle kind and back floor) would send
-// for it: 1 the mod's montage plays, 2 a vehicle (the game's hood slide), 0 the game's own vault animation would play, -1 no verdict
-// (option traversal.noClipVault off, motion off or released, no traversal data): keep the game's vault. With traversal.hoodSlide on a
+// for it: 1 the mod's montage plays, 2 a vehicle (the game's hood slide), 0 the game's own vault animation would play (also while the
+// mod cannot plan at the moment, for example a released body), -1 no verdict (option traversal.noClipVault off, motion off, no
+// traversal data): keep the game's vault. The DLL does not look at the view, the caller asks in third person only. With traversal.hoodSlide on a
 // vehicle is answered like any other obstacle (1 the mod's hood slide / hurdle, 0 refused: the game climbs), also with noClipVault off.
 public native func UTPPMMTraversalVaultPlayable(topPoint: Vector4, collisionNormal: Vector4, topExtent: Float, behindPoint: Vector4,
   obstacleEnd: Vector4, inputDirection: Vector4, playerPos: Vector4, ownerForward: Vector4, speed: Float, airborne: Bool,
@@ -353,14 +354,17 @@ public func UTPPSameVaultObstacle(a: Vector4, b: Vector4) -> Bool {
 }
 
 // Called by the VaultDecisions.EnterCondition wrap (utpp_vehicle_anim.reds) on a frame the game's vault check passed. True = refuse
-// this vault: the mod would hand it to the game's own vault animation (UTPPMMTraversalVaultPlayable 0). Motion off, the option off or
-// no verdict: false (the game's vault as before).
+// this vault: the mod would hand it to the game's own vault animation (UTPPMMTraversalVaultPlayable 0). First person, motion off, the
+// option off or no verdict: false (the game's vault as before).
 public func UTPPNoClipVaultRefuses(const scriptInterface: ref<StateGameScriptInterface>, airborne: Bool, forwardStep: Float) -> Bool {
   if !IsDefined(scriptInterface) || !IsDefined(scriptInterface.owner) {
     return false;
   }
   let owner: ref<GameObject> = scriptInterface.owner;
   let game: GameInstance = owner.GetGame();
+  if !UTPPIsTppActive(game) {
+    return false; // first person: no visible body passes through the obstacle, the game's vault stays
+  }
   let glue: ref<UTPPMotionGlue> = UTPPMotionGetGlue(game);
   let state: ref<UTPPTraversalState> = UTPPTraversalStateOf(game);
   if !IsDefined(glue) || !glue.IsEnabled() || !IsDefined(state) {
