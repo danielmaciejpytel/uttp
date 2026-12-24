@@ -1157,7 +1157,10 @@ uint64_t RunDigest(const Run& aR)
 // by a build with StanceGuardConfig::poleMode 0 (the capsule forward pole).
 // Re-recorded 2026-12-24 as DATA IDENTITY (the woman's feet at the resting pitch of her rig, tools/mmbake/foot_rest_pitch.py): the
 // previous 0x22670b666a274b99 is reproduced bit for bit (5/5 PASS) by the same build on the databases before that change.
-constexpr uint64_t kBarrelLoopOffDigest = 0x7ad11f630ea09c28ull;
+// Re-recorded 2026-12-24 (stance push: near the other ankle only in side steps, given back in the standing idle, along the side of the
+// drawn body): the previous 0x7ad11f630ea09c28 is reproduced bit for bit by a build without the SetPushNearOnly / SetPushRelease /
+// SetLateralYaw calls of the leg pipeline (MotionHost.cpp).
+constexpr uint64_t kBarrelLoopOffDigest = 0x286daac01c41759dull;
 void BarrelCase(Rt& rt)
 {
     RestoreDefaults();

@@ -1223,8 +1223,10 @@ int ChildMain(const std::string& aScenario, const std::string& aData, const std:
         const std::string st = motionhost::FeedDumpStatus();
         const size_t fp = st.find("file=");
         const size_t pe = fp == std::string::npos ? std::string::npos : st.find(" poseTrace ", fp);
-        const std::string path = fp == std::string::npos ? std::string()
-                                 : st.substr(fp + 5, pe == std::string::npos ? std::string::npos : pe - (fp + 5));
+        // The status names the file without its folder (no user name in it): the folder is the one given to SetFeedDumpDir.
+        const std::string shown = fp == std::string::npos ? std::string()
+                                  : st.substr(fp + 5, pe == std::string::npos ? std::string::npos : pe - (fp + 5));
+        const std::string path = dumpDir + shown.substr(shown.find_last_of("\\/") + 1);
         std::ifstream din(path);
         std::string dl;
         while (std::getline(din, dl))
