@@ -1873,6 +1873,14 @@ std::unique_ptr<Bundle> LoadBundle(Body aBody, const Paths& aPaths)
     return b;
 }
 
+// The reasons of a failed load name the file that was tried. They go to the log and the status text, so the folder of the plugin (it can
+// hold the user's name) is taken out of them.
+void HideDataDir(std::string& aText, const std::string& aDir)
+{
+    for (size_t at = aText.find(aDir); !aDir.empty() && at != std::string::npos; at = aText.find(aDir, at))
+        aText.erase(at, aDir.size());
+}
+
 Paths PathsLocked(Body aBody)
 {
     const int i = BodyIndex(aBody);
@@ -2098,7 +2106,7 @@ void EmitLoadDoneLocked()
 }
 
 // Thread entry: an exception must never reach the thread boundary (std::terminate would end the game process).
-void WorkerMain(Body aBody, Paths aPaths) noexcept
+void WorkerMain(Body aBody, Paths aPaths, std::string aDataDir) noexcept
 {
 #ifdef UTPP_MOTION_DRIVER_TEST_FAULTS
     {
@@ -2119,6 +2127,8 @@ void WorkerMain(Body aBody, Paths aPaths) noexcept
     try
     {
         b = LoadBundle(aBody, aPaths);
+        for (std::string* text : {&b->err, &b->hoodErr, &b->getupErr, &b->dodgeErr})
+            HideDataDir(*text, aDataDir);
     }
     catch (const std::bad_alloc&)
     {
@@ -2191,10 +2201,12 @@ void MaybeLoadLocked()
     Paths p = PathsLocked(g_body);
     // UTPP-MOTION SEAM motionfix (item 4): "load start" line (one per load, game thread; written after a successful start)
     const char* why = !g_bundle ? "first" : (g_bundle->body != g_body ? "body-switch" : "reload");
+    std::string db = p.files.db;
+    HideDataDir(db, g_dataDir);
     std::snprintf(g_loadBuf, sizeof(g_loadBuf), "UTPP mm.motionDriver load start #%llu body=%s why=%s from=%s db=%.400s",
                   static_cast<unsigned long long>(g_loads + 1), BodyName(g_body), why, g_bundle ? BodyName(g_bundle->body) : "none",
-                  p.files.db.c_str());
-    g_worker.t = std::thread(WorkerMain, g_body, std::move(p));
+                  db.c_str());
+    g_worker.t = std::thread(WorkerMain, g_body, std::move(p), g_dataDir);
     g_reload = false;
     g_loading = true;
     g_loadingBody = g_body;

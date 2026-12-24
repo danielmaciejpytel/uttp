@@ -390,7 +390,7 @@ DAYOF_CODE = [
     ("melee", P_ARC + "utpp_melee_tpp.archive.xl", "archive/utpp_melee_tpp.archive.xl",
      "e9d806ec607eb6145860992b235632a08020722a490f3adea3c4a0b0367dd57d"),
     ("car", P_REDS + "utpp_vehicle_approach.reds", "scripts/utpp_vehicle_approach.reds",
-     "2dd3b9017b668236a21e6e7cb2b604fbf2a3f199a57f413856fecbae8f0f905e"),
+     "93412131e902638a9e00fdee18378848450ab1b7fbdb4ae9c18a3317f93ba983"),
     ("car", P_REDS + "utpp_vehicle_approach_table.reds", "scripts/utpp_vehicle_approach_table.reds",
      "09ccead1654ed2cad752bee455606970eec645ef372463f4e976e63f154c9f38"),
     ("car", P_REDS + "utpp_vehicle_door.reds", "scripts/utpp_vehicle_door.reds",

@@ -538,6 +538,14 @@ int main(int argc, char** argv)
     Check(motiondriver::Reason() == Fallback::DbMissing, "missing file -> db-missing", mm::adapter::FallbackName(motiondriver::Reason()));
     Check(StatusField(motiondriver::Status(), "reason=") == "db-missing", "status reason=db-missing", motiondriver::Status());
     (void)NoMotionPose(kRigPtr, 0, 0);
+    size_t loadLines = 0, withFolder = 0;
+    for (const std::string& line : g_logLines)
+    {
+        loadLines += line.find("load done") != std::string::npos ? 1 : 0;
+        withFolder += line.find(":\\") != std::string::npos || line.find(":/") != std::string::npos ? 1 : 0;
+    }
+    Check(loadLines == 1 && withFolder == 0 && motiondriver::Status().find(":\\") == std::string::npos,
+          "missing data: the load line and the status name the file without its folder", g_logLines.empty() ? "" : g_logLines.back());
     Check(LogCount("fallback=db-missing") == 1, "6.10.6 db-missing logged exactly once over 3 skipped steps",
           std::to_string(LogCount("fallback=db-missing")) + " of " + std::to_string(g_logLines.size()));
 
