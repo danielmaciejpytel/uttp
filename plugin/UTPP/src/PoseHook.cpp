@@ -483,6 +483,17 @@ void CensusMapping(void* aGraph, void* aContext, void* aSource, unsigned int aLo
     }
 }
 
+// Apply callback of the admitted (main body) mapping job: the leg stages on the local copy of the published pose (aUser), then the pose
+// write. The game maps the player several times per frame; the stages keep their state per frame and step only with the main job.
+uint32_t ApplyAdmitted(void* aUser, uint8_t* aDesc, uint8_t* aBones, uint32_t aCount, uint64_t aMergedRig,
+                       const mm::integ::PoseSnapshot&, int64_t aNow)
+{
+    auto& snapshot = *static_cast<mm::integ::PoseSnapshot*>(aUser);
+    faultreport::Enter(faultreport::Layer::BodyHeight);
+    ApplyBodyHeight(snapshot, aNow);
+    return ApplyPoseSnapshot(nullptr, aDesc, aBones, aCount, aMergedRig, snapshot, aNow);
+}
+
 // Independent of diagnostic census. All game-owned views and the shared apply
 // callback stay inside this SEH boundary. No source/destination rig conflation.
 void ApplyEarlyMapping(void* aGraph, void* aContext, unsigned int aLod)
@@ -559,10 +570,8 @@ void ApplyEarlyMapping(void* aGraph, void* aContext, unsigned int aLod)
         view.outputCount = *reinterpret_cast<const uint32_t*>(desc + kDescCountOff);
         view.sourceNames = {reinterpret_cast<const uint64_t*>(names), sourceCount};
         view.pairs = {pairs, pairCount * 2u};
-        faultreport::Enter(faultreport::Layer::BodyHeight);
-        ApplyBodyHeight(snapshot, now.QuadPart);
         faultreport::Enter(faultreport::Layer::EarlyEvaluate);
-        earlyruntime::EvaluateMapping(view, snapshot, now.QuadPart, &ApplyPoseSnapshot);
+        earlyruntime::EvaluateMapping(view, snapshot, now.QuadPart, &ApplyAdmitted, &snapshot);
     }
     __except (faultreport::Filter(GetExceptionInformation(), faultreport::Stage::Mapping))
     {

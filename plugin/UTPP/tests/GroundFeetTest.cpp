@@ -3,7 +3,8 @@
 // snap of the capsule (sudden motion taken by the pelvis), a plane jump under a swinging foot, 30 / 60 / 144 Hz, missing / NaN traces,
 // stairs down with the ball past the step nose (the heel trace keeps the foot on its tread),
 // the reach and knee limits, the planted ball kept, a swinging foot over a slope (no tilt, the knee's fold kept), ground two steps
-// ahead of a climbing capsule, the moving platform and the gate fade, and the animation-thread stepper; then the
+// ahead of a climbing capsule, the moving platform and the gate fade, the animation-thread stepper, jumps, falls and teleports, a gate
+// flicker under a swinging foot, and the lead of the trace points at 60 / 144 / 240 Hz; then the
 // same terrain checks on the poses of the motion database when its path is given.
 #include <cmath>
 #include <cstdio>
@@ -757,6 +758,184 @@ static void StairUpAhead()
     }
 }
 
+// V over level ground through the runtime, in the order of the game: the script traces while the gate is open (from the last publish), the
+// feed publishes the gate, the pose is drawn at the height after the movement. aZ / aFloor: drawn height and ground height over time,
+// aGate: the gate the feed at time t publishes. Returns the largest offset of a ball from the animation (m) from aFrom on.
+static float WorstBallOffset(int hz, float aSeconds, const std::function<float(float)>& aZ, const std::function<float(float)>& aFloor,
+                             const std::function<bool(float)>& aGate, float aFrom, float* aPelvis = nullptr)
+{
+    MockDb db;
+    bodyheight::LegRig rig;
+    rig.Init(db);
+    bodyheight::rt::PublishRig(rig);
+    const auto pose = MockPose(12.0f, 18.0f);
+    integ::PoseSnapshot snap{};
+    snap.numBones = db.NumBones();
+    snap.weight = 1.0f;
+    std::memcpy(snap.pose, pose.data(), pose.size() * sizeof(float));
+    rt::SetEnabled(true);
+    rt::PublishGate(true, true);
+    rt::g_stepper.closedTicks = 0; // the clock of every run starts again
+    const int64_t tps = 1000000;
+    const int n = int(aSeconds * float(hz) + 0.5f);
+    float worst = 0.0f, pelvis = 0.0f;
+    for (int i = 0; i < n; ++i)
+    {
+        const float t = float(i) / float(hz), before = float(std::max(i - 1, 0)) / float(hz);
+        const int64_t now = 100 * tps + int64_t(double(i) * double(tps) / double(hz));
+        if (rt::GateOpen())
+        {
+            const float floor = aFloor(before);
+            Samples s = Sample([floor](float, float) { return floor; }, rig, pose, aZ(before), now - 2000);
+            for (FootSample* f : {&s.foot[0], &s.foot[1], &s.heel[0], &s.heel[1]})
+                f->hit = std::fabs(f->z - s.capZ) <= 0.6f ? 1u : 0u;
+            s.serial = rt::g_gate.load() >> 8;
+            rt::g_samples.Publish(s);
+        }
+        rt::PublishGate(aGate(t), false);
+        integ::PoseSnapshot a = snap;
+        const float drawn[3] = {0.0f, 0.0f, aZ(t)};
+        rt::StepAndApply(a, now, tps, true, true, drawn, 0.0f);
+        PoseFrame f0, f1;
+        Gather(rig, snap.pose, rig.numBones, f0);
+        Gather(rig, a.pose, rig.numBones, f1);
+        if (t < aFrom)
+            continue;
+        for (int k = 0; k < 2; ++k)
+            worst = std::fmax(worst, std::fabs(f1.leg[k].ball.z - f0.leg[k].ball.z));
+        pelvis = std::fmax(pelvis, std::fabs(f1.pel.p.z - f0.pel.p.z));
+    }
+    rt::SetEnabled(false);
+    if (aPelvis)
+        *aPelvis = pelvis;
+    return worst;
+}
+
+static void JumpAndFall()
+{
+    // level ground before and after: the legs stay those of the animation through the whole jump, fall and landing at any frame rate
+    for (int hz : {30, 60, 144})
+    {
+        const float dt = 1.0f / float(hz);
+        char name[240];
+        // ledges (the last trace before the short falls is still young at the touchdown and hit the ledge); the ground contact is seen at
+        // once or one frame late, at the edge and at the touchdown
+        const float t0 = 1.0f;
+        float pel = 0.0f;
+        const struct { float height, air; int late; } ledges[] = {{1.0f, 0.35f, 1}, {1.0f, 0.35f, 0}, {0.5f, 0.2f, 1}, {0.3f, 0.15f, 1}, {0.3f, 0.15f, 0}};
+        for (const auto& l : ledges)
+        {
+            const float H = l.height, A = l.air, seen = float(l.late) * dt - 1.0e-4f;
+            const float drop = WorstBallOffset(
+                hz, 2.5f, [=](float t) { const float u = std::clamp((t - t0) / A, 0.0f, 1.0f); return H - H * u * u; },
+                [=](float t) { return t < t0 + 1.5f * dt ? H : 0.0f; }, [=](float t) { return t < t0 + seen || t >= t0 + A + seen; }, 0.5f, &pel);
+            std::snprintf(name, sizeof name, "%.1f m drop in %.2f s at %d Hz, contact seen %d frame late: feet at most %.1f cm off the animation, "
+                          "pelvis %.1f cm", double(H), double(A), hz, l.late, double(drop) * 100, double(pel) * 100);
+            Check(drop < 0.02f && pel < 0.02f, name);
+        }
+        // a jump of 5 m/s from and to the same ground
+        const float v = 5.0f, up = 2.0f * v / 9.81f;
+        const float jump = WorstBallOffset(
+            hz, 3.0f, [=](float t) { const float u = std::clamp(t - t0, 0.0f, up); return v * u - 0.5f * 9.81f * u * u; },
+            [](float) { return 0.0f; }, [=](float t) { return t <= t0 || t - dt >= t0 + up; }, 0.5f, &pel);
+        std::snprintf(name, sizeof name, "jump of 5 m/s at %d Hz: feet at most %.1f cm off the animation, pelvis %.1f cm", hz, double(jump) * 100,
+                      double(pel) * 100);
+        Check(jump < 0.02f && pel < 0.02f, name);
+        // V is put 3.45 m lower between two frames with the gate open and a trace of the old floor at hand
+        const float tele = WorstBallOffset(hz, 2.0f, [=](float t) { return t < t0 ? 3.45f : 0.0f; }, [=](float t) { return t < t0 ? 3.45f : 0.0f; },
+                                           [](float) { return true; }, 0.5f, &pel);
+        std::snprintf(name, sizeof name, "teleport 3.45 m down at %d Hz: feet at most %.1f cm off the animation, pelvis %.1f cm", hz,
+                      double(tele) * 100, double(pel) * 100);
+        Check(tele < 0.02f && pel < 0.02f, name);
+    }
+}
+
+static void GateFlicker()
+{
+    // the gate closes for one update while the left foot is high in the swing over a 17 cm step: the foot keeps its swing share, it is not
+    // lifted by the whole step for that update
+    MockDb db;
+    bodyheight::LegRig rig;
+    rig.Init(db);
+    auto pose = MockPose(12.0f, 18.0f);
+    {
+        float* knee = &pose[size_t(3) * 7 + 3]; // LeftLeg: fold the knee so the foot swings up behind
+        const math::Quat q = X(-24.0f - 100.0f);
+        knee[0] = q.x, knee[1] = q.y, knee[2] = q.z, knee[3] = q.w;
+    }
+    PoseFrame f0;
+    Gather(rig, pose.data(), rig.numBones, f0);
+    const float x = f0.leg[0].ball.x;
+    Ground h = [x](float gx, float) { return gx * x > 0.0f ? 0.17f : 0.0f; };
+    Stage st;
+    const float drawn[3] = {0.0f, 0.0f, 0.0f};
+    float prev = 0.0f, step = 0.0f, share = 1.0f;
+    for (int i = 0; i < 90; ++i)
+    {
+        const Samples s = Sample(h, rig, pose, 0.0f);
+        const bool open = i < 60 || (i & 1) != 0;
+        const Plan& p = st.Step(i ? 1.0f / 60 : 0.0f, open ? &s : nullptr, open, false, drawn, true, 0.0f, rig, pose.data(), rig.numBones);
+        std::vector<float> a = pose;
+        Apply(Config{}, rig, a.data(), rig.numBones, p, 0.0f);
+        PoseFrame f1;
+        Gather(rig, a.data(), rig.numBones, f1);
+        const float z = f1.leg[0].ball.z;
+        if (i > 55)
+            step = std::fmax(step, std::fabs(z - prev));
+        prev = z;
+        share = std::fmin(share, p.foot[0].carry);
+    }
+    char name[200];
+    std::snprintf(name, sizeof name, "gate closed every other update under a swinging foot (share %.2f): ball step max %.1f cm per update",
+                  double(share), double(step) * 100);
+    Check(share == 0.0f && step < 0.02f, name);
+}
+
+static void ProbeLead()
+{
+    // a foot high in the swing at the same speed gets the same toe lead past its one step of motion at every frame rate
+    MockDb db;
+    bodyheight::LegRig rig;
+    rig.Init(db);
+    bodyheight::rt::PublishRig(rig);
+    rt::SetEnabled(true);
+    rt::PublishGate(true, true);
+    auto pose = MockPose(12.0f, 18.0f);
+    {
+        float* knee = &pose[size_t(3) * 7 + 3];
+        const math::Quat q = X(-24.0f - 100.0f);
+        knee[0] = q.x, knee[1] = q.y, knee[2] = q.z, knee[3] = q.w;
+    }
+    PoseFrame f;
+    Gather(rig, pose.data(), rig.numBones, f);
+    auto toe = [&](int hz, float v) {
+        rt::g_probe = rt::Probe{};
+        const float dt = 1.0f / float(hz);
+        float x = 0.0f, y = 0.0f, cap = 0.0f;
+        for (int i = 0; i < 5; ++i, cap += v * dt)
+        {
+            rt::ProbeFromPose(pose.data(), rig.numBones, dt);
+            rt::ProbePoint(0, 0.0f, cap, 0.0f, x, y);
+        }
+        return y - (cap - v * dt + f.leg[0].ball.y) - v * dt;
+    };
+    const float a60 = toe(60, 3.5f), a144 = toe(144, 3.5f), a240 = toe(240, 3.5f), b60 = toe(60, 1.5f), b240 = toe(240, 1.5f);
+    char name[240];
+    std::snprintf(name, sizeof name, "toe lead of a swinging foot: 3.5 m/s %.1f / %.1f / %.1f cm at 60 / 144 / 240 Hz, 1.5 m/s %.1f / %.1f cm at 60 / 240 Hz",
+                  double(a60) * 100, double(a144) * 100, double(a240) * 100, double(b60) * 100, double(b240) * 100);
+    Check(std::fabs(a60 - rt::kProbeToe) < 1e-3f && std::fabs(a144 - a60) < 1e-3f && std::fabs(a240 - a60) < 1e-3f &&
+              std::fabs(b60 - 0.5f * rt::kProbeToe) < 1e-3f && std::fabs(b240 - b60) < 1e-3f, name);
+    // the first point after the gate was closed (a jump) has no motion to lead by
+    float x = 0.0f, y = 0.0f;
+    rt::PublishGate(false, false);
+    rt::ProbeFromPose(pose.data(), rig.numBones);
+    rt::PublishGate(true, false);
+    rt::ProbeFromPose(pose.data(), rig.numBones);
+    rt::ProbePoint(0, 0.0f, 5.0f, 0.0f, x, y);
+    Check(std::fabs(y - (5.0f + f.leg[0].ball.y)) < 1e-4f, "the first trace after a jump is under the ball");
+    rt::SetEnabled(false);
+}
+
 int main(int argc, char** argv)
 {
     Check(rt::Enabled(), "default: the stage is on at startup (the menu default mm.groundFeet)");
@@ -777,6 +956,9 @@ int main(int argc, char** argv)
     PlatformAndGate();
     Stepper();
     ProbeAndSamples();
+    JumpAndFall();
+    GateFlicker();
+    ProbeLead();
     if (argc >= 2)
         DatabasePoses(argv[1]);
     std::printf("%d passed, %d failed\n", passed, failed);

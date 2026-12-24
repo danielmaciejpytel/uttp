@@ -605,9 +605,21 @@ public:
             ++m_diag.resets;
             first = true;
         }
+        // a height change of one update no step, fall or lift makes: V was put elsewhere, the planes of the old place do not follow
+        if (!first && std::fabs(aDrawn[2] - m_prevCapZ) > kTeleportZ)
+        {
+            Reset();
+            ++m_diag.resets;
+            first = true;
+        }
+        if (aSamples && std::fabs(aSamples->capZ - aDrawn[2]) > kTeleportZ)
+            aSamples = nullptr; // traces taken at the old place
         const float dt = first ? 0.0f : aDt;
         ++m_diag.steps;
         const bool allowed = aAllowed && !aPlatform;
+        // while the stage may not act (jump, fall, moving platform) the planes keep their height relative to V, up to the first update
+        // after it: the correction fades out as it was and does not aim the feet at a floor V has left
+        const float carryZ = !first && (!allowed || !m_prevAllowed) ? aDrawn[2] - m_prevCapZ : 0.0f;
         // a stair flight under V (option mm.stairSteps; none with the option off)
         const stairsteps::Flight* fl = allowed && aSamples && aSamples->stair.valid != 0 && aSamples->stair.weight > 0.0f &&
                                                aSamples->stair.tread > 1.0e-3f && std::isfinite(aSamples->stair.rise)
@@ -618,6 +630,15 @@ public:
         for (int s = 0; s < 2; ++s)
         {
             Foot& f = m_foot[s];
+            f.gz += carryZ;
+            if (!allowed)
+            {
+                f.gv = 0.0f;
+                // a planned stair swing ends here: it would go on towards a step V has left
+                f.sw = f.wasDown = f.sup = f.landOk = false;
+                f.swW = f.holdX = f.holdXv = f.holdK = f.holdKv = 0.0f;
+                f.goalN = 0;
+            }
             bool valid = false;
             float g = 0.0f;
             math::Vec3 n{0.0f, 0.0f, 1.0f};
@@ -724,7 +745,10 @@ public:
             {
                 const float l = detail::Len(f.n);
                 const math::Vec3 nn = l > 1e-4f ? f.n * (1.0f / l) : math::Vec3{0.0f, 0.0f, 1.0f};
+                const float carry = p.carry, above = p.above;
                 p = FootPlane{f.w, f.x, f.y, f.gz - aDrawn[2], nn.x, nn.y, nn.z};
+                if (!allowed)
+                    p.carry = carry, p.above = above; // the swing share is computed only while the stage acts: the last one stays
             }
             else
                 p = FootPlane{};
@@ -856,6 +880,8 @@ public:
         m_prev[0] = aDrawn[0];
         m_prev[1] = aDrawn[1];
         m_prev[2] = drawnZ;
+        m_prevCapZ = aDrawn[2];
+        m_prevAllowed = allowed;
         m_havePrev = true;
         return m_plan;
     }
@@ -894,6 +920,8 @@ private:
         bool landOk = false;                  // its last landing on the flight (world x, y of the support point)
         float landX = 0.0f, landY = 0.0f;
     };
+
+    static constexpr float kTeleportZ = 0.6f; // m, a larger drawn height change in one update is a teleport
 
     static bool Holding(const Foot& f) { return f.holdX != 0.0f || f.holdXv != 0.0f || f.holdK != 0.0f; }
 
@@ -1135,6 +1163,8 @@ private:
     float m_move[2] = {0.0f, 1.0f}; // drawn motion direction of the last update (model axes)
     bool m_havePrev = false;
     float m_prev[3] = {0.0f, 0.0f, 0.0f};
+    float m_prevCapZ = 0.0f;    // drawn height of the last update without the body height offset
+    bool m_prevAllowed = false; // the stage acted in the last update
     float m_floor = 0.0f;  // m, floor estimate of the clip (model z of the lowest ball, rising at most floorRise per second)
     bool m_haveFloor = false;
     float m_floorHeel = 0.0f; // m, the same for the heels (StairSwings)
