@@ -1,11 +1,12 @@
 // Natural standing posture (setting mm.naturalStance, DLL default off), unarmed and with a gun, both bodies. In every clip the pelvis of V is
 // tipped forward, the middle of the back bends ahead of the chest and both shoulders are turned forward: standing, V slouches. In this order:
 //   1. pelvis: turned back about its own lateral axis;
-//   2. chest (Spine3): turned by a small amount per weapon pose and, unarmed, toward the heading of the pelvis;
+//   2. chest (Spine3): turned by a small amount per weapon pose and, unarmed, a few degrees toward the heading of the pelvis (its own motion in
+//      the clip stays);
 //   3. Spine, Spine1, Spine2: put on the smooth curve between the pelvis and the chest (pitch from the bind pose);
-//   4. neck: turned back while aiming; the head keeps its mesh rotation (the gaze stays) plus, unarmed, a small lift;
-//   5. the hips move forward under the chest, so the neck joint keeps its place over the feet; both legs are solved back onto their ankles,
-//      the feet keep their rotation;
+//   4. the head keeps its mesh rotation (the gaze stays) plus, unarmed, a small lift; the neck follows (an amount of its own: 0);
+//   5. the hips move forward under the chest, so the neck joint keeps its place over the feet, and never up: a lift would follow the swinging
+//      leg of a turn in place; both legs are solved back onto their ankles, the feet keep their rotation;
 //   6. clavicles: turned back about the chest's vertical axis and up;
 //   7. a free arm keeps its direction plus a small turn back; the hands of a held gun keep their height, side and rotation, and move straight
 //      back only as far as an arm would otherwise be straighter than it was.
@@ -30,31 +31,30 @@ enum Pose { kUnarmed, kPistolRelaxed, kPistolReady, kPistolAim, kRifleRelaxed, k
 // Amounts of one weapon pose at full weight (deg, + = back / up).
 struct Amounts
 {
-    float pelvis = 0.0f, chest = 0.0f, chestYaw = 0.0f /* share of the chest's turn against the pelvis taken out */, neck = 0.0f, head = 0.0f;
+    float pelvis = 0.0f, chest = 0.0f, chestYaw = 0.0f /* + = left, toward the pelvis */, neck = 0.0f, head = 0.0f;
     float clavBackL = 0.0f, clavBackR = 0.0f, clavUp = 0.0f;
     float armBackL = 0.0f, armBackR = 0.0f, armIn = 0.0f; // free arms
     float follow = 0.0f; // share of the shoulders' way back that a held gun takes at least (its support arm is almost straight)
 };
 // clang-format off
 //                                        pelvis chest yaw   neck  head  clavL  clavR  up    armL  armR    in    follow
-inline constexpr Amounts kWoman[kPoses] = {{7.0f, 2.0f, 1.0f, 0.0f, 2.0f, 19.8f, 19.8f, 3.0f, 4.0f, -8.0f, 0.0f, 0.0f},
-                                           {6.0f, -3.0f, 0.0f, 0.0f, 0.0f, 16.0f, 22.0f, 3.0f},
-                                           {5.5f, 0.0f, 0.0f, 0.0f, 0.0f, 20.0f, 22.0f, 3.0f},
-                                           {4.0f, 3.0f, 0.0f, 1.0f, 0.0f, 22.0f, 22.0f, 3.0f},
-                                           {6.0f, -4.0f, 0.0f, 0.0f, 0.0f, 10.0f, 20.0f, 3.0f},
-                                           {5.5f, 4.0f, 0.0f, 0.0f, 0.0f, 11.0f, 18.0f, 3.0f, 0.0f, 0.0f, 0.0f, 1.0f},
-                                           {4.0f, 7.0f, 0.0f, 5.0f, 0.0f, 13.0f, 18.0f, 3.0f, 0.0f, 0.0f, 0.0f, 1.0f}};
-inline constexpr Amounts kMan[kPoses] = {{8.5f, 1.0f, 1.0f, 0.0f, 2.0f, 16.0f, 16.0f, 3.0f, 4.0f, -11.0f, 2.0f, 0.0f},
-                                         {7.0f, -3.0f, 0.0f, 0.0f, 0.0f, 16.0f, 19.0f, 3.0f},
-                                         {6.5f, 1.0f, 0.0f, 0.0f, 0.0f, 18.0f, 20.0f, 3.0f},
-                                         {5.0f, 5.0f, 0.0f, 2.0f, 0.0f, 19.0f, 22.0f, 3.0f},
-                                         {7.0f, -4.0f, 0.0f, 0.0f, 0.0f, 8.0f, 17.0f, 3.0f},
-                                         {6.5f, 5.0f, 0.0f, 0.0f, 0.0f, 8.0f, 16.0f, 3.0f, 0.0f, 0.0f, 0.0f, 1.0f},
-                                         {5.0f, 11.0f, 0.0f, 6.0f, 0.0f, 10.0f, 16.0f, 3.0f, 0.0f, 0.0f, 0.0f, 1.0f}};
+inline constexpr Amounts kWoman[kPoses] = {{7.0f, 2.0f, 7.0f, 0.0f, 2.0f, 19.8f, 19.8f, 3.0f, 4.0f, -8.0f, 0.0f, 0.0f},
+                                           {6.0f, -3.0f, 0.0f, 0.0f, 0.0f, 14.0f, 20.0f, 3.0f},
+                                           {5.5f, 0.0f, 0.0f, 0.0f, 0.0f, 18.0f, 20.0f, 3.0f},
+                                           {4.0f, 3.0f, 0.0f, 0.0f, 0.0f, 20.0f, 20.0f, 3.0f},
+                                           {6.0f, -4.0f, 0.0f, 0.0f, 0.0f, 7.0f, 18.0f, 3.0f},
+                                           {5.5f, 4.0f, 0.0f, 0.0f, 0.0f, 6.0f, 16.0f, 3.0f, 0.0f, 0.0f, 0.0f, 1.0f},
+                                           {4.0f, 5.0f, 0.0f, 0.0f, 0.0f, 9.0f, 13.0f, 3.0f, 0.0f, 0.0f, 0.0f, 1.0f}};
+inline constexpr Amounts kMan[kPoses] = {{8.5f, 1.0f, 7.0f, 0.0f, 2.0f, 13.0f, 13.0f, 3.0f, 4.0f, -11.0f, -1.0f, 0.0f},
+                                         {7.0f, -3.0f, 0.0f, 0.0f, 0.0f, 14.0f, 17.0f, 3.0f},
+                                         {6.5f, 1.0f, 0.0f, 0.0f, 0.0f, 14.0f, 16.0f, 3.0f},
+                                         {5.0f, 5.0f, 0.0f, 0.0f, 0.0f, 18.0f, 20.0f, 3.0f},
+                                         {7.0f, -4.0f, 0.0f, 0.0f, 0.0f, 3.0f, 15.0f, 3.0f},
+                                         {6.5f, 5.0f, 0.0f, 0.0f, 0.0f, 1.0f, 14.0f, 3.0f, 0.0f, 0.0f, 0.0f, 1.0f},
+                                         {5.0f, 8.0f, 0.0f, 0.0f, 0.0f, 8.0f, 14.0f, 3.0f, 0.0f, 0.0f, 0.0f, 1.0f}};
 // clang-format on
 inline constexpr float kFadeSeconds = 0.25f;                    // the option switched on / off, a traversal clip: 0 <-> 1
 inline constexpr float kCurveAt[3] = {0.2f, 0.5f, 0.8f};        // Spine, Spine1, Spine2 on the way from the pelvis to the chest
-inline constexpr float kLiftM = 0.012f;                         // pelvis up while both legs have the room
 inline constexpr float kLegReach = 0.99f;                       // longest hip - ankle distance (share of thigh + shin) the hips may ask for
 inline constexpr float kArmReach = 0.90f;                       // a gun moves back when an arm would be straighter than this and than before
 // The figure pass of the woman (FeminineFigure.hpp) and her shoulder width were tuned on the turned-forward shoulders.
@@ -111,7 +111,7 @@ struct Result
 {
     bool applied = false;
     float stand = 0.0f;              // weight of the standing part (before the option weight)
-    float shiftM = 0.0f, liftM = 0.0f; // way of the hips
+    float shiftM = 0.0f, liftM = 0.0f; // way of the hips (liftM <= 0)
     float gunBackM = 0.0f;           // way of a held gun
     float holdL = 0.0f;              // share of the poses whose gun the left hand holds
     float handErr[2] = {};           // held hand against its target (m)
@@ -121,11 +121,6 @@ inline float PitchFromBind(const math::Quat& aQ, const math::Quat& aBind) // deg
 {
     const math::Vec3 f = math::QuatRotate(math::QuatMul(aQ, math::QuatInv(aBind)), math::Vec3{0.0f, 1.0f, 0.0f});
     return -std::asin(std::clamp(f.z, -1.0f, 1.0f)) / kRad;
-}
-inline float YawFromBind(const math::Quat& aQ, const math::Quat& aBind) // deg, + = turned left
-{
-    const math::Vec3 f = math::QuatRotate(math::QuatMul(aQ, math::QuatInv(aBind)), math::Vec3{0.0f, 1.0f, 0.0f});
-    return std::atan2(-f.x, f.y) / kRad;
 }
 inline math::Vec3 Lateral(const math::Quat& aQ, const math::Quat& aBind) // the level axis to the right of the bone
 {
@@ -202,9 +197,14 @@ inline bool Apply(const ov::Skeleton& aSk, const Bones& aB, const gik::Rig& aRig
 
     // --- 1 - 3: pelvis, chest, the curve between them
     n[aB.hips] = turned(legik::AxisAngle(latHips, m.pelvis * st * kRad), q0[aB.hips]);
-    float twist = YawFromBind(q0[aB.hips], aB.bind[aB.hips]) - YawFromBind(q0[aB.spine[3]], aB.bind[aB.spine[3]]);
+#if defined(UTPP_STANDING_MUTATION) && UTPP_STANDING_MUTATION == 7 // mutation 7: the whole twist of the clip is taken out
+    const auto heading = [&](int aBone) { const math::Vec3 l = Lateral(q0[aBone], aB.bind[aBone]); return std::atan2(l.y, l.x) / kRad; };
+    float twist = heading(aB.hips) - heading(aB.spine[3]);
     twist -= 360.0f * std::round(twist / 360.0f);
-    const float yaw = twist * m.chestYaw * st;
+    const float yaw = m.chestYaw > 0.0f ? twist * st : 0.0f;
+#else
+    const float yaw = m.chestYaw * st;
+#endif
     n[aB.spine[3]] = turned(legik::AxisAngle(up, yaw * kRad), turned(legik::AxisAngle(latChest, m.chest * st * kRad), q0[aB.spine[3]]));
     const float pitchHips = PitchFromBind(n[aB.hips], aB.bind[aB.hips]), pitchChest = PitchFromBind(n[aB.spine[3]], aB.bind[aB.spine[3]]);
     for (int k = 0; k < 3; ++k)
@@ -260,7 +260,11 @@ inline bool Apply(const ov::Skeleton& aSk, const Bones& aB, const gik::Rig& aRig
             const float flat2 = (hip.x - ankle.x) * (hip.x - ankle.x) + (hip.y - ankle.y) * (hip.y - ankle.y);
             room = std::fmin(room, ankle.z + std::sqrt(std::fmax(reach * reach - flat2, 0.0f)) - hip.z);
         }
-        d.z = std::fmin(kLiftM * st, room); // up, or down where the way forward alone would straighten a leg
+#if defined(UTPP_STANDING_MUTATION) && UTPP_STANDING_MUTATION == 8
+        d.z = std::fmin(0.012f * st, room); // mutation 8: up while both legs have the room
+#else
+        d.z = std::fmin(0.0f, room); // down where the way forward alone would straighten a leg
+#endif
         aOut.shiftM = std::sqrt(d.x * d.x + d.y * d.y);
         aOut.liftM = d.z;
         aPose.b[aB.hips].t = aPose.b[aB.hips].t + math::QuatRotate(math::QuatInv(q0[aSk.parent[aB.hips]]), d);
@@ -272,7 +276,13 @@ inline bool Apply(const ov::Skeleton& aSk, const Bones& aB, const gik::Rig& aRig
         {
             const int* l = aB.leg[s];
             const BoneTransform gp{p[aB.hips], q[aB.hips]}, ga{p[l[0]], q[l[0]]}, gb{p[l[1]], q[l[1]]}, gc{p[l[2]], q0[l[2]]};
+#if defined(UTPP_STANDING_MUTATION) && UTPP_STANDING_MUTATION == 9 // mutation 9: the knee of a straight leg goes where the clip has it
             const auto r = legik::SolveTwoBone(gp, ga, gb, gc, p0[l[2]], p0[l[3]], 0.998f, 0.99f, true, true);
+#else
+            // the toe at the moved ankle: the solver takes the direction of the foot from it and keeps an almost straight knee to the front
+            const math::Vec3 toe = p[l[2]] + (p0[l[3]] - p0[l[2]]);
+            const auto r = legik::SolveTwoBone(gp, ga, gb, gc, p0[l[2]], toe, 0.998f, 0.99f, true, false);
+#endif
             if (r.status == legik::TwoBoneStatus::kOk)
                 for (int k = 0; k < 3; ++k)
                     aPose.b[l[k]].r = r.local[k];

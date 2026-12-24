@@ -8,9 +8,15 @@
 //   3. aiming at a point with the barrel loop on: the barrel error at 2.5 .. 50 m and -30 .. +30 deg does not grow;
 //   4. the option switched on and off: no joint jumps, and off again is bit-identical to never on;
 //   5. drawing, raising, aiming, holstering, a run start and stop, crouching and a jump at 30 / 60 / 144 fps: no joint moves in one frame
-//      noticeably further than without the option.
+//      noticeably further than without the option;
+//   6. the clips themselves: a turn in place keeps the turn of the shoulders against the hips and gets no hop of the pelvis; every start clip
+//      after the idle, every stop clip after a loop and a walk begun at 12 phases of its loop get no jump of a knee or of the hips;
+//   7. aiming a rifle up, level and down, standing and walking: the stock pass keeps room; the eyes stay at their height over the gun; a V made
+//      taller (mm bodyScale) keeps feet, gun and support hand as well.
 // Mutations UTPP_STANDING_MUTATION: 1 = the pass never runs (1 fails), 2 = the standing part stays in motion (2 fails), 3 = the head turns with the
-// chest (1 fails), 4 = the legs go with the hips (1 fails), 5 = the gun goes with the shoulders (1 fails), 6 = the option has no fade (4 fails).
+// chest (1 fails), 4 = the legs go with the hips (1 fails), 5 = the gun goes with the shoulders (1 fails), 6 = the option has no fade (4 fails),
+// 7 = the chest loses its own turn against the pelvis (6 fails), 8 = the pelvis is lifted while both legs have the room (6 fails), 9 = a straight
+// knee goes where the clip has it (6 fails).
 #include "../src/mm/MotionPose.hpp"
 #include "../src/mm/VisualRootFrame.hpp"
 #include "TestFailFast.hpp"
@@ -140,12 +146,13 @@ motionpose::OverlayFrameInputs Inputs(const Body& aB, const State& aS, bool aOn)
 }
 
 bool Settle(Body& aB, const State& aS, bool aOn, Pose3& aOut, motionpose::FrameInfo& aInfo, std::vector<BoneTransform>* aRaw = nullptr,
-            float aAoScale = 1.0f, bool aMontage = false)
+            float aAoScale = 1.0f, bool aMontage = false, float aBodyScale = 1.0f)
 {
     aB.ev->Reset();
     auto in = Inputs(aB, aS, aOn);
     in.aoScale = aAoScale;
     in.montageBase = aMontage;
+    in.bodyScale = aBodyScale;
     motion::MatchResult r;
     r.clip = aB.Clip(aS.clip);
     r.clipTime = 0.3f;
@@ -220,7 +227,10 @@ void PostureChecks(Body& aB)
         Check(head < (s.overlay == O::Default ? 2.5f : 0.5f), F("%s %s: the head keeps its direction (%.2f deg)", t, s.name, head));
         if (s.overlay == O::Pistol2H || s.overlay == O::Rifle)
         {
-            Check(gunTurn < 1.0f && grip < 0.5f, F("%s %s: gun %.2f deg, support hand %.2f cm kept", t, s.name, gunTurn, grip));
+            // a hand that was short of the gun (weight below 1) may come onto it
+            const bool fuller = i0.supportGripWeight < 0.98f && i1.supportGripWeight > 0.99f && grip < 1.5f;
+            Check(gunTurn < 1.0f && (grip < 0.5f || fuller), F("%s %s: gun %.2f deg, support hand %.2f cm kept (weight %.2f -> %.2f)", t, s.name, gunTurn, grip,
+                                                               i0.supportGripWeight, i1.supportGripWeight));
             Check(std::fabs(gun.x) < 1.5f && std::fabs(gun.z) < 2.5f && gun.y < 0.8f && gun.y > -8.0f,
                   F("%s %s: the gun moves back by %.1f cm at most a few", t, s.name, -gun.y));
         }
@@ -244,7 +254,8 @@ void UntouchedChecks(Body& aB)
         bool legs = true;
         for (const int k : {aB.b.hips, aB.b.leg[0][0], aB.b.leg[0][1], aB.b.leg[0][2], aB.b.leg[1][0], aB.b.leg[1][1], aB.b.leg[1][2]})
             legs = legs && gik::Len(p1->p[k] - p0->p[k]) < 1e-5f && ov::AngleDeg(p0->q[k], p1->q[k]) < 0.03f;
-        Check(ok && legs && ShouldersAhead(aB, *p1) < ShouldersAhead(aB, *p0) - 1.5f,
+        // a ready rifle: the support arm has little room beside the chest, so its clavicle goes back less
+        Check(ok && legs && ShouldersAhead(aB, *p1) < ShouldersAhead(aB, *p0) - (s.overlay == O::Rifle && !s.aim ? 1.0f : 1.5f),
               F("%s %s: pelvis and legs unchanged, shoulders %.1f -> %.1f cm ahead", aB.tag.c_str(), s.name, ShouldersAhead(aB, *p0), ShouldersAhead(aB, *p1)));
     }
     const State aim{O::Rifle, false, false, true, true};
@@ -442,6 +453,206 @@ void TransitionChecks(Body& aB)
                     extra, bound));
         }
 }
+// One played sequence, 60 fps: the joints the clip checks look at.
+struct Track
+{
+    std::vector<math::Vec3> hips, knee[2], ankle[2];
+    std::vector<float> twist; // shoulder line against hip line, deg
+};
+struct Part
+{
+    int clip = -1;
+    float start = 0.0f;
+    int frames = 0, movingFrames = 0; // V counts as moving for the first movingFrames of the part
+    bool loop = true;
+};
+void Play(Body& aB, const State& aS, bool aOn, const std::vector<Part>& aParts, float aFps, size_t aFrom, Track& aOut)
+{
+    aB.ev->Reset();
+    auto pose = std::make_unique<Pose3>();
+    int prev = -1;
+    for (size_t k = 0; k < aParts.size(); ++k)
+    {
+        const Part& part = aParts[k];
+        const auto& c = aB.db->Clip(part.clip);
+        const float len = (c.numFrames - 1) / aB.db->Header().fps;
+        float t = part.start;
+        for (int f = 0; f < part.frames; ++f, t += 1.0f / aFps)
+        {
+            State s = aS;
+            s.moving = f < part.movingFrames;
+            auto in = Inputs(aB, s, aOn);
+            motion::MatchResult r;
+            r.clip = part.clip;
+            r.clipTime = part.loop ? std::fmod(t, len) : std::fmin(t, len);
+            r.jumped = r.blend.valid = prev >= 0 && prev != part.clip;
+            r.blend.blendTime = 0.3f;
+            prev = part.clip;
+            aB.ev->Evaluate(1.0f / aFps, r, in, aB.out.data(), aB.n);
+            if (k < aFrom)
+                continue;
+            aB.Mesh(*pose);
+            aOut.hips.push_back(pose->p[aB.b.hips]);
+            for (int e = 0; e < 2; ++e)
+            {
+                aOut.knee[e].push_back(pose->p[aB.b.leg[e][1]]);
+                aOut.ankle[e].push_back(pose->p[aB.b.leg[e][2]]);
+            }
+            const math::Vec3 a = pose->p[aB.b.arm[1]] - pose->p[aB.b.arm[0]], h = pose->p[aB.b.leg[1][0]] - pose->p[aB.b.leg[0][0]];
+            const float d = (std::atan2(a.y, a.x) - std::atan2(h.y, h.x)) * kDeg;
+            aOut.twist.push_back(d - 360.0f * std::round(d / 360.0f));
+        }
+    }
+}
+float ExtraStep(const std::vector<math::Vec3>& a0, const std::vector<math::Vec3>& a1) // cm: way of a joint in one frame beyond that without the option
+{
+    float extra = 0.0f;
+    for (size_t f = 1; f < a0.size() && f < a1.size(); ++f)
+        extra = std::max(extra, (gik::Len(a1[f] - a1[f - 1]) - gik::Len(a0[f] - a0[f - 1])) * 100.0f);
+    return extra;
+}
+float LargestStep(const std::vector<math::Vec3>& a) // cm
+{
+    float step = 0.0f;
+    for (size_t f = 1; f < a.size(); ++f)
+        step = std::max(step, gik::Len(a[f] - a[f - 1]) * 100.0f);
+    return step;
+}
+
+void ClipChecks(Body& aB)
+{
+    const char* t = aB.tag.c_str();
+    const int idle = aB.Clip(kIdle), walk = aB.Clip(kWalk), run = aB.Clip(kRun);
+    const State unarmed{}, rifleAim{O::Rifle, false, false, true, true};
+    // turns in place, one evaluation per clip frame
+    {
+        const float fps = aB.db->Header().fps;
+        float range[2] = {}, hop = 0.0f, ankle = 0.0f;
+        int turns = 0;
+        for (uint32_t c = 0; c < aB.db->NumClips(); ++c)
+        {
+            if (std::string(aB.db->ClipName(c)).rfind("M_Neutral_Stand_Turn_", 0) != 0)
+                continue;
+            ++turns;
+            Track tr[2];
+            for (int on = 0; on < 2; ++on)
+            {
+                Play(aB, unarmed, on == 1, {{idle, 0.3f, static_cast<int>(fps)}, {static_cast<int>(c), 0.0f, static_cast<int>(aB.db->Clip(c).numFrames), 0, false}},
+                     fps, 1, tr[on]);
+                const auto mm = std::minmax_element(tr[on].twist.begin(), tr[on].twist.end());
+                range[on] = std::max(range[on], *mm.second - *mm.first);
+            }
+            for (size_t f = 0; f < tr[0].hips.size(); ++f)
+            {
+                if (f > 0)
+                    hop = std::max(hop, std::fabs((tr[1].hips[f].z - tr[0].hips[f].z) - (tr[1].hips[f - 1].z - tr[0].hips[f - 1].z)) * 100.0f);
+                for (int e = 0; e < 2; ++e)
+                    ankle = std::max(ankle, gik::Len(tr[1].ankle[e][f] - tr[0].ankle[e][f]) * 100.0f);
+            }
+        }
+        Check(turns >= 8 && range[1] >= 0.9f * range[0], F("%s: %d turns in place keep the turn of the shoulders (%.1f -> %.1f deg)", t, turns, range[0], range[1]));
+        Check(turns >= 8 && hop <= 0.5f && ankle < 0.15f, F("%s: turns in place: added height of the hips changes %.2f cm per clip frame at most, ankles %.2f cm", t, hop, ankle));
+    }
+    // every start clip after the idle, every stop clip after a loop
+    for (const State& s : {unarmed, rifleAim})
+    {
+        float knee = 0.0f, hips = 0.0f;
+        std::string at;
+        int clips = 0;
+        for (uint32_t c = 0; c < aB.db->NumClips(); ++c)
+        {
+            const std::string n(aB.db->ClipName(c));
+            const bool stop = n.find("_Stop_") != n.npos;
+            if (n.rfind("M_Neutral_", 0) != 0 || n.find("Crouch") != n.npos || n.find("Jump") != n.npos || (!stop && n.find("_Start_") == n.npos) ||
+                (s.aim && n.find("Sprint") != n.npos))
+                continue;
+            ++clips;
+            const int loop = n.find("Walk") != n.npos ? walk : run;
+            std::vector<Part> parts = {{idle, 0.3f, 50}, {static_cast<int>(c), 0.0f, 45, 45, false}};
+            if (stop)
+                parts = {{loop, 0.3f, 20, 20}, {static_cast<int>(c), 0.0f, 55, 18, false}, {idle, 0.3f, 30}};
+            Track tr[2];
+            for (int on = 0; on < 2; ++on)
+                Play(aB, s, on == 1, parts, 60.0f, 1, tr[on]);
+            const float k = std::max(ExtraStep(tr[0].knee[0], tr[1].knee[0]), ExtraStep(tr[0].knee[1], tr[1].knee[1]));
+            if (k > knee)
+                knee = k, at = n;
+            hips = std::max(hips, LargestStep(tr[1].hips) - LargestStep(tr[0].hips));
+        }
+        Check(clips >= 20 && knee <= 2.5f && hips <= 0.8f, F("%s %s: %d start and stop clips add at most %.2f cm to a knee step (%s), %.2f cm to the largest hip step", t,
+                                                             s.aim ? "Rifle Aim" : "unarmed", clips, knee, at.c_str(), hips));
+    }
+    // a walk begun and ended at 12 phases of its loop
+    float knee = 0.0f;
+    const auto& w = aB.db->Clip(walk);
+    for (int ph = 0; ph < 12; ++ph)
+    {
+        Track tr[2];
+        for (int on = 0; on < 2; ++on)
+            Play(aB, unarmed, on == 1, {{idle, 0.3f, 60}, {walk, (w.numFrames - 1) / aB.db->Header().fps * ph / 12.0f, 50, 50}, {idle, 0.3f + 0.4f * ph, 50}}, 60.0f, 1, tr[on]);
+        knee = std::max({knee, ExtraStep(tr[0].knee[0], tr[1].knee[0]), ExtraStep(tr[0].knee[1], tr[1].knee[1])});
+    }
+    Check(knee <= 2.2f, F("%s: a walk begun at 12 phases adds at most %.2f cm to a knee step", t, knee));
+}
+
+void GunChecks(Body& aB)
+{
+    const char* t = aB.tag.c_str();
+    const gik::Rig& rig = aB.ev->GripRig();
+    auto p0 = std::make_unique<Pose3>(), p1 = std::make_unique<Pose3>();
+    motionpose::FrameInfo i0, i1;
+    // the stock pass (its shift is clamped at 0.12 m) with the three rifles that need it most
+    float shift = 0.0f, gap = 0.0f, gap0 = 0.0f;
+    auto shown = std::make_unique<ov::Pose>();
+    int pocketBone = -1;
+    for (int k = 0; k < aB.ev->Skel().n; ++k)
+        if (aB.ovf->BoneName(k) == sgrip::kPocketBone)
+            pocketBone = k;
+    for (const int gun : {12, 15, 18})
+        for (const bool moving : {false, true})
+            for (const float pitch : {-30.0f, 0.0f, 30.0f})
+                for (int on = 0; on < 2; ++on)
+                {
+                    const State s{O::Rifle, false, moving, true, true, moving ? kWalk : kIdle};
+                    auto in = Inputs(aB, s, on == 1);
+                    in.supportGrip = sgrip::Of(gun);
+                    in.haveAim = true;
+                    in.aimPitchDeg = pitch;
+                    motion::MatchResult r;
+                    r.clip = aB.Clip(s.clip);
+                    r.clipTime = 0.3f;
+                    aB.ev->Reset();
+                    motionpose::FrameInfo i;
+                    for (int f = 0; f < 180; ++f)
+                        aB.ev->Evaluate(1.0f / 60.0f, r, in, aB.out.data(), aB.n, &i);
+                    aB.ev->ToOv(aB.out.data(), *shown);
+                    (on ? gap : gap0) = std::max(on ? gap : gap0, std::fabs(sgrip::StockGap(aB.ev->Skel(), *shown, rig, pocketBone,
+                        aB.man ? sgrip::kPocketMan : sgrip::kPocketWoman, *in.supportGrip)) * 100.0f);
+                    if (on)
+                        shift = std::max(shift, std::fabs(i.stockShiftM) * 100.0f);
+                }
+    Check(shift <= 11.0f && gap <= 0.5f, F("%s: the stock pass moves the rifle %.1f cm at most (of 12), the stock stays on the shoulder (%.2f -> %.2f cm)", t, shift, gap0, gap));
+    for (const O o : {O::Pistol2H, O::Rifle})
+    {
+        const State s{o, false, false, true, true};
+        const bool ok = Settle(aB, s, false, *p0, i0) && Settle(aB, s, true, *p1, i1);
+        const float rise = ((p1->p[aB.b.head].z - p1->p[rig.weaponRight].z) - (p0->p[aB.b.head].z - p0->p[rig.weaponRight].z)) * 100.0f;
+        Check(ok && std::fabs(rise) <= 1.5f, F("%s %s: the head stays at its height over the gun (%+.2f cm)", t, o == O::Rifle ? "Rifle" : "Pistol2H", rise));
+    }
+    const float scale = aB.man ? 1.056f : 1.044f; // 10 cm and 7.5 cm taller
+    for (const State& s : {State{}, State{O::Pistol2H, false, false, true, true}, State{O::Rifle, false, false, true, true}, State{O::Rifle, false, false, true}})
+    {
+        const bool ok = Settle(aB, s, false, *p0, i0, nullptr, 1.0f, false, scale) && Settle(aB, s, true, *p1, i1, nullptr, 1.0f, false, scale);
+        float ankle = 0.0f, grip = 0.0f;
+        for (int e = 0; e < 2; ++e)
+            ankle = std::max(ankle, gik::Len(p1->p[aB.b.leg[e][2]] - p0->p[aB.b.leg[e][2]]) * 100.0f);
+        if (s.overlay != O::Default)
+            grip = std::fabs(gik::Len(p1->p[rig.left.hand] - p1->p[rig.weaponRight]) - gik::Len(p0->p[rig.left.hand] - p0->p[rig.weaponRight])) * 100.0f;
+        Check(ok && ankle < 0.1f && grip < 0.5f && ShouldersAhead(aB, *p1) < ShouldersAhead(aB, *p0) - 1.5f,
+              F("%s, %.0f %% taller, overlay %d: ankles %.2f cm, support hand %.2f cm, shoulders %.1f -> %.1f cm", t, (scale - 1.0f) * 100.0f, static_cast<int>(s.overlay),
+                ankle, grip, ShouldersAhead(aB, *p0), ShouldersAhead(aB, *p1)));
+    }
+}
 } // namespace
 
 int main(int argc, char** argv)
@@ -463,6 +674,8 @@ int main(int argc, char** argv)
         BarrelChecks(b);
         ToggleChecks(b);
         TransitionChecks(b);
+        ClipChecks(b);
+        GunChecks(b);
     }
     std::printf("natural standing posture: %d passed, %d failed\n", g_pass, g_fail);
     return g_fail == 0 ? 0 : 1;
