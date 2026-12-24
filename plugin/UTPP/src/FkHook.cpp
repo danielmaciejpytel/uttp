@@ -617,6 +617,11 @@ void ApplyMotionMatching(uint8_t* aDesc, void* aRig, uint32_t aCount, int64_t aN
                                           g_hot.perspectiveWrite.Allows(aNow, g_hot.perspectiveWriteMaxAge.load(std::memory_order_relaxed))))
             mm::corewrite::Mark(mm::corewrite::kVaultTorso);
     }
+    // The game filled the shadow skeleton before this stage, for every write owner: what the correctors above changed is copied to it, so
+    // the shadow shows the same body. Both writer bits are set in third person only.
+    faultreport::Enter(faultreport::Layer::ShadowCopy);
+    if (mm::corewrite::Current() & (mm::corewrite::Bit(mm::corewrite::kVaultTorso) | mm::corewrite::Bit(mm::corewrite::kRigLength)))
+        shadowcopy::Apply(*reinterpret_cast<uint8_t**>(aDesc + kDescBonesOff), aCount, reinterpret_cast<uint64_t>(aRig));
     // Ownership is session-scoped, not a per-frame fallback. A rejected early
     // mapping pass must never reopen the late FK write path.
     faultreport::Enter(faultreport::Layer::VehicleTransition);

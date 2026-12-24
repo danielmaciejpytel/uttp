@@ -44,6 +44,8 @@ struct Rig
     float dt = 1.f / 60.f;
     // the rate checks were written for the mapped play rate: the capsule speed play rate (on by default) is off unless shippedRate
     bool shippedRate = false;
+    bool turnExit = false;  // ChooserState::turnExit: the matcher keeps a straight forward loop against any other pick
+    float headingDeg = 0.f; // direction of the capsule velocity and the stick
     bool Load(const char* p)
     {
         std::string err, chooserPath(p);
@@ -70,14 +72,16 @@ struct Rig
     }
     Step1 Step(float speedMs, float stick, bool walk, int psm = adapter::kPsmStand)
     {
-        const float vel[3] = {0, speedMs, 0}, mv[2] = {0, stick};
+        const float hs = std::sin(headingDeg * 0.0174532925f), hc = std::cos(headingDeg * 0.0174532925f);
+        const float vel[3] = {-hs * speedMs, hc * speedMs, 0}, mv[2] = {-hs * stick, hc * stick};
         adapter::MotionFeed f = adapter::MakeMotionFeed(vel, mv, dt, 0u, 0, adapter::AirFeed{}, 0.f, 0.f);
         f.wantsToWalk = walk;
         f.psmDetailed = psm;
         adapter::MapContext ctx;
         ctx.rootYawValid = true;
         ctx.rootYawDeg = 0.f;
-        const ChooserState cs = adapter::MapToChooser(f, mc, ms, ctx);
+        ChooserState cs = adapter::MapToChooser(f, mc, ms, ctx);
+        cs.turnExit = turnExit;
         traj.resize(adapter::kQueryTrajMax);
         const uint32_t nq = adapter::BuildQueryTrajectory(ms, qtimes, traj.data(), adapter::kQueryTrajMax);
         traj.resize(nq);
@@ -324,6 +328,34 @@ int main(int argc, char** argv)
         }
     rig.shippedRate = false;
     CHECK(sweepBad == 0, "F steady sweep 1.9-3.3 m/s, mapped and shipped capsule rate: %d of %d runs not clean", sweepBad, sweepRuns);
+
+    // ---- H: a loop kept against the search winner (turn exit window) keeps its own rate, also while that winner is a clip that does not loop
+    for (const int hz : {30, 60, 144})
+    {
+        rig.dt = 1.f / float(hz);
+        int kept = 0;
+        float lo = 1e9f, hi = -1e9f;
+        for (const float turn : {-90.f, -60.f, -45.f, 45.f, 60.f, 90.f})
+        {
+            rig.Reset(on);
+            rig.Run({walk, s247, s320});
+            rig.turnExit = true;
+            rig.headingDeg = turn;
+            for (int i = 0; i < int(0.5f / rig.dt); ++i)
+            {
+                const Step1 st = rig.Step(s320.speedMs, s320.stick, false);
+                if (st.clip != "M_Neutral_Run_Loop_F" || st.gait != 1)
+                    continue;
+                ++kept;
+                lo = std::min(lo, st.rate);
+                hi = std::max(hi, st.rate);
+            }
+            rig.turnExit = false;
+            rig.headingDeg = 0.f;
+        }
+        CHECK(kept > 0 && lo >= 0.5f - 1e-4f && hi < 0.7f, "Hz=%d H kept Run_Loop_F at 320 cm/s: rate %.3f..%.3f in [0.5, 0.7) over %d updates", hz, lo, hi, kept);
+        std::printf("Hz=%d H kept Run_Loop_F at 320 cm/s: rate %.3f..%.3f over %d updates\n", hz, lo, hi, kept);
+    }
 
     // ---- G: a deceleration that keeps the stick >= 0.7 (Run gait all the way down to 247 cm/s: the walk-loop injection on the way down)
     for (const bool shipped : {false, true})

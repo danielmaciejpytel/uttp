@@ -1235,6 +1235,98 @@ static void TestPredictedTouchExpiryAndReset()
     }
 }
 
+// The probe finds the floor aDeeper m lower after the land clip started. Falling onto it now: the clip plays on, one land. Far below it:
+// the fall loop takes over until that floor is near.
+static void TestLowerFloorDuringLand()
+{
+    for (float hz : {30.0f, 60.0f, 144.0f})
+        for (float deeper : {1.4f, 4.0f})
+        {
+            AirState s = MakeRobust(true);
+            const float dt = 1.0f / hz;
+            for (int i = 0; i < 12; ++i)
+            {
+                AirInput in; in.dt = dt; in.tableValid = true;
+                s.Update(in);
+            }
+            float z = 1.0f + deeper, vz = -1.0f;
+            bool landing = false, touched = false;
+            Trace tr;
+            for (int k = 0; k < int(hz * 2.0f) && !(touched && s.CurrentPhase() == Phase::Ground); ++k)
+            {
+                if (!touched)
+                {
+                    vz -= 16.0f * dt;
+                    z += vz * dt;
+                    if (z <= 0.0f) { touched = true; z = vz = 0.0f; }
+                }
+                AirInput in; in.dt = dt; in.tableValid = true;
+                in.vz = vz;
+                in.onGround = touched;
+                in.psmDetail = touched ? 0 : 14;
+                in.planarSpeed = in.velBodyY = 0.3f;
+                in.distToGround = touched ? -2.0f : (landing ? z : std::fmax(0.0f, z - deeper));
+                const AirDecision d = s.Update(in);
+                landing = landing || d.phase == Phase::LandApproach;
+                tr.Add(d, k * dt);
+            }
+            if (deeper < 2.0f)
+                CHECK(s.Stats().landAborts == 0 && tr.plays[int(Action::PlayLand)] == 1 && s.Stats().lands == 1,
+                      "%.0f Hz floor %.1f m lower: aborts %u land clips %d: %s", hz, deeper, s.Stats().landAborts, tr.plays[int(Action::PlayLand)],
+                      tr.Seq().c_str());
+            else
+                CHECK(s.Stats().landAborts == 1 && tr.plays[int(Action::PlayLand)] == 2 && s.Stats().lands == 1,
+                      "%.0f Hz floor %.1f m lower: aborts %u land clips %d: %s", hz, deeper, s.Stats().landAborts, tr.plays[int(Action::PlayLand)],
+                      tr.Seq().c_str());
+        }
+}
+
+// A jump that brushes an edge near its top (contact reported for two feeds, V still rising) flies on; something that keeps lifting V
+// (a contact that lasts) is a landing.
+static void TestRisingContactOfJump()
+{
+    for (float hz : {30.0f, 60.0f, 144.0f})
+        for (bool lifted : {false, true})
+        {
+            AirState s = MakeRobust(true);
+            const float dt = 1.0f / hz;
+            for (int i = 0; i < 12; ++i)
+            {
+                AirInput in; in.dt = dt; in.tableValid = true;
+                s.Update(in);
+            }
+            float contactT = -1.0f, landT = -1.0f, touchT = -1.0f;
+            int contactFeeds = 0;
+            float z = 0.0f;
+            for (int k = 0; k < int(hz * 1.2f) && landT < 0.0f; ++k)
+            {
+                const float t = k * dt;
+                float vz = 5.4f - 16.0f * t;
+                const bool contact = vz < 0.95f && vz > 0.0f && (lifted || contactFeeds < 2);
+                if (contactT >= 0.0f && lifted) vz = 0.5f;
+                AirInput in; in.dt = dt; in.tableValid = true;
+                if (contact || (contactT >= 0.0f && lifted))
+                {
+                    ++contactFeeds;
+                    if (contactT < 0.0f) contactT = t;
+                    in.onGround = true;
+                }
+                else
+                    in.onGround = k == 0;
+                z += vz * dt;
+                if (!lifted && k > 0 && z <= 0.0f) { in.onGround = true; vz = 0.0f; if (touchT < 0.0f) touchT = t; }
+                in.vz = vz;
+                in.psmDetail = in.onGround && k > 0 ? 0 : (vz > 0.0f ? 18 : 14);
+                in.planarSpeed = in.velBodyY = 4.0f;
+                if (s.Update(in).phase == Phase::Recover) landT = t;
+            }
+            if (lifted)
+                CHECK(contactT > 0.25f && landT >= 0.0f && landT - contactT < 0.25f + 2.5f * dt, "%.0f Hz lifted: contact %.3f land %.3f", hz, contactT, landT);
+            else
+                CHECK(contactFeeds == 2 && touchT > 0.0f && landT >= touchT, "%.0f Hz edge at %.3f s: land %.3f, floor %.3f", hz, contactT, landT, touchT);
+        }
+}
+
 // Stale PSM land state can lag behind actual movement for several ticks. Negative vertical velocity
 // without a live contact is not enough evidence to complete a robust landing even after two frames.
 static void TestStaleLandDetailWhileFalling()
@@ -1562,6 +1654,8 @@ int main()
     TestTouchGuardRisingBlip();
     TestTouchGuardContactEvidence();
     TestPredictedTouchExpiryAndReset();
+    TestLowerFloorDuringLand();
+    TestRisingContactOfJump();
     TestStaleLandDetailWhileFalling();
     TestJumpEdgeRequiresImpulse();
     TestContactRampZeroAtTouch();

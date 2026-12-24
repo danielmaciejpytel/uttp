@@ -316,7 +316,7 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.displayName", "Body lean")
   @runtimeProperty("ModSettings.description", "How much V's body leans into turns while running or walking (0 = no lean, 1 = full strength, 0.2 = default, a light lean). The head has its own amount (Head lean). No effect with the Game Animations pack.")
   @runtimeProperty("ModSettings.min", "0.0")
-  @runtimeProperty("ModSettings.max", "2.0")
+  @runtimeProperty("ModSettings.max", "1.0")
   @runtimeProperty("ModSettings.step", "0.05")
   public let mm_leanScale: Float = 0.2;
 
@@ -328,7 +328,7 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.displayName", "Head lean")
   @runtimeProperty("ModSettings.description", "How much V's head tilts into turns while running or walking (0 = no tilt, 1 = full strength, 0.2 = default). Independent of Body lean. No effect with the Game Animations pack.")
   @runtimeProperty("ModSettings.min", "0.0")
-  @runtimeProperty("ModSettings.max", "2.0")
+  @runtimeProperty("ModSettings.max", "1.0")
   @runtimeProperty("ModSettings.step", "0.05")
   public let mm_leanHeadScale: Float = 0.2;
 

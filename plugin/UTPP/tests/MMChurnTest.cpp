@@ -898,6 +898,38 @@ int main(int argc, char** argv)
         Check(stopFrame >= 0 && stopFrame <= 1, "a stick release during a turn picks its Stop clip on the release frame (turn commit released)",
               "stop clip " + std::to_string(stopFrame) + " feeds after the release");
     }
+    // G (gait downshift during a turn, churn_flick_run.feed): the stick is eased below the run threshold 0.1 s after the pick of the committed
+    // turn clip, V slows to a walk; the turn still plays until its authored root turn is done
+    {
+        const float t0 = 151.308f, t1 = 153.808f;
+        FeedFile f;
+        if (!LoadFeedAny(sliceDir + "\\churn_flick_run.feed", f))
+        {
+            std::printf("FAIL slice churn_flick_run.feed missing / unreadable\n");
+            return 3;
+        }
+        const std::vector<FrameOut> run = RunDriver(rig, f);
+        float pick = -1.0f;
+        for (size_t i = 1; i < run.size() && i < f.fr.size() && pick < 0.0f; ++i)
+            if (f.fr[i].t >= t0 && f.fr[i].t < t1 && run[i].stepped && run[i].clip >= 0 && run[i].clip != run[i - 1].clip)
+            {
+                const uint8_t cls = mm::steer::ClassifyClip(db->ClipName(static_cast<uint32_t>(run[i].clip)));
+                if (mm::steer::IsPivot(cls) || mm::steer::IsMoveTurn(cls))
+                    pick = f.fr[i].t;
+            }
+        for (Frame& fr : f.fr)
+            if (pick >= 0.0f && fr.t >= pick + 0.1f)
+            {
+                const float mag = std::hypot(fr.mvx, fr.mvy), stick = mag > 0.6f ? 0.6f / mag : 1.0f;
+                const float slow = 1.0f - 0.6f * std::fmin(1.0f, (fr.t - pick - 0.1f) / 0.4f);
+                fr.mvx *= stick, fr.mvy *= stick;
+                fr.vx *= slow, fr.vy *= slow;
+            }
+        const TurnDrops td = FindTurnDrops(*db, f, RunDriver(rig, f), pick - 0.01f, pick + 0.01f);
+        Check(pick >= 0.0f && td.picks == 1 && td.drops == 0, "turn played through while the stick eases from run to walk",
+              std::to_string(td.picks) + " turn clips picked, " + std::to_string(td.drops) + " replaced before their turn was done" +
+                  (td.first.empty() ? std::string() : " (" + td.first + ")"));
+    }
     std::printf("%s: %d passed, %d failed\n", g_fail ? "FAIL" : "OK", g_pass, g_fail);
     motiondriver::SetEnabled(false);
     motionhost::SetMotionHooks(nullptr);

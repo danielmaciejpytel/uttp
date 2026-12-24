@@ -152,7 +152,8 @@ struct AirConfig
     // distance > physFallDist) for physFallTicks feeds, any PSM detail except the never-trigger ones (slide / dodge / climb / vault /
     // release); an external release lockout (vehicle, gate) no longer blocks it once the release reason is gone. Short drops go
     // straight to LandApproach (probe ttl <= landLead), no fallMinTtl. touchGuard: a touchdown needs onGround for touchFrames feeds
-    // consecutive grounded feeds, and never while vz > touchRiseVz or within touchRiseTime of a take-off with z rising; LandApproach needs a
+    // consecutive grounded feeds, and never while vz > touchRiseVz; a jump that still rises lands only after touchRiseTime of flight and of
+    // unbroken contact; LandApproach needs a
     // probe anchor on a non-jump episode and falls back to FallLoop after predicted touch + landAbort; Recover ignores a non-jump
     // take-off trigger for retakeBlock s.
     bool physFall = false;
@@ -163,7 +164,7 @@ struct AirConfig
     int touchFrames = 2;
     float touchVzMax = 0.5f;       // m/s
     float touchRiseVz = 1.0f;      // m/s
-    float touchRiseTime = 0.25f;   // s after take-off
+    float touchRiseTime = 0.25f;   // s after take-off, and s of contact of a jump that still rises
     float landAbort = 0.15f;       // s past the predicted touch
     float retakeBlock = 0.15f;     // s
     // fix/jumpout-cam (game log 2026-11-03 17:34:36, car jump-out B): a contact that is gone again within falseTouchWindow s of the touchdown while
@@ -339,6 +340,7 @@ public:
         }
         if (grounded) lockout_ = lockoutHard_ = false;
         groundRun_ = grounded ? groundRun_ + 1 : 0;
+        groundTime_ = groundRun_ > 1 ? groundTime_ + in.dt : 0.0f;
         // Release / slide / dodge / climb / vault while not grounded: no episode may start until grounded again
         // (a vault or dodge-air must not turn into a take-off when its detail ends mid-air).
         if (!grounded && (release || IsNoTriggerDetail(in.psmDetail))) lockout_ = true;
@@ -544,6 +546,12 @@ public:
                 if (cfg_.touchGuard && !TouchAccepted(in) && predictedTouch_ >= 0.0f &&
                     episodeTime_ > predictedTouch_ + cfg_.landAbort)
                 {
+                    // A probe found the floor lower than predicted and V falls onto it now: the land clip plays on, the touch is due later.
+                    if (ttlKnown && probeAnchored_ && h_ > 0.0f && in.vz < 0.0f && ttl <= cfg_.landLead)
+                    {
+                        predictedTouch_ = episodeTime_ + ttl;
+                        break;
+                    }
                     // BATCH 6 AIR stage: still airborne well past the predicted touch -> fall loop until a probe anchors again
                     ++stats_.landAborts;
                     predictedTouch_ = -1.0f;
@@ -656,7 +664,8 @@ private:
     bool TouchAccepted(const AirInput& in) const noexcept
     {
         if (in.vz > cfg_.touchRiseVz) return false;
-        if (jumpDr_ && in.vz > 0.0f && episodeTime_ < cfg_.touchRiseTime) return false;
+        // a jump that still rises brushes an edge; only a contact that lasts is a landing (something lifts V)
+        if (jumpDr_ && in.vz > 0.0f && (episodeTime_ < cfg_.touchRiseTime || groundTime_ < cfg_.touchRiseTime)) return false;
         // Stale and fresh contact indications both need consecutive accepted grounded feeds.
         // Rising velocity rejects a contact, even after repeated stale land details.
         if (groundRun_ >= cfg_.touchFrames) return true;
@@ -937,6 +946,7 @@ private:
     bool dirty_ = false, lockout_ = false, resetPending_ = false;
     bool lockoutHard_ = false, landAborted_ = false; // BATCH 6 AIR stage
     int physRun_ = 0, groundRun_ = 0;
+    float groundTime_ = 0.0f; // s since the first feed of the current contact
     int airFeeds_ = 0; // consecutive not-grounded feeds (AirConfig::stepDownS)
     float airDropM_ = 0.0f; // capsule drop over those feeds (m, AirConfig::stepDownDepthM)
     bool airPsmFall_ = false; // those feeds carried the PSM Fall detail (kStepDownPsmFallSeconds)

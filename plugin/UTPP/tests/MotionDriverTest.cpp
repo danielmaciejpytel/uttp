@@ -889,6 +889,12 @@ int main(int argc, char** argv)
               "8h MOTION trace line carries body / bundle / rig / rigId / bone map", tl);
         Check(tl.find(" act=2 reloadUpper=") != std::string::npos,
               "8h MOTION trace marks the PSM.Weapon Reload action and upper-body blend", tl);
+        // the script reports a change of the action only: arming the same rig again in the middle of a reload keeps it
+        const size_t armTraces = LogCount("UTPP MOTION ");
+        motiondriver::OnArmed(kRigPtr, rw.hashes, rw.parents);
+        n = RunFrames(3, kRigPtr, rw, 0, 0, finite, mapOk);
+        Check(n == 3 && LogCount("UTPP MOTION ") > armTraces && lastWith("UTPP MOTION ").find(" act=2 reloadUpper=") != std::string::npos, "8h a re-arm of the same rig keeps the reported weapon action",
+              lastWith("UTPP MOTION "));
         const size_t reloadTraceCount = LogCount("UTPP MOTION ");
         (void)motiondriver::SetWeaponAction(8);
         n = RunFrames(1, kRigPtr, rw, 0, 0, finite, mapOk);

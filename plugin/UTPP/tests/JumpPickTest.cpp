@@ -1842,6 +1842,53 @@ void JumpOutChecks(Model& m, const Variant& aProd)
                     double(kr / float(n)));
     }
 }
+
+// The heavy recovery of a jump-out landing ends once (jumpOutLandOver, a level that stays up on the ground). V runs on from it and stops:
+// the stop clip plays out as on any other run, it is not left the moment its database drops out of the chooser result.
+void JumpOutRunStop(Model& m, const Variant& aProd)
+{
+    constexpr float kDeg = 0.017453292519943295f, kDt = 1.0f / 60.0f;
+    constexpr int kRunFrames = 150, kBrakeFrames = 18, kStandFrames = 90;
+    Section flight = MakeJumpOut({true, 127.3f, 10.4f});
+    const size_t landed = flight.rows.size();
+    for (int i = 0; i < kRunFrames + kBrakeFrames + kStandFrames; ++i)
+    {
+        Row r = flight.rows[landed - 1];
+        r.t = flight.rows.back().t + double(kDt);
+        r.jo = false;
+        r.vel[2] = 0.0f;
+        const float speed = i < kRunFrames ? 3.85f : std::fmax(0.0f, 3.85f * (1.0f - float(i - kRunFrames + 1) / float(kBrakeFrames)));
+        r.vel[0] = -std::sin(r.yaw * kDeg) * speed;
+        r.vel[1] = std::cos(r.yaw * kDeg) * speed;
+        r.mv[0] = 0.0f;
+        r.mv[1] = i < kRunFrames ? 1.0f : 0.0f;
+        r.haveTarget = i < kRunFrames;
+        r.target = r.yaw;
+        flight.rows.push_back(r);
+    }
+    Section ground = flight; // the same run and stop without the flight before it
+    ground.name = "jumpout-ground";
+    ground.rows.erase(ground.rows.begin(), ground.rows.begin() + std::ptrdiff_t(landed));
+    const auto stop = [&](const Section& aS, int& aStopFrames, int& aChanges, std::string& aClips) {
+        const std::vector<Frame> fr = Replay(m, aS, aProd);
+        aStopFrames = aChanges = 0;
+        for (size_t i = fr.size() - size_t(kBrakeFrames + kStandFrames); i < fr.size(); ++i)
+        {
+            aStopFrames += Has(fr[i].clip, "_Stop_") || Has(fr[i].clip, "Stop") ? 1 : 0;
+            if (fr[i].clip != fr[i - 1].clip)
+            {
+                ++aChanges;
+                aClips += " " + fr[i].clip;
+            }
+        }
+    };
+    int jo = 0, plain = 0, joChanges = 0, plainChanges = 0;
+    std::string joClips, plainClips;
+    stop(flight, jo, joChanges, joClips);
+    stop(ground, plain, plainChanges, plainClips);
+    std::printf("run and stop after a jump-out: stop clip %d frames, picks%s | without the flight: %d frames, picks%s\n", jo, joClips.c_str(), plain, plainClips.c_str());
+    Check(plain >= 30 && jo >= plain - 6 && joChanges <= plainChanges, "a run stop after a jump-out landing plays out as it does without the flight (stop clip frames, picks)", jo, joChanges);
+}
 } // namespace
 
 // ---- short contact losses on the ground (MapConfig::groundDropGraceS). Recorded feeds (tests/data/air_ground_flicker_feeds.txt): V running into an edge
@@ -2382,6 +2429,7 @@ int main(int argc, char** argv)
     ResetChecks(*model, secs, prod);
     TakeoffSeedChecks(*model, secs, prod);
     JumpOutChecks(*model, prod);
+    JumpOutRunStop(*model, prod);
     JumpOutLatchChecks(*model, prod);
     ContactFlickerChecks(*model, prod);
     StandLogChecks(*model, prod);

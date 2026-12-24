@@ -182,8 +182,8 @@
 --   mm.walkByDefault bool, default true - keyboard, third person, on foot: V walks at mm.walkToggleSpeed, the sprint key held = run,
 --                  pressed twice (0.25 s) and held = sprint, the walk toggle key flips walk / run (native UTPPSetDefaultPace 1 / 0; reds
 --                  utpp_default_pace.reds). Aiming without the key keeps the game's aim walk. Off = the game's keys. Gamepad: untouched.
---   mm.leanScale float 0 .. 2, default 0.2 (DLL default 0.2) - amount of the lean on the torso (1 = full strength; first argument of native UTPPSetMotionLeanParams(scale, headScale)).
---   mm.leanHeadScale float 0 .. 2, default 0.2 (DLL default 0.2) - amount of the head lean (head layer only; second argument of UTPPSetMotionLeanParams; independent of leanScale).
+--   mm.leanScale float 0 .. 1, default 0.2 (DLL default 0.2) - amount of the lean on the torso (1 = full strength; first argument of native UTPPSetMotionLeanParams(scale, headScale)).
+--   mm.leanHeadScale float 0 .. 1, default 0.2 (DLL default 0.2) - amount of the head lean (head layer only; second argument of UTPPSetMotionLeanParams; independent of leanScale).
 --   mm.selectionGuards bool, default true (developer option; DLL default on, so no call is made at the default) - clip selection guards of the
 --                  motion matcher as a group (native UTPPSetMotionSelectionGuards); off = every guard off, for A/B tests.
 -- Debug line: UTPPMotionGlue:Status() = glue state + " | " + Game.UTPPGetMotionStatus() (enabled, body, db loaded, fallback
@@ -1322,12 +1322,12 @@ function M.RegisterSettings(core)
     label = "motion: lean layer head turn",
     desc = "The head lean replaces the head lead while the lean layer is on (they are never combined).",
     apply = function(v) M.SetLeanHead(v == true) end })
-  core.Register({ key = "mm.leanScale", section = "motion", type = "float", default = 0.2, min = 0, max = 2, step = 0.05,
+  core.Register({ key = "mm.leanScale", section = "motion", type = "float", default = 0.2, min = 0, max = 1, step = 0.05,
     label = "Body lean",
     desc = "How much V's body leans into turns while running or walking (0 = no lean, 1 = full strength, 0.2 = default, a light "
       .. "lean). The head has its own amount (Head lean).",
     apply = function(v) M.SetLeanScale(v) end })
-  core.Register({ key = "mm.leanHeadScale", section = "motion", type = "float", default = 0.2, min = 0, max = 2, step = 0.05,
+  core.Register({ key = "mm.leanHeadScale", section = "motion", type = "float", default = 0.2, min = 0, max = 1, step = 0.05,
     label = "Head lean",
     desc = "How much V's head tilts into turns while running or walking (0 = no tilt, 1 = full strength, 0.2 = default). "
       .. "Independent of Body lean.",
@@ -1470,7 +1470,7 @@ function M.RegisterSettings(core)
     apply = function(v) M.SetOption("stepDownReach", v == true) end })
   core.Register({ key = "mm.farJumpGravity", section = "motion", type = "bool", default = false,
     label = "motion: jump timing for the game gravity (experimental)",
-    desc = "Picks the jump and fall animations by the time left until landing as if under the gravity the animations were made for, so landings start on time. Takes effect after the next load of a save. Off (default) = the earlier timing.",
+    desc = "Picks the jump and fall animations by the time left until landing as if under the gravity the animations were made for, so landings start on time. Off (default) = the earlier timing.",
     apply = function(v) M.SetOption("farJumpGravity", v == true) end })
   core.Register({ key = "mm.overlayInertialSwitch", section = "motion", type = "bool", default = true,
     label = "motion: smooth weapon pose switch (experimental)",

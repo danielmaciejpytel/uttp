@@ -1473,6 +1473,8 @@ public:
     // steady picks in flights and on traversal exits (setting mm.steadyAirPicks; off = the previous search, bit for bit):
     // no one-row clip-start candidate in the jump and traversal-exit databases, no other take-off / run-off clip in a falling flight
     void SetSteadyAirPicks(bool aOn) { m_steadyAirPicks = aOn; }
+    // MatcherConfig::farJumpGravityScale of a running matcher; takes effect on the next Update
+    void SetFarJumpGravityScale(bool aOn) { m_cfg.farJumpGravityScale = aOn; }
     uint32_t SteadyFallHolds() const { return m_steadyFallHolds; }
     // the sequence the traversal montage was playing (-1 = none): while set, a traversal-exit database that indexes it offers its rows only,
     // so the exit continues the montage instead of entering another obstacle's tail; aEnter (the hand-back update): when the chooser result
@@ -1596,7 +1598,7 @@ public:
     // Get_MMInterruptMode (report 3.8).
     Interrupt InterruptFor(const ChooserState& s, const ChooserState& aLast) const
     {
-        if (s.jumpOutLandOver)
+        if (s.jumpOutLandOver && !aLast.jumpOutLandOver) // the flag stays up on the ground: the land clip is left once
             return Interrupt::InterruptOnDatabaseChange; // r3 landing: the capped heavy recovery of a jump-out landing ends
         if (s.movementMode != aLast.movementMode)
             return Interrupt::InterruptOnDatabaseChange;
@@ -1879,7 +1881,7 @@ public:
         // when the time is up the deferred edge re-searches (a held DoNotInterrupt would keep the outdated start competing for its whole length)
         if (UTPP_AND_NOT(JUMPPICK, 28) m_guardsOn && m_cfg.startUpshiftHoldS > 0.0f && contValid && m_cur.valid && m_clipStart[static_cast<uint32_t>(m_cur.clip)] != 0 && !aForce &&
             (m_clipStart[static_cast<uint32_t>(m_cur.clip)] == 2 || m_holdGait == 0) && aState.gait > m_holdGait && aState.movementState == m_holdMovementState && aState.movementMode == 0 && last.movementMode == 0 && aState.stance == 0 &&
-            last.stance == 0 && !aState.jumpOutLandOver && !aState.justLandedLight && !aState.justLandedHeavy && !aState.justTraversed &&
+            last.stance == 0 && (!aState.jumpOutLandOver || last.jumpOutLandOver) && !aState.justLandedLight && !aState.justLandedHeavy && !aState.justTraversed &&
             !aState.stationaryAimTurn && !aState.stationaryShotTurn && !aState.restTurn && !slideExitHold && m_slideExitHoldLeft <= 0.0f)
         {
             // a reface start is held much shorter than a plain start (startUpshiftRefaceWalkHoldS / startUpshiftRefaceRunHoldS)
@@ -1909,7 +1911,8 @@ public:
         }
         else if (downshiftYoung && m_downshiftDeferred && res.interrupt == Interrupt::DoNotInterrupt)
         {
-            res.interrupt = Interrupt::InterruptOnDatabaseChange;
+            if (!turnHold) // a committed turn delivers the swallowed edge itself when it ends (above)
+                res.interrupt = Interrupt::InterruptOnDatabaseChange;
             m_downshiftDeferred = false;
         }
         else if (!downshiftYoung)
@@ -1919,7 +1922,7 @@ public:
             m_sinceJumpS < m_cfg.freshEventS && !(db.Clip(static_cast<uint32_t>(m_cur.clip)).flags & kClipLoop) && !m_clipStop[static_cast<uint32_t>(m_cur.clip)] &&
             aState.stance == 0 && !aForce &&
             res.interrupt == Interrupt::DoNotInterrupt && aState.movementMode == 0 && last.movementMode == 0 && aState.stance == last.stance &&
-            !aState.jumpOutLandOver && !aState.justLandedLight && !aState.justLandedHeavy && !aState.justTraversed && !aState.stationaryAimTurn &&
+            (!aState.jumpOutLandOver || last.jumpOutLandOver) && !aState.justLandedLight && !aState.justLandedHeavy && !aState.justTraversed && !aState.stationaryAimTurn &&
             !aState.stationaryShotTurn && !aState.restTurn && !slideExitHold && m_slideExitHoldLeft <= 0.0f;
         const int startTurnDirection = aState.movementMode == 0 && aState.movementState == 1 &&
             aState.isStarting && !aState.stationaryShotTurn &&
@@ -2638,29 +2641,31 @@ public:
             // while continuing candidates still refer to the previous player; the last
             // searched schema need not be the selected schema.
             BuildQuery(static_cast<uint32_t>(bestDb), true, allowLastPose);
+            // the clip that plays on this update: a guard above may have kept the continuing clip instead of the search winner
+            const bool playsLoop = (db.Clip(jump ? en.clip : static_cast<uint32_t>(m_cur.clip)).flags & kClipLoop) != 0;
             float rateMin = m_cfg.slideExitMinPlayRate > 0.0f && m_dbSlideExit[static_cast<uint32_t>(bestDb)] ?
                 std::min(m_cfg.minPlayRate, m_cfg.slideExitMinPlayRate) : m_cfg.minPlayRate;
             // G1 (MatcherConfig::walkMinPlayRate): a loop clip of the stand walk-loop databases in the Walk gait; the Run_to_Walk
             // transition clips (not loops), every other database and a fixed rate (minPlayRate == maxPlayRate) keep the ordinary bound
             if (m_cfg.slowWalkLoops && m_cfg.walkMinPlayRate > 0.0f && m_cfg.maxPlayRate - m_cfg.minPlayRate > 1e-4f && aState.gait == 0 &&
                 m_dbStandWalkLoops[static_cast<uint32_t>(bestDb)] &&
-                (cl.flags & kClipLoop))
+                playsLoop)
                 rateMin = std::min(rateMin, m_cfg.walkMinPlayRate);
             // G10: only at a steady jog pace above the Walk_Loops band (runWalkLoopsMaxCmS), so a Run_Loop kept through a deceleration / stop
             // below it keeps the ordinary 0.85 bound instead of a slow-motion run (review 2026-10-31)
             if (m_cfg.steadyRunLoops && m_cfg.runMinPlayRate > 0.0f && m_cfg.maxPlayRate - m_cfg.minPlayRate > 1e-4f && aState.gait == 1 &&
                 aState.speed2dCmS > m_cfg.runWalkLoopsMaxCmS &&
-                m_dbStandRunLoops[static_cast<uint32_t>(bestDb)] && (cl.flags & kClipLoop))
+                m_dbStandRunLoops[static_cast<uint32_t>(bestDb)] && playsLoop)
                 rateMin = std::min(rateMin, m_cfg.runMinPlayRate);
             // CR-3 (MatcherConfig::crouchWalkMinPlayRate): a loop clip of the crouch walk-loop databases at the slow crouch stick (gait Walk)
 #if UTPP_LOCOMATCHER_MUTATION != 1 // mutation 1: the crouch walk loops keep the ordinary 0.85 bound
             if (m_cfg.slowCrouchLoops && m_cfg.crouchWalkMinPlayRate > 0.0f && m_cfg.maxPlayRate - m_cfg.minPlayRate > 1e-4f && aState.stance == 1 &&
-                aState.gait == 0 && m_dbCrouchWalkLoops[static_cast<uint32_t>(bestDb)] && (cl.flags & kClipLoop))
+                aState.gait == 0 && m_dbCrouchWalkLoops[static_cast<uint32_t>(bestDb)] && playsLoop)
                 rateMin = std::min(rateMin, m_cfg.crouchWalkMinPlayRate);
 #endif
             // CR-5 (MatcherConfig::crouchCapsuleRate): a crouch walk loop plays its root at the capsule speed, not at the mapped query speed
             const float rateQueryScale = m_cfg.crouchCapsuleRate && m_cfg.maxPlayRate - m_cfg.minPlayRate > 1e-4f && aState.stance == 1 &&
-                    m_dbCrouchWalkLoops[static_cast<uint32_t>(bestDb)] && (cl.flags & kClipLoop) && aState.crouchRateScale > 1.0f
+                    m_dbCrouchWalkLoops[static_cast<uint32_t>(bestDb)] && playsLoop && aState.crouchRateScale > 1.0f
                 ? aState.crouchRateScale : 1.0f;
             const auto rate = rate2::Calculate(db, static_cast<uint32_t>(bestDb),
                 static_cast<uint32_t>(bestRow), m_raw.data(), rateMin, m_cfg.maxPlayRate, 1.0f, rateQueryScale);
@@ -3790,8 +3795,12 @@ private:
             return HistRel(ch.bone, ch.originBone, ch.tSample, ch.tOrigin, v);
         case 2:
         case 3:
-            if (!HistRel(ch.bone, ch.originBone, ch.tSample, ch.tOrigin, a) ||
-                !HistRel(ch.bone, ch.originBone, ch.tSample - h, ch.velocitySpace == 1 ? ch.tOrigin - h : ch.tOrigin, b))
+        {
+            // The newest sample of a live history is one feed old: the difference is taken over a full step that ends there. A step that
+            // reached past it would hold the last pose for the rest and read too small a velocity, the more the longer the feed.
+            const float late = std::fmin(0.0f, m_hist->root[m_hist->numSamples - 1].t - ch.tSample);
+            const float ts = ch.tSample + late, to = ch.tOrigin + late;
+            if (!HistRel(ch.bone, ch.originBone, ts, to, a) || !HistRel(ch.bone, ch.originBone, ts - h, ch.velocitySpace == 1 ? to - h : to, b))
                 return false;
             for (int k = 0; k < 3; ++k)
                 v[k] = (a[k] - b[k]) * 60.0f;
@@ -3805,6 +3814,7 @@ private:
                         v[k] /= l;
             }
             return true;
+        }
         case 4:
         {
             uint32_t i0, i1;

@@ -626,7 +626,7 @@ return {
     "apply mm.aimAtCrosshair(true,\"ok\")",
     "apply mm.lean(true,\"ok\")",
     "apply mm.leanHead(true,\"ok\")",
-    "apply mm.leanScale(1.1000000000000001,\"ok\")",
+    "apply mm.leanScale(0.90000000000000002,\"ok\")",
     "apply mm.leanHeadScale(0.20000000000000001,\"ok\")",
     "apply mm.fastTurnExit(true,\"ok\")",
     "apply mm.steadyAirPicks(true,\"ok\")",
@@ -2020,7 +2020,7 @@ return {
       ["default"] = "0.20000000000000001",
       ["hasApply"] = true,
       ["hold"] = false,
-      ["max"] = 2,
+      ["max"] = 1,
       ["min"] = 0,
       ["onOff"] = false,
       ["section"] = "motion",
@@ -2031,7 +2031,7 @@ return {
       ["default"] = "0.20000000000000001",
       ["hasApply"] = true,
       ["hold"] = false,
-      ["max"] = 2,
+      ["max"] = 1,
       ["min"] = 0,
       ["onOff"] = false,
       ["section"] = "motion",
@@ -4283,7 +4283,7 @@ vehicle.jumpOutSidePush=true\r\
     ["mm.leanCoverage"] = "\"standard\"",
     ["mm.leanHead"] = "true",
     ["mm.leanHeadScale"] = "0.20000000000000001",
-    ["mm.leanScale"] = "1.1000000000000001",
+    ["mm.leanScale"] = "0.90000000000000002",
     ["mm.loadPose"] = "true",
     ["mm.minAnalogWalkSpeed"] = "0.81999999999999995",
     ["mm.motionDriver"] = "false",
@@ -4461,7 +4461,7 @@ mm.stickSpeed=fixed\r\
 mm.aimAtCrosshair=true\r\
 mm.lean=true\r\
 mm.leanHead=true\r\
-mm.leanScale=1.1\r\
+mm.leanScale=0.9\r\
 mm.leanHeadScale=0.2\r\
 mm.fastTurnExit=true\r\
 mm.steadyAirPicks=true\r\

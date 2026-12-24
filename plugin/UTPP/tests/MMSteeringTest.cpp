@@ -1709,6 +1709,28 @@ int main(int argc, char** argv)
             Expect("matcher: clearAngVel removes the spinning stop prediction (lower stop search cost)", with < without,
                    Fmt("worst stop cost %.1f -> %.1f", without, with));
         }
+        // the stick is let go in the middle of a turn: the facing goal of that turn ends with it, V stops where V faces
+        {
+            Trajectory released;
+            const int32_t horizons[3] = {20, 40, 60};
+            Expect("trajectory: release setup", released.Init(horizons, 3, 60.0f, 0.2f, 0.2f));
+            TrajectoryInput in;
+            in.desiredVelocity[0] = -2.19f; // 90 deg left
+            in.desiredFacing[0] = -1.0f;
+            in.desiredFacing[1] = 0.0f;
+            released.Update(kDt, in);
+            const float goal = released.DesiredYawRelative();
+            const float yaw0 = released.WorldYaw();
+            for (int i = 0; i < 60; ++i)
+            {
+                TrajectoryInput stop;
+                stop.facingMode = FacingMode::YawRate;
+                stop.clearAngVel = i == 0;
+                released.Update(kDt, stop);
+            }
+            Expect("trajectory: a turn abandoned on release turns V no further", std::fabs(goal) > 1.0f && std::fabs(released.WorldYaw() - yaw0) < 0.01f,
+                   Fmt("goal %.2f rad, turned %.3f rad after the release", goal, released.WorldYaw() - yaw0));
+        }
     }
     char* dbg = nullptr;
     size_t dn = 0;

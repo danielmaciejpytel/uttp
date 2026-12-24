@@ -678,6 +678,25 @@ int main(int argc, char** argv)
         check(shadowcopy::Status() == shadowcopy::ArmStatus::Ready && er::CurrentOwner() == er::Owner::Mapping,
               "shadow: Mapping owner armed on the shadow rig");
         check(untouched(RunFrame({})), "shadow: the Mapping owner never sets the shadow bones (the game's pass runs after its write)");
+        // a corrector of the FK stage (vault torso limiter on the game's pose, motion weight 0) runs after the game's shadow pass for every
+        // owner: the shadow bones follow what it wrote
+        {
+            const std::vector<float> upright = g_fx.bones, source = g_main.source;
+            float* q = &g_fx.bones[size_t(FindIn(g_fx, "Hips")) * 12 + 4]; // x y z w
+            const float s45 = std::sqrt(0.5f), x = q[0], y = q[1], z = q[2], w4 = q[3];
+            q[0] = s45 * x - s45 * w4; q[1] = s45 * y + s45 * z; q[2] = s45 * z - s45 * y; q[3] = s45 * w4 + s45 * x; // chest level with the ground
+            std::memcpy(&g_main.source[4], q, 4 * sizeof(float)); // Hips is the first bone of the main job
+            FrameSpec f; f.weight = 0.f; f.vault = true;
+            const FrameOut v = RunFrame(f);
+            const int32_t spine = FindIn(g_fx, "Spine1");
+            double d = 0;
+            for (size_t j = 0; j < s.main.size(); ++j) d = std::fmax(d, RecordDiff(v.bones, s.shadow[j], v.bones, s.main[j]));
+            check(Writers(v) == cw::Bit(cw::kVaultTorso) && RecordDiff(v.bones, spine, g_fx.bones, spine) > 1e-4,
+                  "shadow: the vault limiter turned the spine under the Mapping owner");
+            check(d == 0.0, "shadow: the shadow bones follow a corrector of the FK stage (max diff " + std::to_string(d) + ")");
+            g_fx.bones = upright;
+            std::copy(source.begin(), source.end(), g_main.source.begin()); // in place: the job keeps the buffer pointer
+        }
         g_hot.armed.store(false);
         // the game's reference pose: Heel and ToeBase of the shadow rig give its shadow_ToeBase
         Arm(er::Owner::FK, work);

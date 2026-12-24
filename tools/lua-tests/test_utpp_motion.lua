@@ -351,12 +351,12 @@ do
     and defs["mm.lean"].section == "motion")
   check("registered mm.leanHead on by default, bool",
     defs["mm.leanHead"] ~= nil and defs["mm.leanHead"].default == true and defs["mm.leanHead"].type == "bool")
-  check("registered mm.leanScale float 0.2 in 0..2",
+  check("registered mm.leanScale float 0.2 in 0..1 (the lean layer is at full strength at 1)",
     defs["mm.leanScale"] ~= nil and defs["mm.leanScale"].type == "float" and defs["mm.leanScale"].default == 0.2
-    and defs["mm.leanScale"].min == 0 and defs["mm.leanScale"].max == 2)
-  check("registered mm.leanHeadScale float 0.2 in 0..2 step 0.05, motion section",
+    and defs["mm.leanScale"].min == 0 and defs["mm.leanScale"].max == 1)
+  check("registered mm.leanHeadScale float 0.2 in 0..1 step 0.05, motion section",
     defs["mm.leanHeadScale"] ~= nil and defs["mm.leanHeadScale"].type == "float" and defs["mm.leanHeadScale"].default == 0.2
-    and defs["mm.leanHeadScale"].min == 0 and defs["mm.leanHeadScale"].max == 2 and defs["mm.leanHeadScale"].step == 0.05
+    and defs["mm.leanHeadScale"].min == 0 and defs["mm.leanHeadScale"].max == 1 and defs["mm.leanHeadScale"].step == 0.05
     and defs["mm.leanHeadScale"].section == "motion")
 end
 do

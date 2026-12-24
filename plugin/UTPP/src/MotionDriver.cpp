@@ -421,7 +421,7 @@ bool g_aimRotationOn = true;      // SetAimRotation (MapConfig::aimRotation, mm.
 bool g_aimRootAccumulate = false; // SetAimRootAccumulate (mm.aimRootAccumulate): moving-aim root accumulates, lag bound kAimRootLagDeg
 int32_t g_prevPickClip = -1;      // clip of the last search result (MapContext::currentPickAgeS)
 float g_pickAgeS = 1.0e9f;        // time since that clip was picked (s); large = no pick since the last reset
-bool g_farJumpGravityOn = motion::kFarJumpGravityScaleDefault; // SetFarJumpGravityScale (applied when a database loads)
+bool g_farJumpGravityOn = motion::kFarJumpGravityScaleDefault; // SetFarJumpGravityScale (given to the matcher on every step)
 bool g_leanHeadOwns = false;    // last StepLocked: the head lead is blocked in favour of the lean head layer
 // Slide feed (CET mm.slide -> SetSlide, default ON like the setting; mm/MotionAdapter.hpp "slide feed"): PSM LocomotionDetailed 5 reaches the
 // chooser as MovementMode Sliding (+ Stance Crouch, MovementDirection, MovementMode_LastFrame) and the driver lets v2 own the body
@@ -1664,7 +1664,6 @@ std::unique_ptr<Bundle> LoadBundle(Body aBody, const Paths& aPaths)
     // JumpPickTest, worst bone, deg per 50 ms within 0.15 s of the touchdown): JO1 33.8 vs 34.6 and JO2 49.7 vs 35.0 for the same flight without the jump-out rules - the fall loop -> heavy
     // land step is larger than the held Start clip's (the test bounds it at +30 deg and at the flight's own worst step, 53.2 / 64.8)
     motion::MatcherConfig cfg = ProductionMatcherConfig();
-    cfg.farJumpGravityScale = g_farJumpGravityOn;
     r.matcherInit = b->matcher.Init(&b->db, &b->table, cfg, err);
     if (!r.matcherInit)
     {
@@ -2148,9 +2147,9 @@ void WorkerMain(Body aBody, Paths aPaths, std::string aDataDir) noexcept
         ++g_loads;
         // UTPP-MOTION SEAM motionfix (item 4)
         NoteLoadDoneLocked(aBody, b.get(), fault != nullptr ? fault : (g_body == aBody && !g_stopping ? "installed" : "dropped"), ms);
-        if (fault != nullptr)
+        if (fault != nullptr && g_body == aBody && !g_stopping) // a failed load of a body V no longer has stops nothing
             FaultLocked(fault);
-        else if (g_body == aBody && !g_stopping)
+        else if (fault == nullptr && g_body == aBody && !g_stopping)
         {
             old = std::move(g_bundle); // the other body (or an older load) is released outside the lock
             // (MotionDriver.hpp Frame: a MotionSetFrame pose is a caller-owned copy, never a pointer into this bundle)
@@ -2193,7 +2192,7 @@ void WorkerMain(Body aBody, Paths aPaths, std::string aDataDir) noexcept
 // Game thread (Step) or settings: starts the lazy load of the active body. Never blocks on I/O.
 void MaybeLoadLocked()
 {
-    if (!g_enabled || g_stopping || g_body == Body::Unknown || g_loading)
+    if (!g_enabled || g_faulted || g_stopping || g_body == Body::Unknown || g_loading) // a fault lasts for the session: no further load could be used
         return;
     if (g_bundle && g_bundle->body == g_body && !g_reload)
         return;
@@ -2855,7 +2854,7 @@ void SetAimRootAccumulate(bool aOn)
 void SetFarJumpGravityScale(bool aOn)
 {
     std::lock_guard lock(g_m);
-    g_farJumpGravityOn = aOn; // the matcher reads it when the next database loads
+    g_farJumpGravityOn = aOn;
 }
 
 bool SetSlide(bool aOn)
@@ -3624,7 +3623,7 @@ void OnArmed(uint64_t aRig, const std::vector<uint64_t>& aGameHashes, const std:
 {
     std::lock_guard lock(g_m);
     g_fnHoldValid = false;
-    g_weaponAction = 0;
+    // g_weaponAction stays: the script sends a change of the action only, and a re-arm of the same rig is none
     g_hipFirePoseHold.Reset(); g_jumpOutExitHold.Reset(); g_stationaryShotTurn.Reset();
     g_reloadUpperWeight = 0.0f; g_reloadUpperEnv.Reset(); g_reloadRollHold.Reset(); g_slideDeRoll.Reset(); g_rifleSlideLatch.Reset(); g_slideCarryAim.Reset(); ResetMagTap(); g_reloadContactFade.Reset(); g_reloadContactEpisode.Reset(); g_reloadGirdleHold.Reset(); g_reloadContactsEligible = false;
     g_airLegsFade.Reset();
@@ -6912,6 +6911,7 @@ bool StepLocked(const motionhost::FeedInput& aRaw, uint32_t aEffGate, float aDt)
     mc.stepDownReach = g_stepDownReachOn; // SetStepDownReach (same switch as the runtime air state)
     mc.steadyAirPicks = g_steadyAirOn;    // SetSteadyAirPicks
     b.matcher.SetSteadyAirPicks(g_steadyAirOn);
+    b.matcher.SetFarJumpGravityScale(g_farJumpGravityOn); // SetFarJumpGravityScale
     mc.capsuleForecast = g_capsuleForecastOn; // SetCapsuleForecast
     mc.aimRotation = g_aimRotationOn; // SetAimRotation
     mc.contactHoldS = adapter::kContactHoldSeconds; // fix/jumpout-cam

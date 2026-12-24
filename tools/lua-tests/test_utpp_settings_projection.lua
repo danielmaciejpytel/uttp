@@ -352,7 +352,7 @@ local STORED_TEXT = table.concat({
   "camera.profile=3", "camera.profileCount=5", "camera.distance=2.23456789", "camera.aim.side=0.123456", "camera.p3.fov=62", "camera.sens=1.3",
   "camera.invertY=true", "camera.aim.fov=34", "perspective.aiming=fpp", "perspective.combat=fpp", "perspective.userWantsTpp=false",
   "perspective.startInLastView=false", "mm.air=hold", "mm.database=alt_db", "mm.trace=true", "mm.footReplant=off",
-  "mm.motionDriver=false", "mm.leanScale=1.1", "bodyturn.turnRateMax=1.1", "bodyturn.shooterMode=true", "body.retry=false",
+  "mm.motionDriver=false", "mm.leanScale=0.9", "bodyturn.turnRateMax=1.1", "bodyturn.shooterMode=true", "body.retry=false",
   "lootRange.scale=1.5", "headGuard.impl=false", "vehicle.pullOut=false", "other.module=42", "lootView.radius=9",
   "headLook.impl=auto", "camera.p9.distance=3", "" }, "\n")
 

@@ -7428,7 +7428,11 @@ void Tick()
         // fade in on the very first feed after it resumes (dt 0: weight unchanged).
         if (stale)
             g_weight.Update(kGateStaleFeed, 0.0f, g_fade);
-        if (g_hot.mmActive.load(std::memory_order_relaxed))
+        // The weight-0 snapshot also names the body for the skin helper recompute of the writers that run without MM (rig length guard):
+        // it is renewed before it counts as stale.
+        const bool ageing = g_dbLoaded && g_rig != 0 && g_hot.armed.load(std::memory_order_acquire) &&
+                            static_cast<double>(now - g_snap.publishTicks) / QpcFreq() > 0.5 * kDetourStaleSeconds;
+        if (g_hot.mmActive.load(std::memory_order_relaxed) || ageing)
             PublishLocked(0.0f);
         return;
     }

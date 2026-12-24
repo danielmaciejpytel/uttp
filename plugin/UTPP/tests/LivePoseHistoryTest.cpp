@@ -6,6 +6,7 @@
 //   E. fail closed: a pose with another bone count resets the ring; Reset empties it.
 //   F. query: a live history of a held frame reproduces that row's current Position features and zero foot velocity.
 //   G. the visual root offset carried by the published pose is removed (history in the animation's Root space).
+//   H. query: a body moving at a constant velocity gives that velocity at every frame rate (the newest sample is one feed old).
 // Local motion data. Usage: test <database.utppmm> <chooser.json>
 #define main FullMatcherSuiteMainNotRun
 #include "ChooserMatcherTest.cpp"
@@ -216,6 +217,47 @@ int main(int argc, char** argv)
             worst = std::max(worst, 1.0f - std::fabs(x.x * y.x + x.y * y.y + x.z * y.z + x.w * y.w));
         }
         CHECK(a.numBones > 0 && worst < 1e-5f, "G: offset removed (worst %.2e)", double(worst));
+    }
+    // H
+    {
+        const math::Vec3 vel{0.4f, 1.3f, -0.2f}; // m/s, the root's children against the still root
+        for (const float fps : {30.0f, 60.0f, 120.0f, 240.0f})
+        {
+            LivePoseHistory live;
+            PoseHistory h;
+            const float dt = 1.0f / fps;
+            for (int i = 0; i < 24; ++i)
+            {
+                auto moved = pose;
+                for (uint32_t b = 0; b < db.NumBones(); ++b)
+                    if (db.BoneParent(b) == 0)
+                        moved[b].p = math::Vec3{moved[b].p.x + vel.x * dt * i, moved[b].p.y + vel.y * dt * i, moved[b].p.z + vel.z * dt * i};
+                live.Push(db, 2, moved.data(), db.NumBones(), dt);
+            }
+            ChooserMatcher m;
+            const bool ready = live.Build(dt, traj.data(), uint32_t(traj.size()), h) && m.Init(&db, &table, MatcherConfig{}, error);
+            CHECK(ready, "H: %.0f fps setup", double(fps));
+            uint32_t tested = 0;
+            float worst = 0.0f;
+            for (uint32_t d = 0; ready && d < db.NumDatabases(); ++d)
+            {
+                const SchemaRecord& S = db.Schema(db.Db(d).schema);
+                m.SetQueryInputs(traj.data(), uint32_t(traj.size()), &h);
+                m.BuildQuery(d, false);
+                for (uint32_t c = S.firstChannel; c < S.firstChannel + S.numChannels; ++c)
+                {
+                    const ChannelRecord& ch = db.Channel(c);
+                    if ((ch.flags & kChanTrajectory) || ch.kind != 2 || ch.tSample != 0.0f || ch.originBone > 0)
+                        continue;
+                    const float all[3] = {vel.x, vel.y, vel.z};
+                    const float* want = ch.components == 4 ? &all[2] : all;
+                    for (uint32_t k = 0; k < ch.cardinality; ++k)
+                        worst = std::max(worst, std::fabs(m.RawQuery()[ch.dataOffset + k] - want[k]));
+                    ++tested;
+                }
+            }
+            CHECK(tested > 0 && worst < 0.01f, "H: %.0f fps: %u velocity channels, worst error %.3f m/s", double(fps), tested, double(worst));
+        }
     }
     std::printf("LivePoseHistory: PASS=%d FAIL=%d\n", g_pass, g_fail);
     return g_fail ? 1 : 0;

@@ -194,6 +194,8 @@ public:
         }
         else
         {
+            if (in.clearAngVel)
+                m_desiredYaw = m_yaw; // the turn ends here: its goal does not outlive it
             m_desiredYaw += in.yawRate * dt;
         }
 

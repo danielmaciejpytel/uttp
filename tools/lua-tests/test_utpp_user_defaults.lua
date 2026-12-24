@@ -131,9 +131,9 @@ do
   check("all " .. count .. " listed keys are registered with the reference default and start on it", #bad == 0, table.concat(bad, "; "))
   check("implementation switches are ON by default (body.impl, mm.enabled)",
     core.Effective("body.impl") == true and core.Effective("mm.enabled") == true)
-  check("mm.leanScale / leanHeadScale defaults 0.2 / 0.2 stay inside 0..2",
-    core.settings.defs["mm.leanScale"].min == 0 and core.settings.defs["mm.leanScale"].max == 2
-    and core.settings.defs["mm.leanHeadScale"].max == 2)
+  check("mm.leanScale / leanHeadScale defaults 0.2 / 0.2 stay inside 0..1",
+    core.settings.defs["mm.leanScale"].min == 0 and core.settings.defs["mm.leanScale"].max == 1
+    and core.settings.defs["mm.leanHeadScale"].max == 1)
 
   -- ---------------------------------------------------------------- 2. fresh start reaches the natives
   check("fresh start: core natives get the new defaults (headLead/airSteer on, trace/feedDump/weaponUpper/climbRelease off, shoot transfer on)",
@@ -211,12 +211,12 @@ end
 
 -- ---------------------------------------------------------------- 4. stored values of existing users win over the new defaults
 do
-  local stored = "mm.motionDriver=false\nmm.leanScale=1\nmm.leanHeadScale=1.2\nmm.trace=true\nmm.feedDump=true\nmm.weaponUpper=true\n"
+  local stored = "mm.motionDriver=false\nmm.leanScale=1\nmm.leanHeadScale=0.7\nmm.trace=true\nmm.feedDump=true\nmm.weaponUpper=true\n"
     .. "mm.climbRelease=true\nmm.headLead=false\nmm.airSteer=false\nbodyturn.turnRateMax=1.1\nbodyturn.aimStrafeUnarmed=false\n"
     .. "mm.database=alt_db\nmm.aimGameUpper=true\n"
   local core, rec, t, v2 = boot(stored)
   check("stored values keep winning over the new defaults", core.Get("mm.motionDriver") == false and near(core.Get("mm.leanScale"), 1)
-    and near(core.Get("mm.leanHeadScale"), 1.2) and core.Get("mm.trace") == true and core.Get("mm.feedDump") == true
+    and near(core.Get("mm.leanHeadScale"), 0.7) and core.Get("mm.trace") == true and core.Get("mm.feedDump") == true
     and core.Get("mm.weaponUpper") == true and core.Get("mm.climbRelease") == true and core.Get("mm.headLead") == false
     and core.Get("mm.airSteer") == false and near(core.Get("bodyturn.turnRateMax"), 1.1)
     and core.Get("bodyturn.aimStrafeUnarmed") == false and core.Get("mm.database") == "alt_db"
@@ -227,7 +227,7 @@ do
   check("stored mm.motionDriver=false keeps motion untouched (no glue calls)", v2.Sync(t.api) == "off" and t.enabled == false and #t.leanParams == 0)
   core.Set("mm.motionDriver", true)
   v2.Sync(t.api)
-  check("stored lean amounts (1.0, 1.2) are what motion sends", #t.leanParams == 1 and near(t.leanParams[1][1], 1.0) and near(t.leanParams[1][2], 1.2))
+  check("stored lean amounts (1.0, 0.7) are what motion sends", #t.leanParams == 1 and near(t.leanParams[1][1], 1.0) and near(t.leanParams[1][2], 0.7))
 end
 
 -- ---------------------------------------------------------------- 4b. a stored turn clip rate cap above 1.15 (earlier maximum 2.0)

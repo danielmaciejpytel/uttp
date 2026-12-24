@@ -29,8 +29,8 @@ void BodyHeightOnFeed(void* aPlayer, float aFeedZ, bool aTrace, void (*aLog)(con
 // Shadow skeleton of the player pose: 26 shadow_* bones in their own hierarchy, filled by the game from the main bones in a merge
 // pass that runs before the FK owner's write. After the FK owner's write the shadow bones are set again from the main bones, so the
 // shadow follows the written pose: shadow_X = X for 24 bones with the same parent chain, and shadow_ToeBase = Heel * ToeBase (the
-// shadow toe hangs under the shadow foot, the main toe under the heel). Not used under the Mapping owner (the game's pass runs after
-// that write).
+// shadow toe hangs under the shadow foot, the main toe under the heel). The Mapping owner's write needs no copy (the game's pass runs
+// after it); the correctors of the FK stage (vault limiters and slide mirror, rig length guard) do, for every owner.
 namespace shadowcopy
 {
 enum class ArmStatus : uint32_t { Off, NoShadowBones, Ready, MissingBone, ShapeMismatch };
