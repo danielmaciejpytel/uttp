@@ -81,7 +81,7 @@
 //   22 no direction guard of the facing aim (near a half turn the aim past the clip yaw flips the turn direction every frame)
 //   25 the pre-r13c arrival: gate 0.10 m, carry model 0.08 + 0.0028 m/deg, settle fraction 0.95, no lateral pre-compensation of the settle point (the mount ends 0.04-0.15 m from the spot)
 //   26 the steering lean toward the spot does not fade out at the end of the facing budget (a V that does not translate keeps the body off the clip yaw)
-//   27 a stick pushed along the clip heading within exemptM of the spot is judged against the (sideways offset) walk bearing only (aborts the walk of a start beside the car)
+//   27 a stick pushed along the clip heading is judged against the (sideways offset) walk bearing only (aborts the walk of a start beside the car)
 //   28 the pre-r13d creep: an aligned V short of the spot keeps the 0.2 facing stick inside arriveGateM (the engine stops an aligned body at that stick: the creep never moves, creepS mounts it up to 0.10 m short)
 //   29 the pre-r13d carry model for small turns (no 0.0072 m/deg limit below ~40 deg: a 22 deg turn from the spot is expected to carry V 0.25 m, a close start is planned as a direct walk and mounts past the spot)
 //   30 no undershoot of the walk's end (settleBackM): the facing carry then ends past the spot as often as short of it, and past the spot there is no way back
@@ -279,6 +279,7 @@ struct Params
     float stallRadiusM = 0.3f;  // stall = (nearly) no movement within this distance of the spot
     float stallSpeedMps = 0.1f;
     float stallS = 0.35f;
+    float blockedS = 0.7f;      // V set off and then stands still this long away from the walk's end (a wall, another car): the walk ends and she mounts
     float boostRate = 1.0f;     // stick units per second added while the speed stays below boostSpeedFrac of the wanted speed
     float boostMax = 0.25f;
     float boostSpeedFrac = 0.6f;
@@ -805,6 +806,7 @@ public:
         m_steadyT = 0.0f;
         m_boost = 0.0f;
         m_stallT = 0.0f;
+        m_blockT = 0.0f;
         m_posDone = false;
         m_released = false;
         m_releaseT = 0.0f;
@@ -1069,6 +1071,11 @@ public:
                 return Finish(Ds <= m_p.nearMountM ? Result::NearSpot : Result::Timeout, aPos);
             }
         }
+        // Something the plan does not know stops V (a wall, another car, a railing): end the walk instead of pushing against it until the timeout. Within
+        // stallRadiusM the stall rule above goes on to the facing turn; the walk back after a facing release has its own limit (releaseMaxS).
+        m_blockT = !m_posDone && !m_released && !holdNow && m_moved && D > m_p.stallRadiusM && m_speed < m_p.stallSpeedMps ? m_blockT + aDt : 0.0f;
+        if (m_blockT >= m_p.blockedS)
+            return Finish(Result::NearSpot, aPos);
         if (m_elapsed >= m_p.timeoutS)
             return Finish(Ds <= m_p.nearMountM ? Result::MountNear : Result::Timeout, aPos);
         // The no-motion clock runs on walking time only (phase 0): the turn-first hold and the facing phase use a very small stick, and a body
@@ -1088,10 +1095,10 @@ public:
                 if (Ds > m_p.abortSpotBearingM)
                     off = std::min(off, std::fabs(WrapDeg(stickWorldYaw - YawOf(m_spot - aPos))));
             }
-            else if (kMutation != 27 && kMutation != 16 && Ds <= m_p.exemptM)
+            else if (kMutation != 27 && kMutation != 16)
             {
-                // r13c: the settle point lies to the side of the clip line, so the walk of a start beside the car points 90-100 deg away from the clip heading. A player who
-                // pushes the stick toward the car (the clip heading) within the last 0.7 m is walking the way she is being led, not against the path
+                // r13c: the settle point lies behind and to the side of the spot, so the walk of a start beside the car points 90-180 deg away from the clip heading. A player who
+                // still pushes the stick toward the car (the clip heading), as on the way to it, asks for the mount: not against the path, whatever the distance
                 off = std::min(off, std::fabs(WrapDeg(stickWorldYaw - m_spotYaw)));
             }
             if (off > m_p.abortAngleDeg)
@@ -1309,6 +1316,7 @@ private:
     float m_steadyT = 0.0f;
     float m_boost = 0.0f;
     float m_stallT = 0.0f;
+    float m_blockT = 0.0f;    // how long V has stood still away from the walk's end after setting off
     bool m_posDone = false;
     bool m_released = false;  // a facing release happened (the walk back is bounded by releaseMaxS)
     float m_releaseT = 0.0f;

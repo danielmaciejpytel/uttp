@@ -1058,9 +1058,10 @@ public func UTPPGameStickFraction(stick: Float) -> Float {
 
 // Fixed mode multiplier of this frame without the third-person test (exactly 1.0 = not applied). Walk = 1.6 m/s at the full-stick curve
 // (the game walk point the motion speed map puts on the walk clips), split at the stick 0.7 (the motion walk / run threshold the driver
-// uses for the gait). The multiplier is capped at 10 (a tilt below ~0.04 ramps up to the walk speed).
+// uses for the gait). The multiplier is capped at 10 (a tilt below ~0.04 ramps up to the walk speed). Not during the walk to a vehicle: it
+// steers the speed with the stick itself (utpp_vehicle_approach.reds), and the planner's facing turn is fitted to the minimum analog walk speed.
 public func UTPPFixedStickWant(scriptInterface: ref<StateGameScriptInterface>, stateName: CName, move: Vector2, walkToggled: Bool, tier2Slow: Bool) -> Float {
-  if move.X * move.X + move.Y * move.Y <= 0.0004 || walkToggled || tier2Slow {
+  if move.X * move.X + move.Y * move.Y <= 0.0004 || walkToggled || tier2Slow || UTPPApproachActive() {
     return 1.0;
   }
   if !IsDefined(scriptInterface.executionOwner) || !UTPPStickSpeedFixed(scriptInterface.executionOwner.GetGame()) {

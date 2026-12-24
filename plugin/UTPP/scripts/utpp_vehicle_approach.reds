@@ -29,7 +29,8 @@
 //     mount slide is short). The end line's residual= is the jump from the last approach sample to the first clip sample (entry_feel E6 limit 0.03 m). A start within 0.03 m of
 //     the spot and 25 deg of its yaw mounts at once ('skip code=0' line; was 0.35 m). A timeout within 0.6 m also mounts. The stored choice event is
 //     dispatched to OnInteractionChoice again with a one-shot bypass flag, so the game's own (2.5) acceptance checks and mount code run unchanged.
-//   * Abort without a mount (V can press F again): timeout farther than 0.6 m, the player pushes the stick against / beside the path (> 0.5), damage, combat,
+//   * Blocked: V set off and then stands still for 0.7 s away from the walk's end (a wall, another car): the mount runs from there (end reason near_spot).
+//   * Abort without a mount (V can press F again): timeout farther than 0.6 m, the player pushes the stick (> 0.5) neither along the path nor toward the car, damage, combat,
 //     status-effect knockdown, the vehicle moves (> 0.5 m/s), a scene / menu / traversal state, a second F press (that one runs the vanilla mount at once),
 //     a stale tick (no locomotion update for 0.5 s).
 //   * No-motion guard: when V has not moved 0.08 m after 0.45 s although the stick override was set (the engine's native movement may read the hardware
@@ -409,8 +410,8 @@ public func UTPPApproachTryStart(choiceEvent: ref<InteractionChoiceEvent>) -> Bo
   if !IsDefined(anim) || !anim.EntryWantsTpp(false, true) {
     return false;
   }
-  if player.IsInCombat() && VehicleComponent.IsDriverSlot(slot) {
-    return false; // 'enter_fast': vanilla clip
+  if player.IsInCombat() {
+    return false; // no walk in combat (Tick ends it): the vanilla mount at once, for every seat
   }
   if !ScriptedPuppet.IsActive(player) || (UTPPLocomotionReasons() & UTPPApproachBlockedReasons()) != 0 {
     return false;

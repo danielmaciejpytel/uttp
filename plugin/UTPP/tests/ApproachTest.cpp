@@ -234,6 +234,7 @@ struct PlantCfg
     float yawRateMax = 330.0f;
     float yawRate0 = 100.0f;
     float yawAccel = 900.0f;
+    V2 wall{-99.0f, -99.0f}; // V's centre never gets below these coordinates (an obstacle the planner does not know)
 };
 
 static SimOut Simulate(const Scene& aScene, const Params& aP, V2 aStart, float aStartYaw, V2 aSpot, float aSpotYaw, float aRefYaw,
@@ -346,6 +347,7 @@ static SimOut Simulate(const Scene& aScene, const Params& aP, V2 aStart, float a
                         static_cast<double>(pl.pos.x), static_cast<double>(pl.pos.y), static_cast<double>(pl.yaw), static_cast<double>(ap.Speed()),
                         ap.Phase(), static_cast<double>(ap.StickOut()), static_cast<double>(refYaw + c.headingDeg), static_cast<double>(Dist(pl.pos, aSpot)), "\n");
         pl.Step(c, refYaw, dt);
+        pl.pos = V2{std::max(pl.pos.x, aCfg.wall.x), std::max(pl.pos.y, aCfg.wall.y)};
         o.rotTotal += WrapDeg(pl.yaw - yawBefore);
         o.rotAbs += std::fabs(WrapDeg(pl.yaw - yawBefore));
         o.along = Dot(aSpot - pl.pos, Fwd(aSpotYaw));
@@ -1650,6 +1652,42 @@ static void TestR13cRides(const std::vector<Row>& aRows)
     }
 }
 
+// The two ways a walk to the door went wrong for the player: the key that brought her to the car still held, and an obstacle the planner does not know.
+static void TestHeldKeyAndObstacle(const std::vector<Row>& aRows)
+{
+    const Row* r = nullptr;
+    for (const Row& q : aRows)
+        if (q.cls == "sport2" && q.seat == "driver" && q.body == "female")
+            r = &q;
+    if (!r)
+    {
+        Check(false, "held key / obstacle: sport2 driver female row found");
+        return;
+    }
+    const Params p;
+    // a logged start: 1.1 m from the spot, the walk's end lies behind it, so the walk points ~175 deg away from a camera that looks at the car
+    const V2 start{-1.49f, 0.18f};
+    const float camera = -32.0f;
+    const SimOut held = Simulate(r->scene, p, start, camera, r->spot, r->yaw, camera, 3.0f, true, 1.0f, 0.0f, RidePlant());
+    Check(held.begin == BeginResult::Started && (held.result == Result::Arrived || held.result == Result::NearSpot),
+          Fmt("held key: a start 1.1 m from the spot with the stick still pushed at the car mounts (result %.0f after %.2f s)", static_cast<double>(held.result), static_cast<double>(held.elapsed)));
+    // away from both the walk and the car (left of the camera): the player wants something else
+    const SimOut away = Simulate(r->scene, p, start, camera, r->spot, r->yaw, camera, 3.0f, true, 1.0f, 60.0f, RidePlant());
+    Check(away.result == Result::InputAbort && away.elapsed <= p.graceS + 0.05f,
+          Fmt("held key: a stick pushed away from the car and the walk still aborts (result %.0f after %.2f s)", static_cast<double>(away.result), static_cast<double>(away.elapsed)));
+    // a wall beside the car stops V's centre 0.4 m before the walk's end; one in front of the door stops her more than nearMountM from the spot
+    for (const V2 wall : {V2{-2.05f, -99.0f}, V2{-99.0f, -0.10f}})
+    {
+        PlantCfg blocked = RidePlant();
+        blocked.wall = wall;
+        const SimOut o = Simulate(r->scene, p, start, camera, r->spot, r->yaw, camera, 3.0f, true, 0.0f, 0.0f, blocked);
+        std::printf("  obstacle at (%.2f, %.2f): result %d after %.2f s, %.2f m from the spot, longest stand %.2f s\n", static_cast<double>(wall.x), static_cast<double>(wall.y),
+                    static_cast<int>(o.result), static_cast<double>(o.elapsed), static_cast<double>(o.residual), static_cast<double>(o.maxStallS));
+        Check(o.begin == BeginResult::Started && o.result == Result::NearSpot && o.maxStallS <= p.blockedS + 0.25f && o.elapsed <= 3.0f,
+              Fmt("obstacle on the way: V stops pushing after %.2f s and mounts from there (result %.0f)", static_cast<double>(o.maxStallS), static_cast<double>(o.result)));
+    }
+}
+
 static void TestTable(const std::string& aJson, const std::string& aFixtures)
 {
     float margin = 0.35f;
@@ -1658,6 +1696,7 @@ static void TestTable(const std::string& aJson, const std::string& aFixtures)
     TestArrivalCreep(rows, aFixtures);
     TestR13cRides(rows);
     TestCloseTurnedStarts(rows);
+    TestHeldKeyAndObstacle(rows);
     Check(rows.size() == 24, Fmt("table rows: %.0f (24 expected)", static_cast<double>(rows.size())));
     Params p;
     const float gains[3] = {3.0f * 0.6f, 3.0f, 3.0f * 1.4f};

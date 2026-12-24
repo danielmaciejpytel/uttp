@@ -93,6 +93,10 @@ approach::Approach g_approach; // vehicle approach walk (game thread only: nativ
 approach::Scene g_approachScene;
 bool g_approachSceneValid = false;
 approach::Params g_approachParams;
+// Time of the walk's last start / step, -1 = no walk. A walk whose steps stop (a save loaded during it, a state change) counts as over after
+// kApproachBeatS, the script's own stale limit (UTPPApproachStaleS): nothing that asks ApproachActive() stays switched off.
+constexpr double kApproachBeatS = 0.5;
+std::atomic<double> g_approachBeat{-1.0};
 freemove::InstallResult g_install = freemove::InstallResult::NoClass;
 bool g_initDone = false;
 bool g_validated = false; // UTPP 2.31 validation result passed to OnPostRegister
@@ -1285,6 +1289,7 @@ void N_ApproachBegin(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, int32_
     aFrame->code++;
     int32_t r;
     g_approach.Cancel();
+    g_approachBeat.store(-1.0, std::memory_order_release);
     g_core.ClearMoveOverride();
     g_nativeArm.Disarm();
     if (!g_approachSceneValid)
@@ -1293,7 +1298,11 @@ void N_ApproachBegin(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, int32_
              g_nativeFault.load(std::memory_order_relaxed))
         r = -5;
     else
+    {
         r = static_cast<int32_t>(g_approach.Begin(g_approachScene, g_approachParams, {px, py}, yaw, {tx, ty}, tyaw));
+        if (r == static_cast<int32_t>(approach::BeginResult::Started))
+            g_approachBeat.store(Now(), std::memory_order_release);
+    }
     if (aOut)
         *aOut = r;
 }
@@ -1315,6 +1324,7 @@ void N_ApproachStep(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, int32_t
     approach::Command cmd;
     const approach::Result r =
         g_approach.Step({px, py}, yaw, ref, dt, yawControl, g_core.RealMagnitude(now), g_core.RealAngle(now), cmd);
+    g_approachBeat.store(r == approach::Result::Running ? now : -1.0, std::memory_order_release);
     if (r == approach::Result::Running)
     {
         g_lastCmdX = cmd.stickX;
@@ -1323,6 +1333,7 @@ void N_ApproachStep(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, int32_t
             !g_nativeArm.Arm(now, static_cast<double>(g_approachParams.ttlS)))
         {
             g_approach.Cancel(); // channel lost (kill switch): never keep walking blind
+            g_approachBeat.store(-1.0, std::memory_order_release);
             g_core.ClearMoveOverride();
             g_nativeArm.Disarm();
             if (aOut)
@@ -1343,6 +1354,7 @@ void N_ApproachCancel(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, void*
 {
     aFrame->code++;
     g_approach.Cancel();
+    g_approachBeat.store(-1.0, std::memory_order_release);
     g_core.ClearMoveOverride();
     g_nativeArm.Disarm();
 }
@@ -1351,7 +1363,7 @@ void N_ApproachActive(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, bool*
 {
     aFrame->code++;
     if (aOut)
-        *aOut = g_approach.Active();
+        *aOut = ApproachActive();
 }
 
 void N_ApproachInfo(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, RED4ext::CString* aOut, int64_t)
@@ -1600,7 +1612,8 @@ bool ReaderHooked()
 
 bool ApproachActive()
 {
-    return g_approach.Active();
+    const double beat = g_approachBeat.load(std::memory_order_acquire);
+    return beat >= 0.0 && Now() - beat <= kApproachBeatS;
 }
 
 uint32_t CurrentReasons()

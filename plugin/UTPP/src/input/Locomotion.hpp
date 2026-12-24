@@ -31,7 +31,7 @@ bool Installed();
 // wrong; with the handler slots swapped but this false the module is partly active (the two handler detours run, the approach
 // walk is refused): a status text can report that as "partial" instead of "off". Thread-safe (atomic).
 bool ReaderHooked();
-// True while the approach walk moves V to a vehicle (script UTPPApproachActive).
+// True while the approach walk moves V to a vehicle (script UTPPApproachActive); false 0.5 s after its last step. Thread-safe (atomic).
 bool ApproachActive();
 // Read only (no behaviour): the LocomotionCore::Reasons bits (freemove::Reason) of this moment. The v2 driver uses them to tell why the native
 // body turn is off (H2 safeguard, MotionDriver SetLocomotionReasonsProbe). Thread-safe (atomics in the core).
