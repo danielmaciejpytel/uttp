@@ -61,7 +61,8 @@ public class UTPPCrosshairState extends ScriptableSystem {
   private let m_off: Bool;
   private let m_rev: Int32;
   private let m_calls: Int32;
-  public let m_active: wref<gameuiCrosshairBaseGameController>;
+  public let m_active: wref<gameuiCrosshairBaseGameController>; // the active controller with a built UTPP reticle
+  public let m_shown: wref<gameuiCrosshairBaseGameController>;  // the last active controller of any class (utpp_crosshair.reds)
   public let m_hits: Int32;
   public let m_kills: Int32;
   public let m_equips: Int32;
@@ -111,7 +112,12 @@ public class UTPPCrosshairState extends ScriptableSystem {
     return !this.m_off && IsDefined(this.m_active) && IsDefined(this.m_active.utppReticle);
   }
 
-  // Re-evaluates the accessibility centre dot (hidden while our reticle owns the centre).
+  // False while the game hides the whole crosshair (sprint, reload, scanner, lowered weapon): nothing of ours is on screen then.
+  public func ReticleDrawn() -> Bool {
+    return this.OwnsCentre() && this.m_active.GetRootWidget().IsVisible();
+  }
+
+  // Re-evaluates the accessibility centre dot (hidden while our reticle is drawn).
   public func RefreshCentreDot() -> Void {
     if IsDefined(this.m_centerDot) {
       this.m_centerDot.UTPPRetRefresh();
@@ -314,7 +320,13 @@ public func UTPPRetColourText(c: HDRColor) -> String {
   return FloatToStringPrec(c.Red, 2) + "," + FloatToStringPrec(c.Green, 2) + "," + FloatToStringPrec(c.Blue, 2);
 }
 
+// Real-time clock of the reticle (kick, shot merge, kill lock-out): it does not slow down with the world in slow motion.
 public func UTPPRetNow() -> Float {
+  return EngineTime.ToFloat(GameInstance.GetEngineTime(GetGameInstance()));
+}
+
+// World time, only for the window from a shot to its hit: a projectile in flight slows down with the world.
+public func UTPPRetSimNow() -> Float {
   return EngineTime.ToFloat(GameInstance.GetSimTime(GetGameInstance()));
 }
 
@@ -399,6 +411,9 @@ public let utppRetShots: Int32;
 public let utppRetLastShot: Float;
 
 @addField(gameuiCrosshairBaseGameController)
+public let utppRetLastShotSim: Float;
+
+@addField(gameuiCrosshairBaseGameController)
 public let utppRetKillUntil: Float;
 
 @addField(gameuiCrosshairBaseGameController)
@@ -414,7 +429,7 @@ public let utppRetHidden: array<wref<inkWidget>>;
 @addField(gameuiCrosshairBaseGameController)
 public let utppRetHiddenNames: String;
 
-// kept in the tree (1x1, transparent) so the atlas can load; the dot switches to it once its "dot" part resolves
+// kept in the tree (1x1, nearly transparent) so the atlas can load; the dot switches to it once its "dot" part resolves
 @addField(gameuiCrosshairBaseGameController)
 public let utppRetAtlasCheck: ref<inkImage>;
 
@@ -1343,8 +1358,9 @@ private final func UTPPReticleBuild() -> Void {
   this.utppRetDot = dot;
   let atlasCheck: ref<inkImage> = new inkImage();
   atlasCheck.SetAtlasResource(r"base\\gameplay\\gui\\widgets\\crosshair\\master_crosshair.inkatlas");
+  atlasCheck.SetTexturePart(n"dot");
   atlasCheck.SetSize(1.0, 1.0);
-  atlasCheck.SetOpacity(0.0);
+  atlasCheck.SetOpacity(0.01); // one practically invisible pixel, but drawn: an image that is never drawn may never load its atlas
   this.UTPPRetAttach(atlasCheck, top);
   this.utppRetAtlasCheck = atlasCheck;
   this.utppRetDotKind = "";
@@ -1683,6 +1699,7 @@ protected cb func UTPPReticleOnAmmo(value: Uint32) -> Bool {
 public final func UTPPRetShotSignal() -> Void {
   let now: Float = UTPPRetNow();
   this.utppRetLastShot = now;
+  this.utppRetLastShotSim = UTPPRetSimNow();
   if this.utppRetShots > 0 && now - this.utppRetLastKickT < 0.04 {
     return;
   }
@@ -1691,9 +1708,15 @@ public final func UTPPRetShotSignal() -> Void {
   this.UTPPRetKickShot();
 }
 
+// The game's interface option "Hit Indicator", read where the game's own hit marker reads it.
+@addMethod(gameuiCrosshairBaseGameController)
+private final func UTPPRetHitMarksOn() -> Bool {
+  return !IsDefined(this.utppRetDamageBB) || this.utppRetDamageBB.GetBool(GetAllBlackboardDefs().UI_DamageInfo.HitIndicatorEnabled);
+}
+
 @addMethod(gameuiCrosshairBaseGameController)
 protected cb func UTPPReticleOnDamage(value: Variant) -> Bool {
-  if !IsDefined(this.utppRetHitX) || !IsDefined(this.m_playerPuppet) {
+  if !IsDefined(this.utppRetHitX) || !IsDefined(this.m_playerPuppet) || !this.UTPPRetHitMarksOn() {
     return false;
   }
   let now: Float = UTPPRetNow();
@@ -1716,7 +1739,7 @@ protected cb func UTPPReticleOnDamage(value: Variant) -> Bool {
       UTPPLogLine("[utpp_reticle] shot gate unavailable (no ShootEvent)");
     }
   } else {
-    if now - this.utppRetLastShot > 1.0 {
+    if UTPPRetSimNow() - this.utppRetLastShotSim > 1.0 {
       return false;
     }
   }
@@ -1732,7 +1755,7 @@ protected cb func UTPPReticleOnDamage(value: Variant) -> Bool {
 
 @addMethod(gameuiCrosshairBaseGameController)
 protected cb func UTPPReticleOnKill(value: Variant) -> Bool {
-  if !IsDefined(this.utppRetKillX) || !IsDefined(this.m_playerPuppet) {
+  if !IsDefined(this.utppRetKillX) || !IsDefined(this.m_playerPuppet) || !this.UTPPRetHitMarksOn() {
     return false;
   }
   let list: array<KillInfo> = FromVariant<array<KillInfo>>(value);
@@ -1853,6 +1876,9 @@ private final func UTPPReticleActivate(why: String) -> Void {
 @wrapMethod(gameuiCrosshairBaseGameController)
 protected func OnCrosshairStateChange(oldState: gamePSMCrosshairStates, newState: gamePSMCrosshairStates) -> Void {
   wrappedMethod(oldState, newState);
+  if IsDefined(this.utppReticle) {
+    this.UTPPRetDotUpgrade(); // the atlas may have finished loading since the equip
+  }
   if this.utppRetStateSeen || !this.IsActive() {
     return;
   }
@@ -1928,8 +1954,9 @@ protected func ApplyCrosshairGUIState(state: CName, aimedAtEntity: ref<Entity>) 
 
 // ---------------------------------------------------------------- accessibility centre dot
 
-// The accessibility "persistent centre dot" (its own HUD controller) sits on top of our dot. While our reticle owns the
-// centre it stays hidden; it comes back with the setting off, without a handled crosshair or after the weapon is put away.
+// The accessibility "persistent centre dot" (its own HUD controller) sits on top of our dot. While our reticle is drawn it
+// stays hidden; it comes back while the game hides the crosshair (sprint, reload, scanner, lowered weapon), with the setting
+// off, without a handled crosshair or after the weapon is put away.
 @addField(CrosshairGameControllerPersistentDot)
 public let utppRetSuppressed: Bool;
 
@@ -1946,10 +1973,11 @@ private final func UpdateRootVisibility() -> Void {
     return;
   }
   state.m_centerDot = this;
-  let suppress: Bool = state.OwnsCentre();
-  if suppress {
+  if state.ReticleDrawn() {
     this.GetRootWidget().SetVisible(false);
   }
+  // logged per weapon, not per crosshair state
+  let suppress: Bool = state.OwnsCentre();
   if NotEquals(suppress, this.utppRetSuppressed) {
     this.utppRetSuppressed = suppress;
     UTPPLogLine("[utpp_reticle] centre dot suppressed=" + UTPPRetFlag(suppress));

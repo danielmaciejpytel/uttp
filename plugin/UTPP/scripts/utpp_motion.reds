@@ -757,7 +757,7 @@ public class UTPPMotionGlue extends ScriptableSystem {
 
   // ---- overlay inputs ----
   // Right hand: AttachmentSlots.WeaponRight (read as combatGadgetTransitions.script:78), class by
-  // WeaponObject.GetWeaponType (weapon.script:487), IsThrowable (weapon.script:279). Precedence (first match wins):
+  // WeaponObject.GetWeaponType (weapon.script:487). Precedence (first match wins):
   //  1 body carry: PSM.BodyCarrying != 0 (gamePSMBodyCarrying orphans.script:6731) or PSM.Carrying (as utpp.reds l. 293-296)
   //    -> release (game animations);
   //  2 grenade: PSM.CombatGadget (gamePSMCombatGadget orphans.script:6781-6788) Charging 3 = aiming the throw
@@ -766,9 +766,8 @@ public class UTPPMotionGlue extends ScriptableSystem {
   //  3 Projectile Launcher: PSM.LeftHandCyberware (gamePSMLeftHandCyberware orphans.script:6814ff) Charge 5 / Loop 6 /
   //    QuickAction 8 / ChargeAction 9 (leftHandCyberwareTransitions.script:595, :673, :769, :807) -> Pistol1H Aiming
   //    (the launcher sits in WeaponLeft, leftHandCyberwareTransitions.script:9-10) [P: the fire states included];
-  //  4 right-hand weapon by table; a throwable melee weapon (throwing knife) while PSM.MeleeWeapon Targeting 9
-  //    (MeleeTargetingEvents meleeTransitions.script:3025; orphans.script:6830ff) or UpperBody Aim (the game shows the
-  //    throw hint in that state, inputContextTransitions.script:564) -> Pistol1H Aiming, otherwise release;
+  //  4 right-hand weapon by table; every melee weapon -> the Game overlay, a throwable one (throwing knife, axe) too: aiming
+  //    the throw shows its guard (PSM.MeleeWeapon Targeting 9) and the throw itself is a game animation (ThrowAttack 19);
   //  5 no weapon in hand, or UpperBody TemporaryUnequip 4 / ForceEmptyHands 5 (orphans.script:6663-6671) -> Default.
   // Aim state of a gun overlay [P - mapping choice]: Aiming = PSM.UpperBody Aim 6 (orphans.script:6670); Ready =
   // PSM.Combat InCombat 1 (gamePSMCombat orphans.script:6891ff) or PSM.Weapon (gamePSMRangedWeaponStates
@@ -822,11 +821,6 @@ public class UTPPMotionGlue extends ScriptableSystem {
     }
     let rowPose: Int32 = this.TablePose(WeaponObject.GetWeaponType(weapon.GetItemID()));
     if rowPose == UTPPMotionPoseGame() {
-      if weapon.IsThrowable() && (psm.GetInt(psmDef.MeleeWeapon) == 9 || upper == 6) {
-        pose = UTPPMotionPosePistol1H();
-        aim = UTPPMotionAimAiming();
-        return;
-      }
       // every melee weapon (fists and arm cyberware included) sends the Game overlay: the DLL releases the body only while the
       // melee full-body layer holds it, keeps the lower body under other melee actions and the melee guard (upper body masked),
       // and keeps the whole body between strikes and after the weapon leaves the hand
@@ -1241,7 +1235,8 @@ public class UTPPMotionGlue extends ScriptableSystem {
   }
 
   // ---- dual-wield D0 observability (log only; changes no decision) ----
-  // "[utpp_dual]" lines, written only while dual wielding (UpperBody DualWield 7 or PSM.IsDualWielding, IsDualWielding below) and
+  // "[utpp_dual]" lines, written only with the reload diagnostics switch on (SetReloadDiag, part of the diagnostic logs) and
+  // while dual wielding (UpperBody DualWield 7 or PSM.IsDualWielding, IsDualWielding below) and
   // once when it ends; a single weapon produces none. Called at the end of every Refresh (PSM / weapon change events), so a
   // line follows each change of the stable tuple (upper, flag, records, selection), and at most one line per second otherwise
   // (the per-shot states rw / lw / shoot, or an unchanged heartbeat) while dual wielding:
@@ -1268,6 +1263,10 @@ public class UTPPMotionGlue extends ScriptableSystem {
   }
 
   private final func LogDual(why: String) -> Void {
+    if !this.m_reloadDiag {
+      this.m_dualOn = false; // switched on during a fight: the log starts with an "enter" line
+      return;
+    }
     let psm: ref<IBlackboard> = this.m_psm;
     let player: ref<PlayerPuppet> = this.m_player;
     if !IsDefined(psm) || !IsDefined(player) {

@@ -630,6 +630,14 @@ public class UTPPItemPlaneSystem extends ScriptableSystem {
     this.m_unavailLogged = false;
   }
 
+  // Two weapons drawn: the tracked item is the right one, the left one (with its scope and silencer) follows the same plane.
+  private func CorrectOffHand(player: ref<PlayerPuppet>, obj: ref<ItemObject>, plane: Int32) -> Void {
+    let left: ref<ItemObject> = GameInstance.GetTransactionSystem(player.GetGame()).GetItemInSlot(player, t"AttachmentSlots.WeaponLeft");
+    if IsDefined(left) && left != obj {
+      UTPPSetItemRenderPlane(left, plane);
+    }
+  }
+
   private func Correct(player: ref<PlayerPuppet>, obj: ref<ItemObject>, tpp: Bool, reason: String) -> String {
     let name: String = UTPPItemPlaneItemName(obj.GetItemID());
     if tpp {
@@ -648,6 +656,7 @@ public class UTPPItemPlaneSystem extends ScriptableSystem {
       this.m_toScene += 1;
       this.m_last = "scene " + reason + " " + name;
       UTPPItemPlaneLog("plane -> scene (" + reason + ") item=" + name + " via=" + via);
+      this.CorrectOffHand(player, obj, 0);
       return "scene";
     }
     if this.m_plane != 0 {
@@ -661,6 +670,7 @@ public class UTPPItemPlaneSystem extends ScriptableSystem {
       this.m_toWeapon += 1;
       this.m_last = "weapon " + reason + " " + name;
       UTPPItemPlaneLog("plane -> weapon (" + reason + ") item=" + name + " via=native");
+      this.CorrectOffHand(player, obj, 2);
       return "weapon";
     }
     this.m_nativeFails += 1;
