@@ -111,7 +111,7 @@ local ruleCases = {
   { "outside: replacer (Johnny)", { replacer = true }, "outside", "replacer", "instant" },
   { "outside: braindance", { braindance = true }, "outside", "braindance", "instant" },
   { "outside: cyberspace", { cyberspace = true }, "outside", "cyberspace", "instant" },
-  { "mirror", { mirror = true }, "mirror", "mirror", "instant" },
+  { "mirror", { mirror = true }, "mirror", "mirror", "blend" },
   { "vehicle: driving", { vehicle = 1 }, "vehicle", "vehicle:1", "instant" },
   { "vehicle: passenger", { vehicle = 3 }, "vehicle", "vehicle:3", "instant" },
   { "vehicle: mounted turret", { vehicle = 5 }, "vehicle", "turret", "instant" },
@@ -1203,6 +1203,19 @@ do
   M.RequestFppZoom(false, "y")
   check("RequestFppZoom: release returns to the user's choice (FPP stays FPP)", M.Desired().perspective == "FPP"
     and M.Desired().reason == "user")
+  -- module API: SetMirror (utpp_camera: V looks into a mirror), with scenes kept in third person
+  M.SetUserWantsTpp(true, "test")
+  M.cfg.scene = false
+  M.Update(5, obs())
+  M.SetMirror(true)
+  check("SetMirror(true): first person at once, although scenes stay in third person", M.Desired().perspective == "FPP"
+    and M.Desired().rule == "mirror")
+  M.Update(5.1, obs({ high = 4 }))
+  M.SetMirror(false)
+  M.Update(5.2, obs())
+  check("SetMirror(false): first person is held for sceneExit s", M.Desired().perspective == "FPP")
+  M.Update(5.2 + M.cfg.sceneExit + 0.01, obs())
+  check("SetMirror(false): then third person again", M.Desired().perspective == "TPP" and M.Desired().reason == "user")
   -- without any poll yet: the flag is kept for the first decision
   local M2 = loadMod()
   M2.forceMode = "active"

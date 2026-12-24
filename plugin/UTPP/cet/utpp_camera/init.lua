@@ -2832,11 +2832,11 @@ if type(registerForEvent) == "function" then
     return ok
   end
 
-  -- true = first person because a scene holds the view now (utpp_perspective rule "scene", or the own PSM block "scene")
+  -- true = first person because a scene holds the view now (utpp_perspective rule "scene" or "mirror", or the own PSM block "scene")
   function M.SceneFpp()
     if M.T.blocked == "scene" then return true end
     local f = G.lastFpp
-    return not M.T.want and f ~= nil and (f.rule == "scene" or f.reason == "scene")
+    return not M.T.want and f ~= nil and (f.rule == "scene" or f.reason == "scene" or f.rule == "mirror")
   end
 
   -- scene hand-over of the head item (rep_off above): the first-person head goes back into AttachmentSlots.TppHead now; the
@@ -2890,8 +2890,50 @@ if type(registerForEvent) == "function" then
     if v == nil then return nil end
     local ch = FromVariant(v)
     if ch == nil then return nil end
-    return tostring(ch.choiceIdx) .. "|" .. tostring(ch.choice.caption) .. "|" .. tostring(ch.isSuccess),
-      M.ActionChoice(ch.choice.caption, ch.visualizerType, ch.isSuccess)
+    local key = tostring(ch.choiceIdx) .. "|" .. tostring(ch.choice.caption) .. "|" .. tostring(ch.isSuccess)
+    local mirror = key ~= G.choiceKey and ch.isSuccess == true and tostring(ch.visualizerType):find("Dialog", 1, true) ~= nil
+      and M.MirrorCaption(ch.choice.captionParts)
+    return key, mirror or M.ActionChoice(ch.choice.caption, ch.visualizerType, ch.isSuccess), mirror
+  end
+
+  -- Mirror: the choice "look at yourself" carries the game's mirror icon (ChoiceCaptionParts.MirrorIcon), the same in every language.
+  -- With the third-person head worn the game draws the reflection without V's head, so a mirror visit is shown in first person whatever
+  -- "First person in scenes and dialogues" says (utpp_perspective rule "mirror"). The visit runs from the choice to the end of its scene
+  -- (HighLevel 3..5); when no scene follows within 0.5 s it is over. "Stop looking" has the same icon and belongs to the running visit.
+  function M.MirrorCaption(caption)
+    local found = false
+    pcall(function()
+      for _, part in ipairs(caption.parts) do
+        local ok, name = pcall(function() return part.iconRecord:EnumName().value end)
+        if ok and name == "Mirror" then found = true end
+      end
+    end)
+    return found
+  end
+  function M.MirrorVisit() return G.mirror ~= nil and G.mirror.on == true end
+  local function tellMirror()
+    local on = M.MirrorVisit()
+    if on == (G.mirrorTold == true) then return end
+    G.mirrorTold = on
+    if type(M.persp) == "table" and type(M.persp.SetMirror) == "function" then pcall(M.persp.SetMirror, on) end
+  end
+  function M.StepMirrorVisit(chosen, high, clock)
+    local m = G.mirror
+    if chosen and not (m and m.on) then
+      G.mirror = { on = true, until_ = clock + 0.5 }
+      M.Log("mirror: first person until V stops looking")
+      return
+    end
+    if m == nil or high == nil then return end
+    if high >= 3 and high <= 5 then
+      m.on, m.scene, m.left = true, true, nil
+    elseif m.scene then
+      -- the scene may change its tier for a moment (change of appearance): the visit is forgotten a little later
+      m.on, m.left = false, m.left or clock
+      if clock - m.left > 3.0 then G.mirror = nil end
+    elseif clock >= m.until_ then
+      G.mirror = nil
+    end
   end
   local function scenesInFpp()
     local p = M.persp
@@ -2905,10 +2947,13 @@ if type(registerForEvent) == "function" then
     return representation(player, on)
   end
   function M.StepDialogChoice(player, clock)
-    local ok, key, dialog = pcall(M.ReadLastChoice)
-    if not ok then key, dialog = nil, false end
+    local ok, key, dialog, mirror = pcall(M.ReadLastChoice)
+    if not ok then key, dialog, mirror = nil, false, false end
     local changed = key ~= nil and G.choiceKey ~= nil and key ~= G.choiceKey
     if key ~= nil then G.choiceKey = key end
+    mirror = changed and mirror == true
+    if mirror or G.mirror ~= nil then M.StepMirrorVisit(mirror, psm(player).high, tonumber(clock) or 0) end
+    tellMirror()
     local e = G.earlyRep
     if e ~= nil then
       if M.SceneFpp() or not M.T.want or not G.repOwned then
@@ -2920,7 +2965,7 @@ if type(registerForEvent) == "function" then
       end
       return
     end
-    if not (changed and dialog and M.T.want and G.repOwned and scenesInFpp()) then return end
+    if not (changed and dialog and M.T.want and G.repOwned and (mirror or scenesInFpp())) then return end
     M.stats.earlyRepOff = (M.stats.earlyRepOff or 0) + 1
     M.Log("dialogue choice in third person: TPP representation off before the scene")
     setRep(player, false)
@@ -3947,7 +3992,7 @@ if type(registerForEvent) == "function" then
     M.T.want = want
     M.S = CM.newSolver(M.cfg)
     G.comp, G.fpp, G.playerKey, G.repOwned, G.lockSet, G.present, G.prevBodyYaw = nil, nil, nil, false, false, 0, nil
-    G.sceneHeadCheckAt, G.earlyRep, G.choiceKey = nil, nil, nil
+    G.sceneHeadCheckAt, G.earlyRep, G.choiceKey, G.mirror = nil, nil, nil, nil
     G.sf, G.sfOut, G.stanceFast, G.sfN = nil, nil, false, nil -- the new solver's pivot starts on the current stance, so does its stance filter
     G.mshMounted, G.mshN, G.mshSince, G.mshPrev, G.mshLastStep = nil, nil, nil, nil, nil -- mount pivot continuity (new solver: no blend)
     G.nudges, G.relock, G.lockHold, G.lockOwned, G.lockSetName, G.lockSetSeen = nil, nil, nil, nil, nil, nil -- the heading lock re-assert starts again
@@ -4154,7 +4199,7 @@ if type(registerForEvent) == "function" then
           -- scene's first frame (rep_off / M.SceneHeadSwap). With the 0.6 s camera blend both came ~0.35 s into the scene and
           -- a mirror reflection showed V without a face for the whole visit; at the first frame (and with the head item put
           -- back at once) it is intact - checked in game at the apartment mirror, Male V, 2026-12-14
-          cut = d.style == "instant" or d.style == "combat" or (not want and d.rule == "scene")
+          cut = d.style == "instant" or d.style == "combat" or (not want and (d.rule == "scene" or d.rule == "mirror"))
         end
       end
       if G.present < 1.5 then blocked, cut = "loading", true

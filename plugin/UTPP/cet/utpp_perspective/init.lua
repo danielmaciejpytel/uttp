@@ -215,8 +215,9 @@ P.RULES = {
       if o.replacer then return "replacer" elseif o.braindance then return "braindance"
       elseif o.cyberspace then return "cyberspace" end
     end },
-  { id = "mirror", hard = true, urgent = true, style = "instant", enter = 0, exit = 0.5,
-    raw = function(o) return o.mirror and "mirror" end },
+  -- V looks into a mirror (utpp_camera calls SetMirror): shown and left like a scene. In third person the reflection has no head
+  { id = "mirror", hard = true, urgent = true, style = "blend", blendKey = "sceneBlend", enter = 0, exitKey = "sceneExit",
+    raw = function(o, c, st) return ((st and st.mirror) or o.mirror) and "mirror" end },
   { id = "vehicle", hard = true, urgent = true, style = "instant", exitStyle = "instant", enter = 0, exit = 0.4,
     raw = function(o, c, st)
       local v = o.vehicle or 0
@@ -392,6 +393,7 @@ function P.ResetSession(st)
   st.settle, st.settleStart, st.frozenAt, st.restore = 0, nil, nil, false
   st.vehTransAt, st.vehHold, st.vehSeat = nil, nil, false
   st.zoomFpp = false -- the camera's unarmed zoom request does not survive a load / death / fast travel
+  st.mirror = false
   -- a load while mounted ends the ride: the choice from before the mount returns, the suppressed switch is dropped
   if st.vehIntent ~= nil then st.wantsTpp = st.vehIntent end
   st.vehMounted, st.vehIntent, st.unmountAt, st.switchOwed, st.vehFppIgnored, st.vehGameTpp = false, nil, nil, nil, nil, nil
@@ -859,6 +861,15 @@ function M.RequestFppZoom(on, source)
 end
 function M.ZoomFppRequested() return M.st.zoomFpp == true end
 
+-- utpp_camera: V looks into a mirror (on) / the visit is over (off). Decided at once, before the mirror's scene starts.
+function M.SetMirror(on)
+  on = on and true or false
+  if (M.st.mirror == true) == on then return true end
+  M.st.mirror = on
+  reapply()
+  return true
+end
+
 function M.Explain()
   local parts = {}
   for _, rule in ipairs(P.RULES) do
@@ -951,7 +962,8 @@ M.SETTINGS = {
     desc = "Unused: the mod always starts in third person." },
   { key = "perspective.scene", cfg = "scene", type = "bool", default = false, label = "First person in scenes and dialogues",
     desc = "Scenes from the selected tier upwards use the game's first-person view; afterwards the view returns. "
-      .. "Off by default: scenes and dialogues stay in third person." },
+      .. "Off by default: scenes and dialogues stay in third person, except at a mirror, where the game shows V's face only in "
+      .. "first person." },
   { key = "perspective.sceneTier", cfg = "sceneTier", type = "int", default = 3, min = 1, max = 5, label = "Scene tier for first person (1-5)",
     desc = "Lowest scene tier (1-5) that switches to first person. 3 = dialogues that block movement." },
   { key = "perspective.combat", cfg = "combat", type = "choice", default = "tpp", label = "Perspective in combat",
@@ -1320,7 +1332,6 @@ if type(registerForEvent) == "function" then
       if okF and data ~= nil then v = data end
       return v.terminalInteractionActive == true
     end) == true
-    -- mirror / character customization: no verified signal yet (input stays absent)
     psm, bbs, defs, D, player = nil, nil, nil, nil, nil -- no handle outlives the poll
     -- the DLL's upper-body mask state "aim" (bit 2) fires on PSM UpperBody Aim even with EMPTY hands (RMB
     -- unarmed), and the game graph has no upper body for that -> T-pose arms. Until the DLL checks the weapon itself,

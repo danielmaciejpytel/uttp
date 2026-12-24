@@ -1403,7 +1403,7 @@ do
   end
   local cam = loadCamera(W)
   local choice = { key = "-1||false", dialog = false }
-  cam.ReadLastChoice = function() return choice.key, choice.dialog end
+  cam.ReadLastChoice = function() return choice.key, choice.dialog, choice.mirror end
   withEnv(W, function() W.handlers.onInit() end)
   frames(W, 3.0)
   local on0 = countEv(W, "gameActivateTPPRepresentationEvent")
@@ -1448,6 +1448,45 @@ do
   frames(W, 0.5)
   check("I3: device choice, or scenes kept in third person: no early switch",
     countEv(W, "gameDeactivateTPPRepresentationEvent") == off2 and cam.stats.earlyRepOff == 2)
+  -- a mirror with scenes kept in third person: the same early switch, and the visit lasts until its scene ends
+  local told = {}
+  persp.SetMirror = function(on) told[#told + 1] = on end
+  choice.mirror = true
+  W.psm.HighLevel = 1
+  choice.key, choice.dialog = "0|mirror|true", true
+  frames(W, 1 / 60)
+  check("I3: mirror choice, scenes kept in third person: representation off at once, the visit begins",
+    countEv(W, "gameDeactivateTPPRepresentationEvent") == off2 + 1 and cam.MirrorVisit() == true and told[#told] == true)
+  st.tpp, st.reason, st.rule, st.detail, st.style = false, "mirror", "mirror", "mirror", "blend"
+  frames(W, 0.1)
+  W.psm.HighLevel = 4
+  frames(W, 2.0)
+  check("I3: the mirror scene in first person: the visit goes on, a cut like for a scene", cam.MirrorVisit() == true and cam.SceneFpp() == true
+    and W.active == "fpp" and count(W.lines, "no scene followed") == 1)
+  W.psm.HighLevel = 2
+  frames(W, 0.2)
+  check("I3: a short dip of the tier ends the visit, the scene's return continues it", cam.MirrorVisit() == false)
+  W.psm.HighLevel = 3
+  frames(W, 0.2)
+  check("I3: the tier is back: still the same visit", cam.MirrorVisit() == true)
+  choice.key = "0|stop|true" -- "stop looking" has the mirror icon too
+  frames(W, 0.2)
+  W.psm.HighLevel = 2
+  frames(W, 1 / 30)
+  check("I3: V stopped looking: the visit is over", cam.MirrorVisit() == false and told[#told] == false)
+  st.tpp, st.reason, st.rule, st.detail = true, "user", nil, nil
+  frames(W, 4.0)
+  choice.key = "0|mirror|true"
+  frames(W, 0.3)
+  check("I3: a second look into the mirror is a new visit", cam.MirrorVisit() == true)
+  frames(W, 0.5)
+  check("I3: no scene after the mirror choice: the visit ends after 0.5 s", cam.MirrorVisit() == false)
+  local function icon(name) return { iconRecord = { EnumName = function() return { value = name } end } } end
+  check("I3: mirror recognised by the game's icon, not by its text",
+    cam.MirrorCaption({ parts = { icon("Mirror") } }) == true and cam.MirrorCaption({ parts = { {}, icon("Mirror") } }) == true
+      and cam.MirrorCaption({ parts = { icon("Hairdresser") } }) == false and cam.MirrorCaption({ parts = {} }) == false
+      and cam.MirrorCaption(nil) == false)
+  W.psm.HighLevel = nil
   check("I3: no update errors", cam.stats.errors == 0 and count(W.lines, "update error") == 0)
   -- only bracketed action captions of a successful Dialog choice count; a spoken line never switches the body off
   local vis = "gameinteractionsvisEVisualizerType : Dialog (1)"

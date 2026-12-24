@@ -777,7 +777,7 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.category.order", "4")
   @runtimeProperty("ModSettings.order", "70")
   @runtimeProperty("ModSettings.displayName", "First person in scenes and dialogues")
-  @runtimeProperty("ModSettings.description", "Scenes from the selected tier upwards use the game's first-person view; afterwards the view returns. Off by default: scenes and dialogues stay in third person.")
+  @runtimeProperty("ModSettings.description", "Scenes from the selected tier upwards use the game's first-person view; afterwards the view returns. Off by default: scenes and dialogues stay in third person, except at a mirror, where the game shows V's face only in first person.")
   public let perspective_scene: Bool = false;
 
   // lootView.impl
