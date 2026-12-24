@@ -121,7 +121,7 @@ class ReadmeRequirements(unittest.TestCase):
         for game, words in want.items():
             r = self.readme_for(game)
             for s in words + ("redscript 0.5.32", "Native Settings UI (tested with 1.96)", "the mod looks up its code through the game's address table",
-                              "the game starts and runs without it", "Four defaults changed"):
+                              "the game starts and runs without it", "New defaults since 0.2.0"):
                 self.assertIn(s, r, game)
             self.assertNotIn("{", r)
         self.assertNotIn("Codeware 1.22", self.readme_for("2.50"))
