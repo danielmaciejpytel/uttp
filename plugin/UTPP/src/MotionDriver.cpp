@@ -1110,12 +1110,14 @@ constexpr float kTravWallStopMaxAgeS = 0.25f; // [P] the capsule stopped at most
 
 // approach speed of a jump stopped by the wall just before now (0 = none). A jump in place has no approach speed even when the
 // capsule gains speed in the air (field, game 2.51: stick forward and jump from a stand reach ~2.1 m/s in the air, 2.50 ~0.9):
-// the take-off ground speed must reach kTravWallStopMinMs too.
+// the take-off ground speed must reach kTravWallStopMinMs too. The event can come before the first feed that shows the stopped capsule
+// (one frame at 60-70 fps): the last feed still flies then and its speed is the answer; the caller uses it only for an airborne event
+// whose own speed says "stopped".
 float TravWallStopSpeedLocked()
 {
-    return g_travAir.stopAge >= 0.0f && g_travAir.stopAge <= kTravWallStopMaxAgeS && g_travAir.takeoffSpeed >= kTravWallStopMinMs
-               ? g_travAir.flightSpeed
-               : 0.0f;
+    const bool stopped = g_travAir.stopAge >= 0.0f && g_travAir.stopAge <= kTravWallStopMaxAgeS;
+    const bool stillFlying = g_travAir.stopAge < 0.0f && g_travAir.haveGround && g_travAir.sinceGround > 0.0f;
+    return (stopped || stillFlying) && g_travAir.takeoffSpeed >= kTravWallStopMinMs ? g_travAir.flightSpeed : 0.0f;
 }
 
 void TravAirTrackLocked(const motionhost::FeedInput& aRaw, float aDt)

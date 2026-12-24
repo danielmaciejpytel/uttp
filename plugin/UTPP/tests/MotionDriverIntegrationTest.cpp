@@ -4660,7 +4660,7 @@ int main(int argc, char** argv)
                             aLine = g_travInfoLines.size() > before ? g_travInfoLines.back() : std::string("-");
                             return fed;
                         };
-                        std::string lineRun, lineInPlace, lineInPlaceAir, lineGround, lineOld, lineVault, lineSpike, lineDash;
+                        std::string lineRun, lineInPlace, lineInPlaceAir, lineGround, lineOld, lineVault, lineSpike, lineDash, lineFirst;
                         std::vector<std::pair<float, float>> pathRun, pathStand;
                         const bool fedRun = wallJump(3.85f, 4.3f, true, lineRun, 3, false, 0, 0.0f, &pathRun);
                         const bool fedInPlace = wallJump(0.0f, 0.0f, true, lineInPlace, 3, false, 0, 0.0f, &pathStand);
@@ -4673,6 +4673,8 @@ int main(int argc, char** argv)
                         const bool fedSpike = wallJump(3.85f, 4.3f, true, lineSpike, 3, false, 3);
                         // an air dash (8 m/s) that ends abruptly at a run (3.5 m/s) right before a climb event carrying 3.5 m/s
                         const bool fedDash = wallJump(3.85f, 3.5f, true, lineDash, 0, false, 11, 3.5f);
+                        // the event comes in the frame of the stop, before any feed shows the stopped capsule (field: 70 fps)
+                        const bool fedFirst = wallJump(3.85f, 4.3f, true, lineFirst, 0);
                         // no pass-through against the standing climb (the clip a stopped capsule had before): the montage root of
                         // the running climb is in front of the wall plane up to the height where the standing climb's root crosses
                         // it, and at no height below the top more than 3 cm deeper behind the plane than the standing root
@@ -4726,6 +4728,9 @@ int main(int argc, char** argv)
                               "8v wall stop: an early speed spike in the flight is not the approach speed (the last speed before the stop is)", d2);
                         Check(fedDash && lineDash.find(" v=3.5 ") != std::string::npos && lineDash.find(" vPlan=") == std::string::npos,
                               "8v wall stop control: an air dash that ends at a run before a moving event keeps the event speed", d2);
+                        Check(fedFirst && lineFirst.find("_run_F") != std::string::npos && lineFirst.find(" v=0.0 ") != std::string::npos &&
+                                  lineFirst.find(" vPlan=4.3") != std::string::npos,
+                              "8v wall stop: an event in the frame of the stop, before a feed shows it, plans with the approach speed too", lineFirst);
                     }
                     g_travInfoLines.resize(std::min(g_travInfoLines.size(), size_t{2})); // the line count below is the two vaults
                     motiondriver::SetLogger(nullptr);
