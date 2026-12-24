@@ -45,7 +45,7 @@ public func UTPPPublishNueReloadGate(on: Bool, aimAtEntry: Bool, twoHand: Bool) 
   // permission after every feature has been submitted successfully.
   UTPPSetMMAuthoredReload(false);
   if !IsDefined(player) {
-    return false;
+    return !on; // nothing left to clear: the caller must not retry the OFF
   };
   weapon = GameInstance.GetTransactionSystem(player.GetGame()).GetItemInSlot(player, t"AttachmentSlots.WeaponRight") as WeaponObject;
   previous = player.utppNueReloadGateWeapon;

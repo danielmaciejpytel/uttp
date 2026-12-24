@@ -751,6 +751,7 @@ bool g_meleeBlockHeld = false;          // last feed: guard-list weapon, UpperBo
 bool g_meleeBlockMoving = false;        // last feed: ... and V moves (stick or sustained capsule speed)
 bool g_meleeGuardWant = false;          // last feed: guard wanted
 bool g_meleeGuardTail = false;          // last feed: the guard was on and the upper mask has not faded out yet
+bool g_meleeAirMask = false;            // last feed: a melee action in the air under the held pose (its strikes raise the upper mask)
 uint64_t g_meleeGuardSwitches = 0;      // guard off -> on
 uint32_t g_effGate = kGateMMDisabled | kGateDbNotLoaded | kGateNotMapped; // gate the MM weight follows (g_gate minus g_maskCovered)
 bool g_getUpBaseSeen = false; // ragdoll native get-up: the first get-up feed was handled (its gate check ran)
@@ -2202,7 +2203,7 @@ void PublishLocked(float aWeight)
     // melee full body: the other bones at weight x (1 - full body); melee aim tilt weight (mm/MeleeAim.hpp, FK detour)
     g_snap.lowerScale = g_upperMask.ok ? 1.0f - g_meleeFullBlend.Weight() : 1.0f;
     g_snap.meleeAimWeight = g_meleeAimBlend.Weight();
-    g_snap.meleeGuardMaskWeight = ((g_maskReasons & kMaskStateMelee) != 0 || g_meleeGuardWant || g_meleeGuardTail) ? g_maskBlend.Weight() : 0.0f; // melee reference pose guard (mm/MeleePoseGuard.hpp GuardEngineWeight)
+    g_snap.meleeGuardMaskWeight = ((g_maskReasons & kMaskStateMelee) != 0 || g_meleeGuardWant || g_meleeGuardTail || g_meleeAirMask) ? g_maskBlend.Weight() : 0.0f; // melee reference pose guard (mm/MeleePoseGuard.hpp GuardEngineWeight)
     // chest base correction: only for fists and only standing / walking on the ground (the table holds the standing guard family of the
     // fists clips; sprint / crouch / slide / air clips are not in it). The full-body flag also covers other melee weapons, so the guard
     // flag (the script's fists-only guard list, sent whatever the guard setting) restricts the correction to fists. If the guard list
@@ -2709,6 +2710,7 @@ void ResetRuntimeLocked()
     g_meleeBlockHeld = g_meleeBlockMoving = false;
     g_meleeGuardWant = false;
     g_meleeGuardTail = false;
+    g_meleeAirMask = false;
 }
 
 // b5 testorder: playback state that refers to the previous database's clips / pose stream (a playing clip's turn sign / commit,
@@ -5816,6 +5818,16 @@ void Feed(const FeedInput& aRawIn)
                                 baseMaskOwner &&
                                 g_airDec.action != air::Action::HandBack && g_airDec.action != air::Action::Reset &&
                                 g_releaseReasons == 0 && g_maskReasons == 0;
+    // The same on frames the motion driver keeps while the raw gate is closed (jump, slide, dodge): a mask nobody wants any more (the
+    // melee guard ended there) fades out instead of standing still until the landing. Not under a melee action or an aim, whose mask
+    // reason only waits for the gate.
+    const bool motionMaskRelease = g_legCtx.v2 && g_holdActive && g_effGate == 0 && g_releaseReasons == 0 && g_maskReasons == 0 &&
+                                   !g_meleeActive && g_upperBody != mm::strafe::kAimUpperBody;
+    // A melee strike in the air: the gate reasons hold no mask there, so the held pose would hide the strike. The game's upper body shows
+    // it over the driver's or the host's legs.
+    g_meleeAirMask = g_meleeActive && g_meleeState >= kPsmMeleeWeaponIdle && PsmIsAirDetail(psmDetail) && g_holdActive && g_effGate == 0 &&
+                     g_releaseReasons == 0 && g_upperMaskOn && g_upperMask.ok && !g_meleeRagdollHold.Held();
+    const bool airStrike = g_meleeAirMask && g_meleeState >= mm::melee::kMwComboAttack && g_meleeState <= mm::melee::kMwLastState;
     const bool weaponMaskWanted = g_upperMaskOn && g_upperMask.ok && g_weaponUpperOn && g_weaponKnown && g_weaponHeld &&
                                   aIn.tppActive && g_poseValid && (g_effGate == 0 || g_holdActive) &&
                                   (aIn.psmBlock & ExitReleaseMask(g_exitLeft > 0.0f, g_exitLatchedPsm)) == 0 && g_releaseReasons == 0;
@@ -5854,7 +5866,7 @@ void Feed(const FeedInput& aRawIn)
     guardIn.ragdollHold = g_meleeRagdollHold.Held();
     const bool guardWanted = g_meleeGuardGate.Update(guardIn) == mm::melee::kGuardOn;
     mm::melee::DriverIn di;
-    di.maskReasonsUpper = g_maskReasons != 0 && g_maskUpperFromGame;
+    di.maskReasonsUpper = (g_maskReasons != 0 && g_maskUpperFromGame) || airStrike;
     di.weaponMaskWanted = weaponMaskWanted;
     di.aimFadeEligible = g_aimUpperFadeOn && g_maskFadeFromAim && g_maskReasons == 0;
     di.meleeMask = (g_maskReasons & kMaskStateMelee) != 0 && g_maskUpperFromGame && g_upperMaskOn && g_upperMask.ok;
@@ -5877,7 +5889,7 @@ void Feed(const FeedInput& aRawIn)
     const mm::melee::MaskTimes maskTimes = g_maskTimes.Update(terms, mti, kMaskFadeSeconds, 0.25f, kMeleeReleaseFadeOutSeconds);
     const float maskOutTime = maskTimes.out;
     // CAR-1 / MOTO-6: an exit-window-only mask in TPP covers the gate (legs on MM) but leaves the upper body on MM as well
-    g_maskBlend.UpdateInOut(terms.maskWanted, g_gate == 0, shown, dt, maskTimes.in, maskOutTime, airMaskRelease);
+    g_maskBlend.UpdateInOut(terms.maskWanted, g_gate == 0, shown, dt, maskTimes.in, maskOutTime, airMaskRelease || motionMaskRelease);
     if (guardWanted && !g_meleeGuardWant)
         ++g_meleeGuardSwitches;
     if (g_trace && g_log && guardWanted != g_meleeGuardWant)

@@ -661,11 +661,19 @@ inline void SetKnownBody(int32_t aBody) noexcept
 inline int32_t KnownBody() noexcept { return g_knownBody.load(std::memory_order_acquire); }
 
 // Identity of a host publish (the reused snapshot must not keep the identity of an earlier publish): the reported body and the host
-// as the source. The motion driver replaces both when it supplies the pose.
+// as the source, and no weapon action, clip or reload correction (a frozen one would hold the arms at the game's reload hands for as
+// long as the driver yields). The motion driver replaces all of them when it supplies the pose. The weapon overlay stays the last one
+// the driver published: the layers that ask it only want to know whether the hands hold a ranged weapon.
 inline void StampHostIdentity(PoseSnapshot& aSnap) noexcept
 {
     aSnap.bodyType = KnownBody();
     aSnap.source = kPoseSourceHost;
+    aSnap.traceAction = 0;
+    aSnap.traceAiming = 0;
+    aSnap.traceClip = -1;
+    aSnap.reloadContactsEligible = false;
+    aSnap.reloadAuthoredClip = false;
+    aSnap.reloadContactsWeight = 0.0f;
 }
 
 // Two slots, each protected by a sequence counter; the payload is stored as relaxed atomic 32-bit words so there is

@@ -471,6 +471,79 @@ static void TestBlend(const std::string& aDir, int aBody)
            Fmt("first-punch max %.1f deg | all frames p95 %.1f p50 %.1f | engine pose p95 %.1f", Pct(firstAfter, 1.0f), Pct(errAfter, 0.95f), Pct(errAfter, 0.5f), Pct(errBefore, 0.95f)));
 }
 
+// The game takes the body over in the middle of a standing strike: the MM weight falls to 0 while the full-body gate stays open. The
+// layer's legs and Hips leave with the weight; on the last frame before the hook stops writing they are on the game's pose.
+static void TestTakeover(const std::string& aDir, int aBody)
+{
+    const char* label = aBody == 1 ? "male" : "female";
+    const std::string file = aDir + (aBody == 1 ? "/melee_base_male.bin" : "/melee_base_female.bin");
+    replay::Replay full, fade;
+    if (!full.Load(file) || !fade.Load(file))
+    {
+        Expect(std::string(label) + ": takeover fixture loads", false, aDir);
+        return;
+    }
+    static const char* const kLegs[] = {"Hips", "LeftUpLeg", "LeftLeg", "RightUpLeg", "RightLeg"};
+    constexpr int kFade = 8; // frames of the fade (0.12 s at 60 Hz), the last one at 1 % weight
+    // largest local rotation (deg) and Hips distance (cm) of the shown legs against the game's own pose of that frame
+    const auto off = [&](const replay::Replay& aR, size_t aI) {
+        float worst = 0.0f;
+        for (const char* n : kLegs)
+        {
+            const size_t k = size_t(aR.Find(n));
+            const float* p = &aR.frames[aI].P[k * 3];
+            const float* q = &aR.frames[aI].Q[k * 4];
+            const aim::Xf l = aim::ReadLocal(aR.records.data(), uint32_t(k));
+            worst = std::max(worst, math::QuatAngleBetween(math::QuatNormalize(l.q), math::QuatNormalize(math::Quat{q[0], q[1], q[2], q[3]})) * 57.2957795f);
+            if (k == size_t(aR.Find("Hips")))
+                worst = std::max(worst, aim::Length(l.p - math::Vec3{p[0], p[1], p[2]}) * 100.0f);
+        }
+        return worst;
+    };
+    // the first standing strike frame with the layer at full weight, then the fade over the next frames
+    size_t start = 0;
+    std::vector<float> a, b;
+    full.Arm();
+    for (size_t i = 0; i < full.frames.size() && (start == 0 || i < start + size_t(kFade)); ++i)
+    {
+        full.Step(i);
+        if (start == 0 && i > 10 && full.frames[i].lowerScale <= 0.001f && utpp::meleepose::GetLastStep().weight >= 0.999f)
+            start = i + 1;
+        else if (start != 0)
+            a.push_back(off(full, i));
+    }
+    fade.Arm();
+    for (size_t i = 0; start != 0 && i < fade.frames.size() && i < start + size_t(kFade); ++i)
+    {
+        const float t = i < start ? 0.0f : float(i - start + 1) / float(kFade);
+        fade.mmWeight = std::max(1.0f - t, 0.01f);
+        fade.Step(i);
+        if (i >= start)
+            b.push_back(off(fade, i));
+    }
+    float over = -1e9f;
+    for (size_t k = 0; k < a.size() && k < b.size(); ++k)
+        over = std::max(over, b[k] - (std::max(1.0f - float(k + 1) / float(kFade), 0.01f) + 0.15f) * a[k]);
+    const bool ran = a.size() == size_t(kFade) && b.size() == size_t(kFade);
+    Expect(std::string(label) + ": takeover in a standing strike - the legs leave with the MM weight and end on the game's pose",
+           ran && a.back() >= 10.0f && b.back() <= 1.0f && over <= 0.0f,
+           Fmt("last frame off the game's pose: %.1f without the fade, %.2f with it (deg / cm); over the weight's share %.2f", ran ? a.back() : -1.0f,
+               ran ? b.back() : -1.0f, over));
+}
+
+// A flag whose holder never gives it back (a call that faulted) is taken over after the limit instead of waiting for good.
+static void TestTakeForReset()
+{
+    std::atomic_flag flag = ATOMIC_FLAG_INIT;
+    utpp::meleebase::TakeForReset(flag, std::chrono::milliseconds(20));
+    const bool taken = flag.test_and_set();
+    const auto t0 = std::chrono::steady_clock::now();
+    utpp::meleebase::TakeForReset(flag, std::chrono::milliseconds(20));
+    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    Expect("reset: a free flag is taken, one that is never given back is taken over after the limit", taken && ms >= 20.0 && flag.test_and_set(),
+           Fmt("%.1f ms", ms));
+}
+
 int main(int argc, char** argv)
 {
     const std::string dir = argc > 1 ? argv[1] : "tests/data";
@@ -493,7 +566,14 @@ int main(int argc, char** argv)
         TestBody(dir, 0);
         TestBlend(dir, 1);
         TestBlend(dir, 0);
+        if (g_verdict)
+        {
+            TestTakeover(dir, 1);
+            TestTakeover(dir, 0);
+        }
     }
+    g_verdict = true;
+    TestTakeForReset();
     std::printf("\n%d passed, %d failed\n", g_pass, g_fail);
     return g_fail == 0 ? 0 : 1;
 }

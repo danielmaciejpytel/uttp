@@ -122,9 +122,7 @@ void ResetIfDirty()
 // Arm / disarm (game thread): hard reset of everything the animation threads keep (waits the few microseconds an FK call holds g_busy).
 void HardReset()
 {
-    while (g_busy.test_and_set(std::memory_order_acquire))
-    {
-    }
+    TakeForReset(g_busy);
     ResetLocked();
     g_busy.clear(std::memory_order_release);
     g_keepLatch.store(false, std::memory_order_relaxed);

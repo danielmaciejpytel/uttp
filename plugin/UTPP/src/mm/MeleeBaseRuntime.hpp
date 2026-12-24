@@ -2,9 +2,12 @@
 // Melee chest base correction runtime (mm/MeleeBase.cpp): lock-free state for the FK detour. Core math and the clip table: mm/MeleeBase.hpp,
 // mm/MeleeBaseData.hpp. The body (clip table) comes from mm/MeleeBodyId.hpp.
 
+#include <atomic>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "GameIntegration.hpp"
@@ -12,6 +15,22 @@
 
 namespace utpp::meleebase
 {
+// Game thread: takes the flag that guards the state of a melee layer (this one or mm/MeleePose.cpp) for a hard reset. An FK call holds it
+// for microseconds. A call that faulted never gives it back (the hook has switched the layers off by then): after aLimit the flag is taken
+// over, so the reset goes on instead of hanging the game.
+inline void TakeForReset(std::atomic_flag& aBusy, std::chrono::milliseconds aLimit = std::chrono::milliseconds(500))
+{
+    if (!aBusy.test_and_set(std::memory_order_acquire))
+        return;
+    const auto start = std::chrono::steady_clock::now();
+    while (aBusy.test_and_set(std::memory_order_acquire))
+    {
+        if (std::chrono::steady_clock::now() - start > aLimit)
+            return;
+        std::this_thread::yield();
+    }
+}
+
 // Game thread, arm time: resolves Hips / Spine..Spine3 and the key bones by name (fail closed) and hard-resets the layer's state
 // (hints, gate, enable ease, lower body guard latch).
 void OnArmed(void* aRig, const std::vector<uint64_t>& aHashes, const std::vector<int16_t>& aParents);

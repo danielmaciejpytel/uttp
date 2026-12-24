@@ -1530,6 +1530,10 @@ public class UTPPMotionGlue extends ScriptableSystem {
     if !IsDefined(weapon) || this.TablePose(WeaponObject.GetWeaponType(weapon.GetItemID())) != UTPPMotionPoseHandgun() {
       return UTPPMotionPoseDefault();
     }
+    // Two weapons drawn: the game reloads each hand on its own, a reload made for one weapon would leave the other hand's behind.
+    if IsDefined(this.m_psm) && this.IsDualWielding(this.m_psm, this.m_psm.GetInt(GetAllBlackboardDefs().PlayerStateMachine.UpperBody)) {
+      return UTPPMotionPoseDefault();
+    }
     let previousSource: String = this.m_pistolSource;
     let pose: Int32 = this.ResolvePistolPose(weapon, aiming);
     this.m_pistolSource = previousSource;

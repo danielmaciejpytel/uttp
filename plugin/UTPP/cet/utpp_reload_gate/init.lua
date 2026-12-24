@@ -84,7 +84,11 @@ local function context()
     owner=tostring(player:GetEntityID().hash)..'/'..tostring(weapon:GetEntityID().hash),
     session=perspective.Status():match('session=([^%s]+)')}
 end
-M.api={refresh=function(aim,twoHand) return Game.UTPPRefreshNueReloadPermission(aim,twoHand) end,snapshot=snapshot,context=context,owner=identity,publish=function(on,aim,twoHand) return Game.UTPPPublishNueReloadGate(on,aim,twoHand) end}
+local function paused()
+  local ok,p=pcall(function() return Game.GetSystemRequestsHandler():IsGamePaused() end)
+  return ok and p==true
+end
+M.api={paused=paused,refresh=function(aim,twoHand) return Game.UTPPRefreshNueReloadPermission(aim,twoHand) end,snapshot=snapshot,context=context,owner=identity,publish=function(on,aim,twoHand) return Game.UTPPPublishNueReloadGate(on,aim,twoHand) end}
 local published,publishedAim,publishedTwoHand=false,false,false
 local function send(on,aim)
   local twoHand=on and M.state.grip==3
@@ -141,6 +145,7 @@ function M.Handle(stage,state,iface)
   end
   if not M.enabled or not M.assetsReady then return end
   if stage=='sample' and M.exitTail>0 then return end -- do not reopen/extend a finished episode
+  if stage=='sample' and not M.state.active then return end -- a rejected or stopped episode is never entered late: nothing to read
   local ok,isPlayer=pcall(function()return iface.executionOwner:IsPlayer()end)
   if not ok or not isPlayer then return end
   local latchedAim=nil
@@ -195,11 +200,13 @@ function M.Tick(dt)
   if M.pendingClear then send(false,false) end
   if not M.state.active then return end
   if type(dt)~='number' or dt~=dt or dt<0 or dt==math.huge then M.Stop();return end
+  -- In a pause the native reload state and its animation stand still while onUpdate goes on: the episode waits with them.
+  if M.api.paused and M.api.paused() then return end
   if M.exitTail>0 then
     M.exitTail=M.exitTail-dt
     if M.exitTail<=0 then M.Stop();return end
   else
-    M.age=M.age+dt
+    M.age=M.age+math.min(dt,.1) -- one long frame is not a missing native update
     if M.age>.25 then log('tick stop: no native update for 0.25 s');M.Stop();return end -- no native player update: fail closed
   end
   local ok,o=pcall(M.api.context)

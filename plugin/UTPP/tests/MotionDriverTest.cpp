@@ -2960,6 +2960,104 @@ int main(int argc, char** argv)
                 Check(refused(pistolWalk) && refused(pistolCrouch), "12d7e walking / crouched pistol reload: correction never admitted (unchanged)",
                       "walk " + desc(pistolWalk) + " | crouch " + desc(pistolCrouch));
                 Check(refused(pistolSlide), "12d7g pistol reload on slide frames: correction never admitted (unchanged)", desc(pistolSlide));
+                // 12d7h) a shot right after the reload (action 2 -> 8 with the correction still full): the published weight falls like the
+                //        action-0 tail (.2 s from 1), never in one frame; a shot without a reload before it never starts a correction.
+                const auto shotAfterReload = [&](int aMode, bool aReload) {
+                    struct { float before = 0.0f, maxDrop = 0.0f, end = 1.0f, maxWeight = 0.0f; int tail = 0; bool applied = true; } r;
+                    mm::integ::PoseSnapshot s;
+                    (void)motiondriver::SetWeaponAction(0);
+                    for (int i = 0; i < 60; ++i)
+                        r.applied = step(aMode, s) && r.applied;
+                    if (aReload)
+                    {
+                        (void)motiondriver::SetWeaponAction(2);
+                        for (int i = 0; i < 40; ++i)
+                            r.applied = step(aMode, s) && r.applied;
+                    }
+                    r.before = s.reloadContactsWeight;
+                    (void)motiondriver::SetWeaponAction(8);
+                    float last = r.before;
+                    for (int i = 0; i < 30; ++i)
+                    {
+                        r.applied = step(aMode, s) && s.traceAction == 8 && r.applied;
+                        r.maxDrop = std::fmax(r.maxDrop, last - s.reloadContactsWeight);
+                        r.maxWeight = std::fmax(r.maxWeight, s.reloadContactsWeight);
+                        r.tail += s.reloadContactsEligible ? 1 : 0;
+                        last = r.end = s.reloadContactsWeight;
+                    }
+                    (void)motiondriver::SetWeaponAction(0);
+                    for (int i = 0; i < 60; ++i)
+                        r.applied = step(0, s) && r.applied;
+                    return r;
+                };
+                const auto faded = [](const auto& r) {
+                    return r.applied && r.before > 0.99f && r.maxDrop <= (1.0f / 60.0f) / 0.2f + 1.0e-4f && r.end == 0.0f && r.tail >= 10 && r.tail <= 13;
+                };
+                const auto descShot = [](const auto& r) {
+                    return "before " + std::to_string(r.before) + " max drop " + std::to_string(r.maxDrop) + " tail frames " +
+                           std::to_string(r.tail) + " end " + std::to_string(r.end) + (r.applied ? "" : " NOT-applied");
+                };
+                const auto pistolShot = shotAfterReload(0, true);
+                const auto pistolOnlyShot = shotAfterReload(0, false);
+                Check(motiondriver::SetOverlayInputs(1, 1, false, false), "12d7h Rifle Ready");
+                const auto rifleShot = shotAfterReload(0, true);
+                const auto rifleWalkShot = shotAfterReload(1, true);
+                const auto rifleOnlyShot = shotAfterReload(1, false);
+                Check(faded(pistolShot) && faded(rifleShot) && faded(rifleWalkShot),
+                      "12d7h shot right after a reload: the contact correction fades with the reload hand-back, no one-frame loss",
+                      "pistol " + descShot(pistolShot) + " | rifle " + descShot(rifleShot) + " | rifle walking " + descShot(rifleWalkShot));
+                Check(pistolOnlyShot.applied && rifleOnlyShot.applied && pistolOnlyShot.maxWeight == 0.0f && rifleOnlyShot.maxWeight == 0.0f &&
+                          pistolOnlyShot.tail == 0 && rifleOnlyShot.tail == 0,
+                      "12d7h a shot without a reload before it never gets a contact correction");
+                // 12d7i) motion yields in the middle of a reload (script release). The host publishes one reused snapshot: the correction it
+                //        kept from the last driver pose falls to 0 with the held pose (0.12 s) and never comes back while motion yields.
+                {
+                    mm::integ::PoseSnapshot s; // reused like the host's
+                    const auto feedHost = [&]() {
+                        motionhost::FeedInput f = WalkFeed();
+                        f.velWorld[1] = f.move[1] = 0.0f;
+                        f.locoState = mm::integ::kLocoStand;
+                        f.psmBlock = mm::integ::kPsmWeaponKnown | mm::integ::kPsmWeaponDrawn;
+                        (void)motiondriver::Step(f, 0, f.dt);
+                        const mm::integ::PoseSnapshot host = MarkedSnapshot(kRigPtr);
+                        s.weight = host.weight;
+                        s.numBones = host.numBones;
+                        s.firstBone = host.firstBone;
+                        s.rig = host.rig;
+                        std::memcpy(s.gameIndex, host.gameIndex, sizeof s.gameIndex);
+                        std::memcpy(s.pose, host.pose, sizeof s.pose);
+                        mm::integ::StampHostIdentity(s);
+                        return motiondriver::ApplyToSnapshot(s);
+                    };
+                    (void)motiondriver::SetWeaponAction(0);
+                    for (int i = 0; i < 60; ++i)
+                        (void)feedHost();
+                    (void)motiondriver::SetWeaponAction(2);
+                    bool ran = true;
+                    for (int i = 0; i < 40; ++i)
+                        ran = feedHost() && ran;
+                    const float before = s.reloadContactsWeight;
+                    motiondriver::SetOverlayInputs(1, 1, true, false);
+                    (void)motiondriver::SetWeaponAction(0);
+                    float last = before, maxDrop = 0.0f, maxRise = 0.0f;
+                    int shown = 0;
+                    bool yielded = true;
+                    for (int i = 0; i < 30; ++i)
+                    {
+                        yielded = !feedHost() && yielded;
+                        maxDrop = std::fmax(maxDrop, last - s.reloadContactsWeight);
+                        maxRise = std::fmax(maxRise, s.reloadContactsWeight - last);
+                        shown += s.reloadContactsEligible ? 1 : 0;
+                        last = s.reloadContactsWeight;
+                    }
+                    Check(ran && yielded && before > 0.99f && shown >= 6 && shown <= 9 && maxDrop <= (1.0f / 60.0f) / 0.12f + 1.0e-3f && maxRise <= 0.0f &&
+                              !s.reloadContactsEligible && s.reloadContactsWeight == 0.0f && s.traceAction == 0,
+                          "12d7i release in the middle of a reload: the correction leaves with the held pose, none is kept on the host publishes",
+                          "before " + std::to_string(before) + " shown " + std::to_string(shown) + " max drop " + std::to_string(maxDrop) + " max rise " +
+                              std::to_string(maxRise) + " end " + std::to_string(s.reloadContactsWeight) + (ran ? "" : " NOT-running") +
+                              (yielded ? "" : " NOT-yielded"));
+                }
+                Check(motiondriver::SetOverlayInputs(2, 1, false, false), "12d7h back to Pistol1H Ready");
                 mm::integ::PoseSnapshot sSettle;
                 (void)stepIdle(2, sSettle);
             }

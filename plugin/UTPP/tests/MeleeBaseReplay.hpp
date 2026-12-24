@@ -205,7 +205,7 @@ public:
             reinterpret_cast<float*>(records.data() + size_t(Find("Hips")) * integ::kGameBoneStride)[2] = aEngineHipsZOverride;
         integ::PoseSnapshot& s = *snap;
         s = integ::PoseSnapshot{};
-        s.weight = 1.0f;
+        s.weight = mmWeight;
         // the snapshot carries the MM pose of the lower bones only (the recording has 185 bones, a snapshot at most 80; the upper bones are
         // on the game pose in these windows - upperScale 0 - and a blend of the records with themselves changes nothing)
         s.numBones = uint32_t(lower.size() + upper.size());
@@ -244,7 +244,7 @@ public:
         integ::BlendIntoRecords(bones, uint32_t(nb), s, s.weight, keep);
 #ifdef UTPP_REPLAY_FULL_POSE
         // melee full pose (mm/MeleePose.cpp), after the blend and before the chest correction, as FkHook.cpp
-        utpp::meleepose::Apply(bones, uint32_t(nb), rig, s.lowerScale, ticks);
+        utpp::meleepose::Apply(bones, uint32_t(nb), rig, s.lowerScale, s.weight, ticks);
 #endif
         utpp::meleebase::Apply(bones, uint32_t(nb), rig, s.weight, s.upperScale, s.meleeAimWeight, s.meleeBase, ticks);
     }
@@ -268,6 +268,7 @@ public:
         return -1;
     }
     float lastKeep = 0.0f;
+    float mmWeight = 1.0f; // PoseSnapshot::weight of the next Step (below 1: the game takes the body over)
     int64_t ticks = 0;
 
 private:

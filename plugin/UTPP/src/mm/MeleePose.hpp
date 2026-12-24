@@ -676,6 +676,25 @@ inline float GuardIdleStep(GuardIdleState& aG, const State& aS, const PoseTables
     return w;
 }
 
+// The lower body of the local records as they are. False for a bad rig / record.
+inline bool ReadLower(const uint8_t* aBones, uint32_t aCount, const LowerRig& aRig, LowerPose& aOut)
+{
+    if (!aRig.ok || !aBones)
+        return false;
+    for (int k = 0; k < kLowerBones; ++k)
+    {
+        if (aRig.bone[k] < 0 || uint32_t(aRig.bone[k]) >= aCount)
+            return false;
+        const Xf l = aim::ReadLocal(aBones, uint32_t(aRig.bone[k]));
+        if (!math::IsFinite(l.q) || !math::IsFinite(l.p))
+            return false;
+        aOut.q[k] = math::QuatNormalize(l.q);
+        if (k == 0)
+            aOut.hips = l.p;
+    }
+    return true;
+}
+
 // Writes aPose into the local records with weight aW (rotations nlerp, Hips translation lerp). False (records untouched) for a bad
 // rig / record.
 inline bool WriteLower(uint8_t* aBones, uint32_t aCount, const LowerRig& aRig, const LowerPose& aPose, float aW)
@@ -776,6 +795,7 @@ struct BorderState
     float floorZ = 0.0f;    // lowest plant height (the ground in the parent frame of Hips)
     bool sawFull = false;   // the layer wrote at full weight since the borders started (aClipLegs)
     bool returning = false; // this call hands the legs back (aClipLegs: after a full-weight write, the weight below full or no write)
+    float prevFade = -1.0f; // full-body fade of the previous call (0 = no write, -1 = no call yet)
     FootState foot[2];
 };
 
@@ -1072,6 +1092,7 @@ inline bool BorderStep(BorderState& aS, uint8_t* aBones, uint32_t aCount, const 
         aS.sawFull = true;
     }
     aS.returning = aClipLegs && aS.sawFull && (!aWriting || !((aFade >= 0.0f ? aFade : aWeight) >= 0.999f));
+    const float fadeNow = aFade >= 0.0f ? aFade : aWeight;
     // Hips height
     const bool fading = !aWriting || !(aWeight >= 0.999f);
     float outZ;
@@ -1296,6 +1317,10 @@ inline bool BorderStep(BorderState& aS, uint8_t* aBones, uint32_t aCount, const 
             // release fades the foot in kReleaseSeconds, which turned a 20 deg knee plane at ~350 deg/s on a recorded hand-back
             if (f.clipTh > 1e-3f && dt > 0.0f)
                 k = std::fmax(k, f.clipK - kClipKneeRate * dt / f.clipTh);
+            // the fade rises again (the next strike starts during the hand-back): the kept leg of the last strike leaves with the rest of
+            // the fade, so nothing of it is left to drop on the call that reaches the full weight
+            if (aWriting && aS.prevFade >= 0.0f && fadeNow > aS.prevFade)
+                k = std::fmin(k, f.clipK * (1.0f - fadeNow) / std::fmax(1.0f - aS.prevFade, 1e-3f));
             f.clipK = std::fmin(f.clipK, k);
         }
         // IK whenever the shown ankle is not on the target (also a free foot under a Hips height offset) or the return keeps the clip's leg
@@ -1351,6 +1376,7 @@ inline bool BorderStep(BorderState& aS, uint8_t* aBones, uint32_t aCount, const 
             anyCorrection = true;
     }
     aS.writing = aWriting;
+    aS.prevFade = fadeNow;
     info.active = true;
     if (!aWriting && (!anyCorrection || aS.tail >= kTailSeconds))
         aS = BorderState{}; // done: the next call shows the incoming pose unchanged

@@ -206,6 +206,10 @@ int main()
         check(a::BodyMatches(true,a::kBodyWoman,s.bodyType)&&!a::BodyMatches(true,a::kBodyMan,s.bodyType),"host publish, body changed to woman: only the woman bundle is admitted");
         s.source=gi::kPoseSourceDriver;s.bodyType=a::kBodyMan;gi::StampHostIdentity(s);
         check(s.bodyType==a::kBodyWoman&&s.source==gi::kPoseSourceHost,"the stamp replaces the identity a reused snapshot kept from a driver pose");
+        s.traceAction=2;s.traceOverlay=1;s.traceAiming=1;s.traceClip=7;s.reloadContactsEligible=s.reloadAuthoredClip=true;s.reloadContactsWeight=0.9f;
+        gi::StampHostIdentity(s);
+        check(s.traceAction==0&&s.traceAiming==0&&s.traceClip==-1&&!s.reloadContactsEligible&&!s.reloadAuthoredClip&&s.reloadContactsWeight==0.0f&&
+              s.traceOverlay==1,"the stamp drops the weapon action and the reload correction of an earlier driver pose, the weapon overlay stays");
         gi::SetKnownBody(2);gi::StampHostIdentity(s);
         check(s.bodyType==a::kBodyNone&&!a::BodyMatches(true,a::kBodyMan,s.bodyType)&&!a::BodyMatches(true,a::kBodyWoman,s.bodyType),
               "an invalid reported body is unknown (-1): no bundle admitted");

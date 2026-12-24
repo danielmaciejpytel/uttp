@@ -32,7 +32,34 @@ owner='player/weapon1';hooks.OnForcedExit({},nil,iface);check(not M.state.active
 M.Handle('sample',{},iface);check(#calls==2) -- no late reentry
 hooks.OnEnter({},nil,iface);check(M.state.active and #calls==3 and not calls[3][2])
 o.tpp=false;events.onUpdate(.01);check(not M.state.active and not calls[#calls][1]);o.tpp=true;M.Handle('sample',{},iface);check(not M.state.active)
-hooks.OnEnter({},nil,iface);check(M.state.active);events.onUpdate(.26);check(not M.state.active)
+hooks.OnEnter({},nil,iface);check(M.state.active);for _=1,3 do events.onUpdate(.1) end;check(not M.state.active)
+hooks.OnEnter({},nil,iface);events.onUpdate(.26);check(M.state.active) -- one long frame is no missing native update
+events.onUpdate(.1);events.onUpdate(.1);check(not M.state.active)
+-- A pause holds the episode: the native callbacks stand still, onUpdate does not.
+do
+ local paused=true
+ M.api.paused=function()return paused end
+ hooks.OnEnter({},nil,iface)
+ local before=#calls
+ for _=1,20 do events.onUpdate(.1) end
+ check(M.state.active and #calls==before and M.age==0)
+ paused=false;events.onUpdate(.1);check(M.state.active)
+ for _=1,2 do events.onUpdate(.1) end;check(not M.state.active)
+ -- ... and the rest of the clip after the native exit as well
+ hooks.OnEnter({},nil,iface);hooks.OnExit({},nil,iface)
+ local tail=M.exitTail
+ paused=true;for _=1,50 do events.onUpdate(.1) end;check(M.state.active and M.exitTail==tail and tail>0)
+ paused=false;events.onUpdate(tail+.01);check(not M.state.active)
+ M.api.paused=nil
+end
+-- A rejected episode is not read again on every native update.
+do
+ local reads=0;local kept=M.api.snapshot
+ M.api.snapshot=function(...)reads=reads+1;return kept(...)end
+ o.tpp=false;hooks.OnEnter({},nil,iface);check(not M.state.active and reads==1)
+ for _=1,5 do hooks.OnUpdate({},.1,nil,iface) end;check(reads==1 and not M.state.active)
+ o.tpp=true;M.api.snapshot=kept
+end
 hooks.OnEnter({},nil,iface);check(M.state.active);readFail=true;events.onUpdate(.01);check(not M.state.active);readFail=false
 fail=true;hooks.OnEnter({},nil,iface);check(not M.state.active and M.pendingClear);fail=false;events.onUpdate(.01);check(not M.pendingClear and not calls[#calls][1])
 hooks.OnEnter({},nil,iface);check(M.state.active);M.SetBundleReady(false);check(not M.state.active and not calls[#calls][1])
