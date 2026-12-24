@@ -3818,9 +3818,12 @@ void RecordBarrelProbeLocked(const motionpose::OverlayFrameInputs& aIn, const mo
 const slide_deroll::Bones& DeRollBonesLocked(const Bundle& aB);
 motionpose::OverlayFrameInputs FrameInputsLocked(const Bundle& b, const motion::ChooserState& cs, const adapter::MotionFeed& f, float dt)
 {
-    const bool reloadDomain = (g_weaponAction == 2 || g_weaponAction == 0) && !g_release &&
-        reload_contacts_runtime::ReloadContactsOverlay(g_pose) && f.haveWeapon && f.weaponDrawn && !g_trav.active &&
+    // A shot while the correction of the reload before it is still shown is a hand-back tail like action 0: the correction falls with the
+    // reload envelope instead of ending in one frame under the game's reload arms. A shot alone never starts one (the fade is at 0).
+    const bool reloadHands = (g_weaponAction == 2 || g_weaponAction == 0 || (g_weaponAction == 8 && g_reloadContactFade.Active())) &&
+        !g_release && reload_contacts_runtime::ReloadContactsOverlay(g_pose) && f.haveWeapon && f.weaponDrawn &&
         !DualWieldNow(); // pistols + rifle; not with two weapons (the contacts follow the right weapon's magazine only)
+    const bool reloadDomain = reloadHands && !g_trav.active;
     // The episode latches this on the reload edge, so it reads the PSM stance of the feed (ChooserState::stanceRaw), not the 0.15 s
     // debounced cs.stance: a stance change shorter than the filter before the edge would otherwise decide the whole reload.
 #if defined(UTPP_RELOAD_EPISODE_STANCE_MUTATION) && UTPP_RELOAD_EPISODE_STANCE_MUTATION == 1
@@ -3853,10 +3856,12 @@ motionpose::OverlayFrameInputs FrameInputsLocked(const Bundle& b, const motion::
         reloadDomain && !rifleOverlay && reload_contacts_runtime::OwnerCorrectsPistols(), allowedBefore,
         cs.stanceRaw == 0 && cs.movementMode == 0 && !(b.map.slideActive || adapter::PsmSlide(f.psmDetailed)), g_reloadContactFade.weight,
         g_reloadContactEpisode.edgeFrame);
-    const bool allowStationaryCorrection = allowedBefore || groundKeep;
-    g_reloadContactFade.Step(dt, g_reloadUpperWeight, allowStationaryCorrection, reloadDomain, true);
+    const bool allowStationaryCorrection = (allowedBefore || groundKeep) && reloadDomain;
+    // A vault or climb ends the episode, but a correction that is shown withdraws over the fade's .2 s.
+    const bool correctionDomain = reloadDomain || (reloadHands && g_reloadContactFade.Active());
+    g_reloadContactFade.Step(dt, g_reloadUpperWeight, allowStationaryCorrection, correctionDomain, true);
     // Perspective permission is independently checked before Capture and immediately before Finish.
-    g_reloadContactsEligible = reloadDomain && g_reloadContactFade.Active();
+    g_reloadContactsEligible = correctionDomain && g_reloadContactFade.Active();
     g_gripProbe.supplied = g_gripProbe.applied = g_gripProbe.clamped = false;
     g_gripProbe.error = 0.0f;
     g_gripProbe.source = 0; g_gripProbe.weaponShift = 0.0f;
@@ -7886,6 +7891,16 @@ bool HandoverLocked(integ::PoseSnapshot& aSnap)
         return false;
     if (!BlendFromHeld(aSnap, g_lastSnap, g_hoLeft))
         return false;
+    // A reload correction that was shown leaves with the held pose (the host publish itself carries none, integ::StampHostIdentity).
+    const float left = std::clamp(g_hoLeft / motionhost::kDefaultHardOutTime, 0.0f, 1.0f);
+    if (g_lastSnap.reloadContactsEligible && g_lastSnap.reloadContactsWeight * left > 0.0f)
+    {
+        aSnap.traceAction = g_lastSnap.traceAction;
+        aSnap.traceOverlay = g_lastSnap.traceOverlay;
+        aSnap.reloadContactsEligible = true;
+        aSnap.reloadAuthoredClip = g_lastSnap.reloadAuthoredClip;
+        aSnap.reloadContactsWeight = g_lastSnap.reloadContactsWeight * left;
+    }
     ++g_handoverFrames;
     return true;
 }
@@ -8159,7 +8174,7 @@ bool ApplyLocked(integ::PoseSnapshot& aSnap)
     aSnap.bodyType = b.body == Body::Woman ? kBodyWoman : kBodyMan;
     aSnap.source = integ::kPoseSourceDriver;
     aSnap.traceAction = g_weaponAction;
-    aSnap.reloadContactsEligible = g_reloadContactsEligible && (g_weaponAction == 2 || g_weaponAction == 0);
+    aSnap.reloadContactsEligible = g_reloadContactsEligible;
     aSnap.reloadAuthoredClip = aSnap.reloadContactsEligible && g_authoredReload;
     aSnap.reloadContactsWeight = aSnap.reloadContactsEligible ?
         (g_authoredReload ? reload_contacts_runtime::AuthoredFadeWeight(g_reloadContactFade.weight)

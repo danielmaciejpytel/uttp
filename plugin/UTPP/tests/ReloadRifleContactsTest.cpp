@@ -444,6 +444,33 @@ int main(int argc,char** argv)
                 Check(ok2 && fromBase<0.02f,"new episode within .25s of the last: the followers start from the baseline again");
                 (void)dtf;
             }
+            // The driver ends an episode by eligibility: after the last frame above weight 0 come frames without a correction
+            // (ObservePublished only), never a frame with weight 0. The next reload, 0.1 s or 5 s later, starts from the published pose again,
+            // with its lag at full strength (the first frame does not show the part of the target a reduced follow scale would let through).
+            for(const int gapFrames : {6,300})
+            {
+                const int64_t tk=166667;
+                rt::Continuity ex;ov::Pose out;native_reload_contacts::Result r;bool okAll=true;
+                const auto observe=[&](int k){
+                    integ::PoseSnapshot os=snap;os.traceOverlay=int(ov::PoseOverlay::Rifle);os.reloadContactsEligible=false;os.reloadContactsWeight=0.0f;
+                    std::vector<unsigned char> rec;Records(*base,rec);
+                    rt::ObservePublished(prepared,os,rec.data(),sk.n,ex,int64_t(90000000)+int64_t(k)*tk);};
+                float first[2]={9.0f,9.0f};int k=0;
+                for(int episode=0;episode<2;++episode)
+                {
+                    for(int i=0;i<gapFrames;++i,++k)observe(k);
+                    for(int i=0;i<30;++i,++k) // entry .12 s, hold, exit .2 s down to 1/12
+                    {
+                        const float wk=i<18 ? std::min(1.0f,0.6f+0.135f*float(i)) : 1.0f-float(i-17)/13.0f;
+                        okAll=finish(int(ov::PoseOverlay::Rifle),*d1,wk,out,r,&ex,int64_t(90000000)+int64_t(k)*tk,uint64_t(7000+k)) && r.ok && okAll;
+                        if(i==0)first[episode]=gik::Len(inSpine3(out,rig.weaponRight)-inSpine3(*base,rig.weaponRight));
+                    }
+                }
+                std::printf("  episode ended by eligibility, next one after %d frames: first frame weapon %.4fm / %.4fm from the baseline, all ok %d\n",
+                            gapFrames,first[0],first[1],int(okAll));
+                Check(okAll && first[0]<0.02f && std::fabs(first[1]-first[0])<1.0e-4f,
+                      "episode ended by eligibility: the next reload starts from the published pose like the first one");
+            }
         }
         // Left hand at the weapon: after a snap to a hand that rests at the grip the lag is gone in a few frames (contact catch-up, mutation 16).
         {

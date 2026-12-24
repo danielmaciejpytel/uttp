@@ -288,8 +288,7 @@ enum class HookOwner : uint8_t { FK, Mapping };
 // Overlays whose game-clip reloads get the contact correction under the FK owner. A family is listed only when its offline
 // replay keeps the reload under the anatomy limits on both bodies; every other overlay keeps the game's reload arms. Build switch
 // UTPP_RELOAD_FK_OWNER_RIFLE=1 lists the Rifle overlay. Off by default: on recorded rifle reloads the correction adds single-frame
-// arm steps at some entries and exits (one cause: a shot right after the reload leaves the reload domain and the correction fade
-// resets to zero within one frame), and the male body has not been measured.
+// arm steps at some entries and exits, and the male body has not been measured.
 #if defined(UTPP_RELOAD_FK_OWNER_RIFLE) && UTPP_RELOAD_FK_OWNER_RIFLE==1
 inline constexpr bool kFkOwnerRifle=true;
 #else
@@ -1086,10 +1085,16 @@ struct LeftArmState
         return followScale;
     }
     // x: the hand in the weapon frame of the blended target; start: where an episode begins (the baseline hand in the weapon frame of the MM pose).
+    // A new episode also starts the follow scale anew (FollowScale runs after this call and would find the hand state fresh already).
     math::Vec3 StepHand(math::Vec3 x,math::Vec3 start,uint64_t rigId,int64_t ticks,int64_t tps,float catchUp=kLeftHandCatchUpPerS,
                        float maxSpeed=kLeftHandMaxSpeedMps,float maxAccel=kLeftHandMaxAccelMps2,float contactRadius=0.0f)
     {
-        if(Stale(handValid,handRig,handTicks,rigId,ticks,tps)){handValid=true;handRig=rigId;handTicks=ticks;hand=start;vel={};lag=hand-x;xPrev=x;return x+lag;}
+        if(Stale(handValid,handRig,handTicks,rigId,ticks,tps))
+        {
+            handValid=true;handRig=rigId;handTicks=ticks;hand=start;vel={};lag=hand-x;xPrev=x;
+            prevWeight=0.0f;followScale=1.0f;fallStart=1.0f;falling=false;weightTicks=0;
+            return x+lag;
+        }
         // A second call within one tick (place() re-runs with a lowered correction weight, a different target) keeps the LAG of the first one,
         // not its absolute position.
         if(ticks==handTicks)return x+lag;
@@ -1418,13 +1423,13 @@ inline bool Read(const Prepared& p,const uint8_t* records,ov::Pose& out)
     return true;
 }
 // eligible is an explicit SAME snapshot policy: fully weighted TPP, stationary,
-// drawn pistol reload OR its explicit action0 fade tail; caller checks perspective before
-// Finish. No native ADS, camera, release-tail or other weapon policy is changed.
+// drawn pistol reload OR its explicit fade tail (action 0, or 8 when a shot follows the reload);
+// caller checks perspective before Finish. No native ADS, camera, release-tail or other weapon policy is changed.
 inline bool Capture(const Prepared& p,const integ::PoseSnapshot& s,
                     uint8_t* records,uint32_t count,bool eligible,Cycle& cycle)
 {
     cycle.valid=false;
-    if(!eligible || !records || (s.traceAction!=2 && s.traceAction!=0) || !std::isfinite(s.weight) ||
+    if(!eligible || !records || (s.traceAction!=2 && s.traceAction!=0 && s.traceAction!=8) || !std::isfinite(s.weight) ||
        s.weight<1-ov::kZeroWeight || !Valid(p,s,count) || !Read(p,records,cycle.native))return false;
     cycle.records=records;cycle.count=count;cycle.sequence=s.sequence;cycle.rig=s.rig;
     cycle.valid=true;return true;
@@ -2041,8 +2046,12 @@ struct Continuity
 inline Continuity g_continuity;
 // FkHook, rifle out and no correction this frame (not eligible): remember the published weapon / left hand for the start of the next episode.
 // Read-only (the records are never written), no allocation; the caller holds the ContinuityLock.
+// The driver ends an episode by eligibility, it never publishes an eligible frame with weight 0: the followers and the swivel are reset
+// here (as FinishCore does at weight 0), so a reload right after the previous one starts from the baseline as well.
 inline void ObservePublished(const Prepared& p,const integ::PoseSnapshot& s,const uint8_t* records,uint32_t count,Continuity& c,int64_t ticks)
 {
+    if(kResetFollowersAtZero){c.leftArm.Reset();c.weaponFollow.Reset();}
+    c.swivel.Reset();
     if(!kStartFromPreviousFrame || ticks<=0 || !records || !Valid(p,s,count))return;
     ov::Pose pose;
     if(!Read(p,records,pose))return;

@@ -35,9 +35,11 @@ void SetGuardLegs(bool aOn);
 std::string Status();
 
 // FK detour, right after the MM blend (before the gun aim offset and the chest correction). aLowerScale = PoseSnapshot::lowerScale
-// (1 - the melee full-body fade: the standing gate and its fades). Writes Hips / Spine / legs of the matched clip; tells the chest
-// correction of the same call its share (MeleeBaseRuntime.hpp SetFullPoseShare). No allocation, no locks, no logging.
-void Apply(uint8_t* aBones, uint32_t aCount, void* aRig, float aLowerScale, int64_t aNowTicks);
+// (1 - the melee full-body fade: the standing gate and its fades). aMMWeight = PoseSnapshot::weight: below 1 (the game takes the body
+// over, or gives it back) the lower body returns to the incoming records by the rest, so the layer comes and goes with the MM pose.
+// Writes Hips / Spine / legs of the matched clip; tells the chest correction of the same call its share (MeleeBaseRuntime.hpp
+// SetFullPoseShare; that layer scales by the weight itself). No allocation, no locks, no logging.
+void Apply(uint8_t* aBones, uint32_t aCount, void* aRig, float aLowerScale, float aMMWeight, int64_t aNowTicks);
 
 // FK detour, FIRST melee step of the call (before the lower-body keep, the key capture and the MM blend read the engine pose): the
 // reference pose guard (mm/MeleePoseGuard.hpp). aMeleeWeight = PoseSnapshot::meleeAimWeight (0 = melee mask reason off: nothing is

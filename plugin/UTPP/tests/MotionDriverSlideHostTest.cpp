@@ -399,6 +399,72 @@ MeleeRun MeleeScenario()
     return r;
 }
 
+// Melee in the air with the driver running: the fists guard ends at take-off and its upper mask fades out during the flight (it does not
+// stand still until the landing), and a jump attack raises the mask, with or without a guard before it.
+struct MeleeAirRun
+{
+    float guardBefore = -1.0f, guardAir10 = -1.0f, guardAirEnd = -1.0f, guardLanded = -1.0f;
+    float strikeBefore = -1.0f, strikeEnd = -1.0f, strikeUpper = -1.0f, afterStrike = -1.0f;
+    float strikeGuard = -1.0f; // PoseSnapshot::meleeGuardMaskWeight in the jump attack
+    float maxStep = 0.0f, minWeight = 9.0f; // largest mask change per feed, smallest pose weight in the flights
+    int stepped = 0, airFeeds = 0;
+};
+
+MeleeAirRun MeleeAirScenario()
+{
+    MeleeAirRun r;
+    motionhost::FeedInput f;
+    f.dt = 1.0f / 60.0f;
+    f.tppActive = true;
+    f.haveAir = true;
+    const auto state = [](int aState) { return static_cast<uint32_t>(aState + 1) << mm::integ::kPsmMeleeStateShift; };
+    float last = -1.0f;
+    mm::integ::PoseSnapshot snap;
+    auto feed = [&](bool aAir, uint32_t aPsm) {
+        f.onGround = !aAir;
+        f.distToGround = aAir ? 2.0f : -2.0f;
+        f.velWorld[2] = aAir ? -2.0f : 0.0f;
+        f.locoState = aAir ? 0 : 1;
+        f.psmBlock = aPsm | (aAir ? (mm::integ::kPsmDetailed | (15u << mm::integ::kPsmDetailShift)) : 0u); // 14 = fall
+        motiondriver::FeedAirFromInput(f);
+        g_log.stepResult = false;
+        motionhost::Feed(f);
+        const float mask = std::strtof(StatusField(motionhost::MeleeFullBodyStatus(), " mask=").c_str(), nullptr);
+        if (aAir)
+        {
+            ++r.airFeeds;
+            r.stepped += g_log.stepResult ? 1 : 0;
+            if (g_mmPose.Read(snap)) r.minWeight = std::min(r.minWeight, snap.weight);
+        }
+        if (last >= 0.0f) r.maxStep = std::max(r.maxStep, std::fabs(mask - last));
+        return last = mask;
+    };
+    const uint32_t idle = state(2), notReady = state(0), jumpAttack = mm::integ::kPsmMeleeAttack | state(18);
+    motiondriver::SetOverlayInputs(5, 0, false, false); // PoseOverlay::Game
+    motionhost::SetMeleeGuard(true);
+    motionhost::SetMeleeGuardSetting(true);
+    for (int i = 0; i < 60; ++i) r.guardBefore = feed(false, idle);
+    for (int i = 0; i < 60; ++i)
+    {
+        const float m = feed(true, idle);
+        if (i == 29) r.guardAir10 = m; // the guard's own air grace, then the quick fade
+        r.guardAirEnd = m;
+    }
+    for (int i = 0; i < 60; ++i) r.guardLanded = feed(false, idle);
+    motionhost::SetMeleeGuardSetting(false);
+    motionhost::SetMeleeGuard(false);
+    for (int i = 0; i < 60; ++i) feed(false, idle);
+    // a weapon without the guard: jump, strike in the air, idle again
+    for (int i = 0; i < 10; ++i) r.strikeBefore = feed(true, idle);
+    for (int i = 0; i < 30; ++i) r.strikeEnd = feed(true, jumpAttack);
+    r.strikeUpper = snap.upperScale;
+    r.strikeGuard = snap.meleeGuardMaskWeight;
+    for (int i = 0; i < 60; ++i) r.afterStrike = feed(true, idle);
+    for (int i = 0; i < 60; ++i) feed(false, notReady);
+    motiondriver::SetOverlayInputs(0, 0, false, false);
+    return r;
+}
+
 // Review (A): a jump into a climb. The leg layer of the weapon pose still composes over the traversal montage (overlayWeight 1), so
 // the air weight must hand over like a landing (hold 0.15 s, fall 0.25 s) and not be reset on the first montage frame (a one-frame
 // pop of the legs from the clip to the weapon stance). The first montage of the version 2 traversal file that is a climb (FrontLedge
@@ -728,6 +794,28 @@ int main(int argc, char** argv)
               "melee guard get-up: guard and full body are off at the end of the get-up", m.ragHostEnd.substr(0, 200));
         Check(m.ragSettleFeeds >= 10 && m.ragSettleFeeds <= 40 && StatusField(m.ragHostBack, "guardWant=") == "1",
               "melee guard get-up: after the get-up and a short settle the guard engages again", rg);
+    }
+
+    // melee in the air: the guard's mask fades out in the flight, a jump attack is drawn
+    {
+        const MeleeAirRun a = MeleeAirScenario();
+        char ad[320];
+        std::snprintf(ad, sizeof ad, "guard mask %.2f -> flight feed 30 %.2f, end %.2f, landed %.2f | strike mask %.2f -> %.2f (upperScale %.2f), "
+                                     "after it %.2f | max step %.3f, min weight %.2f, driver steps %d / %d",
+                      static_cast<double>(a.guardBefore), static_cast<double>(a.guardAir10), static_cast<double>(a.guardAirEnd),
+                      static_cast<double>(a.guardLanded), static_cast<double>(a.strikeBefore), static_cast<double>(a.strikeEnd),
+                      static_cast<double>(a.strikeUpper), static_cast<double>(a.afterStrike), static_cast<double>(a.maxStep),
+                      static_cast<double>(a.minWeight), a.stepped, a.airFeeds);
+        std::printf("INFO melee air: %s\n", ad);
+        Check(a.stepped == a.airFeeds && a.minWeight >= 0.999f, "melee air: the driver keeps V for the whole flight", ad);
+        Check(a.guardBefore >= 0.999f && a.guardAir10 <= 0.001f && a.guardAirEnd <= 0.001f && a.guardLanded >= 0.999f,
+              "melee air: the guard's upper mask fades out in the flight and comes back after the landing", ad);
+        Check(a.strikeBefore <= 0.001f && a.strikeEnd >= 0.999f && a.strikeUpper <= 0.001f,
+              "melee air: a jump attack shows the game's upper body", ad);
+        Check(a.strikeGuard >= 0.999f, "melee air: the reference pose guard runs while a jump attack shows the game's upper body",
+              std::to_string(a.strikeGuard));
+        Check(a.afterStrike <= 0.001f, "melee air: the mask of a jump attack fades out in the air after the strike", ad);
+        Check(a.maxStep <= 0.18f, "melee air: the mask never jumps", ad); // 0.15 s smoothstep at 60 Hz: 1.5 / 9 per feed
     }
 
     // review (A): a jump into a climb hands the weight over like a landing, without a reset on the first montage frame

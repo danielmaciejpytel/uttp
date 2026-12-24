@@ -105,9 +105,7 @@ std::atomic<uint64_t> g_girdleHeld{0}, g_girdlePassed{0};
 
 void GuardReset()
 {
-    while (g_guardBusy.test_and_set(std::memory_order_acquire))
-    {
-    }
+    utpp::meleebase::TakeForReset(g_guardBusy);
     g_guard.have = false;
     g_guard.held = 0;
     g_guard.ticks = 0;
@@ -141,9 +139,7 @@ constexpr int32_t kMeleeIdle = 2; // PSM melee weapon Idle (the guard between st
 
 void HardReset()
 {
-    while (g_busy.test_and_set(std::memory_order_acquire))
-    {
-    }
+    utpp::meleebase::TakeForReset(g_busy);
     g_state = core::State{};
     g_guardIdle = core::GuardIdleState{};
     g_upper = core::SwitchBlendState{};
@@ -286,8 +282,8 @@ void BorderKnee(uint8_t* aBones, uint32_t aCount, const core::LowerRig& aRig, co
 }
 
 // Borders after the layer stopped writing (the incoming pose of the following calls): a planted foot steps to it or is released, the
-// Hips height offset decays. Ends by itself (BorderState::active = false).
-void BorderTail(uint8_t* aBones, uint32_t aCount, void* aRig, int64_t aNowTicks)
+// Hips height offset decays. Ends by itself (BorderState::active = false). aMMWeight: see Apply.
+void BorderTail(uint8_t* aBones, uint32_t aCount, void* aRig, float aMMWeight, int64_t aNowTicks)
 {
     if (!g_borderActive.load(std::memory_order_relaxed) || !aBones)
         return;
@@ -307,9 +303,13 @@ void BorderTail(uint8_t* aBones, uint32_t aCount, void* aRig, int64_t aNowTicks)
     core::BorderInfo bi;
     core::LowerModel ref;
     const bool haveRef = core::ComputeLowerModel(aBones, aCount, rm.lower, ref);
+    core::LowerPose incoming;
+    const bool ease = aMMWeight < 1.0f && core::ReadLower(aBones, aCount, rm.lower, incoming);
     core::BorderStep(g_border, aBones, aCount, rm.lower, nullptr, false, 0.0f, dt, &bi,
                      g_capsuleSpeed.load(std::memory_order_relaxed) > core::kCapsuleMoveSpeed);
     BorderKnee(aBones, aCount, rm.lower, haveRef ? &ref : nullptr, dt);
+    if (ease)
+        core::WriteLower(aBones, aCount, rm.lower, incoming, 1.0f - aMMWeight);
     g_tailCalls.fetch_add(1, std::memory_order_relaxed);
     if (bi.planted > 0)
         g_planted.fetch_add(1, std::memory_order_relaxed);
@@ -329,7 +329,7 @@ void SetEnabled(bool aOn) { g_enabled.store(aOn, std::memory_order_relaxed); }
 void SetSwitchBlend(bool aOn) { g_switchBlend.store(aOn, std::memory_order_relaxed); }
 void SetGuardLegs(bool aOn) { g_guardLegs.store(aOn, std::memory_order_relaxed); }
 
-void Apply(uint8_t* aBones, uint32_t aCount, void* aRig, float aLowerScale, int64_t aNowTicks)
+void Apply(uint8_t* aBones, uint32_t aCount, void* aRig, float aLowerScale, float aMMWeight, int64_t aNowTicks)
 {
     utpp::meleebase::SetFullPoseShare(0.0f);
     const float fade = std::isfinite(aLowerScale) ? 1.0f - aim::Clampf(aLowerScale, 0.0f, 1.0f) : 0.0f;
@@ -344,7 +344,7 @@ void Apply(uint8_t* aBones, uint32_t aCount, void* aRig, float aLowerScale, int6
             g_busy.clear(std::memory_order_release);
         }
         if (g_rigOk.load(std::memory_order_acquire))
-            BorderTail(aBones, aCount, aRig, aNowTicks);
+            BorderTail(aBones, aCount, aRig, aMMWeight, aNowTicks);
         return;
     }
     LARGE_INTEGER start;
@@ -371,7 +371,7 @@ void Apply(uint8_t* aBones, uint32_t aCount, void* aRig, float aLowerScale, int6
         if (g_last.Read(lw) && lw.ticks != 0 && Age(aNowTicks, lw.ticks) <= 0.05f && lw.weight > 0.0f)
         {
             const float w = lw.weight * fade;
-            if (core::WriteLower(aBones, aCount, rm.lower, lw.pose, w))
+            if (core::WriteLower(aBones, aCount, rm.lower, lw.pose, aMMWeight < 1.0f ? w * aMMWeight : w))
                 utpp::meleebase::SetFullPoseShare(w * lw.clipShare);
         }
         return;
@@ -413,6 +413,8 @@ void Apply(uint8_t* aBones, uint32_t aCount, void* aRig, float aLowerScale, int6
     g_lastIdle.store(idleW, std::memory_order_relaxed);
     // the full-body fade multiplies the write (the state keeps easing on its own timeline)
     const float wEff = w * fade;
+    core::LowerPose incoming; // the records before the layer's first write: the pose it hands back while the MM weight is below 1
+    const bool ease = aMMWeight < 1.0f && core::ReadLower(aBones, aCount, rm.lower, incoming);
     core::LowerModel pre;
     const bool havePre = (wEff > 0.0f || guardHold) && !g_border.active && core::ComputeLowerModel(aBones, aCount, rm.lower, pre);
     bool wrote = false;
@@ -455,6 +457,8 @@ void Apply(uint8_t* aBones, uint32_t aCount, void* aRig, float aLowerScale, int6
         }
         g_borderActive.store(g_border.active, std::memory_order_relaxed);
     }
+    if (ease)
+        core::WriteLower(aBones, aCount, rm.lower, incoming, 1.0f - aMMWeight);
     // switch blend (developer option): a hard cut of the game at a clip switch becomes a short blend of the arms and the spine above
     if (g_switchBlend.load(std::memory_order_relaxed))
         core::SwitchBlendStep(g_upper, aBones, aCount, rm.upper, si.relocked && clipBefore >= 0, dt);

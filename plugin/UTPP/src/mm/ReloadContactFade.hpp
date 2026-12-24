@@ -366,8 +366,8 @@ struct GroundMoveKeep
         return latched;
     }
 };
-// Clavicles of a reload that began moving after its episode ended early (a shot or any other loss of the reload domain resets the
-// episode, the keep and the correction in one frame while the reload upper weight still falls over .2 s): the clavicle bits would come
+// Clavicles of a reload that began moving after its episode ended early (a loss of the reload domain, e.g. a vault, resets the
+// episode and the keep in one frame while the reload upper weight still falls over .2 s): the clavicle bits would come
 // back at once and step the girdle by (upper weight) x (game - own clavicles), 14 cm in the recorded walking reload. The hold keeps them
 // on V's pose until the reload handback ends. Only for an edge latch (GroundMoveKeep::fromEdge): a keep that latched in a reload begun
 // standing returns its bits as before. A new episode or a crouch / air / slide close ends the hold. Mutation 3 turns it off.

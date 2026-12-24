@@ -337,7 +337,7 @@ uint32_t ApplyPoseSnapshot(void*, uint8_t* aDesc, uint8_t* bones, uint32_t aCoun
     // own Hips / Spine / legs, time-synchronised with it. After the blend (it replaces the engine base and the kept MM legs alike),
     // before the chest correction, which it scales down by its share.
     faultreport::Enter(faultreport::Layer::MeleePose);
-    utpp::meleepose::Apply(bones, aCount, reinterpret_cast<void*>(aMergedRig), snap.lowerScale, aNow);
+    utpp::meleepose::Apply(bones, aCount, reinterpret_cast<void*>(aMergedRig), snap.lowerScale, snap.weight, aNow);
     if (n)
     {
         g_hot.mmAppliedCalls.value.fetch_add(1, std::memory_order_relaxed);

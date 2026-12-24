@@ -887,6 +887,68 @@ void TestKneeHingeSynthetic()
     Check(sOn.hingeFrames == 0 && changed == 0, "KH-3 standing correction bit for bit the two-bone solve", changed);
 }
 
+// The next strike starts while the legs are still handed back from the last one: the fade falls from full for 0.2 s and rises again within
+// 0.15 s. Both strikes stand on the same ankles with the feet turned apart. The kept foot of the first strike leaves along the rising fade;
+// it must not be held until the fade is full and then drop in one call.
+void TestStrikeInHandBackSynthetic()
+{
+    using namespace kneehinge;
+    std::vector<uint64_t> hashes(kBones);
+    for (int i = 0; i < kBones; ++i)
+        hashes[size_t(i)] = integ::CNameHash(kNames[i]);
+    const meleepose::LowerRig rig = meleepose::ResolveLowerRig(hashes, std::span<const int16_t>(kParents, kBones));
+    const std::vector<uint8_t> base = MakePose(LegPose{0.92f, 6.5f, 13.0f, 0.0f});
+    const auto turned = [&](float aDeg) {
+        std::vector<uint8_t> b = base;
+        for (const uint32_t foot : {5u, 8u})
+        {
+            const aim::Xf l = aim::ReadLocal(b.data(), foot);
+            SetRec(b, foot, l.p, math::QuatNormalize(math::QuatMul(l.q, AxisAngle(0, 0, 1, aDeg))));
+        }
+        return b;
+    };
+    const std::vector<uint8_t> first = turned(40.0f), second = turned(-15.0f);
+    const float dt = 1.0f / 60.0f;
+    meleepose::BorderState bs;
+    meleepose::LowerModel pre;
+    const bool havePre = meleepose::ComputeLowerModel(base.data(), uint32_t(kBones), rig, pre);
+    math::Quat prev[2]{};
+    float progress = 1.0f, worst = 0.0f, atFull = 0.0f, ankle = 0.0f;
+    bool wasFull = true, handedBack = false;
+    for (int f = 0; f < 40; ++f)
+    {
+        const bool falling = f >= 10 && f < 22;
+        if (falling)
+            progress -= dt / 0.35f;
+        else if (f >= 22)
+            progress = std::fmin(1.0f, progress + dt / 0.15f);
+        const float w = progress * progress * (3.0f - 2.0f * progress);
+        std::vector<uint8_t> b = Lerp(base, f < 22 ? first : second, w);
+        meleepose::BorderStep(bs, b.data(), uint32_t(kBones), rig, havePre ? &pre : nullptr, true, w, dt, nullptr, false, true, true, w);
+        handedBack = handedBack || bs.returning;
+        meleepose::LowerModel m;
+        meleepose::ComputeLowerModel(b.data(), uint32_t(kBones), rig, m);
+        const bool full = w >= 0.999f;
+        for (int s = 0; s < 2; ++s)
+        {
+            const float turn = f > 0 ? math::QuatAngleBetween(prev[s], m.leg[s][2].q) * 57.29578f : 0.0f;
+            worst = std::fmax(worst, turn);
+            if (full && !wasFull)
+                atFull = std::fmax(atFull, turn);
+            const math::Vec3 d = m.leg[s][2].p - pre.leg[s][2].p;
+            ankle = std::fmax(ankle, std::sqrt(math::Dot(d, d)));
+            prev[s] = m.leg[s][2].q;
+        }
+        wasFull = full;
+    }
+    std::printf("strike in the hand-back: largest foot turn per call %.1f deg, on the call that reaches the full weight %.1f deg, ankles off %.2f mm\n",
+                worst, atFull, ankle * 1000.0f);
+    Check(handedBack, "strike in the hand-back: the setup hands the legs back between the strikes");
+    Check(atFull <= 6.0f, "strike in the hand-back: the kept foot does not drop when the next strike reaches the full weight (deg)", atFull);
+    Check(worst <= 25.0f, "strike in the hand-back: the feet turn over with the rising fade (deg per call)", worst);
+    Check(ankle <= 0.002f, "strike in the hand-back: the ankles stay on their plants (m)", ankle);
+}
+
 // ------------------------------------------------------------------------------------------------ knee guard of the borders (synthetic)
 //
 // BorderKneeGuard on the two-leg rig of the knee hinge tests: the right leg of the written pose turned about its hip-ankle axis (what a
@@ -2816,6 +2878,7 @@ int main(int aArgc, char** aArgv)
     TestGirdleHold();
     TestSwitchBlendSynthetic();
     TestKneeHingeSynthetic();
+    TestStrikeInHandBackSynthetic();
     TestBorderKneeGuardSynthetic();
     TestGuardRecorded(dir + "/melee_pose_guard_female.bin");
     // further recordings by magic: guard fixtures (e.g. a whole run cut with --all; reported, judged only for frames that must not change)
