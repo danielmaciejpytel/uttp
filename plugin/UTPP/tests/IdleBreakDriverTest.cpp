@@ -488,6 +488,46 @@ void CheckMore(const mm::motion::MotionDatabase& aDb, const std::string& aName, 
         motiondriver::SetIdleBreaks(0);
         motiondriver::SetIdleBreaksWeapon(1);
     }
+    // 8b. a hip shot (rifle drawn, breaks with every weapon) while a break plays: the break hands back on that feed, none starts during the
+    //     shot and the raised pose after it, and the wait for the next one counts from the end of that pose
+    {
+        motiondriver::SetIdleBreaks(1);
+        motiondriver::SetIdleBreaksWeapon(0);
+        motiondriver::SetIdleBreakSeed(5);
+        motiondriver::SetOverlayInputs(1, 1, false, false);
+        int breakAt = -1, shotAt = -1, handAt = -1, next = -1;
+        Script s;
+        s.idleS = 16.0f;
+        s.before = [&](int i, float, motionhost::FeedInput& f) {
+            f.psmBlock = mm::integ::kPsmWeaponKnown | mm::integ::kPsmWeaponDrawn;
+            if (breakAt >= 0 && i == breakAt + 30)
+            {
+                motiondriver::SetWeaponAction(8);
+                shotAt = i;
+            }
+            if (shotAt >= 0 && i == shotAt + 10)
+                motiondriver::SetWeaponAction(0);
+        };
+        s.after = [&](int i, float, const Tick& k) {
+            if (Ev(k, ib::Event::StartBreak) && breakAt < 0)
+                breakAt = i;
+            else if (Ev(k, ib::Event::StartBreak) && shotAt >= 0 && next < 0)
+                next = i;
+            if (shotAt >= 0 && handAt < 0 && Ev(k, ib::Event::Interrupt))
+                handAt = i;
+        };
+        Run(aRig, 60.0f, s);
+        char d[200];
+        std::snprintf(d, sizeof d, "break at feed %d, shot at %d, hand-back at %d, next break at %d", breakAt, shotAt, handAt, next);
+        std::printf("INFO %s hip shot during a break: %s\n", aName.c_str(), d);
+        // the raised pose stays at least 0.75 s after the shot, a break needs 3 s of quiet idle
+        Check(shotAt > 0 && handAt >= shotAt && handAt <= shotAt + 1 && next > shotAt + static_cast<int>((0.75f + 3.0f) * 60.0f),
+              aName + " a hip shot hands the break back and holds the next one off until the raised pose is over", d);
+        motiondriver::SetWeaponAction(0);
+        motiondriver::SetOverlayInputs(0, 0, false, false);
+        motiondriver::SetIdleBreaks(0);
+        motiondriver::SetIdleBreaksWeapon(1);
+    }
     // 9. aim yaw side (Relaxed stand rows v01 [-180, 10] and v08 [-10, 180]; the camera stands in for the aim target): the camera 90 deg to
     //    V's left (aim yaw -90 in the + = right convention) never picks v08, 90 deg to her right never picks v01
     {

@@ -3,6 +3,8 @@
 // Synthetic rigs: a 3-bone chain (FK known answer) and a 9-bone torso / arms / weapon rig with non-trivial rotations
 // (two-handed grip); the real player rig 0..28 (names + parents from the player skeleton listing)
 // for the bone resolution.
+#include <windows.h>
+
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -11,6 +13,7 @@
 #include <vector>
 
 #include "../src/mm/AimOffset.hpp"
+#include "../src/mm/AimOffsetRuntime.hpp"
 
 using namespace utpp::mm;
 using namespace utpp::mm::aim;
@@ -517,6 +520,79 @@ static void TestGuards()
     Expect("guard: defaults (nothing set) block", ComputeGuard(GuardInput{}) != 0);
 }
 
+// The runtime around the solver (AimOffset.cpp), in real time (the target and the feed carry their own clock): the end of an aim fades the
+// correction out over 0.2 s instead of ending it in one frame, an aim that returns meanwhile takes it up again, a closed gate (no
+// third person) ends it at once.
+static void TestRuntimeAimEnd()
+{
+    static int rig = 0;
+    std::vector<uint64_t> hashes;
+    for (const char* n : kTestNames)
+        hashes.push_back(integ::CNameHash(n));
+    utpp::aimofs::OnArmed(&rig, hashes, std::vector<int16_t>(kTestParents, kTestParents + kTestBones));
+    const Pose source = SourcePose();
+    const Vec3 at = TargetAt(12.0f, 0.0f, Params{});
+    const float target[3] = {at.x, at.y, at.z};
+    LARGE_INTEGER freq, start;
+    QueryPerformanceFrequency(&freq);
+    QueryPerformanceCounter(&start);
+    double last = 0.0;
+    float longest = 0.0f; // longest frame of a run: a run with a stall of the machine in it is measured again
+    // one 60 fps frame; returns the turn of the barrel against the source pose (deg) and the frame time (s)
+    const auto frame = [&](bool aAim, bool aTpp, float& aDt) {
+        LARGE_INTEGER now;
+        double t = 0.0;
+        do
+        {
+            QueryPerformanceCounter(&now);
+            t = static_cast<double>(now.QuadPart - start.QuadPart) / static_cast<double>(freq.QuadPart);
+        } while (t < last + 1.0 / 60.0);
+        aDt = static_cast<float>(t - last);
+        longest = std::fmax(longest, aDt);
+        last = t;
+        utpp::aimofs::OnFeed(aTpp, uint32_t((aAim ? integ::kPsmUpperBodyAim : 0) + 1) << integ::kPsmUpperShift);
+        utpp::aimofs::SetTarget(aAim, aAim, target);
+        QueryPerformanceCounter(&now);
+        Pose p = source;
+        utpp::aimofs::Apply(p.bytes.data(), p.count, &rig, 1.0f, 0.0f, now.QuadPart);
+        Xf m[kTestBones];
+        return Model(p, m) ? QuatAngleDeg(m[kWeapon].q, g_srcModel[kWeapon].q) : -1.0f;
+    };
+    float dt = 0.0f, full = 0.0f, prev = 0.0f, worst = 0.0f, low = 0.0f, goneAt = -1.0f;
+    // aims for 0.75 s, then 24 frames without the aim except from frame aReturn on
+    const auto run = [&](int aReturn) {
+        for (int attempt = 0; attempt < 5; ++attempt)
+        {
+            longest = worst = 0.0f;
+            goneAt = -1.0f;
+            for (int i = 0; i < 45; ++i)
+                full = frame(true, true, dt);
+            prev = low = full;
+            float since = 0.0f;
+            for (int i = 0; i < 24; ++i)
+            {
+                const float a = frame(i >= aReturn, true, dt);
+                since += dt;
+                worst = std::fmax(worst, std::fabs(a - prev) - full * dt / 0.2f);
+                low = std::fmin(low, a);
+                if (a < 0.01f && goneAt < 0.0f)
+                    goneAt = since;
+                prev = a;
+            }
+            if (longest < 0.04f)
+                return;
+        }
+    };
+    run(24);
+    Expect("runtime: the correction fades out after the aim (0.2 s), no one-frame end", full > 11.0f && worst < 0.5f && goneAt > 0.15f && goneAt < 0.25f,
+           Fmt("correction %.2f deg, step above the fade rate %.3f deg, gone after %.3f s", full, worst, goneAt));
+    run(5);
+    Expect("runtime: an aim that returns inside the fade takes the correction up again", worst < 0.5f && low < 0.9f * full && low > 0.2f * full && prev > 0.98f * full,
+           Fmt("lowest %.2f, at the end %.2f of %.2f deg, step above the fade rate %.3f deg", low, prev, full, worst));
+    Expect("runtime: without third person the correction ends at once", frame(false, false, dt) == 0.0f);
+    utpp::aimofs::OnDisarmed();
+}
+
 int main()
 {
     TestFk();
@@ -527,6 +603,7 @@ int main()
     TestSmoothing();
     TestNoOpAndFailClosed();
     TestGuards();
+    TestRuntimeAimEnd();
     std::printf("utpp_aimoffset_test: %d passed, %d failed\n", g_pass, g_fail);
     return g_fail == 0 ? 0 : 1;
 }

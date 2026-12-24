@@ -507,6 +507,10 @@ void GripChecks(Body& aB)
             // to the crossfade's first step (not to the pure quintic start); later steps to the quintic peak
             Check(mn.firstStep <= mo.firstStep + 0.001f, tag + ": first hand step with grip IK on no larger than off");
             Check(mn.maxStep <= 1.5f * qPeak * mo.d0 + 0.002f, tag + ": hand frame steps within the quintic peak with grip IK on");
+            // a pistol has no release path of its own: the left hand leaves the grip with the crossfaded hand curves, so it starts at
+            // the pace of the quintic (not with a jump on the switch frame)
+            if (c.from == ov::PoseOverlay::Pistol2H)
+                Check(mn.firstStep <= 1.5f * qFirst * mo.d0 + 0.002f, tag + ": first hand step within the quintic start");
         }
 }
 

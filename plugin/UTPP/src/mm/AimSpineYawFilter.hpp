@@ -310,8 +310,9 @@ private:
 // caller recomputes the root-relative angles from the smoothed world direction every frame (RootRelativeYawDeg), so a root turn is
 // compensated in the same frame and only camera motion is smoothed. Jumps of the world target (a step above AoJumpDeg(dt) in one
 // frame) are caught up at kAoYawRateDegPerSec / kAoPitchSlewDegPerSec, the band rule of AimSpineYawFilter applied to the world
-// target. A lost target holds the last world direction (the latch of AimSpineYawFilter fades it); the next live frame re-acquires
-// with a catch-up. dt <= 0 is a pass-through that keeps the state. The root-relative angles taken from it reach AimSpineYawFilter
+// target. A lost target holds the last world direction while the latch of AimSpineYawFilter fades it (kAoLatchMaxAgeSeconds); a live
+// frame within that time re-acquires with a catch-up, a later one starts on the target (nothing of the old direction is shown then).
+// dt <= 0 is a pass-through that keeps the state. The root-relative angles taken from it reach AimSpineYawFilter
 // marked world tracked: a recentred root (a reseed after a teleport) moves them at once, as the crosshair did not move.
 struct WorldAimTargetParams
 {
@@ -346,7 +347,13 @@ public:
         if (!live)
         {
             if (m_valid)
+            {
                 m_lost = true;
+                if (aDt > 0.0f && std::isfinite(aDt))
+                    m_lostAge += aDt;
+                if (m_lostAge >= kAoLatchMaxAgeSeconds)
+                    Reset(); // the latched aim offset has faded out: the next aim starts on its own target
+            }
             aYawDeg = m_yaw;
             aPitchDeg = m_pitch;
             return m_valid;
@@ -371,6 +378,7 @@ public:
         if (m_lost || std::fabs(dp) > jump)
             m_pitchSlew = true;
         m_lost = false;
+        m_lostAge = 0.0f;
         const float catchUpDt = std::min(aDt, kAoMaxCatchUpSeconds);
         const float k = aP.smoothHz > 0.0f ? 1.0f - std::exp(-aP.smoothHz * aDt) : 1.0f;
         if (m_yawSlew)
@@ -407,6 +415,7 @@ public:
 private:
     bool m_valid = false;
     bool m_lost = false;
+    float m_lostAge = 0.0f; // time without a live target
     bool m_yawSlew = false;
     bool m_pitchSlew = false;
     float m_yaw = 0.0f;

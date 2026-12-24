@@ -105,6 +105,29 @@ void WorldTargetTest()
     float hy = 0.0f, hp = 0.0f;
     Check(fj.Step(false, 0.0f, 0.0f, dt, p, hy, hp) && hy == wy, "world filter: a lost target holds the last direction");
     Check(fj.Step(true, -50.0f, 0.0f, 0.0f, p, hy, hp) && hy == wy, "world filter: dt 0 keeps the state");
+
+    // a target that comes back within the aim offset's latch time is caught up from the held direction; after a longer loss (the pose does
+    // not show the held direction any more) it is taken over at once, whatever the turn in between
+    for (int hz : {30, 60, 144})
+    {
+        const float d = 1.0f / static_cast<float>(hz);
+        for (const bool longLoss : {false, true})
+        {
+            mp::WorldAimTargetFilter fl;
+            for (int i = 0; i < hz; ++i)
+                fl.Step(true, 20.0f, 5.0f, d, p, hy, hp);
+            const float held = hy;
+            const float lostFor = longLoss ? 1.0f : 0.5f * mp::kAoLatchMaxAgeSeconds;
+            for (float t = 0.0f; t < lostFor; t += d)
+                fl.Step(false, 0.0f, 0.0f, d, p, hy, hp);
+            Check(fl.Step(true, -150.0f, -10.0f, d, p, hy, hp), "world filter: the returned target is live");
+            const float fromHeld = std::fabs(mp::WrapDeg180(hy - held)), toNew = std::fabs(mp::WrapDeg180(hy + 150.0f));
+            if (longLoss)
+                Check(toNew < 1e-3f && std::fabs(hp + 10.0f) < 1e-3f, "world filter: a target back after a long loss is taken over at once");
+            else
+                Check(fromHeld <= mp::kAoYawRateDegPerSec * d + 1e-3f, "world filter: a target back after a short loss is caught up at the AO rate");
+        }
+    }
 }
 
 // AimSpineYawFilter with world-tracked angles (the world aim target ran the jump band already): a step of the root-relative angles

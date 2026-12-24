@@ -1821,6 +1821,40 @@ static void TestBody(const char* aTag, const char* aDbPath, const char* aOvPath,
             Check(maxSpine <= 6.0f && maxHead <= 6.0f && endShare > 0.999f,
                   F("%s 7n: aim exit hand-over: Spine3 step %.2f, Head step %.2f deg/frame (<= 6), grid share %.3f at the end", aTag, maxSpine,
                     maxHead, endShare));
+            // the same with a target 40 deg below the level camera, the aim ending and starting: the pitch source changes with it and is
+            // followed at the catch-up rate, not in one frame
+            in.neutralAoYawDeg = 0.0f;
+            in.aimYawDeg = 0.0f;
+            in.aimPitchDeg = -40.0f;
+            for (const bool start : {false, true})
+            {
+                in.haveAim = !start;
+                in.machine.wantsToAim = !start;
+                for (int f = 0; f < 180; ++f)
+                    ev->Evaluate(dt, r, in, out.data(), n);
+                std::vector<math::Quat> qp;
+                mesh(out, qp);
+                in.haveAim = start;
+                in.machine.wantsToAim = start;
+                float pitchSpine = 0.0f, pitchHead = 0.0f;
+                for (int f = 0; f < 90; ++f)
+                {
+                    ev->Evaluate(dt, r, in, out.data(), n);
+                    mesh(out, qa);
+                    pitchSpine = std::max(pitchSpine, ov::AngleDeg(qp[sp3], qa[sp3]));
+                    pitchHead = std::max(pitchHead, ov::AngleDeg(qp[hd], qa[hd]));
+                    qp = qa;
+                }
+                std::printf("INFO AO7n %s aim %s, target 40 deg below the camera: max step per frame Spine3 %.2f, Head %.2f deg\n", aTag,
+                            start ? "start" : "exit", pitchSpine, pitchHead);
+                Check(pitchSpine <= 6.0f && pitchHead <= 6.0f,
+                      F("%s 7n: aim %s with another pitch: Spine3 step %.2f, Head step %.2f deg/frame (<= 6)", aTag, start ? "start" : "exit",
+                        pitchSpine, pitchHead));
+            }
+            in.haveAim = false;
+            in.machine.wantsToAim = false;
+            for (int f = 0; f < 90; ++f)
+                ev->Evaluate(dt, r, in, out.data(), n);
             // 7o) the camera crosses behind the back (yaw +100 -> +170 -> -170 -> -140): the side of the clamp changes, the yaw catches
             // up over 120 deg. The grid turns the head ~1.5 deg per deg of yaw, so the catch-up runs at kNeutralGridYawRateDegPerSec
             // (at the aiming rate of 480 deg/s the head swung 12-18 deg per frame in the recorded sessions).
@@ -2067,7 +2101,7 @@ static void TestBody(const char* aTag, const char* aDbPath, const char* aOvPath,
                         arrived - start + 1));
             }
             // 7g / 7h) the target is lost at AimingWeight 1 (pitch -65, yaw 60): the end of the hipfire hold / AIM off / reload
-            auto scenario = [&](int aMode, std::vector<AoFrame>& aSeq) { // 0 AO + loss, 1 never AO, 2 AO + handback at the loss
+            auto scenario = [&](int aMode, std::vector<AoFrame>& aSeq) { // 0 AO + loss, 1 never AO, 2 AO + handback at the loss, 3 AO + a traversal clip at the loss
                 ev->Reset();
                 motionpose::OverlayFrameInputs in;
                 setup(in);
@@ -2081,6 +2115,7 @@ static void TestBody(const char* aTag, const char* aDbPath, const char* aOvPath,
                 in.machine.wantsToAim = false;
                 in.haveAim = false;
                 in.aoSuppress = aMode == 2;
+                in.montageBase = aMode == 3;
                 for (int f = 1; f <= 45; ++f)
                 {
                     ev->Evaluate(dt, r, in, out.data(), n);
@@ -2131,35 +2166,41 @@ static void TestBody(const char* aTag, const char* aDbPath, const char* aOvPath,
                     "%.2f cm <= 8 (3x mean %.2f)",
                     aTag, ovn[oi], maxHead * 100.0f, 3.0f * head0 / 30.0f * 100.0f, maxWeapon * 100.0f, 3.0f * weapon0 / 30.0f * 100.0f));
             Check(endDev <= 0.5f, F("%s %s: 7g after 0.75 s the pose equals the pose without AO (%.3f deg <= 0.5)", aTag, ovn[oi], endDev));
-            // 7h) a handback at the loss: the AO is not cut but fades in kAoHandbackFadeSeconds (0.15 s), gone at 0.2 s
-            float handHeading = 0.0f, handHead = 0.0f, handWeapon = 0.0f;
-            dhPrev = wrap(hand[0].heading - none[0].heading);
-            dHeadPrev = hand[0].head - none[0].head;
-            dWeapPrev = hand[0].weapon - none[0].weapon;
-            for (size_t f = 1; f < hand.size(); ++f)
+            // 7h) a handback at the loss: the AO is not cut but fades in kAoHandbackFadeSeconds (0.15 s), gone at 0.2 s. A traversal clip that
+            // starts while aiming (its frames carry no aim target) hands the AO back the same way.
+            for (const bool traversal : {false, true})
             {
-                const float dh = wrap(hand[f].heading - none[f].heading);
-                handHeading = std::max(handHeading, std::fabs(dh - dhPrev));
-                dhPrev = dh;
-                const math::Vec3 dHead = hand[f].head - none[f].head, dWeap = hand[f].weapon - none[f].weapon;
-                handHead = std::max(handHead, aim::Length(dHead - dHeadPrev));
-                handWeapon = std::max(handWeapon, aim::Length(dWeap - dWeapPrev));
-                dHeadPrev = dHead;
-                dWeapPrev = dWeap;
+                if (traversal)
+                    scenario(3, hand);
+                float handHeading = 0.0f, handHead = 0.0f, handWeapon = 0.0f;
+                dhPrev = wrap(hand[0].heading - none[0].heading);
+                dHeadPrev = hand[0].head - none[0].head;
+                dWeapPrev = hand[0].weapon - none[0].weapon;
+                for (size_t f = 1; f < hand.size(); ++f)
+                {
+                    const float dh = wrap(hand[f].heading - none[f].heading);
+                    handHeading = std::max(handHeading, std::fabs(dh - dhPrev));
+                    dhPrev = dh;
+                    const math::Vec3 dHead = hand[f].head - none[f].head, dWeap = hand[f].weapon - none[f].weapon;
+                    handHead = std::max(handHead, aim::Length(dHead - dHeadPrev));
+                    handWeapon = std::max(handWeapon, aim::Length(dWeap - dWeapPrev));
+                    dHeadPrev = dHead;
+                    dWeapPrev = dWeap;
+                }
+                const size_t gone = static_cast<size_t>(std::ceil(motionpose::kAoHandbackFadeSeconds / dt)) + 2; // 0.15 s + 2 frames
+                const float handEnd = MaxStepDeg(hand[gone].pose.data(), none[gone].pose.data(), n);
+                const float handBound = 60.0f * dt / motionpose::kAoHandbackFadeSeconds + 0.5f;
+                std::printf("INFO AO7h %s %s: %s at the loss: AO share step per frame Spine3 heading %.2f deg, Head %.2f cm, WeaponRight %.2f cm; "
+                            "pose vs no AO after %zu frames: %.3f deg\n",
+                            aTag, ovn[oi], traversal ? "traversal clip" : "handback", handHeading, handHead * 100.0f, handWeapon * 100.0f, gone, handEnd);
+                Check(std::fabs(wrap(hand[1].heading - none[1].heading)) >= 45.0f && handHeading <= handBound,
+                      F("%s %s: 7h handback (aoSuppress) at the loss: Spine3 heading step of the AO %.2f deg/frame <= %.2f (was 60), still %.1f deg one frame later",
+                        aTag, ovn[oi], handHeading, handBound, std::fabs(wrap(hand[1].heading - none[1].heading))));
+                Check(handHead <= 3.0f * head0 / 9.0f + 0.002f && handWeapon <= 3.0f * weapon0 / 9.0f + 0.002f,
+                      F("%s %s: 7h ... Head step %.2f cm <= %.2f, WeaponRight step %.2f cm <= %.2f (3x the mean over 9 frames)", aTag, ovn[oi],
+                        handHead * 100.0f, (3.0f * head0 / 9.0f + 0.002f) * 100.0f, handWeapon * 100.0f, (3.0f * weapon0 / 9.0f + 0.002f) * 100.0f));
+                Check(handEnd <= 0.5f, F("%s %s: 7h ... the AO is gone after %zu frames: pose vs no AO %.3f deg <= 0.5", aTag, ovn[oi], gone, handEnd));
             }
-            const size_t gone = static_cast<size_t>(std::ceil(motionpose::kAoHandbackFadeSeconds / dt)) + 2; // 0.15 s + 2 frames
-            const float handEnd = MaxStepDeg(hand[gone].pose.data(), none[gone].pose.data(), n);
-            const float handBound = 60.0f * dt / motionpose::kAoHandbackFadeSeconds + 0.5f;
-            std::printf("INFO AO7h %s %s: handback at the loss: AO share step per frame Spine3 heading %.2f deg, Head %.2f cm, WeaponRight %.2f cm; "
-                        "pose vs no AO after %zu frames: %.3f deg\n",
-                        aTag, ovn[oi], handHeading, handHead * 100.0f, handWeapon * 100.0f, gone, handEnd);
-            Check(std::fabs(wrap(hand[1].heading - none[1].heading)) >= 45.0f && handHeading <= handBound,
-                  F("%s %s: 7h handback (aoSuppress) at the loss: Spine3 heading step of the AO %.2f deg/frame <= %.2f (was 60), still %.1f deg one frame later",
-                    aTag, ovn[oi], handHeading, handBound, std::fabs(wrap(hand[1].heading - none[1].heading))));
-            Check(handHead <= 3.0f * head0 / 9.0f + 0.002f && handWeapon <= 3.0f * weapon0 / 9.0f + 0.002f,
-                  F("%s %s: 7h ... Head step %.2f cm <= %.2f, WeaponRight step %.2f cm <= %.2f (3x the mean over 9 frames)", aTag, ovn[oi],
-                    handHead * 100.0f, (3.0f * head0 / 9.0f + 0.002f) * 100.0f, handWeapon * 100.0f, (3.0f * weapon0 / 9.0f + 0.002f) * 100.0f));
-            Check(handEnd <= 0.5f, F("%s %s: 7h ... the AO is gone after %zu frames: pose vs no AO %.3f deg <= 0.5", aTag, ovn[oi], gone, handEnd));
             // 7i) the target returns during the latch (0.2 s after the loss, pitch -65 latched, the camera is at pitch 0 again):
             // the sweep pitch must not jump to the live pitch in one frame (diag review: ~60-90 cm of WeaponRight)
             auto returning = [&](int aMode, std::vector<AoFrame>& aSeq) { // 0 AO, 1 never AO
@@ -2739,7 +2780,9 @@ static void TestBarrelPitch(const char* aTag, motionpose::PoseEvaluator& ev, con
         // the crouch idle aim of the grid now carries the bound): woman 8fad9302239b47fd -> da3905ff8c1161c9, man 7c613f7456bfb4be ->
         // de75f3d473bf5c9f. The previous values are reproduced bit for bit by a build with -DUTPP_CLAVLIMIT_MUTATION=6 (the bound compiled
         // out, 555 / 555 passed).
-        const uint64_t want = aMan ? 0xde75f3d473bf5c9full : 0xda3905ff8c1161c9ull;
+        // woman re-recorded 2026-12-24 as DATA IDENTITY (her feet at the resting pitch of her rig, tools/mmbake/foot_rest_pitch.py):
+        // da3905ff8c1161c9 -> 6cb9bf8f5236f540; the previous value is reproduced bit for bit by the same build on the files before that.
+        const uint64_t want = aMan ? 0xde75f3d473bf5c9full : 0x6cb9bf8f5236f540ull;
         Check(digestOff == want, F("%s 10: loop-off output == the build before the loop, bit for bit (digest %016llx, recorded "
                                    "%016llx)", aTag, static_cast<unsigned long long>(digestOff),
                                    static_cast<unsigned long long>(want)));

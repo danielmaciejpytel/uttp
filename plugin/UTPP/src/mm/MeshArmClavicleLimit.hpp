@@ -17,11 +17,10 @@
 // poses and the overlay data (female overlay E7E5) keep their current look. Above the limit the angle is not hard-clamped but eased in
 // (C1 tanh knee: identity up to kMeshArmClavicleLimitDeg, saturating at limit + kMeshArmClavicleSoftDeg), so engaging / releasing
 // the bound never kinks or pops the shoulder from one frame to the next. aSoftDeg = 0 gives the hard clamp to the limit.
-// STATUS (2026-10-25: runtime limit now 45 deg, see kMeshArmClavicleRuntimeLimitDeg; earlier: MEASUREMENT ONLY in the runtime (kMeshArmClavicleRuntimeLimitDeg = 180: never engages, the pose is untouched; the deviation is still
-// reported in FrameInfo::clavicleLimit and the 'clavLimit=' trace). Reason: the offline survey on the real data (ClavicleLimitTest built with /DUTPP_CLAVLIMIT_SURVEY)
-// shows that an absolute bound against the OVERLAY clavicle also hits calm, steady poses (Pistol1H run 50-56 deg, crouch 47-61 deg, Rifle /
-// Pistol2H crouch 42-49 deg: the authored stance offset of the spine), which overlaps the balloon frames (59-84 deg). A usable limit needs a
-// reference that excludes the steady state (final pose vs typical pose, or a slow baseline) - not decided yet.
+// STATUS: active in the runtime at 45 deg with the 15 deg soft knee (kMeshArmClavicleRuntimeLimitDeg, kMeshArmClavicleSoftDeg); the deviation
+// before the limit is reported in FrameInfo::clavicleLimit and the 'clavLimit=' trace. The offline survey on the real data (ClavicleLimitTest
+// built with /DUTPP_CLAVLIMIT_SURVEY) shows that the bound against the OVERLAY clavicle also touches calm, steady poses (Pistol1H run
+// 50-56 deg, crouch 47-61 deg, Rifle / Pistol2H crouch 42-49 deg: the authored stance offset of the spine).
 // Mutations (UTPP_CLAVLIMIT_MUTATION, tests/ClavicleLimitTest.cpp): 1 = no limit, 2 = children not compensated,
 // 3 = no shortest-arc (hemisphere) fix.
 #pragma once

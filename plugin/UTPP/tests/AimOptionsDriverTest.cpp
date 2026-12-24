@@ -8,7 +8,8 @@
 //      cutting it in one frame. The option is on by default and, with the neutral grid in the overlay pack, a frame without an aim
 //      target runs on the grid alone (grid share 1);
 //   3. a one-frame camera jerk without aiming: the world aim smoothing spreads the step of the neutral aim offset yaw (its own world
-//      filter) and converges to the unsmoothed yaw.
+//      filter) and converges to the unsmoothed yaw;
+//   4. world aim smoothing after a stretch without the third-person pose starts at the current target.
 #define main UnusedIntegrationMain
 #include "MotionDriverIntegrationTest.cpp"
 #undef main
@@ -181,6 +182,37 @@ int main(int argc, char** argv)
           "world aim smoothing spreads the camera jerk of the neutral aim offset (less than half in the first frame)");
     Check(std::fabs(settledSmooth - settledRaw) < 0.25f, "world aim smoothing: the neutral aim offset yaw converges to the unsmoothed one");
     motiondriver::SetShooterMode(false);
+
+    // 4. aiming, a stretch without the third-person pose (first person), the body turned round meanwhile, then aiming again: the smoothed
+    // aim direction starts at the current target (as without the smoothing), not at the one from before the stretch.
+    const auto aimAfterGap = [&](bool aSmooth) {
+        motiondriver::SetAimWorldSmoothing(aSmooth, aSmooth ? 12.0f : 0.0f);
+        f.playerYawDeg = 0.0f;
+        feed(180, right, true);
+        f.tppActive = false;
+        feed(60, right, true);
+        f.playerYawDeg = 180.0f;
+        feed(30, right, true);
+        f.tppActive = true;
+        std::vector<float> yaw;
+        for (int j = 0; j < 30; ++j)
+        {
+            feed(1, right, true);
+            yaw.push_back(AoYaw());
+        }
+        return yaw;
+    };
+    motiondriver::SetAimTarget(true, true, right);
+    const std::vector<float> gapRaw = aimAfterGap(false), gapSmooth = aimAfterGap(true);
+    float gapErr = 0.0f;
+    for (size_t j = 0; j < gapRaw.size(); ++j)
+        gapErr = std::max(gapErr, std::fabs(gapSmooth[j] - gapRaw[j]));
+    std::printf("  aim again after a stretch without the pose and a 180 deg turn: aoYaw first frame / after 0.5 s raw %.1f / %.1f, smoothed "
+                "%.1f / %.1f, largest difference %.2f deg\n", gapRaw.front(), gapRaw.back(), gapSmooth.front(), gapSmooth.back(), gapErr);
+    Check(gapErr < 1.0f, "aiming again after a stretch without the pose starts at the current target");
+    motiondriver::SetAimWorldSmoothing(false, 0.0f);
+    f.playerYawDeg = 0.0f;
+    motiondriver::SetAimTarget(false, false, nullptr);
 
     motionhost::SetMotionHooks(nullptr);
     std::printf("%s (%d failures)\n", g_fail == 0 ? "PASS" : "FAIL", g_fail);
