@@ -165,8 +165,9 @@ inline Result Step(State& state, const Inputs& in)
         state.actualAngle += std::clamp(smooth - state.actualAngle, -maxStep, maxStep);
     }
     state.actualAngle = std::clamp(state.actualAngle, -kMaxCorrection, kMaxCorrection);
-    // ActualAlpha is applied to the state itself in UE (not only to this frame's bone output).
-    state.actualAngle *= alpha;
+    // ActualAlpha is applied to the state itself in UE (not only to this frame's bone output), once per evaluated frame: taken as 60 per
+    // second here, so the fade does not get faster with the frame rate.
+    state.actualAngle *= alpha >= 1.0f ? 1.0f : std::pow(alpha, in.dt * 60.0f);
     if (speed >= kMinRootMotionSpeed && hasRootDirection)
     {
         state.prevRootDirectionX = rootDirX;

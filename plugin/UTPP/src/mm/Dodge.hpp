@@ -418,6 +418,7 @@ public:
             out.handback = m_playing;
             m_playing = m_armed = false;
             m_sector = Sector::None;
+            m_lastSpeed = speed; // a slide speeds V up: that rise is not the impulse of a dodge that follows
             m_lastVel[0] = vx;
             m_lastVel[1] = vy;
             return out;

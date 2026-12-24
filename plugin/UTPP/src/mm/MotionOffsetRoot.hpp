@@ -160,7 +160,7 @@ struct Step
 struct State
 {
     float x = 0, y = 0, yaw = 0; // visual minus capsule, CURRENT capsule axes
-    float vx = 0, vy = 0;        // m/s: change of (x, y) per second over the last step (the offset as the pose frame sees it)
+    float vx = 0, vy = 0;        // m/s: velocity of the offset over the last step in world space, in the capsule axes of (x, y)
     float correction = 0, maxCorrection = 0;
     bool translationRelease = true, rotationRelease = false;
     // rest recentering: speed (rad/s, towards zero), seconds the offset waited for a turn, authored-yaw hold (s), yaw moved this step (rad)
@@ -358,7 +358,7 @@ class OffsetRoot
 #endif
 #if UTPP_ROOT_CONTINUITY_MUTATION != 1
         if (std::isfinite(s.offsetAccel) && s.offsetAccel > 0)
-            ContinuousStep(s.offsetAccel, s.dt, radius, nx, ny);
+            ContinuousStep(s.offsetAccel, s.dt, radius, s.capsuleYawDelta, nx, ny);
 #endif
         const float distance = std::sqrt(nx * nx + ny * ny);
         if (distance > radius)
@@ -367,8 +367,10 @@ class OffsetRoot
             nx *= k;
             ny *= k;
         }
-        next.vx = (nx - m.x) / s.dt;
-        next.vy = (ny - m.y) / s.dt;
+        float qx = 0, qy = 0;
+        math::Rot2(-s.capsuleYawDelta, m.x, m.y, qx, qy); // previous offset in the current axes
+        next.vx = (nx - qx) / s.dt;
+        next.vy = (ny - qy) / s.dt;
         next.x = nx;
         next.y = ny;
         next.aimActive = next.aimLatched = false;
@@ -516,23 +518,27 @@ class OffsetRoot
 
   private:
     // Header item 3: (nx, ny) proposed by the law -> the offset reached with the velocity change bounded by aAccel * dt and the outward
-    // speed braked so it reaches zero at aRadius.
-    void ContinuousStep(float aAccel, float aDt, float aRadius, float &nx, float &ny) const
+    // speed braked so it reaches zero at aRadius. The previous offset and its velocity are turned into the current capsule axes first
+    // (aCapYaw = the capsule's turn in this step): a turn of the capsule alone does not move the offset in the world.
+    void ContinuousStep(float aAccel, float aDt, float aRadius, float aCapYaw, float &nx, float &ny) const
     {
-        float wx = (nx - m.x) / aDt, wy = (ny - m.y) / aDt;
-        float ex = wx - m.vx, ey = wy - m.vy;
+        float ox = 0, oy = 0, vx = 0, vy = 0;
+        math::Rot2(-aCapYaw, m.x, m.y, ox, oy);
+        math::Rot2(-aCapYaw, m.vx, m.vy, vx, vy);
+        float wx = (nx - ox) / aDt, wy = (ny - oy) / aDt;
+        float ex = wx - vx, ey = wy - vy;
         const float change = std::sqrt(ex * ex + ey * ey), limit = aAccel * aDt;
         if (change > limit)
         {
             ex *= limit / change;
             ey *= limit / change;
         }
-        wx = m.vx + ex;
-        wy = m.vy + ey;
-        const float r = std::sqrt(m.x * m.x + m.y * m.y);
+        wx = vx + ex;
+        wy = vy + ey;
+        const float r = std::sqrt(ox * ox + oy * oy);
         if (r > 1e-6f)
         {
-            const float ux = m.x / r, uy = m.y / r;
+            const float ux = ox / r, uy = oy / r;
             const float radial = wx * ux + wy * uy;
             const float brake = std::sqrt(2.f * aAccel * std::fmax(0.f, aRadius - r));
             if (radial > brake)
@@ -541,8 +547,8 @@ class OffsetRoot
                 wy -= (radial - brake) * uy;
             }
         }
-        nx = m.x + wx * aDt;
-        ny = m.y + wy * aDt;
+        nx = ox + wx * aDt;
+        ny = oy + wy * aDt;
     }
     State m{};
 };

@@ -27,8 +27,9 @@ static XY R(double a, XY v)
     return {std::cos(a) * v.x - std::sin(a) * v.y, std::sin(a) * v.x + std::cos(a) * v.y};
 }
 // Policy 3 helpers. The pop measure of the pose analysis: the offset's speed as the pose frame sees it (raw difference of consecutive
-// offsets / dt) above the median speed of its +-6 neighbours, times the frame's dt. Frames longer than 1.5x the median dt (hitches)
-// are reported apart. The acceleration is the change of that velocity per second.
+// offsets / dt, both in world axes: the camera does not turn with the capsule) above the median speed of its +-6 neighbours, times the
+// frame's dt. Frames longer than 1.5x the median dt (hitches) are reported apart. The acceleration is the change of that velocity per
+// second.
 struct ContinuityRun
 {
     float worstExcess = 0, worstAccel = 0, maxRadius = 0, recordedError = 0, worstHitchExcess = 0;
@@ -45,10 +46,11 @@ static ContinuityRun ReplayRecorded(const RecordedRow *rows, int n, RecordedRoot
     r.Seed(seed.x, seed.y, seed.yaw);
     ContinuityRun out;
     std::vector<float> velX, velY, speed, dts;
-    float px = seed.x, py = seed.y;
+    float px = seed.x, py = seed.y, capYaw = 0;
     for (int i = 0; i < n; ++i)
     {
         const RecordedRow &w = rows[i];
+        capYaw += w.capYaw;
         motionRoot::Step s;
         s.dt = w.dt;
         s.capsuleDeltaCurrent = {w.capX, w.capY, 0};
@@ -59,12 +61,14 @@ static ContinuityRun ReplayRecorded(const RecordedRow *rows, int n, RecordedRoot
         s.montage = w.montage != 0;
         s.offsetAccel = accel;
         out.valid = r.Update(s) && out.valid;
-        velX.push_back((r.X() - px) / w.dt);
-        velY.push_back((r.Y() - py) / w.dt);
+        float ox = 0, oy = 0;
+        math::Rot2(capYaw, r.X(), r.Y(), ox, oy);
+        velX.push_back((ox - px) / w.dt);
+        velY.push_back((oy - py) / w.dt);
         speed.push_back(std::hypot(velX.back(), velY.back()));
         dts.push_back(w.dt);
-        px = r.X();
-        py = r.Y();
+        px = ox;
+        py = oy;
         out.maxRadius = std::fmax(out.maxRadius, std::hypot(r.X(), r.Y()));
         out.correctionBounded = out.correctionBounded && r.Output().correction <= r.Output().maxCorrection + 1e-7f;
         out.recordedError = std::fmax(out.recordedError, std::hypot(r.X() - w.recX, r.Y() - w.recY));
@@ -706,6 +710,28 @@ int main()
               after.worstAccel <= before.worstAccel / 3.f);
             C((std::string("continuity ") + w.name + ": radius 0.30 m and correction cap kept").c_str(),
               after.maxRadius <= motionRoot::kMaxOffset + 1e-6f && after.correctionBounded);
+        }
+        // A capsule that turns under a body that stays (720 deg/s, a flick of the view): the offset keeps its place in the world.
+        for (int hz : {30, 60, 144})
+        {
+            motionRoot::OffsetRoot r;
+            r.Seed(.18f, .06f, 0);
+            float yaw = 0, worst = 0;
+            for (int i = 0; i < hz / 2; ++i)
+            {
+                Step s;
+                s.dt = 1.f / hz;
+                s.movingGround = true;
+                s.offsetAccel = accel;
+                s.capsuleYawDelta = 4.f * math::kPi / hz;
+                yaw += s.capsuleYawDelta;
+                r.Update(s);
+                float ox = 0, oy = 0;
+                math::Rot2(yaw, r.X(), r.Y(), ox, oy);
+                worst = std::fmax(worst, std::hypot(ox - .18f, oy - .06f));
+            }
+            std::printf("continuity: capsule turned by 360 deg in 0.5 s at %d Hz, the body moved %.2f cm in the world\n", hz, worst * 100);
+            C("continuity: a turning capsule alone does not move the body", worst < 1e-4f);
         }
         // Frame-rate independence: the same continuous play (run at 3.85 m/s, a one-frame reversal to -3.85 m/s at 0.5 s, the clip keeps
         // 5 m/s) sampled at 30 / 60 / 120 Hz gives the offset of 240 Hz at the same times, as closely as the unbounded law does.

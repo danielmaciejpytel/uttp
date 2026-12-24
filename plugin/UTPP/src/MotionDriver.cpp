@@ -358,11 +358,11 @@ int32_t g_idleBreaksWeapon = 1;    // 0 Always, 1 Unarmed, 2 Holster
 uint64_t g_idleBreakSeedFixed = 0; // 0 = a clock seed at the first controller build (logged), kept by later builds
 float g_idleBreakDisableAo = 0.0f; // Disable_AO of the shown break, applied to the neutral aim offset (FrameInputsLocked)
 inline constexpr float kPushWindowS = 0.30f;
-// teleport test during a dodge: the dodge impulse peak with margin (m/s; a larger capsule step in one feed is a teleport), applied on
-// the dodge detail and this long after it (its speed decay); elsewhere a teleport is any capsule step above 0.5 m per feed
-inline constexpr float kMaxGroundSpeedMs = 20.0f;
-inline constexpr float kDodgeTeleportDecayS = 0.5f;
-float g_sinceDodgeDetailS = 1.0e9f; // seconds since the last feed with the dodge detail
+// A move by script leaves the velocity at 0, only the fed position shows it: a step above kScriptMoveM plus the way of the faster of the
+// two feeds in kFeedHoleS (a hole in the feeds is no teleport). Recorded play never came near it (moving V: up to 2.5 m over 0.6 s holes).
+inline constexpr float kScriptMoveM = 1.0f, kFeedHoleS = 0.7f;
+float g_prevCapXY[2] = {0.0f, 0.0f}, g_prevCapSpeed = 0.0f; // position (m) and speed (m/s) of the last driven feed
+bool g_prevCapValid = false;
 // Locomotion's last dodge heading decision (Main.cpp: locomotion::LastDodgeHeading; nullptr offline): diagnostics only
 bool (*g_dodgeHeadingProbe)(uint64_t&, float&, float&, bool&, double&) = nullptr;
 bool (*g_approachProbe)() = nullptr; // the walk to a vehicle runs (Main.cpp: locomotion::ApproachActive; nullptr offline)
@@ -6635,26 +6635,30 @@ bool StepLocked(const motionhost::FeedInput& aRaw, uint32_t aEffGate, float aDt)
     const float dt = (std::isfinite(aDt) && aDt > 0.0f) ? std::fmin(aDt, 0.25f) : 0.0f;
     const bool reentry = !g_wasRunning; // UTPP-MOTION SEAM trav: handback turn below starts only without a re-entry
     const bool rootWanted = aRaw.haveRootContext && aRaw.nativeRootEnabled;
-    // a jump of the capsule counts as a teleport above 0.5 m per feed; during a dodge (ground / air detail and kDodgeTeleportDecayS after
-    // it) above what the dodge impulse covers in the feed: it peaks at ~18 m/s, 0.6 m in a 30 Hz feed, which reset the matcher and the
-    // gait in the middle of the dodge
+    // teleport: a capsule step (velocity x time) no movement covers, or a jump of the fed position
+    const float teleportM = rootframe::TeleportStep(aRaw.dt);
+    bool positionJump = false;
     {
-        const int32_t det = adapter::DetailFromFeed(aRaw.psmBlock, aRaw.locoState);
-        g_sinceDodgeDetailS = (det == adapter::kPsmDodge || det == adapter::kPsmDodgeAir) ? 0.0f : g_sinceDodgeDetailS + dt;
+        const bool valid = aRaw.haveExtra && std::isfinite(aRaw.capsulePos[0] + aRaw.capsulePos[1]);
+        const float speed = std::hypot(aRaw.velWorld[0], aRaw.velWorld[1]);
+        const float covered = kFeedHoleS * std::fmax(std::isfinite(speed) ? speed : 0.0f, g_prevCapSpeed);
+        positionJump = !reentry && valid && g_prevCapValid &&
+            std::hypot(aRaw.capsulePos[0] - g_prevCapXY[0], aRaw.capsulePos[1] - g_prevCapXY[1]) > std::fmax(kScriptMoveM, teleportM) + covered;
+        g_prevCapValid = valid;
+        g_prevCapXY[0] = aRaw.capsulePos[0];
+        g_prevCapXY[1] = aRaw.capsulePos[1];
+        g_prevCapSpeed = std::isfinite(speed) ? speed : 0.0f;
     }
-    const float teleportM = g_sinceDodgeDetailS <= kDodgeTeleportDecayS ?
-        std::fmax(.5f, kMaxGroundSpeedMs * (std::isfinite(aRaw.dt) ? aRaw.dt : 0.0f)) : .5f;
-    const bool rootDiscontinuity =
-        rootWanted && (aRaw.dt > .25f || std::hypot(aRaw.capsuleDeltaCurrent[0], aRaw.capsuleDeltaCurrent[1]) > teleportM);
+    const bool teleported =
+        rootWanted && (positionJump || std::hypot(aRaw.capsuleDeltaCurrent[0], aRaw.capsuleDeltaCurrent[1]) > teleportM);
+    const bool rootDiscontinuity = teleported || (rootWanted && aRaw.dt > .25f);
     if (reentry || rootWanted != b.rootPolicyEnabled || rootDiscontinuity)
     {
         g_liveHist.Reset();
         b.startTurn.Reset();
         // Shooter mode: V stands, the camera has orbited her and her visual root holds its heading (by design far from the capsule). A frame gap
         // or a re-entry after a skipped feed must not reseed that heading onto the actor (she would snap to face the camera); a real teleport
-        // (displacement) and every other reseed keep the full reset.
-        const bool teleported = rootWanted && std::hypot(aRaw.capsuleDeltaCurrent[0], aRaw.capsuleDeltaCurrent[1]) > .5f;
-        (void)teleported;
+        // and every other reseed keep the full reset.
 #if UTPP_SHOOTER_MODE_MUTATION != 15
         if (g_shooter_modeSetting && rootWanted && g_fnHoldValid && !teleported && SteadyNs() - g_fnHoldNs <= kShooterModeHoldMaxNs)
             b.root.ResetHeld(aRaw.playerYawDeg * integ::kDegToRad, g_fnHoldVisualDeg * integ::kDegToRad);
@@ -6687,6 +6691,8 @@ bool StepLocked(const motionhost::FeedInput& aRaw, uint32_t aEffGate, float aDt)
         g_hl.Reset(); // head lead: a re-entry starts without a carried correction
         g_hlHaveApply = false;
         g_pt.Reset(); // pelvis trim: the weight fades in again
+        g_ow.Reset(); // orientation warp and lean likewise: no angle and no rate carried across the gap
+        b.lean.Reset();
         g_prevDb = -1;
         g_airEpisode = false; // air: a new air episode starts with the re-entry
         g_airPrevLanded = false;
@@ -7081,8 +7087,11 @@ bool StepLocked(const motionhost::FeedInput& aRaw, uint32_t aEffGate, float aDt)
         b.root.Reset(aRaw.playerYawDeg * integ::kDegToRad);
         b.eval.SetGraphInputs({});
         b.locomotion.Reset();
-        // pelvis trim: a montage frame carries none (FrameLocked's traversal path); weight 0 for the episode, then it fades in again
+        // pelvis trim, orientation warp, lean: a montage frame carries none (FrameLocked's traversal path); weight 0 for the episode, then
+        // they fade in again
         g_pt.Reset();
+        g_ow.Reset();
+        b.lean.Reset();
         g_ptWhy = "trav";
         return TravFrameLocked(b, aRaw, cs, f, dt, t0);
     }
@@ -7095,6 +7104,8 @@ bool StepLocked(const motionhost::FeedInput& aRaw, uint32_t aEffGate, float aDt)
         g_rootYawDeg = aRaw.playerYawDeg; // root yaw re-seeded as on re-entry (not integrated over the montage)
         g_prevDb = -1;
         g_pt.Reset(); // pelvis trim: no snap back in on the handback feed (montage cut short: no montage-branch reset)
+        g_ow.Reset(); // orientation warp, lean: the same
+        b.lean.Reset();
         g_steadyTravExitLeft = g_steadyAirOn ? kSteadyTravExitS : 0.0f;
 #if defined(UTPP_MOTION_DRIVER_TEST_TRAV)
         if (g_testExitClipName[0])
@@ -7309,6 +7320,8 @@ bool StepLocked(const motionhost::FeedInput& aRaw, uint32_t aEffGate, float aDt)
         }
         if (dodgeFr.handback) // back to the motion search like a traversal handback: new timeline, inertialized, no foot contacts
         {
+            if (!r.jumped) // the matcher sets the flag on its own pick only; here the loop it kept starts a new layer (stride matching)
+                r.blend.toGround = cs.movementMode == 0 && !b.map.slideActive;
             r.jumped = true;
             r.blend.valid = true;
             r.blend.blendTime = dodge::kBlendOutS;
@@ -7460,6 +7473,8 @@ bool StepLocked(const motionhost::FeedInput& aRaw, uint32_t aEffGate, float aDt)
     graph.targetWorldYaw = adapter::QuerySample(b.map.traj, .5f).yaw;
     graph.velocityWorldX = bodyscale::ToBody(b.lastVelocityWorld[0], aRaw.bodyScale); // stride warp: against the clip's root speed
     graph.velocityWorldY = bodyscale::ToBody(b.lastVelocityWorld[1], aRaw.bodyScale);
+    graph.capsuleVelX = std::isfinite(aRaw.velWorld[0]) ? bodyscale::ToBody(aRaw.velWorld[0], aRaw.bodyScale) : 0.0f; // 0 when V stands
+    graph.capsuleVelY = std::isfinite(aRaw.velWorld[1]) ? bodyscale::ToBody(aRaw.velWorld[1], aRaw.bodyScale) : 0.0f;
     b.eval.SetGraphInputs(graph);
     RootEvaluation rootEvaluation;
 #if defined(UTPP_MOTION_DRIVER_TEST_FAULTS) || defined(UTPP_MOTION_DRIVER_TEST_TRAV)
@@ -7472,6 +7487,7 @@ bool StepLocked(const motionhost::FeedInput& aRaw, uint32_t aEffGate, float aDt)
         rootEvaluation.input.actorYaw = graph.actorWorldYaw;
         rootEvaluation.input.capsuleDeltaCurrent = {aRaw.capsuleDeltaCurrent[0], aRaw.capsuleDeltaCurrent[1], 0};
         rootEvaluation.input.capsuleYawDelta = aRaw.capsuleYawDelta;
+        rootEvaluation.input.teleportStep = teleportM; // the limit of the reset above
         // The pose is drawn with the capsule after this tick's requested turn: the frame stays relative to it (MotionRootFrame.hpp).
         rootEvaluation.input.capsuleYawAhead = std::isfinite(aRaw.capsuleYawAhead) ? std::clamp(aRaw.capsuleYawAhead, -1.5f, 1.5f) : 0.0f;
         // The offset seen by the pose frame changes its velocity at a bounded rate: a capsule that jumps in speed or direction carries the

@@ -114,6 +114,7 @@ struct Player
     stridewarp::State stride;  // stride scale of this layer, see WarpStride
     bool handBackFade = false; // this layer fades in over a hand-back tail with the hand-back profile, see Alpha
     bool deadTail = false;     // this stored layer is the extrapolated hand-back pose, see SeedPose
+    bool capsuleRoot = false;  // this stored layer is a pose from outside the stack (SeedPose): the capsule carries it, see Step
     bool quadratic = false;    // this layer fades in with QuadraticInOut over its whole blend time, every bone alike (BlendRequest::quadraticInOut), see Alpha
 };
 struct GraphInputs
@@ -121,6 +122,7 @@ struct GraphInputs
     bool enabled = false, generalSteering = false, tipSteering = false;
     float previousVisualWorldYaw = 0, targetWorldYaw = 0, actorWorldYaw = 0;
     float velocityWorldX = 0, velocityWorldY = 0;
+    float capsuleVelX = 0, capsuleVelY = 0; // velocity of the capsule this step (world axes); velocityWorld keeps the last one when V stands
 };
 class BlendStack
 {
@@ -454,6 +456,7 @@ class BlendStack
         m_count = 1;
         m_players[0] = Player{};
         m_players[0].stored = true;
+        m_players[0].capsuleRoot = true;
         std::copy(pose.begin(), pose.end(), m_pose[0].begin());
         std::copy(pose.begin(), pose.end(), m_out.begin());
         m_samples[0] = signals;
@@ -683,6 +686,10 @@ class BlendStack
             }
             else if (p.deadTail && !StepDeadTail(i, dt))
                 return false;
+            // A pose from outside (dodge clip, montage) has no root motion of its own: while it fades out it moves with the capsule. With
+            // zero the mix would be slower than the capsule and the drawn root would fall behind a running V for the whole fade.
+            if (p.capsuleRoot && m_graph.enabled)
+                math::Rot2(-m_graph.previousVisualWorldYaw, m_graph.capsuleVelX, m_graph.capsuleVelY, m_samples[i].rootX, m_samples[i].rootY);
         }
         // Consolidate the least-significant live tail at its current sampled time.
         if (m_count > kLayers + 1)

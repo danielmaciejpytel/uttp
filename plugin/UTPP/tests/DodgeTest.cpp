@@ -345,6 +345,34 @@ int main(int argc, char** argv)
         Expect(f1.active && f1.sector == Sector::Right && !f2.active && f2.handback && !p.Active(),
                "air / slide / crouch / traversal during the clip: hand-back on that feed");
     }
+    // ---- a slide speeds V up (8.2 -> 11 m/s); a side dodge out of it: the first dodge feed still has the slide's velocity, the impulse
+    // comes on the next one. The rise during the slide is not the impulse.
+    {
+        dodge::DodgePlayer p;
+        const std::array<float, 4> len = {0.4f, 0.4f, 0.4f, 0.4f};
+        dodge::Input in;
+        in.dt = 1.0f / 60.0f;
+        in.standingGround = true;
+        in.forwardClipMaxEntryMps = 3.5f;
+        in.velY = 8.2f;
+        p.Tick(in, len);
+        in.standingGround = false;
+        for (int i = 0; i < 10; ++i)
+        {
+            in.velY = 8.2f + 0.28f * static_cast<float>(i + 1);
+            p.Tick(in, len);
+        }
+        in.standingGround = true;
+        in.dodgeDetail = true;
+        const dodge::Frame first = p.Tick(in, len);
+        in.velX = 14.0f;
+        in.velY = 3.0f;
+        dodge::Frame pick = p.Tick(in, len);
+        for (int i = 0; i < 6 && !pick.active; ++i)
+            pick = p.Tick(in, len);
+        Expect(!first.active && pick.active && pick.sector == Sector::Right,
+               "side dodge out of a slide: the side clip plays (the slide's own speed-up is not read as the impulse)");
+    }
 
     // ---- data file validation
     {

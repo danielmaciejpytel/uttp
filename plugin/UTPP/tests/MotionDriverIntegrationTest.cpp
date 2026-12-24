@@ -4422,6 +4422,51 @@ int main(int argc, char** argv)
                     Check(on && ownedD == static_cast<unsigned long long>(climbFeeds) && relD == 0 && epD == 0,
                           "8k climbRelease x OwnsTraversal accept: base gate sees motion owning every detail-8 feed, no travRelease", dk);
                 }
+                // 8t the same climb while the capsule turns (2 deg per feed for 20 feeds): the montage is placed on its planned path in the
+                // entity frame, so the drawn root adds no offset and no turn of its own to it
+                {
+                    warmMotion(ToInput(fs->fr.front()));
+                    motiondriver::SetRigBody(0);
+                    motiondriver::SetEnabled(true);
+                    capPos[0] = capPos[1] = capPos[2] = 0.0f;
+                    for (int i = 0; i < 90; ++i)
+                        feedAt(-1, walk);
+                    const trv::V3 p1{capPos[0], capPos[1], capPos[2]};
+                    motiontrav::GameObstacle o2 = okO;
+                    for (trv::V3* p : {&o2.topPoint, &o2.obstacleEnd, &o2.behindPoint, &o2.leftHand, &o2.rightHand})
+                        *p = *p + p1;
+                    const unsigned long long before = motiondriver::ProbeTraversal().frames;
+                    const bool fed2 = motiondriver::FeedTraversal(toEvent(o2, p1, okSpeed));
+                    float offMax = 0.0f, yawMax = 0.0f;
+                    unsigned long long frames = 0;
+                    for (int i = 0; i < 24; ++i)
+                    {
+                        const float a = static_cast<float>((i + 1) * dt / gameT);
+                        const float v[3] = {static_cast<float>(a * (o2.topPoint.x - p1.x) - (capPos[0] - p1.x)) / dt,
+                                            static_cast<float>(a * (o2.topPoint.y + 0.3 - p1.y) - (capPos[1] - p1.y)) / dt,
+                                            static_cast<float>(a * (o2.topPoint.z - p1.z) - (capPos[2] - p1.z)) / dt};
+                        feedYawDeg += i < 20 ? 2.0f : 0.0f;
+                        feedAt(8, v);
+                        const unsigned long long n = motiondriver::ProbeTraversal().frames;
+                        if (n == before + frames)
+                            continue; // no montage frame
+                        frames = n - before;
+                        const std::string st = motionhost::Status();
+                        const auto field = [&](const char* k) {
+                            const std::string s = StatusField(st, k);
+                            return s.empty() ? 999.0f : std::fabs(std::stof(s));
+                        };
+                        offMax = std::max(offMax, std::max(field(" offX="), field(" offY=")));
+                        yawMax = std::max(yawMax, field(" offYaw="));
+                    }
+                    for (int i = 0; i < 20; ++i)
+                        feedAt(-1, still);
+                    feedYawDeg = 0.0f;
+                    char dn[200];
+                    std::snprintf(dn, sizeof dn, "montage frames %llu, offset of the drawn root max %.1f cm, %.1f deg", frames, static_cast<double>(offMax),
+                                  static_cast<double>(yawMax));
+                    Check(fed2 && frames >= 20 && offMax <= 0.1f && yawMax <= 0.1f, "8t a turning capsule does not turn or shift the montage", dn);
+                }
             }
             // vehicle batch TRAV-1: the rejected vault also with mm.climbRelease off - v2 traversal active (MotionHooks::travActive) releases it to the game animation all the same (mutation UTPP_VEHEXIT_MUTATION=4: v1 holds instead)
             for (const bool climbRel : {true, false})

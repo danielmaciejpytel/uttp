@@ -121,6 +121,22 @@ protected final const func GetCameraYaw(const stateContext: ref<StateContext>, c
   return wrappedMethod(stateContext, scriptInterface);
 }
 
+// The dodge out of that slide. DodgeDirection is relative to the camera, so with the camera yaw 0 above a dodge toward the camera was
+// refused and ended the slide even when V slides toward the camera. Its direction relative to the body counts as well.
+@wrapMethod(SlideDecisions)
+private final const func HasValidDodgeAngle(const stateContext: ref<StateContext>, const scriptInterface: ref<StateGameScriptInterface>) -> Bool {
+  if wrappedMethod(stateContext, scriptInterface) {
+    return true;
+  }
+  if !(UTPPLocomotionActive() && UTPPSlideOwned()) {
+    return false;
+  }
+  let cameraYaw: Float = UTPPYawDegFromForward(Transform.GetForward(scriptInterface.GetCameraWorldTransform()));
+  let bodyYaw: Float = UTPPYawDegFromForward(scriptInterface.owner.GetWorldForward());
+  let toBody: Float = AngleNormalize180(cameraYaw + stateContext.GetConditionFloat(n"DodgeDirection") - bodyYaw);
+  return AbsF(toBody) < this.GetStaticFloatParameterDefault("maxCameraYawToExit", 95.0);
+}
+
 // Dodge direction. The game's dodge decision (ground, air, aim walk and crouch all call WantsToDodge) stores DodgeDirection =
 // GetInputHeading() when the dodge key / pad button is tapped with the stick moved, and pushes the dodge along camera yaw +
 // DodgeDirection. Under the rewrite above GetInputHeading() reads 0, so the dodge went into the screen whatever was held. On that

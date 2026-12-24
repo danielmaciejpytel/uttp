@@ -78,6 +78,30 @@ int main()
     out = Step(state, in);
     C("curve fade alpha weights stored angle and affects next-frame interpolation", Near(fadedState, 0.25f * 3.14159265358979323846f) && state.actualAngle > fadedState && state.actualAngle < 0.5f * 3.14159265358979323846f);
 
+    // The same fade (alpha 1 -> 0 over 0.25 s, 67 ms into it) at 30 / 60 / 120 / 240 Hz.
+    {
+        float left[4] = {};
+        for (int k = 0; k < 4; ++k)
+        {
+            const int hz = 30 << k;
+            state = {};
+            in.dt = 1.0f / static_cast<float>(hz);
+            in.curvealpha = 1.0f;
+            (void)Step(state, in);
+            for (int i = 1; i <= hz / 15; ++i)
+            {
+                in.curvealpha = 1.0f - static_cast<float>(i) / static_cast<float>(hz) / 0.25f;
+                out = Step(state, in);
+            }
+            left[k] = state.actualAngle * 57.29578f;
+        }
+        std::printf("curve fade, angle left at 30 / 60 / 120 / 240 Hz: %.1f %.1f %.1f %.1f deg\n", static_cast<double>(left[0]),
+                    static_cast<double>(left[1]), static_cast<double>(left[2]), static_cast<double>(left[3]));
+        C("curve fade does not get faster with the frame rate", left[2] > 0.95f * left[1] && left[3] > 0.95f * left[1] && left[3] < 1.6f * left[1]);
+        in.dt = 1.0f / 60.0f;
+        in.curvealpha = 1.0f;
+    }
+
     // UE's scalar FInterpTo takes the long numeric route across the +/-179-degree boundary.
     state = {};
     const float rad = 3.14159265358979323846f / 180.0f;
