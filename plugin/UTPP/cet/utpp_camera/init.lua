@@ -650,6 +650,7 @@ function M.HoldForVehicle(on, why, mode, blendS)
   vh.onFoot = false
   -- The first aim after a vehicle hold blends in softer; own pitch for cfg.ownPitchHold s more
   vh.endedAt, vh.aimSoftAt, vh.frame, vh.frameOff, vh.frameLogged, vh.composeAt, vh.frameVel = vh.clock, vh.clock, nil, 0, false, nil, nil
+  vh.quietAt = vh.clock -- as endedAt, but kept when the own-pitch phase ends (INSIDE_HIDE.vehicleQuiet, pose write diagnostic)
   vh.airAt, vh.airZ, vh.landWait, vh.exitHold, vh.gov, vh.govTail = nil, nil, nil, false, nil, nil
   if mode == "game" then
     local T = M.T
@@ -2880,6 +2881,8 @@ if type(registerForEvent) == "function" then
   -- Only action choices count: their caption is bracketed ("[przejrzyj się]" at the apartment mirror, 2026-12-14). A spoken
   -- line ("Sam też boksujesz?") starts no camera scene; switching the representation off there left V without a head for
   -- 1.5 s at every line of a conversation (in game 2026-12-14 22:28-22:29, "no scene followed" after each line).
+  -- An action choice that no scene followed is remembered (G.choiceNoScene) and does not take the head away again, until a scene
+  -- does follow it. In a vehicle nothing is switched: the head there belongs to the vehicle hand-over.
   function M.ActionChoice(caption, visualizer, success)
     if success ~= true or not tostring(visualizer):find("Dialog", 1, true) then return false end
     return tostring(caption or ""):match("^%s*%[") ~= nil
@@ -2909,22 +2912,26 @@ if type(registerForEvent) == "function" then
     if not ok then key, dialog = nil, false end
     local changed = key ~= nil and G.choiceKey ~= nil and key ~= G.choiceKey
     if key ~= nil then G.choiceKey = key end
+    if G.choiceNoScene ~= nil and G.choiceKey ~= nil and M.SceneFpp() then G.choiceNoScene[G.choiceKey] = nil end
     local e = G.earlyRep
     if e ~= nil then
       if M.SceneFpp() or not M.T.want or not G.repOwned then
         G.earlyRep = nil -- the scene took over (rep_off follows as usual) or third person ended
       elseif clock >= e.until_ then
         G.earlyRep = nil
+        G.choiceNoScene = G.choiceNoScene or {}
+        G.choiceNoScene[e.key] = true
         setRep(player, true)
         M.Log("dialogue choice: no scene followed - TPP representation back on")
       end
       return
     end
     if not (changed and dialog and M.T.want and G.repOwned and scenesInFpp()) then return end
+    if M.vh.held or G.mountedFree == true or (G.choiceNoScene ~= nil and G.choiceNoScene[key]) then return end
     M.stats.earlyRepOff = (M.stats.earlyRepOff or 0) + 1
     M.Log("dialogue choice in third person: TPP representation off before the scene")
     setRep(player, false)
-    G.earlyRep = { until_ = (tonumber(clock) or 0) + 0.5 } -- the scene of an action choice starts 0.04-0.12 s after it
+    G.earlyRep = { until_ = (tonumber(clock) or 0) + 0.5, key = key } -- the scene of an action choice starts 0.04-0.12 s after it
     M.SceneHeadSwap(clock)
   end
 
@@ -3947,7 +3954,7 @@ if type(registerForEvent) == "function" then
     M.T.want = want
     M.S = CM.newSolver(M.cfg)
     G.comp, G.fpp, G.playerKey, G.repOwned, G.lockSet, G.present, G.prevBodyYaw = nil, nil, nil, false, false, 0, nil
-    G.sceneHeadCheckAt, G.earlyRep, G.choiceKey = nil, nil, nil
+    G.sceneHeadCheckAt, G.earlyRep, G.choiceKey, G.choiceNoScene = nil, nil, nil, nil
     G.sf, G.sfOut, G.stanceFast, G.sfN = nil, nil, false, nil -- the new solver's pivot starts on the current stance, so does its stance filter
     G.mshMounted, G.mshN, G.mshSince, G.mshPrev, G.mshLastStep = nil, nil, nil, nil, nil -- mount pivot continuity (new solver: no blend)
     G.nudges, G.relock, G.lockHold, G.lockOwned, G.lockSetName, G.lockSetSeen = nil, nil, nil, nil, nil, nil -- the heading lock re-assert starts again
@@ -3969,6 +3976,7 @@ if type(registerForEvent) == "function" then
     vh.held, vh.handed, vh.prio, vh.override, vh.release, vh.last, vh.pending = false, false, false, nil, nil, nil, nil
     vh.onFoot = false
     vh.endedAt, vh.aimSoftAt, vh.frame, vh.frameOff, vh.composeAt, vh.frameVel = nil, nil, nil, 0, nil, nil
+    vh.quietAt = nil
     G.lwOffAt, G.ownPitchWhy, G.ownPitchLoud = nil, nil, false
     M.SignalTpp(false, "session reset: " .. tostring(why), G.clock)
     pcall(M.InsideHideRelease, "session reset: " .. tostring(why)) -- (C2)
@@ -4454,7 +4462,7 @@ if type(registerForEvent) == "function" then
         local okMt, mtv = pcall(function() return Game.GetMountedVehicle(player) end)
         local mountedFree = okMt and mtv ~= nil and not vh.held
         if G.mountedFree == true and not mountedFree and not vh.held and vh.endedAt == nil and not (okMt and mtv ~= nil) then
-          vh.endedAt = G.clock
+          vh.endedAt, vh.quietAt = G.clock, G.clock
           M.Log("unmounted without a vehicle hold: the camera keeps its own pitch until the game's look pitch is back in range")
         end
         G.mountedFree = mountedFree
@@ -4675,7 +4683,7 @@ if type(registerForEvent) == "function" then
         -- within vehicleQuiet s after one, not mounted (the mount read only on inside frames)
         do
           local ih = res.inside == true and CM.trActive(M.T) and not vh.held and not vh.handed
-            and not (vh.endedAt ~= nil and G.clock - vh.endedAt < (M.INSIDE_HIDE.vehicleQuiet or 0))
+            and not (vh.quietAt ~= nil and G.clock - vh.quietAt < (M.INSIDE_HIDE.vehicleQuiet or 0))
           if ih then
             local okMV, mv = pcall(function() return Game.GetMountedVehicle(player) end)
             ih = not (okMV and mv ~= nil)
@@ -4762,7 +4770,7 @@ if type(registerForEvent) == "function" then
       -- diagnostic: which clause vetoes the write; one line per change, only during a vehicle hold or within 3 s after it
       do
         local why = poseWriteTpp and "ok" or M.PoseWriteDeniedReason(M.T, freeze, camOK, res, vh.held, vh.onFoot) or "command"
-        if why ~= M.rt.pwWhy and (vh.held or (vh.endedAt ~= nil and G.clock - vh.endedAt < 3.0)) then
+        if why ~= M.rt.pwWhy and (vh.held or (vh.quietAt ~= nil and G.clock - vh.quietAt < 3.0)) then
           M.rt.pwWhy = why
           M.Log(string.format("pose write permission: %s (held=%s onFoot=%s)", why, tostring(vh.held), tostring(vh.onFoot)))
         end

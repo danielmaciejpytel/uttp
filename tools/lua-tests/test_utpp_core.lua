@@ -636,6 +636,16 @@ do -- v2 owns its Aim setting regardless of module registration order; core pres
   local gripErrors = G.mm.errors
   G.Set("mm.grip", true)
   check("motion grip: failure does not claim ON", G.mm.errors == gripErrors+1 and G.mm.motionGrip == false)
+  do -- melee.fullPose: the default and a later change reach the native setter
+    local F = load()
+    F.SETTINGS_FILE = tmp2
+    os.remove(tmp2)
+    local poseCalls = {}
+    F.SetupMMSettings(function() end, function() end, { setMeleeFullPose = function(on) poseCalls[#poseCalls+1] = on end })
+    F.Set("melee.fullPose", false)
+    check("melee full pose: applied once on, the switch in the menu reaches the native", #poseCalls == 2 and poseCalls[1] == true
+      and poseCalls[2] == false and F.mm.meleeFullPose == false, #poseCalls)
+  end
   local H = load()
   os.remove(tmp2)
   H.SETTINGS_FILE = tmp2

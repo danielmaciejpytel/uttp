@@ -1030,7 +1030,13 @@ bool OnRunningUpdate(RED4ext::CGameApplication*)
     motionhost::Tick(); // every frame: fades the MM weight out when the script feed stops
     motiondriver::Preload(); // the animations of V's body load behind the loading screen
     utpp::ragdollslot::OnFrame(); // ragdoll episode clock (cheap while idle)
-    utpp::loothead::Tick(); // Phase 5N step 5: LootRange / HeadGuard (reverts when the TPP heartbeat stops)
+    {
+        // scenes and dialogues do not feed the script heartbeat; the camera lease says that a third-person frame was written just now
+        LARGE_INTEGER now{};
+        const int64_t maxAge = g_hot.perspectiveWriteMaxAge.load(std::memory_order_acquire);
+        const bool shown = maxAge > 0 && QueryPerformanceCounter(&now) && g_hot.perspectiveWrite.Allows(now.QuadPart, maxAge);
+        utpp::loothead::Tick(shown); // LootRange / HeadGuard (LootRange reverts when the TPP heartbeat stops)
+    }
     LogFkCountersIfDue(); // 2.5 port proof: FK counters, <= 1 line / 10 s, TPP only
     LogReloadContactCountersIfDue();
     LogHelperCoverageIfDue();

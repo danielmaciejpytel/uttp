@@ -393,7 +393,7 @@ void CheckMore(const mm::motion::MotionDatabase& aDb, const std::string& aName, 
         motiondriver::SetOverlayInputs(0, 0, false, false);
         motiondriver::SetIdleBreaks(0);
     }
-    // 8. holster weapon mode (fists drawn): one request per idle stretch, 3 s after V stands still; after the script holstered (0.3 s
+    // 8. holster weapon mode (fists drawn): a request 3 s after V stands still, again every 3 s; after the script holstered (0.3 s
     //    later) the breaks play 3 s on; drawn again = a new stretch with one new request; an unanswered request is not repeated
     {
         motiondriver::SetIdleBreaks(1);
@@ -420,7 +420,7 @@ void CheckMore(const mm::motion::MotionDatabase& aDb, const std::string& aName, 
             {
                 takes.push_back(t);
                 if (takes.size() == 1)
-                    holsterAt = t + 0.3f; // the second request stays unanswered (the game refused)
+                    holsterAt = t + 0.3f; // the later requests stay unanswered (the game refused)
             }
             if (Ev(k, ib::Event::StartBreak))
             {
@@ -435,8 +435,9 @@ void CheckMore(const mm::motion::MotionDatabase& aDb, const std::string& aName, 
                       takes.size(), takes.size() > 0 ? double(takes[0]) : -1.0, takes.size() > 1 ? double(takes[1]) : -1.0, double(holstered),
                       double(firstBreak), breaksAfterDraw);
         std::printf("INFO %s holster mode: %s\n", aName.c_str(), d);
-        Check(takes.size() == 2 && takes[0] > 3.0f && takes[0] < 4.0f && takes[1] > 12.0f && takes[1] < 12.5f,
-              aName + " holster mode: one request per idle stretch, 3 s after V stands still with a weapon", d);
+        Check(takes.size() == 3 && takes[0] > 3.0f && takes[0] < 4.0f && takes[1] > 12.0f && takes[1] < 12.5f &&
+                  takes[2] > takes[1] + 3.0f - 1e-3f && takes[2] < takes[1] + 3.2f,
+              aName + " holster mode: a request 3 s after V stands still with a weapon, again 3 s after an unanswered one", d);
         Check(holstered > 0.0f && firstBreak > holstered + 3.0f && firstBreak < holstered + 3.2f && breaksAfterDraw == 0,
               aName + " holster mode: after the holster the breaks play 3 s on, none with the weapon drawn again", d);
 

@@ -1482,7 +1482,12 @@ do
   blocked, takes = true, { true }
   v.OnUpdate(0.016, api)
   check("idle holster: combat / vehicle / scene blocks the unequip", queued == 1)
+  takes = { true, true }
+  v.OnUpdate(0.016, api)
   blocked = false
+  v.OnUpdate(0.016, api)
+  check("idle holster: the repeated request goes through once the block is gone", queued == 2)
+  queued = 1
   for _, m in ipairs({ "always", "unarmed" }) do
     v.want.idleBreaksWeapon, takes = m, { true }
     v.OnUpdate(0.016, api)

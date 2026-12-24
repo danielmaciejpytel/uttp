@@ -220,6 +220,7 @@ local function shipped()
   check("safe moment: every action of V blocks the change with its reason", allBlock)
   check("safe moment: standing, crouching, sprinting and holding two weapons are safe", core.PackBlockReason({ loco = 1, upper = 0 }) == nil
     and core.PackBlockReason({ loco = 3 }) == nil and core.PackBlockReason({ loco = 4 }) == nil and core.PackBlockReason({ upper = 7, loco = 1 }) == nil)
+  check("safe moment: a place where the game keeps the hands empty (UpperBody 5) is safe", core.PackBlockReason({ upper = 5, loco = 1 }) == nil)
   for _, r in ipairs(reasons) do
     local o = {}
     for k, v in pairs(r[2]) do o[k] = v end

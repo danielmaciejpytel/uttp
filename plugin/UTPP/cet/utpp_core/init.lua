@@ -1934,8 +1934,10 @@ function M.DiagReportBody(info)
   return table.concat(out, "\n") .. "\n"
 end
 
-local function diagNotice(text)
-  M.diag.notice = text
+-- load = set while the settings file is read: no game session exists yet (see M.DiagTick)
+local function diagNotice(text, load)
+  local D = M.diag
+  D.notice, D.noticeLoad, D.noticePlayed, D.noticeReady = text, load == true, 0, 0
 end
 local function reportName(path)
   return (string.match(tostring(path), "[^\\/]+$")) or tostring(path)
@@ -2019,7 +2021,7 @@ function M.ApplyDiagnosticLogs(mode, why)
       D.poseDue = true
     end
     diagNotice(mode == "timed" and "UTPP diagnostic logs are ON for 5 minutes of gameplay. Repeat the problem now."
-      or "UTPP diagnostic logs are ON until you switch them off.")
+      or "UTPP diagnostic logs are ON until you switch them off.", why == "load")
     M.Log(string.format("diagnostic logs ON: %s (%s)", diagModeLabel(mode), tostring(why or "setting")))
     return true
   end
@@ -2088,9 +2090,19 @@ function M.DiagTick(dt, playing)
     end
   end
   if playing and D.notice then
-    local text = D.notice
-    D.notice = nil
-    diagCall("notify", text, 8.0)
+    local due = true
+    if D.noticeLoad then -- waits for the message widget of the session, as the message of a settings reset (M.ResetNoticeTick)
+      D.noticePlayed = D.noticePlayed + dt
+      D.noticeReady = M.resetNotice.ready and D.noticeReady + dt or 0
+      due = D.noticeReady >= M.RESET_NOTICE_DELAY or D.noticePlayed >= M.RESET_NOTICE_FALLBACK
+    end
+    if due then
+      local ok, res = diagCall("notify", D.notice, 8.0)
+      if not (D.noticeLoad and ok and res == false) then -- false = no game session yet: next frame
+        if D.noticeLoad and ok then M.manifest.hold = 8.0 end -- the next message waits until this one is gone
+        D.notice = nil
+      end
+    end
   end
 end
 
@@ -2377,6 +2389,7 @@ function M.ManifestTick(dt, playing)
   if text == nil or not playing then return end
   -- both use the one warning message of the game: the reset message goes first (it cannot be shown while the native part is off)
   if S.resetNotice and not off then return end
+  if M.diag.notice and M.diag.noticeLoad and not off then return end -- so does the reminder of the diagnostic logs at a start
   if X.hold > 0 then X.hold = X.hold - dt; return end
   local R = M.resetNotice
   X.played = (X.played or 0) + dt
@@ -2508,7 +2521,8 @@ function M.PackBlockReason(o)
   if o.reload then return "reload" end
   if o.melee then return "melee" end
   if o.aim then return "aim" end
-  if o.upper ~= nil and o.upper ~= 0 and o.upper ~= 7 then return "weapon action" end
+  -- 5 = ForceEmptyHands: the lasting state of places and quest parts without weapons, not an action
+  if o.upper ~= nil and o.upper ~= 0 and o.upper ~= 5 and o.upper ~= 7 then return "weapon action" end
   if o.loco ~= nil and o.loco ~= 1 and o.loco ~= 3 and o.loco ~= 4 then return "locomotion" end
   return nil
 end
@@ -2591,7 +2605,7 @@ M.Register({ key = "headLook.chest", section = "headlook", type = "float", defau
   label = "Chest follow", desc = "How much the upper body follows the head (0 = head only)." })
 
 M.Register({ key = "lootView.impl", section = "loot", type = "bool", default = true, label = "Use UTPP loot view",
-  desc = "Near lootable items in front of the camera the third-person camera moves closer, which makes them easier to target." })
+  desc = "V looks at lootable items near her in front of the camera." })
 M.Register({ key = "lootView.zoom", section = "loot", type = "float", default = 0.9, min = 0, max = 2, step = 0.1,
   label = "Zoom (m)", desc = "How much closer the camera moves at full assist.", apply = function(v) M.la.cfg.zoom = v end })
 M.Register({ key = "lootView.radius", section = "loot", type = "float", default = 1.8, min = 0.8, max = 3, step = 0.1,
@@ -3195,6 +3209,7 @@ function M.SetupMMSettings(setEnabled, setTrace, api)
   M.mm.setMeleeGuard = api.setMeleeGuard         -- melee guard
   M.mm.setMeleeGuardFullBody = api.setMeleeGuardFullBody
   M.mm.setMeleeGuardAimTilt = api.setMeleeGuardAimTilt
+  M.mm.setMeleeFullPose = api.setMeleeFullPose
   M.mm.setMotionGrip = api.setMotionGrip
   M.mm.setMotionShootTransfer = api.setMotionShootTransfer
   M.mm.setMotionMagTap = api.setMotionMagTap
@@ -3853,6 +3868,11 @@ if type(registerForEvent) == "function" then
     if not okP or player == nil then
       if inGame then M.ResetNoticeScreen(false) end -- the session ended: its HUD (and message widget) is gone
       inGame = false; M.xhair.live = false
+      -- the head look script system belongs to the session that ended, and so does the look it held; the DLL layer (nativeSent) is
+      -- released in the first frame of the next session
+      headSys = nil
+      M.hl.state, M.hl.target, M.hl.freeSince = "off", nil, nil
+      M.hl.gameApplied, M.hl.nativeTook = false, false
       M.pack.inSession = false
       pcall(M.DiagTick, dt, false)
       pcall(M.PackTick, dt, nil) -- no player: a waiting animation pack change has nothing to wait for
@@ -3895,6 +3915,13 @@ if type(registerForEvent) == "function" then
         + (camPos.z - pos.z - HL.DEFAULTS.eyeHeight) ^ 2) > 0.6
       local p = psm(player)
       local loco = p.loco or 0
+      -- the limits of the look while walking follow the walk speed setting (its default keeps the values of HL.DEFAULTS)
+      local walk = M.Effective("mm.walkToggleSpeed")
+      if type(walk) == "number" then
+        if walk <= 0 then walk = 2.72 end -- 0 = the game's own walk
+        M.hl.cfg.walkSpeed = math.max(HL.DEFAULTS.walkSpeed, walk + 0.4)
+        M.hl.cfg.resumeSpeed = math.max(HL.RESUME_SPEED, walk + 0.1)
+      end
       local obs = {
         tpp = tpp, speed = speed, pos = pos, fwd = { x = f.x, y = f.y }, camPos = camPos or pos,
         camFwd = { x = cf.x, y = cf.y, z = cf.z },

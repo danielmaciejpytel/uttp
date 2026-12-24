@@ -20,8 +20,9 @@ bool Installed();
 bool HeadGuardInstalled();
 bool LootRangeInstalled();
 bool InteractRangeInstalled();
-// Main.cpp OnRunningUpdate (every frame, game thread): drives both features (also reverts when the heartbeat stops).
-void Tick();
+// Main.cpp OnRunningUpdate (every frame, game thread): drives the features (also reverts when the heartbeat stops).
+// aThirdPersonShown: the camera wrote a third-person pose just now; it keeps the head guard on where the heartbeat pauses (scenes).
+void Tick(bool aThirdPersonShown);
 // Main.cpp OnUnload: restores everything that was changed.
 void Shutdown();
 } // namespace utpp::loothead

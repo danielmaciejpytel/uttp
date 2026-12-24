@@ -315,9 +315,10 @@ void Restore(const char* aWhy)
     }
     else
     {
+        if (!s.patchFailed) // Tick tries again every frame
+            LogF(2, "UTPP HeadGuard: restore FAILED (%s) - off for the session", why.c_str());
         s.patchFailed = true;
         s.patchWhy = why;
-        LogF(2, "UTPP HeadGuard: restore FAILED (%s)", why.c_str());
     }
 }
 

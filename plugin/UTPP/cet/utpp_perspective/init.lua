@@ -537,7 +537,7 @@ function P.Step(st, now, obs)
   end
   local switching = target.tpp ~= cur.tpp
   if switching and not st.userEvent and not st.restore and now - st.lastSwitch < c.minGap then
-    local urgent = (rule and (rule.urgent or (rule.style == "combat" and c.combatCut))) or target.vehView ~= nil
+    local urgent = (rule and (rule.urgent or (rule.style == "combat" and (c.combatCut or not c.animate)))) or target.vehView ~= nil
     if not urgent then
       cur.pending = target.reason
       st.userEvent = false
@@ -976,9 +976,9 @@ M.SETTINGS = {
     end, legacy = "perspective.weapon" },
   { key = "perspective.aimingScoped", cfg = "aimingScoped", type = "choice", default = "tpp",
     label = "Perspective while aiming with a scope",
-    desc = "Applies to ranged weapons with a scope installed and to sniper / precision rifles, instead of 'Perspective while "
-      .. "aiming'. First person: the scope view cannot be shown over the shoulder. Third person: the scope picture is not "
-      .. "rendered. Default: third person.",
+    desc = "Applies to ranged weapons with a long scope installed and to sniper rifles, instead of 'Perspective while aiming' "
+      .. "(short scopes: only with 'Short scopes count as scoped (FPP)'). First person: the scope view cannot be shown over the "
+      .. "shoulder. Third person: the scope picture is not rendered. Default: third person.",
     choices = { { "fpp", "First person" }, { "tpp", "Third person" } } },
   { key = "perspective.shortScopeFpp", cfg = "shortScopeFpp", type = "bool", default = false,
     label = "Short scopes count as scoped (FPP)",

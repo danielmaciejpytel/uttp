@@ -33,6 +33,7 @@ RED4ext::v1::PluginHandle g_handle = nullptr;
 std::mutex g_mutex; // natives and Tick may come from different engine threads in theory; never held across engine calls
                     // that could re-enter a native
 loot::TppGate g_gate;
+bool g_thirdPersonShown = false; // under g_mutex: the last value passed to Tick
 bool g_initDone = false;
 bool g_posted = false;
 
@@ -307,7 +308,7 @@ void N_HgStatus(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, RED4ext::CS
     std::string s;
     {
         std::lock_guard lock(g_mutex);
-        s = headguard::Status(g_gate.Tpp(Now()));
+        s = headguard::Status(g_gate.Tpp(Now()) || g_thirdPersonShown);
     }
     if (aOut)
         *aOut = RED4ext::CString(s.c_str());
@@ -380,7 +381,7 @@ void N_HgReasons(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, int32_t* a
     aFrame->code++;
     std::lock_guard lock(g_mutex);
     if (aOut)
-        *aOut = static_cast<int32_t>(headguard::Reasons(g_gate.Tpp(Now())));
+        *aOut = static_cast<int32_t>(headguard::Reasons(g_gate.Tpp(Now()) || g_thirdPersonShown));
 }
 
 void RegisterNatives()
@@ -582,15 +583,16 @@ bool Installed()
     return g_posted && headguard::Installed() && lootrange::Installed() && interactrange::Installed();
 }
 
-void Tick()
+void Tick(bool aThirdPersonShown)
 {
     std::unique_lock lock(g_mutex, std::try_to_lock);
     if (!lock.owns_lock() || !g_posted)
         return;
     const double now = Now();
     const bool tpp = g_gate.Tpp(now);
+    g_thirdPersonShown = aThirdPersonShown;
     lootrange::Tick(now, tpp);
-    headguard::Tick(tpp);
+    headguard::Tick(tpp || aThirdPersonShown);
     interactrange::Tick(now, tpp);
 }
 

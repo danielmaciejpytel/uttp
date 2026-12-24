@@ -547,7 +547,7 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.category.order", "3")
   @runtimeProperty("ModSettings.order", "47")
   @runtimeProperty("ModSettings.displayName", "Perspective while aiming with a scope")
-  @runtimeProperty("ModSettings.description", "Applies to ranged weapons with a scope installed and to sniper / precision rifles, instead of 'Perspective while aiming'. First person: the scope view cannot be shown over the shoulder. Third person: the scope picture is not rendered. Default: third person.")
+  @runtimeProperty("ModSettings.description", "Applies to ranged weapons with a long scope installed and to sniper rifles, instead of 'Perspective while aiming' (short scopes: only with 'Short scopes count as scoped (FPP)'). First person: the scope view cannot be shown over the shoulder. Third person: the scope picture is not rendered. Default: third person.")
   @runtimeProperty("ModSettings.displayValues.FirstPerson", "First person")
   @runtimeProperty("ModSettings.displayValues.ThirdPerson", "Third person")
   public let perspective_aimingScoped: UTPPMS_perspective_aimingScoped = UTPPMS_perspective_aimingScoped.ThirdPerson;
@@ -786,7 +786,7 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.category.order", "4")
   @runtimeProperty("ModSettings.order", "71")
   @runtimeProperty("ModSettings.displayName", "Use UTPP loot view")
-  @runtimeProperty("ModSettings.description", "Near lootable items in front of the camera the third-person camera moves closer, which makes them easier to target.")
+  @runtimeProperty("ModSettings.description", "V looks at lootable items near her in front of the camera.")
   public let lootView_impl: Bool = true;
 
   // interactRange.impl
