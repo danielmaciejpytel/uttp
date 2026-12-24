@@ -291,8 +291,28 @@ do
   core.DiagTick(0.5, false)
   check("restart: still nothing in a menu", #m.calls == 0 and #m.shown == 0)
   core.DiagTick(0.5, true)
-  check("restart: the first gameplay frame starts the 10 minute recording and shows the message", m.count("poseStart=10") == 1
-    and #m.shown == 1)
+  check("restart: the first gameplay frame starts the 10 minute recording, the message waits for the message widget",
+    m.count("poseStart=10") == 1 and #m.shown == 0)
+  core.DiagTick(3.0, true)
+  check("restart: still waiting without the widget", #m.shown == 0)
+  core.ResetNoticeScreen(true)
+  core.DiagTick(1.9, true)
+  check("restart: not in the first 2 s of the widget", #m.shown == 0)
+  -- a message about the installed files waits for the reminder and its display time (one message widget)
+  local others = {}
+  core.gameSupport.info = { state = "supported", scripts = "added", known = true, off = {} }
+  core.manifest.verdict, core.manifest.notice, core.manifest.text = "mismatch", true, "files"
+  core.manifest.api = { notify = function(text) others[#others + 1] = text; return true end }
+  core.ManifestTick(3.0, true)
+  check("restart: the message about the installed files waits for the reminder", #others == 0)
+  core.DiagTick(0.2, true)
+  core.DiagTick(1.0, true)
+  check("restart: then the message is shown once", #m.shown == 1)
+  for _ = 1, 7 do core.ManifestTick(1.0, true) end
+  check("restart: the message about the installed files is not sent while the reminder is shown", #others == 0)
+  for _ = 1, 5 do core.ManifestTick(1.0, true) end
+  check("restart: it follows afterwards, once", #others == 1 and others[1] == "files")
+  core.manifest.verdict, core.manifest.notice, core.manifest.api = nil, false, nil
   core.Set("core.diagnosticLogs", "off")
   check("restart: switching off writes the report", m.count("report") == 1 and m.count("poseStop") == 1)
   os.remove(settingsFile)

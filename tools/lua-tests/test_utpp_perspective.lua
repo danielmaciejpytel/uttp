@@ -303,6 +303,19 @@ do
   st.lastSwitch = 1.05
   d = P.Step(st, 1.1, obs({ vehicle = 1 }))
   check("minGap: urgent rule (vehicle) bypasses the gap", d.rule == "vehicle")
+  -- a combat / weapon switch that is a cut anyway (animated transitions off) does not wait; an animated one still does
+  for _, animate in ipairs({ false, true }) do
+    st = readyTpp({ combatCut = false, animate = animate })
+    P.Step(st, 1, obs({ weaponDrawn = true }))
+    st.lastSwitch = 0.9
+    d = P.Step(st, 1.0, obs({ weaponDrawn = true, aiming = true }))
+    if animate then
+      check("minGap: animated weapon switch waits", d.perspective == "TPP" and d.pending ~= nil, d.perspective)
+    else
+      check("minGap: weapon switch without animated transitions is a cut and bypasses the gap", d.perspective == "FPP"
+        and d.style == "instant", d.perspective .. " " .. tostring(d.pending))
+    end
+  end
   st = readyTpp({ minGap = 2 })
   P.Step(st, 1, obs({ high = 3 }))
   P.Step(st, 1.1, obs())

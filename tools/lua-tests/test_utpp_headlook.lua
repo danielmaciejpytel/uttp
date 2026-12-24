@@ -243,6 +243,50 @@ do
   check("native: the game look-at request was never used", #W.applies == 0)
 end
 
+-- a new session (save load): the script system of the old one is not used any more, the game request works again
+do
+  local t = world({ native = "cannot" })
+  local W, C = t.W, t.C
+  t.frames(40)
+  check("session change: precondition - the game request is on in the first session", #W.applies == 1 and C.hl.gameApplied == true)
+  local player = Game.GetPlayer()
+  Game.GetPlayer = function() return nil end
+  t.headSys.Apply = function() W.stale = (W.stale or 0) + 1; return false end -- the old system refuses
+  t.headSys.Clear = function() W.stale = (W.stale or 0) + 1; return false end
+  t.frames(10)
+  check("session change: no look state is kept without a player", C.hl.state == "off" and C.hl.gameApplied == false)
+  local second = { applies = 0 }
+  function second:Apply() self.applies = self.applies + 1; return true end
+  function second:Clear() return true end
+  Game.GetScriptableSystemsContainer = function() return { Get = function(_, n) if n == "UTPPHeadLook" then return second end return nil end } end
+  Game.GetPlayer = function() return player end
+  t.frames(60)
+  check("session change: the request goes to the system of the new session, once", second.applies == 1 and W.stale == nil
+    and C.hl.gameApplied == true, string.format("new %d old %s", second.applies, tostring(W.stale)))
+end
+
+-- the walk speed setting moves the speed limits of the look with it
+do
+  local t = world({ native = "ok" })
+  local W, C = t.W, t.C
+  t.frames(1)
+  local function walkAt(setting, speed)
+    C.settings.values["mm.walkToggleSpeed"] = setting
+    t.player.vel = { x = 0, y = 5, z = 0 } -- a run first: the look comes back only below the resume speed
+    t.frames(5)
+    t.player.vel = { x = 0, y = speed, z = 0 }
+    t.frames(75)
+    return C.hl.state
+  end
+  check("walk speed 1.9 (default): limits as before, the look is on while walking", walkAt(1.9, 1.9) == "on"
+    and C.hl.cfg.walkSpeed == C.HeadLook.DEFAULTS.walkSpeed and near(C.hl.cfg.resumeSpeed, C.HeadLook.RESUME_SPEED), C.hl.cfg.resumeSpeed)
+  check("walk speed 1.9: released at 2.5 m/s", walkAt(1.9, 2.5) == "off")
+  for _, s in ipairs({ { 2.2, 2.2 }, { 2.8, 2.8 }, { 3.5, 3.5 }, { 0, 2.72 } }) do
+    check(string.format("walk speed setting %.1f: the look comes back while walking at %.2f m/s", s[1], s[2]), walkAt(s[1], s[2]) == "on")
+  end
+  check("walk speed 2.8: a run still releases the look", walkAt(2.8, 4.0) == "off")
+end
+
 -- the layer cannot act (rig not resolved / MM off): the game request is the fallback, and it is removed when the layer takes over
 do
   local t = world({ native = "cannot" })

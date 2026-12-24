@@ -461,6 +461,33 @@ do
   check("reason cleared: activation", g.act == 1)
 end
 
+-- a scene shown in first person: UTPP's own representation goes off, with the third-person head still in the slot (the player
+-- switched the view inside the scene) as well as after the camera put the first-person head item back by hand
+for _, swapped in ipairs({ false, true }) do
+  local g = mock("female", femaleSet())
+  g.body:SetWanted(true, "camera")
+  g.run(0.5)
+  g.reason = "scene"
+  g.run(0.5)
+  check("scene in third person: the representation stays on", g.deact == 0 and g.rep == "tpp" and g.body.owner == "utpp")
+  g.body:SetWanted(false, "camera")
+  if swapped then g.rep = "fpp" end
+  g.run(0.5)
+  check("scene in first person" .. (swapped and " (head item already put back)" or "") .. ": deactivated once, feature off",
+    g.deact == 1 and g.feat[#g.feat] == false and g.rep == "fpp" and g.body.owner == nil and g.body.stats.handovers == 0,
+    string.format("deact %d owner %s", g.deact, tostring(g.body.owner)))
+end
+do -- the head item put back by hand just before the scene (no reason yet)
+  local g = mock("female", femaleSet())
+  g.body:SetWanted(true, "camera")
+  g.run(0.5)
+  g.body:SetWanted(false, "camera")
+  g.rep = "fpp"
+  g.run(0.2)
+  check("head item put back before the scene: the representation is deactivated too", g.deact == 1 and g.feat[#g.feat] == false,
+    g.deact)
+end
+
 -- ---------------------------------------------------------------- game deactivates / does not activate
 do
   local g = mock("female", femaleSet())
@@ -500,6 +527,7 @@ end
 do
   local g = mock("female", femaleSet())
   g.cfg.retry = true
+  g.body.opt.eventGrace = 1.0 -- the cadence of a series after the first body of a load (the longer first wait: next block)
   g.items = 0
   g.body.api.equipTppHead = function() g.items = g.items + 1; return true, "mock item" end
   g.ignoreActivate = true
@@ -545,6 +573,76 @@ do
     and byName(g.comps, "left_arm").enabled == false and g.body.failed == false)
   g.body:SetWanted(false, "x"); g.run(0.1)
   check("retry: released normally", g.body.owner == nil and byName(g.comps, "left_arm").enabled == true)
+end
+-- After a load the game answers an activation 1.7 - 3.8 s after the first event. A deactivate or a head placed by hand before that
+-- would replace the answer; the attempts of a later request in the same session keep their 1 s cadence.
+do
+  for _, fps in ipairs({ 30, 60, 144 }) do
+    local g = mock("female", femaleSet())
+    g.cfg.retry = true
+    g.items, g.latency, g.due = 0, 2.3, nil
+    g.body.api.equipTppHead = function() g.items = g.items + 1; return true, "mock item" end
+    g.process = function()
+      for _, e in ipairs(g.q) do
+        if e == "act" then g.due = g.due or (g.t + g.latency) else g.rep, g.due = "fpp", nil end
+      end
+      g.q = {}
+      if g.due ~= nil and g.t >= g.due then g.rep, g.due = "tpp", nil end
+    end
+    g.body:SetWanted(true, "camera")
+    g.run(3.6, 1 / fps)
+    check("late activation after a load (" .. fps .. " fps): the plain event is waited for - no deactivate, no hand-placed head",
+      g.rep == "tpp" and g.body.owner == "utpp" and g.act == 2 and g.deact == 0 and g.items == 0,
+      string.format("act %d deact %d items %d", g.act, g.deact, g.items))
+    -- the same entity later: an ignored event is toggled after 2 s as before
+    g.body:SetWanted(false, "camera"); g.run(0.2, 1 / fps)
+    g.latency = 99
+    local d0 = g.deact
+    g.body:SetWanted(true, "camera")
+    g.run(2.3, 1 / fps)
+    check("later request of the same entity (" .. fps .. " fps): toggle after 2 s", g.deact == d0 + 1 and g.body.attempt == 3,
+      string.format("deact %d attempt %d", g.deact - d0, g.body.attempt))
+  end
+end
+do -- third person ends while an activation is still on its way: the deactivation is queued behind it
+  local g = mock("female", femaleSet())
+  g.cfg.retry = true
+  g.process = function() end
+  g.body:SetWanted(true, "camera")
+  g.run(0.5)
+  g.body:SetWanted(false, "camera")
+  g.run(0.1)
+  check("released before the activation arrived: deactivated once, owner cleared", g.act == 1 and g.deact == 1
+    and g.body.owner == nil and g.q[#g.q] == "deact" and g.feat[#g.feat] == false, g.deact)
+end
+do -- the head slot stays empty on foot: requested again; not while it was never ours, and not for a short gap
+  local g = mock("female", femaleSet())
+  g.cfg.retry = true
+  local slot = nil
+  g.body.api.headSlot = function() return slot or g.rep end
+  g.body.api.repState = function() return slot and "unknown" or g.rep end
+  g.body:SetWanted(true, "camera")
+  g.run(1.0)
+  local act = g.act
+  slot = "empty"; g.run(1.0); slot = nil; g.run(1.0)
+  check("empty head slot for 1 s: nothing requested", g.act == act and g.rep == "tpp", g.act)
+  slot = "empty"; g.run(1.4)
+  check("empty head slot: not yet requested after 1.4 s", g.act == act, g.act)
+  g.run(0.3)
+  check("empty head slot for 1.5 s: requested again", g.act == act + 1 and g.count("deactivated by the game") == 1, g.act)
+  slot = nil; g.run(0.5)
+  check("empty head slot repaired: one request, parts applied", g.act == act + 1 and g.body.rep == "tpp"
+    and byName(g.comps, "left_arm").enabled == false, g.act)
+  slot = "empty"; g.body.vehWindow = "exit"; g.run(3.0)
+  check("empty head slot inside a vehicle window: left to the head guard", g.act == act + 1, g.act)
+  g.body.vehWindow = nil
+  g.body:SetWanted(false, "camera"); g.run(3.0)
+  check("empty head slot in first person: nothing requested", g.act == act + 1, g.act)
+  local g2 = mock("female", femaleSet(), { rep = "unknown" })
+  g2.process = function() g2.q = {} end
+  g2.body.api.headSlot = function() return "empty" end
+  g2.body:SetWanted(true, "camera"); g2.run(20.0)
+  check("a slot that never held the TPP head: trusted as before", g2.act == 1 and g2.deact == 0, g2.act)
 end
 do -- nudge = fast verification window (parts re-checked every 0.1 s for 1 s), silent when retry is off
   local g = mock("female", femaleSet())
@@ -659,6 +757,17 @@ do
   g.body:SetWanted(true, "camera")
   g.run(0.3)
   check("hideFpp/showTpp off: representation only", g.act == 1 and g.toggles == 0)
+  g.cfg.hideFpp, g.cfg.showTpp = true, true
+  g.run(0.6)
+  local arm, torso = byName(g.comps, "left_arm"), byName(g.comps, "t0_000_pwa_base__full")
+  check("hideFpp/showTpp on in third person: applied", arm.enabled == false and torso.enabled == true and g.body.l2Count == 6)
+  g.cfg.hideFpp = false
+  g.run(0.6)
+  check("hideFpp off in third person: the first-person parts are back, the other layer stays", arm.enabled == true
+    and torso.enabled == true and g.body.l2Count == 1, g.body.l2Count)
+  g.cfg.showTpp = false
+  g.run(0.6)
+  check("showTpp off in third person: undone", torso.enabled == false and g.body.l2Count == 0, g.body.l2Count)
 end
 
 -- ---------------------------------------------------------------- L3 garments
@@ -699,6 +808,13 @@ do
   g.body:SetWanted(true, "camera")
   g.run(0.3)
   check("L3 off: garments and offsets untouched", garments[1].appearance == "l1_001_pants&FPP" and g.offsetCalls == 0)
+  g.cfg.garments, g.cfg.garmentOffsets = true, true
+  g.run(0.6)
+  check("L3 on in third person: applied", garments[1].appearance == "l1_001_pants&TPP" and g.offsets == false)
+  g.cfg.garments = false
+  g.run(0.6)
+  check("L3 off in third person: the garment is back, the offsets stay as set", garments[1].appearance == "l1_001_pants&FPP"
+    and g.body.l3Count == 0 and g.offsets == false and g.body.offsetsOff == true)
 end
 
 -- ---------------------------------------------------------------- module API + utpp_core settings
@@ -1317,6 +1433,17 @@ do
   g2.body:SetWanted(false, "test")
   g2.run(0.5)
   check("seam: leaving TPP while it is off switches it on again", g2.comps[1].enabled == true and g2.body.l2Count == 0)
+  -- the head slot is lost for two frames in the moment the mesh is off: it is still switched on again
+  local g5 = mock("male", seamSet())
+  g5.body.api.headSlot = function() return g5.rep end
+  g5.body:SetWanted(true, "test")
+  steps = 0
+  while g5.comps[1].enabled == true and steps < 200 do g5.run(1 / 60); steps = steps + 1 end
+  local offSeen5 = g5.comps[1].enabled == false
+  g5.rep = "unknown"; g5.run(2 / 60); g5.rep = "tpp"
+  g5.run(1.0)
+  check("seam: head lost for two frames while the mesh is off: it comes back on", offSeen5 and g5.comps[1].enabled == true
+    and g5.body.l2Count == 0, g5.body.l2Count)
   -- an api without headSlot (older host): the cycle still runs once
   local g3 = mock("female", { { name = "t0_000_pwa_base__full_seamfix", hash = 1, enabled = true } })
   g3.body:SetWanted(true, "test")
@@ -2053,6 +2180,41 @@ do
   check("module: StepVehicle - feature only in the exit window, latch on then cleared at the unmount", rideFeats == 0
     and exitFeats == 118 and feats - rideFeats == 118 and latch[1] == true and latch[#latch] == false and not M.repkeep.active,
     string.format("ride %d exit %d total %d", rideFeats, exitFeats, feats))
+  -- the representation of the vehicle camera, kept through the exit: UTPP ends it when the player goes to first person on foot
+  for _, fps in ipairs({ 30, 60, 144 }) do
+    local saveBody, saveGuard, saveVeh, saveApi, savePersp, saveKeep = M.body, M.guard, M.veh, M.api, M.vpersp, M.repkeep
+    local v = { state = 1, mounted = true }
+    local rep, reason, deacts, acts, feat = "tpp", "vehicleTPP", 0, 0, nil
+    local guardOn = false
+    M.Attach({ log = function() end, headSlot = function() return rep end, repState = function() return rep end,
+               vehicle = function() return { state = v.state, mounted = v.mounted } end, gender = function() return "female" end,
+               components = function() return {} end, gameOwnedReason = function() return reason end,
+               activateRep = function() acts = acts + 1; rep = "tpp" end,
+               deactivateRep = function() deacts = deacts + 1; rep = "fpp" end,
+               feature = function(on) feat = on end, setRepKeep = function() return true end,
+               nativeGuard = function(on) guardOn = on; return true end })
+    local tt = 100.0
+    local function run(s) for _ = 1, math.floor(s * fps + 0.5) do tt = tt + 1 / fps; M.body:Step(tt); M.StepVehicle(tt) end end
+    M.body:SetWanted(true, "mount")
+    run(0.1)
+    M.body:SetWanted(false, "ride") -- handed over to the vehicle camera
+    run(1.0)
+    v.state = 4
+    M.body:SetWanted(true, "exit")
+    run(0.5)
+    local kept = guardOn -- the vehicle camera's own deactivation is skipped here and not sent again
+    reason = nil
+    run(1.5)
+    v.state, v.mounted = 0, false
+    run(5.0)
+    check("exit keep (" .. fps .. " fps): the kept representation belongs to UTPP on foot", kept and rep == "tpp" and deacts == 0
+      and M.body.owner == "utpp", tostring(M.body.owner))
+    M.body:SetWanted(false, "view key")
+    run(0.5)
+    check("exit keep (" .. fps .. " fps): first person on foot deactivates it once, feature off", deacts == 1 and rep == "fpp"
+      and feat == false and M.body.owner == nil, deacts)
+    M.body, M.guard, M.veh, M.api, M.vpersp, M.repkeep = saveBody, saveGuard, saveVeh, saveApi, savePersp, saveKeep
+  end
   -- the user switches to FPP mid-exit -> off at once
   veh.state, veh.mounted = 1, true
   frames(5)
@@ -2483,6 +2645,7 @@ end
 local function itemHeadMock()
   local g = mock("male", maleSet())
   g.cfg.retry = true
+  g.body.opt.eventGrace = 1.0
   g.inSlot, g.restores = false, 0
   g.body.api.equipTppHead = function() g.inSlot = true; return true, "mock item" end
   g.body.api.restoreFppHead = function() g.restores = g.restores + 1; g.inSlot = false; g.rep = "fpp"; return true, "mock fpp" end

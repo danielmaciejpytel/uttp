@@ -1439,6 +1439,38 @@ do
     countEv(W, "gameActivateTPPRepresentationEvent") == on1 + 1 and count(W.lines, "dialogue choice: no scene followed") == 1
       and cam.T.state == "tpp")
   check("I3: body.impl off: representation back on -> third person on foot reported again", intents[#intents] == true)
+  -- the same choice again (another one in between): no scene followed it before, so V keeps her head; a scene that follows it
+  -- after all makes the next one switch early again
+  local offN, early = countEv(W, "gameDeactivateTPPRepresentationEvent"), cam.stats.earlyRepOff
+  choice.key, choice.dialog = "0|line|true", false
+  frames(W, 0.1)
+  choice.key, choice.dialog = "1|[sit]|true", true
+  frames(W, 1.0)
+  check("I3: the same choice without a scene again: the representation stays on",
+    countEv(W, "gameDeactivateTPPRepresentationEvent") == offN and cam.stats.earlyRepOff == early and cam.T.state == "tpp")
+  st.tpp, st.reason, st.rule, st.detail = false, "scene", "scene", "SceneTier4"
+  frames(W, 1.0)
+  st.tpp, st.reason, st.rule, st.detail = true, "user", nil, nil
+  frames(W, 2.0)
+  slot = "tpp"
+  choice.key, choice.dialog = "0|line|true", false
+  frames(W, 0.1)
+  choice.key, choice.dialog = "1|[sit]|true", true
+  frames(W, 0.1)
+  check("I3: a scene followed the choice: the next one switches early again", cam.stats.earlyRepOff == early + 1)
+  frames(W, 1.0)
+  cam.stats.earlyRepOff = early
+  -- in a vehicle seat without a hold: nothing
+  local unmounted = W.env.Game.GetMountedVehicle
+  W.env.Game.GetMountedVehicle = function() return { mock = "vehicle" } end
+  frames(W, 0.2)
+  local mountedSeen = cam.G.mountedFree
+  choice.key = "2|[radio]|true"
+  frames(W, 0.3)
+  check("I3: action choice in a vehicle: no early switch", mountedSeen == true and cam.stats.earlyRepOff == early,
+    tostring(mountedSeen) .. " " .. tostring(cam.stats.earlyRepOff))
+  W.env.Game.GetMountedVehicle = unmounted
+  frames(W, 0.5)
   -- a device choice (not Dialog) and a dialogue choice with scenes kept in third person: nothing
   local off2 = countEv(W, "gameDeactivateTPPRepresentationEvent")
   choice.key, choice.dialog = "0|open|true", false
@@ -4700,6 +4732,13 @@ do
   W4.wallY = W4.pos.y - 0.2
   frames(W4, 0.5)
   check("C2: mounted + boom inside the clearance: no HeadGuard write", #W4.hg == n4 and cam4.insideHide.on == false,
+    table.concat(W4.hg, ","))
+  W4.env.Game.GetMountedVehicle = function() return nil end
+  frames(W4, 0.9)
+  check("C2: 0.9 s after leaving the vehicle: V keeps her head (vehicleQuiet 1.0 s)", #W4.hg == n4 and cam4.insideHide.on == false,
+    table.concat(W4.hg, ","))
+  frames(W4, 0.3)
+  check("C2: 1.2 s after leaving the vehicle: the hide applies again", #W4.hg == n4 + 1 and cam4.insideHide.on == true,
     table.concat(W4.hg, ","))
   -- a native answering false: one FAILED line, not marked on
   local W2, cam2 = c2World(false)

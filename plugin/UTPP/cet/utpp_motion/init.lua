@@ -153,8 +153,8 @@
 --   mm.idleBreaksWeapon choice always / unarmed / holster, default always ("Idle animations with a weapon"; DLL default unarmed,
 --                  sent with the other M.OPTIONS) - always = also with a weapon or fists drawn, unarmed = only with empty hands,
 --                  holster = after 3 s standing still with a weapon or fists drawn V puts them away, then the idle animations play
---                  (native UTPPSetMMIdleBreaksWeapon 0 / 1 / 2; OnUpdate takes the DLL's request, UTPPTakeMMIdleHolster, at most once
---                  per idle stretch, and queues the game's own unequip request outside combat, vehicles and scenes; never re-equips).
+--                  (native UTPPSetMMIdleBreaksWeapon 0 / 1 / 2; OnUpdate takes the DLL's request, UTPPTakeMMIdleHolster, every 3 s
+--                  of standing with the weapon out, and queues the game's own unequip request outside combat, vehicles and scenes; never re-equips).
 --   mm.aimAtCrosshair bool, default true (DLL default on; in game: muzzle slot +Y = weapon entity +Y, barrel vs shot
 --                  pitch error median 4.8 deg / p90 10.9 off -> 0.2-0.6 / p90 1.3 on, Kyubi + pistol) - "Weapon aims at crosshair point":
 --                  the DLL barrel
@@ -259,8 +259,8 @@ local function defaultApi()
     local ok, p = pcall(Game.GetPlayer)
     return ok and p ~= nil
   end
-  -- mm.idleBreaksWeapon "holster": the DLL's request (once per idle stretch), the script-side gates and the game's own unequip request
-  -- (as the quick slot "hide weapon" command); errors raise into the caller's pcall
+  -- mm.idleBreaksWeapon "holster": the DLL's request (every 3 s of standing with the weapon out), the script-side gates and the game's
+  -- own unequip request (as the quick slot "hide weapon" command); errors raise into the caller's pcall
   api.takeIdleHolster = function() return Game.UTPPTakeMMIdleHolster() == true end
   api.idleHolsterBlocked = function()
     local p = Game.GetPlayer()
@@ -1511,16 +1511,20 @@ function M.ShowDebug()
   return M.want.debug or (M.rt.overlayOpen and (M.want.enabled or M.rt.applied ~= nil))
 end
 
--- mm.idleBreaksWeapon "holster": takes the DLL's request (true at most once per idle stretch) and holsters through the game, unless
--- V is in combat, in a vehicle or in a scene. Returns true when the unequip request was queued.
+-- mm.idleBreaksWeapon "holster": takes the DLL's request (it comes again every 3 s while V stands with the weapon out) and holsters
+-- through the game, unless V is in combat, in a vehicle or in a scene. A refused or unanswered request is logged once, not at every
+-- repeat. Returns true when the unequip request was queued.
 function M.IdleHolster(api)
   if not (api and api.takeIdleHolster and api.takeIdleHolster()) then return false end
-  if api.idleHolsterBlocked and api.idleHolsterBlocked() then
-    log("idle holster skipped (combat, vehicle or scene)")
-    return false
+  local queued, line = false, "idle holster skipped (combat, vehicle or scene)"
+  if not (api.idleHolsterBlocked and api.idleHolsterBlocked()) then
+    queued = api.queueHolster and api.queueHolster() == true
+    line = "idle holster " .. (queued and "requested" or "not queued")
   end
-  local queued = api.queueHolster and api.queueHolster() == true
-  log("idle holster " .. (queued and "requested" or "not queued"))
+  if M.rt.holsterLog ~= line then
+    M.rt.holsterLog = line
+    log(line)
+  end
   return queued
 end
 

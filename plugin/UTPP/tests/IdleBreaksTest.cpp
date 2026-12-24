@@ -547,7 +547,7 @@ static void TestController(const std::map<std::string, ClipData>& aClips)
         }
         Check(novalid == 3 && starts == 0, "no clips: NoValidAnim every 3 s (" + std::to_string(novalid) + ")");
     }
-    // Holster mode: one request after > 3 s idle with the weapon out, none while moving; breaks after the weapon is gone
+    // Holster mode: a request after every > 3 s idle with the weapon out, none while moving; breaks after the weapon is gone
     {
         Sim s(aClips, 5, 60.0f, Table::Neutral, WeaponMode::Holster);
         Inputs in;
@@ -562,8 +562,8 @@ static void TestController(const std::map<std::string, ClipData>& aClips)
             req += o.event == Event::HolsterRequest;
             starts += o.event == Event::StartBreak;
         }
-        Check(req == 1 && starts == 0 && tReq > 3.0f - 1e-4f && tReq < 3.1f,
-              "holster: one request after 3 s (" + std::to_string(req) + " at " + std::to_string(tReq) + ")");
+        Check(req == 2 && starts == 0 && tReq > 3.0f - 1e-4f && tReq < 3.1f,
+              "holster: a request every 3 s, two in 8 s (" + std::to_string(req) + ", first at " + std::to_string(tReq) + ")");
         in.weaponDrawn = false;
         float tStart = -1.0f;
         const float t0 = s.t;

@@ -358,7 +358,7 @@ IdleBreakProbe TestIdleBreakProbe();
 // state machine. Table 0 = off (driver default, bit-identical), 1 = Neutral (state machine table over the database idle loop), 2 =
 // Relaxed (default character table: relaxed stand breaks over the relaxed stand loop, neutral crouch breaks). Weapon mode 0 = breaks also
 // with a weapon / fists drawn, 1 = only without (default), 2 = holster first (after 3 s idle with a weapon drawn the driver asks the
-// script once per idle stretch, TakeIdleBreakHolster; the breaks then play as without a weapon). Seed: 0 = from the clock at the first
+// script every 3 s of standing, TakeIdleBreakHolster; the breaks then play as without a weapon). Seed: 0 = from the clock at the first
 // controller build (logged), else fixed (tests, replays); later builds continue the RNG sequence. Out-of-range values return false.
 bool SetIdleBreaks(int32_t aTable);
 bool SetIdleBreaksWeapon(int32_t aMode);

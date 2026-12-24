@@ -227,7 +227,9 @@ end
 --   setGarmentOffsets(on) -> bool          log(msg)
 --   vehicle() -> { state = PSM Vehicle int, mounted = bool }   (head guard windows)
 -- }   cfg = function() -> { enabled, hideFpp, showTpp, garments, garmentOffsets, shadowProxy }
-M.DEFAULTS = { activationTimeout = 1.0, maxRetries = 3, verifyInterval = 0.5, unknownLogCap = 48, fastVerifyInterval = 0.1,
+-- eventGrace: s the second plain event waits (cfg.retry) while this player entity has not shown the TPP head yet. After a load the
+-- game answers 1.7 - 3.8 s after the first event; the deactivate and the hand-placed head of the later attempts came before that.
+M.DEFAULTS = { activationTimeout = 1.0, eventGrace = 4.0, maxRetries = 3, verifyInterval = 0.5, unknownLogCap = 48, fastVerifyInterval = 0.1,
                -- (cfg.retry): s between retry rounds, s of fast verification after a nudge, s the first request
                -- after a player change / unfreeze waits, max logged rounds (then every 10th)
                retryEvery = 5.0, nudgeWindow = 1.0, settle = 0.5, retryLogCap = 10, maxStrategyRounds = 6,
@@ -267,6 +269,8 @@ end
 function Body:ResetEntity()
   self.owner = nil          -- nil | "utpp" | "game"
   self.itemHead = false     -- UTPP put the TPP head item into AttachmentSlots.TppHead itself (strategy "item")
+  self.repSeen = false      -- this player entity has shown the TPP head at least once
+  self.emptySince = nil     -- the head slot reads empty since then (Step)
   self.headCheckAt, self.headCheckWhy = nil, nil -- TppHead slot read back once after the item head was undone
   self.pendingSince = nil   -- time of the last activation request
   self.retries = 0
@@ -444,7 +448,13 @@ function M.IsSeamMesh(name)
 end
 
 function Body:RefreshSeam(c, key)
-  if self.seamPhase ~= self.repOkSince then self.seam, self.seamPhase = {}, self.repOkSince end
+  if self.seamPhase ~= self.repOkSince then
+    local off = {}
+    for k, v in pairs(self.seam) do -- still switched off from the phase before: switched on below
+      if v == "off" and self.l2[k] ~= nil then off[k] = v end
+    end
+    self.seam, self.seamPhase = off, self.repOkSince
+  end
   local now = self.now or 0
   local stage = self.seam[key]
   if stage == "off" then
@@ -508,6 +518,11 @@ function Body:ApplyL2(cfg)
           self.unknownSuppressed = self.unknownSuppressed + 1
         end
       end
+    end
+    local old = self.l2[key]
+    if want == nil and old ~= nil and old.cls ~= "seam" and c.enabled == old.to then -- its option was switched off: undo now
+      local okR, resR = pcall(self.api.setEnabled, c, old.from)
+      if okR and resR ~= false then self.l2[key] = nil; self.l2Count = self.l2Count - 1 end
     end
     if want ~= nil and c.enabled ~= want then
       local was = c.enabled
@@ -573,7 +588,11 @@ function Body:ApplyL3(cfg)
   elseif not cfg.garmentOffsets and self.offsetsOff then
     self:RestoreOffsets()
   end
-  if not cfg.garments or not self.api.garments then return end
+  if not self.api.garments then return end
+  if not cfg.garments then
+    if self.l3Count > 0 then self:RestoreGarments() end -- the option was switched off: undo now
+    return
+  end
   local ok, list = pcall(self.api.garments)
   if not ok or type(list) ~= "table" then return end
   local present = {}
@@ -613,6 +632,10 @@ end
 
 function Body:RestoreL3()
   self:RestoreOffsets()
+  self:RestoreGarments()
+end
+
+function Body:RestoreGarments()
   if self.l3Count == 0 then return end
   local ok, list = pcall(self.api.garments)
   if ok and type(list) == "table" then
@@ -862,8 +885,20 @@ function Body:Step(now)
   end
   self.gameFoot = gameFoot
 
+  -- a head slot that stays empty on foot after it held the TPP head (or after UTPP put that head in by hand): no head is on its
+  -- way any more, so it counts as a lost head and is requested again
+  local slotEmpty = false
+  if wanted and rep == "unknown" and self.owner == "utpp" and self.vehWindow == nil and (self.repSeen or self.itemHead)
+     and api.headSlot and (self.pendingSince == nil or now - self.pendingSince > 5.0) then
+    local okS, slot = pcall(api.headSlot)
+    slotEmpty = okS and slot == "empty"
+  end
+  self.emptySince = slotEmpty and (self.emptySince or now) or nil
+  if slotEmpty and now - self.emptySince >= 1.5 then rep, self.emptySince = "fpp", nil end
+
   if wanted then
     if rep == "tpp" then
+      self.repSeen = true
       if self.owner == nil then
         self.owner = "game"
         self:Log("representation already active (game-owned" .. (gameReason and (": " .. gameReason) or "") .. ") - never deactivated by UTPP")
@@ -886,7 +921,8 @@ function Body:Step(now)
       end
     elseif cfg.retry and self.settleUntil ~= nil and now < self.settleUntil and self.owner == nil then
       -- first request after a player change / unfreeze: let the game settle
-    elseif self.owner == "utpp" and self.pendingSince and now - self.pendingSince < self.opt.activationTimeout then
+    elseif self.owner == "utpp" and self.pendingSince and now - self.pendingSince < ((cfg.retry and self.attempt == 2
+        and not self.repSeen and self.vehWindow == nil) and self.opt.eventGrace or self.opt.activationTimeout) then
       -- waiting for the game to process the event
     elseif rep == "unknown" and self.owner == "utpp" then
       -- cannot read the TppHead slot: trust the request after the timeout
@@ -939,7 +975,9 @@ function Body:Step(now)
     self.repOkSince = nil
     if self:HasChanges() then self:RestoreAll(now, self.wanted and "disabled" or "FPP") end
     if self.owner == "utpp" then
-      if gameReason then
+      if gameReason == "scene" and not self.itemHead then
+        self:Deactivate(now, "scene") -- the scene is shown in first person: off as with body.impl off, whatever the slot reads
+      elseif gameReason then
         self.owner = "game"
         self.stats.handovers = self.stats.handovers + 1
         if self:ReleaseItemHead(now, gameReason) then
@@ -949,9 +987,9 @@ function Body:Step(now)
         else
           self:Log("representation handed over to the game (" .. gameReason .. ") - not deactivated")
         end
-      elseif rep == "fpp" then
-        self.owner, self.pendingSince = nil, nil
-      else
+      elseif rep == "fpp" and self.failed then
+        self.owner, self.pendingSince = nil, nil -- never became active
+      else -- a slot that reads fpp here: the camera put the head item back by hand, or the activation is still on its way
         self:Deactivate(now, self.wanted and "disabled" or "FPP")
       end
     elseif self.owner == "game" and rep == "fpp" then
@@ -1723,6 +1761,13 @@ function M.StepVehicle(now)
   M.body.vehWindow = reason -- Body:Strategy uses the plain event inside a window
   if M.vpersp then M.vpersp:Step(now) end
   if M.repkeep then M.repkeep:Step(now, M.RepKeepWanted(reason)) end
+  -- the exit keep holds back the game's own deactivation, which is not sent again: a representation of the vehicle camera that is
+  -- kept through the exit has to be ended by UTPP (else its head and body stay on in first person on foot)
+  local b = M.body
+  if M.repkeep and M.repkeep.active and b.owner == "game" and b.rep == "tpp" then
+    b.owner, b.repByUtpp, b.pendingSince = "utpp", true, nil
+    b:Log(string.format("t=%.2f vehicle exit: the representation kept through the exit belongs to UTPP now", now))
+  end
   return reason
 end
 -- the exit keep runs in the 'exit' window while UTPP wants the TPP body, unless the game drives the representation

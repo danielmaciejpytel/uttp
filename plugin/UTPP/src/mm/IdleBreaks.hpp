@@ -338,7 +338,7 @@ public:
         m_hasLastStance = true;
         const bool motionBlocked = aIn.moving || aIn.inAir || aIn.turnInPlace || stanceChanged || !aIn.idleLoopActive || aIn.busy;
         if (motionBlocked || !aIn.weaponDrawn)
-            m_holsterPending = false; // one request per idle stretch with the weapon out
+            m_holsterPending = false; // the requests belong to one idle stretch with the weapon out
         const bool weaponBlocks = aIn.weaponDrawn && m_weapon != WeaponMode::Always;
         const bool blocked = motionBlocked || weaponBlocks;
         const int si = static_cast<int>(aIn.stance) & 1;
@@ -388,11 +388,12 @@ public:
                 out.blendTime = std::max(0.0f, aIn.interruptBlendTime);
                 m_loopOn = false;
             }
-            // WeaponMode::Holster: the timer runs with the weapon out (nothing else blocks); when it runs out, ask once
+            // WeaponMode::Holster: the timer runs with the weapon out (nothing else blocks); each time it runs out, ask (a request
+            // the script refused, in combat for example, comes again while V keeps standing)
             if (!motionBlocked && aIn.weaponDrawn && m_weapon == WeaponMode::Holster)
             {
                 m_holsterIdle += dt;
-                if (!m_holsterPending && m_holsterIdle > kBreakAfterIdleSeconds)
+                if (m_holsterIdle > kBreakAfterIdleSeconds)
                 {
                     out.event = Event::HolsterRequest;
                     m_holsterPending = true;
