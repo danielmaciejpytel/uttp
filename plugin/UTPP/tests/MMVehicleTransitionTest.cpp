@@ -588,6 +588,34 @@ void TestRigChange()
     Check('g', !vt::MountActive(), "rig change aborts the transition");
     Check('g', vt::FkSide(r.data(), kGameCount, kRig, t0 + kFrame, true) == 0 &&
                    std::memcmp(r.data(), game.data(), game.size()) == 0, "aborted transition does not resume");
+    // the ride goes on with the other rig: without its bone map the capture and the pop filter skip every frame, SetRideMap turns them on
+    vt::Abort();
+    vt::SetVehicleCapture(true, kOtherRig);
+    vt::SetMountTpp(true);
+    vt::SetPopFilter(true);
+    const int64_t t1 = t0 + kTps;
+    const auto frames = [&](int64_t aFrom) {
+        const uint64_t caps = vt::g_counters.captures.load(), skips = vt::g_counters.popSkipRig.load();
+        for (int i = 0; i < 5; ++i)
+        {
+            Records f = game;
+            vt::FkSide(f.data(), kGameCount, kOtherRig, aFrom + i * kFrame, false);
+        }
+        return std::array<uint64_t, 2>{vt::g_counters.captures.load() - caps, vt::g_counters.popSkipRig.load() - skips};
+    };
+    const auto before = frames(t1);
+    Check('g', before[0] == 0 && before[1] == 5, "ride on another rig without its map: no capture, the pop filter skips");
+    integ::PoseSnapshot map = MakeSnap(MmPoseA(), 0.0f);
+    map.rig = kOtherRig;
+    Check('g', vt::SetRideMap(map) && !vt::MountActive(), "SetRideMap publishes the map without a mount transition");
+    const auto after = frames(t1 + 5 * kFrame);
+    Check('g', after[0] == 5 && after[1] == 0, "with the map: every frame is captured, the pop filter runs");
+    integ::PoseSnapshot out{};
+    Check('g', vt::BeginExit(t1 + 10 * kFrame, &out) && out.rig == kOtherRig, "the exit of that ride is handed in from its capture");
+    vt::Abort();
+    vt::BeginMount(MakeSnap(MmPoseA(), 1.0f), p0, 0.0f, t1 + kTps);
+    Check('g', !vt::SetRideMap(map) && vt::MountActive(), "a running mount transition keeps its own map");
+    vt::Abort();
 }
 
 // ------------------------------------------------------------------------------------------------ (h) perspective denied
@@ -3388,7 +3416,7 @@ void TestGlide()
 //     G3 cumulative path (synthetic standing-entry slide), cap 1.2 s at +0.20 s: applied (the old code skipped it for capSec >= 1.05 s), the offset is gone by the cap;
 //        a cap behind the end of the glided release (1.5 s) is skipped as before (control).
 // 20  The glided planar tail of the cumulative path (to 1.5 s) keeps being re-published from the world-fixed peak: G4 an entity that turns 25 deg between 1.05 and 1.5 s
-//     does not swing the shown root sideways.
+//     does not swing the shown root sideways. G5 the same for the jump path: the entity turns 40 deg after its last jump / follow sample.
 // Mutations 27 (jump gate against kRootSeconds) -> G1; 28 (re-base after the cap drops the speed-limited release) -> G2; 29 (cumulative skip / clamp against
 // kRootTailSeconds) -> G3; 30 (trackOn window kRootTrackSeconds + kRootTailSeconds) -> G4.
 struct SynthRun
@@ -3538,6 +3566,22 @@ void TestGlideLateCap()
                     double(OffsetAt(s, 1.06f)), double(lateral));
         Check('G', s.planarS > 0.9f && OffsetAt(s, 1.06f) > 0.3f, "G4 fixture: the glided planar release outlasts kRootTrackSeconds + kRootTailSeconds (planarS " + std::to_string(s.planarS) + " s)");
         Check('G', lateral < 0.02f, "G4 the held offset stays fixed in the world while the entity turns after 1.05 s (" + std::to_string(lateral) + " m sideways)");
+    }
+    // G5
+    {
+        const SynthRun s = RunSynthSlide(2.0f, 0.20f, 40.0f, 0.35f, 0.90f, -1.0f, 0.0f);
+        const SynthRun straight = RunSynthSlide(2.0f, 0.20f, 0.0f, 0.35f, 0.90f, -1.0f, 0.0f);
+        float lateral = 0.0f, size = 0.0f;
+        for (size_t i = 0; i < s.t.size(); ++i)
+            if (s.t[i] >= 0.36f)
+            {
+                lateral = std::fmax(lateral, std::hypot(s.wx[i] - straight.wx[i], s.wy[i] - straight.wy[i]));
+                size = std::fmax(size, std::fabs(s.off[i] - straight.off[i]));
+            }
+        std::printf("  G5 jump path slide 2 m in 0.20 s, planar release %.2f s, entity turns 40 deg in 0.35..0.90 s: offset at 0.36 s %.2f m, largest distance of the shown root from the run without a turn %.3f m\n",
+                    double(s.planarS), double(OffsetAt(s, 0.36f)), double(lateral));
+        Check('G', vt::g_jumpEngageAt.load() >= 0.0f && s.planarS > 0.5f && OffsetAt(s, 0.36f) > 0.8f, "G5 fixture: the jump path holds more than 0.8 m when the turn starts (" + std::to_string(OffsetAt(s, 0.36f)) + " m)");
+        Check('G', lateral < 0.02f && size < 0.001f, "G5 the held offset stays fixed in the world while the entity turns, its release unchanged (" + std::to_string(lateral) + " m sideways)");
     }
 }
 } // namespace

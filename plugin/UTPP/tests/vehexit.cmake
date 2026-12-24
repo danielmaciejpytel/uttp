@@ -33,7 +33,7 @@
 #  26  r3b landing: the synthetic landing keeps the Fall detail (0x610F2040) of the last air feed               -> loco SectionVehExit JUMPOUT landing dropout after Fall-detail rows
 #  27  r4 landing: the continuation is measured in wall time instead of game sim time (a pause invents landing feeds) -> loco SectionVehExit JUMPOUT pause (sim clock frozen)
 #  29  r4 landing: synthetic landing feeds run the exit window down / close it                                  -> loco SectionVehExit JUMPOUT landing dropout keeps the exit window
-#  30  r6 launch: no pinned hold of the edge capture at the jump-out launch (the denied frame after the edge shows the raw game pose) -> loco SectionVehExit JUMPOUT launch (r6)
+#  30  r6 launch: no pinned hold of the edge capture (the denied frame after the edge shows the raw game pose) -> loco SectionVehExit JUMPOUT launch (r6), ordinary unmount
 if(UTPP_MMDB_PACK_TEST_FILE)
     # loco scenario mutations: the section is selected by environment (UTPP_LOCO_ONLY*), so a mutant runs only the checks it targets.
     # Run-time mutants (src/MutationSelect.hpp): ONE executable (every mutation site of the loco family is a plain run-time branch) reads the number from

@@ -61,7 +61,8 @@
 // them are drawn over the torso, unbound clothes and the world. Before, the native override was armed only by the
 // held-item lifecycle (equip / attach / watcher while an item was held), so unarmed TPP was not covered.
 //   - One decision point, SyncPolicy(reason): override (force RPl_Scene) exactly when the fix is on AND the UTPP TPP signal
-//     is on (UTPPPerspectiveState) AND V is not mounted AND photo mode is not active. Everything else is vanilla: FPP,
+//     is on (UTPPPerspectiveState) AND V is not seated in a vehicle (getting in and out counts as on foot: V is still shown
+//     from outside with the weapon just leaving the hand) AND photo mode is not active. Everything else is vanilla: FPP,
 //     every path that ends the TPP signal (scenes / braindance / takeovers forcing first person through utpp_camera /
 //     utpp_perspective), vehicles (the game's own TPP vehicle camera already avoids RPl_Weapon,
 //     equipment.script:739) and photo mode (the visible V there is the photo-mode puppet; vanilla planes for it).
@@ -214,7 +215,7 @@ public class UTPPItemPlaneSystem extends ScriptableSystem {
   // (Int32, gamePSMVehicle: Default 0, Driving 1, Combat 2, Passenger 3, Transition 4, Turret 5, DriverCombat 6, Scene 7;
   // orphans.script:6791; same listener as player.script OnVehicleStateChange) and PlayerStateMachine.MountedToVehicle (Bool;
   // the other term utpp.reds UTPPPsmBlockMask reads). Either change re-evaluates the policy at the edge instead of at the next
-  // 0.25 s watcher tick. The predicate (PolicyWanted: IsMountedToVehicle) is unchanged; if the mounting facility lags behind
+  // 0.25 s watcher tick. The policy reads the mounting facility and this value (PolicyWanted); if the facility lags behind
   // the blackboard the sync is a no-op and the watcher remains the safety net. Registered on the blackboard that is current
   // at the player attach and unregistered from the one it was registered on (a load creates a new player and blackboard).
   private final func ListenVehicle(on: Bool) -> Void {
@@ -296,8 +297,17 @@ public class UTPPItemPlaneSystem extends ScriptableSystem {
       return false;
     }
     if VehicleComponent.IsMountedToVehicle(game, player) {
-      why = "mounted";
-      return false;
+      // The mounting facility is on from the mount edge, V sits later: Vehicle is 0 (Default) at the edge, then 4 (Transition)
+      // while V gets in or out. The scene plane stays until V is seated, else the parts V still has on the weapon plane
+      // (arms, sleeves, jacket) are drawn over the body and the vehicle for a few frames.
+      let vehState: Int32 = 1;
+      if IsDefined(this.m_vehBB) {
+        vehState = this.m_vehBB.GetInt(GetAllBlackboardDefs().PlayerStateMachine.Vehicle);
+      }
+      if vehState != 0 && vehState != 4 {
+        why = "mounted";
+        return false;
+      }
     }
     // The blackboard value and the system are both read: either one may change first.
     if this.m_photoBB || GameInstance.GetPhotoModeSystem(game).IsPhotoModeActive() {
@@ -418,7 +428,7 @@ public class UTPPItemPlaneSystem extends ScriptableSystem {
     let game: GameInstance = player.GetGame();
     this.m_drawnTpp = UTPPIsTppActive(game);
     // set before the item spawns, so the first broadcast after the attach already gives RPl_Scene in TPP.
-    // only a re-sync request; the policy decides (mount = IsMountedToVehicle, not the PSM vehicle state).
+    // only a re-sync request; the policy decides.
     this.SyncPolicy("equip");
     if inVehicle {
       // Vanilla decides the plane by the vehicle camera there (equipment.script:739); not ours.
@@ -475,7 +485,7 @@ public class UTPPItemPlaneSystem extends ScriptableSystem {
         return;
       }
     }
-    // not mounted, TPP signal on, no photo mode, fix on = the policy (same terms as before plus photo mode).
+    // not seated in a vehicle, TPP signal on, no photo mode, fix on = the policy.
     if !this.SyncPolicy("attach") {
       return;
     }

@@ -1221,6 +1221,15 @@ inline void UpdateWorld(const float aPos[3], float aYawDeg, int64_t aNow)
     }
     else if (g.c.rootMode == 1 && g.capHave && !g.capJumpDone && detail::ApplyJumpCap(g, ts, aNow))
         g_control.Publish(g.c);
+    // a glided planar release of the jump path: between its samples the offset stays fixed in the world, re-expressed in the entity's new frame (the
+    // character-frame offset would otherwise swing the body sideways while the enter animation turns the entity)
+    if (g.c.rootMode == 1 && g.c.planarS > 0.0f && g.c.rootTicks != aNow && ts <= kGlideEndSeconds)
+    {
+        float wx = 0.0f, wy = 0.0f;
+        detail::CharacterToWorld(g.c.rootX, g.c.rootY, g.lastYaw, wx, wy);
+        integ::WorldToCharacter(wx, wy, yaw, g.c.rootX, g.c.rootY);
+        g_control.Publish(g.c);
+    }
     // cumulative tracking of a standing entry (STANDING ENTRY); never after a per-sample jump (car path unchanged)
     // review r2 finding 20: a glided planar tail (planarS up to kGlideEndSeconds - kRootTrackSeconds) outlasts kRootTailSeconds: the world-fixed offset keeps being
     // re-published until the planar factor is 0 (the character-frame offset would otherwise turn with the entity's yaw for the rest of the release)
@@ -1455,13 +1464,13 @@ inline bool ExitWantsFill(bool aHanded, bool aTppRide, bool aJumpOutEdge, bool a
 
 // Vehicle-bit falling edge. Ends the mount transition and the capture. true (and aOutCaptured = the capture, weight 1,
 // publishTicks = capture ticks) if the last capture is younger than kCaptureMaxAgeSeconds; HandInBlend is then armed.
-// aPinJumpOut (jump-out edge, r6 launch): a seated ride never arms the exit latch, but the jump-out edge has the same gap the latch closes for a
-// standing one: the pop filter ends with the ride (g_popOn off) and the pose-write permission of the vehicle hold returns a frame after the edge
-// (recorded 2026-11-04 06:07:27.190 edge, 27.201 permission back), so an animation frame in between shows the raw game flight pose - a one-frame
-// step of up to the whole pop-filter offset - before MM continues from the capture. The edge capture (the pose the player saw: ride captures run
-// after the mounted guards on denied frames) is then pinned as a hold exactly like a latched one; it ends on the first allowed frame after the
-// hand-in snapshot was published. false (every normal exit): nothing changes.
-inline bool BeginExit(int64_t aNow, integ::PoseSnapshot* aOutCaptured, bool aPinJumpOut = false)
+// aPinEdge: a seated ride never arms the exit latch, but its edge has the same gap the latch closes for a standing one: the pop filter ends with
+// the ride (g_popOn off) and the pose-write permission of the vehicle hold returns a frame after the edge (recorded 2026-11-04 06:07:27.190 edge,
+// 27.201 permission back; ordinary unmounts 5-10 ms), so an animation frame in between shows the raw game pose - a one-frame step of up to the
+// whole pop-filter offset - before MM continues from the capture. The edge capture (the pose the player saw: ride captures run after the mounted
+// guards on denied frames) is then pinned as a hold exactly like a latched one; it ends on the first allowed frame after the hand-in snapshot was
+// published. The driver pins every exit it hands in; false: only a latched capture is held.
+inline bool BeginExit(int64_t aNow, integ::PoseSnapshot* aOutCaptured, bool aPinEdge = false)
 {
     GameSide& g = g_game;
     g_activeEpoch.store(0, std::memory_order_release);
@@ -1473,6 +1482,22 @@ inline bool BeginExit(int64_t aNow, integ::PoseSnapshot* aOutCaptured, bool aPin
     g_neckEpoch.store(0, std::memory_order_release);
     g_seatTpp.store(false, std::memory_order_release);
     g.handIn = false;
+    // ExitStep (animation threads) writes g_exitHoldPose and the hold flags under g_latchBusy: the edge takes the same latch, so neither the slot nor
+    // a fresh pin is overwritten. ExitStep holds it for microseconds; the bounded wait only keeps the game thread from ever blocking on it.
+    struct EdgeLatch
+    {
+        bool own = false;
+        EdgeLatch()
+        {
+            for (int i = 0; i < 100000 && !own; ++i)
+                own = !g_latchBusy.test_and_set(std::memory_order_acquire);
+        }
+        ~EdgeLatch()
+        {
+            if (own)
+                g_latchBusy.clear(std::memory_order_release);
+        }
+    } edgeLatch;
     bool held = g_exitHold.load(std::memory_order_acquire);
     g_latchReset.fetch_add(1, std::memory_order_acq_rel); // no release blend / latch history after the edge
     Capture cap;
@@ -1491,7 +1516,7 @@ inline bool BeginExit(int64_t aNow, integ::PoseSnapshot* aOutCaptured, bool aPin
         g_counters.exitsStale.fetch_add(1, std::memory_order_relaxed);
         return false;
     }
-    if (!held && aPinJumpOut)
+    if (!held && aPinEdge)
     {
         g_exitHoldPose.Publish(cap); // the pose first, then the flags the animation threads read (ExitStep reads g_exitHoldPose under g_exitHold)
         held = true;
@@ -1549,6 +1574,27 @@ inline bool BeginLiveExitFrom(const integ::PoseSnapshot& aMap, int64_t aNow)
     g_control.Publish(c); // epoch 0: no mount transition, guard or root offset runs from it, only the capture reads the map
     g_captureRig.store(aMap.rig, std::memory_order_relaxed);
     BeginLiveExit(aNow);
+    return true;
+}
+// A ride whose rig is not the one of its mount transition (a session loaded inside a vehicle arms the final rig after the first vehicle feed): the
+// ride capture, the pop filter and the exit latch read the bone map of g_control and skip every frame of another rig. aMap (rig and bone map of the
+// snapshot MM publishes now) becomes that map. Epoch 0: no mount transition, seat guard or root offset runs from it. false = no usable map, or a
+// mount transition is running. Call SetBoneRoles for aMap first.
+inline bool SetRideMap(const integ::PoseSnapshot& aMap)
+{
+    const uint32_t nb = aMap.numBones <= integ::kMaxMMBones ? aMap.numBones : integ::kMaxMMBones;
+    if (!aMap.rig || nb == 0 || aMap.firstBone >= nb || g_activeEpoch.load(std::memory_order_acquire) != 0)
+        return false;
+    static Control c; // game thread only (large: not on the stack)
+    c = Control{};
+    c.rig = aMap.rig;
+    c.tps = TicksPerSecond();
+    c.frozen = aMap;
+    c.frozen.numBones = nb;
+    BoneRoles roles;
+    if (g_roles.Read(roles) && roles.valid && roles.hips >= 0 && static_cast<uint32_t>(roles.hips) < nb)
+        c.roles = roles;
+    g_control.Publish(c);
     return true;
 }
 // Same-rig re-arm in the jump-out flight (recording 2026-10-28 11-49-37: the game replaced the animated object; until the re-arm the
@@ -2786,8 +2832,8 @@ inline bool ExitBreakNow(const float aRawHips[3], bool aRawOk, uint64_t aRig, in
 inline uint32_t ExitStep(uint8_t* aBones, uint32_t aCount, uint64_t aRig, int64_t aNow, const float aRawHips[3], bool aRawOk,
                          bool aAllows, bool aCapture)
 {
-    const bool holdOn = g_exitHold.load(std::memory_order_acquire);
-    const bool rideCap = g_rideCapture.load(std::memory_order_acquire);
+    bool holdOn = g_exitHold.load(std::memory_order_acquire);
+    bool rideCap = g_rideCapture.load(std::memory_order_acquire);
     if ((!holdOn && !rideCap) || !aBones || !aCount || !aRig || aNow <= 0)
         return 0;
     const int64_t tps = TicksPerSecond();
@@ -2803,6 +2849,11 @@ inline uint32_t ExitStep(uint8_t* aBones, uint32_t aCount, uint64_t aRig, int64_
     {
         ~Release() { g_latchBusy.clear(std::memory_order_release); }
     } release;
+    // the edge (BeginExit) may have run between the first read and the latch: decide from the state it left
+    holdOn = g_exitHold.load(std::memory_order_acquire);
+    rideCap = g_rideCapture.load(std::memory_order_acquire);
+    if (!holdOn && !rideCap)
+        return 0;
     LatchState& L = g_latch;
     const uint32_t reset = g_latchReset.load(std::memory_order_acquire);
     if (L.resetSeen != reset || L.rig != aRig)

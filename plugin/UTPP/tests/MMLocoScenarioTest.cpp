@@ -3362,7 +3362,7 @@ JumpOutHandRes RunJumpOutHandIn(uint64_t aRig, uint32_t aCount, bool aRideCaptur
 // RunJumpOutHandIn above never denies and measures the records before FkSide, so it cannot see the animation frame between the edge and the
 // permission. Here every frame is measured after FkSide: the visible pose = the records the call left (a denied frame, or a held / written one), or
 // on an allowed frame the published snapshot blended onto them by its weight (BlendIntoRecords). aNormal: an ordinary unmount (no launch) of the same
-// ride for the bit-identity control.
+// ride with the same denied frame after its edge.
 struct JumpOutDeniedRes
 {
     bool ok = false;
@@ -4537,11 +4537,15 @@ void SectionVehExit(int argc, char** argv, const std::vector<uint64_t>& aHashes,
               loaded && jd.ok && !jd.lateEdge && jd.handed == 1.0f && jd.pins == 1.0f && jd.holdEnds == 1.0f && jd.worstEdgeDeg <= 15.0f && jd.worst50Deg <= 45.0f &&
                   jd.wMin >= 0.99f,
               jd.Line());
-        // the same ride and the same denied frames with an ordinary unmount: no pin, no hold frame (bit-identical to the code before)
+        // the same ride and the same denied frame with an ordinary unmount: the edge capture is pinned there too (without the pin that frame shows the raw
+        // game pose: a 60 deg / 53 cm step here and back at the hand-in)
         const JumpOutDeniedRes jnorm = runDenied(true);
         std::printf("[INFO] vehexit [%s] normal unmount, denied ride: %s\n", name.c_str(), jnorm.Line().c_str());
-        Check("vehexit [" + name + "] JUMPOUT launch control: an ordinary unmount of the same seated ride pins nothing (0 pins, 0 hold frames, 0 hold ends)",
-              loaded && jnorm.ok && jnorm.pins == 0.0f && jnorm.holdFrames == 0.0f && jnorm.holdEnds == 0.0f, jnorm.Line());
+        Check("vehexit [" + name + "] ordinary unmount of the same denied ride: the edge capture is pinned until MM continues from it (1 pin, 1 hold end), the "
+                                     "visible rotation step on the edge frames <= 15 deg and the pelvis step <= 15 cm, status vehTrans handed 1",
+              loaded && jnorm.ok && !jnorm.lateEdge && jnorm.handed == 1.0f && jnorm.pins == 1.0f && jnorm.holdEnds == 1.0f && jnorm.holdFrames >= 1.0f &&
+                  jnorm.worstEdgeDeg <= 15.0f && jnorm.worstPelvisCm <= 15.0f,
+              jnorm.Line());
         // exit without a ride capture under the vehicle hold (game log 2026-11-14 02:21:45): the reopen continues the pose the player saw
         for (const bool mapAfterEdge : {true, false})
         {

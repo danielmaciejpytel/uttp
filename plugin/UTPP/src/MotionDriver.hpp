@@ -237,6 +237,9 @@ void SetLocomotionReasonsProbe(uint32_t (*aProbe)());
 // Host hook (Main.cpp): the last heading served to the game's dodge decision (locomotion::LastDodgeHeading), read only, for the
 // MOTIONDODGE push diagnostics line. nullptr (offline tests) = not reported.
 void SetDodgeHeadingProbe(bool (*aProbe)(uint64_t& aCalls, float& aServed, float& aEngine, bool& aRewritten, double& aAgeS));
+// Host hook (Main.cpp): the walk to a vehicle runs now (locomotion::ApproachActive). It holds its own stick speed, so the fixed stick speeds do
+// not apply meanwhile (script utpp.reds UTPPFixedStickWant). nullptr (offline tests) = never.
+void SetApproachProbe(bool (*aProbe)());
 #if defined(UTPP_MOTION_DRIVER_TEST_FAULTS) || defined(UTPP_MOTION_DRIVER_TEST_TRAV)
 // test targets only: the strafe state of the last v2 Step (Shooter / H2 acceptance tests).
 struct StrafeProbe

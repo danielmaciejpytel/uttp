@@ -18,6 +18,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <string>
 #include <vector>
 
@@ -25,6 +26,7 @@
 #include "../src/MotionHost.hpp"
 #include "../src/State.hpp"
 #include "../src/mm/GameIntegration.hpp"
+#include "../src/mm/VehicleTransition.hpp"
 
 namespace utpp
 {
@@ -277,6 +279,19 @@ Rig Grown(int aExtras, const char* aTag)
         }
     }
     return r;
+}
+
+// one animation frame of the vehicle hold (the permission denied) on a rig: the game records in their identity pose
+void DeniedFrame(void* aRig, size_t aBones)
+{
+    std::vector<uint8_t> rec(aBones * integ::kGameBoneStride, 0);
+    for (size_t b = 0; b < aBones; ++b)
+    {
+        float* r = reinterpret_cast<float*>(rec.data() + b * integ::kGameBoneStride);
+        r[2] = b < 4 ? 0.9f : 0.05f;
+        r[integ::kGameRotOffsetFloats + 3] = 1.0f;
+    }
+    utpp::mm::vehtrans::FkSide(rec.data(), static_cast<uint32_t>(aBones), reinterpret_cast<uint64_t>(aRig), g_t, false);
 }
 
 struct SeamCount
@@ -681,6 +696,65 @@ int main(int argc, char** argv)
         Check("T8 re-arm with another rig inside the vehicle exit window: no boot window (no stand idle over the exit, the exit state "
               "is not reset by a seed)",
               boot == "off" && maxW <= 0.0f, buf);
+    }
+
+    // ---------------------------------------------------------------- T8b a save loaded out of a ride: no vehicle history for the next player
+    loaded = Fresh(path) && loaded;
+    {
+        Ticks(5);
+        Feeds(StandFeed(), 30);
+        FeedInput ride = StandFeed();
+        ride.psmBlock = integ::kPsmVehicle;
+        for (int i = 0; i < 30; ++i) // third-person ride under the vehicle hold
+        {
+            Feeds(ride, 1);
+            DeniedFrame(&g_rigA, g_hashes.size());
+        }
+        static int rigNext = 0;
+        Load(&rigNext, g_hashes, g_parents, 8.0);
+        Ticks(60);
+        const float wBoot = W();
+        float minW = 2.0f;
+        Feeds(StandFeed(), 10, &minW);
+        const std::string window = Field(Status(), "exitWindow");
+        std::snprintf(buf, sizeof buf, "boot w %.3f, min w over the first 10 feeds %.3f, exit window %s", wBoot, minW, window.c_str());
+        Check("T8b a save on foot loaded out of a third-person ride: the first feeds continue the load pose at full weight (no exit edge, no exit "
+              "window of the old ride)",
+              wBoot >= 0.999f && minW >= 0.999f && !window.empty() && std::atof(window.c_str()) == 0.0, buf);
+    }
+
+    // ---------------------------------------------------------------- T8c the player's rig is replaced after the ride began (a save loaded in a vehicle)
+    loaded = Fresh(path) && loaded;
+    {
+        const Rig full = Grown(26, "ride");
+        const auto& k = utpp::mm::vehtrans::g_counters;
+        Ticks(5);
+        Feeds(StandFeed(), 30);
+        FeedInput ride = StandFeed();
+        ride.psmBlock = integ::kPsmVehicle;
+        Feeds(ride, 3);
+        static int rigFull = 0;
+        OnArmed(&rigFull, full.hashes, full.parents);
+        const uint64_t caps0 = k.captures.load(), skips0 = k.popSkipRig.load(), handed0 = k.exitsHanded.load(), mounts0 = k.mounts.load();
+        for (int i = 0; i < 20; ++i)
+        {
+            Feeds(ride, 1);
+            DeniedFrame(&rigFull, full.hashes.size());
+        }
+        const uint64_t caps = k.captures.load() - caps0, skips = k.popSkipRig.load() - skips0, mounts = k.mounts.load() - mounts0;
+        Feeds(StandFeed(), 1);
+        const uint64_t handed = k.exitsHanded.load() - handed0;
+        std::snprintf(buf, sizeof buf, "captures %llu, frames the pop filter skipped %llu, new mount transitions %llu, exits handed in %llu, w on the exit feed %.3f",
+                      (unsigned long long)caps, (unsigned long long)skips, (unsigned long long)mounts, (unsigned long long)handed, W());
+        Check("T8c another rig armed inside a ride: the ride capture and the pop filter run on it (no new mount transition) and the exit is handed in from "
+              "the capture",
+              caps == 20 && skips == 0 && mounts == 0 && handed == 1 && W() >= 0.999f, buf);
+        const bool pinned = utpp::mm::vehtrans::ExitHoldActive();
+        FeedInput fpp = StandFeed();
+        fpp.tppActive = false;
+        Feeds(fpp, 1);
+        Check("T8d the exit pose is pinned until the permission returns, a switch to first person ends it at once",
+              pinned && !utpp::mm::vehtrans::ExitHoldActive());
     }
 
     // ---------------------------------------------------------------- T9 first feed with the script TPP flag still off

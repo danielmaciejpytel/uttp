@@ -827,6 +827,7 @@ bool g_vtMounted = false;               // BeginMount called for the current veh
 // rig change) leaves it set: the mount transition never starts again mid-ride (the vehicle's own motion is no workspot jump);
 // the capture is re-enabled from the next unblocked feed, so the exit is still handed in.
 bool g_vtRide = false;
+uint64_t g_vtRideMapRig = 0;            // rig of the bone map the ride capture, the pop filter and the exit latch read (0 = none)
 uint64_t g_vtRearmsKept = 0;            // review fix (vehdll MMDriver:2612): same-rig re-arms in a ride / exit kept (no abort, no fade reset)
 bool g_vtWorldOk = false;               // BeginMount got a valid entity position (UpdateWorld only then)
 bool g_vtPrevPosOk = false;             // last feed: capsulePos / playerYawDeg valid (haveAir)
@@ -2930,6 +2931,7 @@ void ResetSessionStateLocked()
     g_mountCuts = g_mountEventCuts = 0;
     vehtrans::Abort(); // vehicle batch W1 P2
     g_vtMounted = g_vtExitPending = g_vtWorldOk = g_vtPrevPosOk = g_vtRide = false;
+    g_vtRideMapRig = 0;
     g_vtMounts = g_vtExitsHanded = g_vtExitsNoCapture = g_vtAborts = g_vtRearmsKept = 0;
     g_vtLastRideTpp = g_vtExitFillPending = g_vtExitFillLive = false;
     g_vtExitSeedFeed = 0;
@@ -3372,6 +3374,16 @@ void OnDisarmed()
     g_map = BoneMapResult{};
     g_readMap = BoneMapResult{}; // vehicle batch W1 P2
     VtAbortLocked();
+    // the next player starts without a vehicle history: a save loaded out of a ride must not see an exit edge, an exit window or a jump-out of the
+    // old session on its first feed (the edge cut the shown load pose to the game pose)
+    g_prevVeh = g_vtRide = g_vtLastRideTpp = g_vtExitFillPending = false;
+    g_vtRideMapRig = 0;
+    g_jumpOut.Reset();
+    g_jumpOutExit = g_landDropout = false;
+    g_exitLeft = g_mountEventLeft = 0.0f;
+    g_exitLatchedPsm = 0;
+    g_exitDiagT = -1.0f;
+    g_vtPrevPosOk = false;
     g_rig = 0;
     g_rigBones = 0;
     g_gameHashes.clear();
@@ -4005,6 +4017,7 @@ void VtBeginMountLocked(const FeedInput& aIn, int64_t aNow)
     const bool car = g_vtMountCar && vehtrans::detail::Seconds(aNow - g_vtMountCarTicks, vehtrans::TicksPerSecond()) < kVtMountCarHintSeconds;
     g_vtMountCar = false;
     vehtrans::BeginMount(frozen, pos, yaw, aNow, car);
+    g_vtRideMapRig = frozen.rig;
     g_vtWorldOk = pos != nullptr;
     g_vtMounted = true;
     g_vtRide = true;
@@ -4465,6 +4478,20 @@ void Feed(const FeedInput& aRawIn)
         {
             if (g_vtMounted && veh && posOk && g_vtWorldOk)
                 vehtrans::UpdateWorld(aIn.capsulePos, aIn.playerYawDeg, now);
+            // the ride runs on another rig than its mount cut (a session loaded inside a vehicle): give the capture and the mounted guards its bone map
+            if (vehBit && g_map.ok && g_snap.rig == g_rig && g_vtRideMapRig != g_rig && !vehtrans::MountActive())
+            {
+                static PoseSnapshot map; // game thread, g_mutex held (large: not on the stack)
+                map = g_snap;
+                for (uint32_t b = 0; b < map.firstBone && b < kMaxMMBones; ++b)
+                    if (map.gameIndex[b] < 0 && g_readMap.ok)
+                        map.gameIndex[b] = g_readMap.gameIndex[b];
+                vehtrans::SetBoneRoles(vehtrans::BuildBoneRolesFromGame(map, [](int32_t aGi) -> uint64_t {
+                    return aGi >= 0 && static_cast<size_t>(aGi) < g_gameHashes.size() ? g_gameHashes[static_cast<size_t>(aGi)] : 0ull;
+                }));
+                if (vehtrans::SetRideMap(map))
+                    g_vtRideMapRig = g_rig;
+            }
             vehtrans::SetVehicleCapture(vehBit && aIn.tppActive, g_rig); // also re-enabled after an abort earlier in the ride
             // the UTPP third-person body is mounted: the vehicle hold's pose-write veto (CET, 5-10 ms after the cut) must not end the
             // mount transition (hold + decaying offsets) - recording 2026-10-28 05:05:24: hold frame, then the raw game pose
@@ -4595,9 +4622,10 @@ void Feed(const FeedInput& aRawIn)
             if (g_vtRide) // review fix: also after an abort earlier in the ride (the capture ran again from the next feed)
             {
                 g_vtMounted = g_vtRide = false;
-                // mutation 30: no pinned hold of the edge capture at the jump-out launch
-                // r6 launch: a jump-out edge pins the shown pose until the hand-in snapshot is published (a normal exit passes false: unchanged)
-                g_vtExitPending = vehtrans::BeginExit(now, &g_vtExitSeedSnap, UTPP_AND_NOT(VEHEXIT, 30) jumpOutEdge);
+                // mutation 30: no pinned hold of the edge capture
+                // the shown pose stays pinned until the hand-in snapshot is published: the pose-write permission returns only after the edge, and a frame
+                // in between would show the raw game pose (jump-out launch and ordinary unmount alike)
+                g_vtExitPending = vehtrans::BeginExit(now, &g_vtExitSeedSnap, UTPP_TERN(VEHEXIT, 30, false, true));
                 if (!g_vtExitPending)
                     ++g_vtExitsNoCapture;
                 // 2026-10-28 19-55-01: a third-person ride under the vehicle hold (denied animation frames this ride) without a capture
@@ -4901,6 +4929,9 @@ void Feed(const FeedInput& aRawIn)
     bool entryFill = false; // entry to third person: decided here (g_gatePrev is overwritten below), filled at the weight update
     // vehicle batch W1 P2: exit hand-in only where MM keeps the body (open / held gate, TPP): weight 1 on this very feed (no
     // fade-in through the live post-exit game squat); otherwise the capture is dropped and the normal fade applies
+    // (a pinned exit pose belongs to the third-person body: a switch to first person right after the edge ends it at once)
+    if (!aIn.tppActive && !g_vtRide && vehtrans::ExitHoldActive())
+        vehtrans::ClearExitHold();
     if (g_vtExitPending)
     {
         g_vtExitPending = false;

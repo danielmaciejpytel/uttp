@@ -364,6 +364,7 @@ inline constexpr float kDodgeTeleportDecayS = 0.5f;
 float g_sinceDodgeDetailS = 1.0e9f; // seconds since the last feed with the dodge detail
 // Locomotion's last dodge heading decision (Main.cpp: locomotion::LastDodgeHeading; nullptr offline): diagnostics only
 bool (*g_dodgeHeadingProbe)(uint64_t&, float&, float&, bool&, double&) = nullptr;
+bool (*g_approachProbe)() = nullptr; // the walk to a vehicle runs (Main.cpp: locomotion::ApproachActive; nullptr offline)
 static_assert(sizeof(BoneTransform) == 7 * sizeof(float), "dodge::SampleDodge writes 7 floats per bone");
 // Motion lean (CET mm.lean -> SetLean, default ON like the setting): mm/LeanRuntime.hpp leans the v2 pose into the turn from the lateral
 // acceleration of the feed velocity (Step + Apply per v2 feed on b.pose in StepLocked, before the orientation warp and the leg tail).
@@ -2990,6 +2991,12 @@ void SetDodgeHeadingProbe(bool (*aProbe)(uint64_t&, float&, float&, bool&, doubl
 {
     std::lock_guard lock(g_m);
     g_dodgeHeadingProbe = aProbe;
+}
+
+void SetApproachProbe(bool (*aProbe)())
+{
+    std::lock_guard lock(g_m);
+    g_approachProbe = aProbe;
 }
 
 #if defined(UTPP_MOTION_DRIVER_TEST_FAULTS) || defined(UTPP_MOTION_DRIVER_TEST_TRAV)
@@ -6787,7 +6794,7 @@ bool StepLocked(const motionhost::FeedInput& aRaw, uint32_t aEffGate, float aDt)
     mc.h2Strafe = g_h2GuardSetting;
     mc.gameWalkTogglePoint = g_walkSpeed.load(std::memory_order_acquire);
     adapter::SetAnalogFloor(mc, g_minAnalogWalk.load(std::memory_order_acquire)); // analogFloorStick / analogFloorFrac; 0 = off
-    mc.stickSpeedFixed = g_stickSpeedFixed.load(std::memory_order_acquire);
+    mc.stickSpeedFixed = g_stickSpeedFixed.load(std::memory_order_acquire) && !(g_approachProbe != nullptr && g_approachProbe());
     // selection churn guards as a group (SetSelectionGuards): the gait return hold of the speed map and the matcher's guards
     const bool selectionGuards = g_selectionGuards.load(std::memory_order_acquire);
     if (!selectionGuards)
