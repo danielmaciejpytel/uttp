@@ -20,7 +20,7 @@ add_test(NAME utpp_recoil_profiles_mut_reds COMMAND utpp_recoil_profiles_test "$
 set_tests_properties(utpp_recoil_profiles_mut_reds PROPERTIES PASS_REGULAR_EXPRESSION "FAIL ")
 
 # Primitive of the player/clip (src/mm/AuthoredRecoil.hpp), registered here for the first time: synthetic fixtures, no data dir.
-utpp_test_exe(utpp_authored_recoil_test tests/AuthoredRecoilTest.cpp src/mm/AuthoredRecoil.hpp)
+utpp_test_exe(utpp_authored_recoil_test tests/AuthoredRecoilTest.cpp src/mm/AuthoredRecoil.hpp tests/WesternCodePage.manifest)
 add_test(NAME utpp_authored_recoil_test COMMAND utpp_authored_recoil_test "${CMAKE_CURRENT_BINARY_DIR}/authored_recoil_fixture")
 
 # Driver level: SetRecoilProfile / UTPP_MOTION_DRIVER_RECOIL_PROFILE_MUTATION (profile ignored = the pre-profile build, only the Nue has one)

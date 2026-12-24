@@ -1,5 +1,7 @@
 """Offline tests: test-playground cases (gt_playground_cases), the run order of --set full (gt_run_order), the per-scenario
 facing of the playground and the summon_teleport car of vehicle_mount_exit (night.py, fake console)."""
+import contextlib
+import io
 import itertools
 import json
 import math
@@ -1079,6 +1081,18 @@ class PlaygroundNight(unittest.TestCase):
         self.assertEqual(night.pg_session_conflicts(fin('--set', 'full', '--settings', 'shipped')), {})
         self.assertEqual(night.pg_session_conflicts(fin('--set', 'full', '--shooter-mode', 'on')),
                          {'bodyturn.shooterMode': (True, False)})
+        self.assertEqual(night.pg_session_conflicts(fin('--set', 'full', '--option', 'bodyturn.shooterMode=on')),
+                         {'bodyturn.shooterMode': (True, False)})
+
+    def test_a_malformed_option_is_refused_before_the_launch(self):
+        def fin(*argv):
+            return night.finalize_args(night.build_parser().parse_args(list(argv)))
+        self.assertTrue(any('--option' in e for e in night.validate_args(fin('--option', 'mm.idleBreaks'))))
+        self.assertFalse(any('--option' in e for e in night.validate_args(fin('--option', 'mm.idleBreaks=neutral'))))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(night.dry_run(fin('--set', 'full', '--option', 'mm.idleBreaks')), 1)
+        self.assertIn("--option 'mm.idleBreaks': KEY=VALUE expected", out.getvalue())
 
 
 if __name__ == '__main__':

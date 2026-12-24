@@ -453,7 +453,7 @@ bool AimAnglesFromModel(const float aTargetModel[3], float& aYawDeg, float& aPit
 std::string Status();
 
 // ---- host
-void SetDataDir(const std::string& aDir);           // layout root (the DLL folder)
+void SetDataDir(const std::string& aDir);           // layout root (the DLL folder), UTF-8
 void SetPathsOverride(int32_t aBody, const Paths& aPaths); // tests: explicit files per body
 // ---- commit C prep (air): v2 consumer side of the runtime's UTPPFeedAir (report 3.15, 6.10.2, 6.10.8 commit C, 10.3)
 // SetAirFeed: the air fields of the NEXT Step (one-shot, consumed by that Step; a Step without a SetAirFeed since the previous

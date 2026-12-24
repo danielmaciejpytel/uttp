@@ -76,10 +76,25 @@ class GeneratedTexts(unittest.TestCase):
             mr.NOTICE_MOTIONBRICKS, mr.NOTICE_KIMODO = mb, kim
             F = mr.Findings()
             r, n, _ = self.texts()
-            mr.scan_text(mr.README_REL, r, F, True)
-            mr.scan_text(mr.NOTICES_REL, n, F, True)
+            mr.scan_text(mr.README_REL, r, F)
+            mr.scan_text(mr.NOTICES_REL, n, F)
             bad = [i for i in F.items if i["level"] in ("FAIL", "WARN")]
             self.assertEqual(bad, [], bad)
+
+    def test_package_without_the_authored_reload(self):
+        with_reload, without = mr.gen_readme().decode(), mr.gen_readme(nue=False).decode()
+        for s in ("utpp_nue_reload.archive", "utpp_reload_gate"):
+            self.assertIn(s, with_reload)
+            self.assertNotIn(s, without)
+        self.assertNotIn("{", without)
+        self.assertNotIn("\r\n\r\n\r\n", without)
+        F = mr.Findings()   # the code asks whether the reload scripts are there: their names are no reason to refuse the package
+        mr.scan_text(mr.README_REL, without, F)
+        tree = Path(mr.__file__).resolve().parents[2] / "plugin" / "UTPP"
+        for rel, sub, _ in mr.CODE:
+            if Path(sub).suffix in mr.TEXT_EXT:
+                mr.scan_text(rel, (tree / sub).read_text(encoding="utf-8"), F)
+        self.assertEqual([i for i in F.items if i["level"] == "FAIL"], [])
 
     def test_derived_and_sourcepack_wording(self):
         _, n, _ = self.texts()
@@ -327,8 +342,8 @@ class ParriedGraph(unittest.TestCase):
         # melee skipped: no graph text even if graph were requested
         self.assertNotIn("player_melee", mr.gen_readme(False, True).decode())
         F = mr.Findings()
-        mr.scan_text(mr.README_REL, on_r, F, True)
-        mr.scan_text(mr.NOTICES_REL, on_n, F, True)
+        mr.scan_text(mr.README_REL, on_r, F)
+        mr.scan_text(mr.NOTICES_REL, on_n, F)
         self.assertEqual([i for i in F.items if i["level"] in ("FAIL", "WARN")], [])
 
 
@@ -448,8 +463,8 @@ class RagdollShipping(unittest.TestCase):
         for s in ("utpp_ragdoll.archive", "utpp_getup_man.utpptrav"):
             self.assertIn(s, n)
         F = mr.Findings()
-        mr.scan_text(mr.README_REL, r, F, True)
-        mr.scan_text(mr.NOTICES_REL, n, F, True)
+        mr.scan_text(mr.README_REL, r, F)
+        mr.scan_text(mr.NOTICES_REL, n, F)
         self.assertEqual([i for i in F.items if i["level"] == "FAIL"], [])
 
 
@@ -615,21 +630,21 @@ class ReleaseTexts(unittest.TestCase):
 
     def test_legacy_names_are_flagged_outside_the_licence_texts(self):
         F = mr.Findings()
-        mr.scan_text(mr.P_REDS + "x.reds", "let a = utpp_v2; // gasp m360 Fortnite base_r13c", F, True)
+        mr.scan_text(mr.P_REDS + "x.reds", "let a = utpp_v2; // gasp m360 Fortnite base_r13c", F)
         self.assertGreaterEqual(len([i for i in F.items if i["check"] == "legacy-name"]), 2)
         F = mr.Findings()
-        mr.scan_text(mr.README_REL, "GASPALS 1.2 licence", F, True)
+        mr.scan_text(mr.README_REL, "GASPALS 1.2 licence", F)
         self.assertEqual([i for i in F.items if i["level"] == "FAIL"], [])
         F = mr.Findings()  # json tables hold game / source clip names; a real project path is still a dev path
-        mr.scan_text(mr.P_DATA + "t.json", '"asset": "AM_M_Neutral_Hurdle_F_V2_Lfoot"', F, True)
+        mr.scan_text(mr.P_DATA + "t.json", '"asset": "AM_M_Neutral_Hurdle_F_V2_Lfoot"', F)
         self.assertEqual([i for i in F.items if i["level"] == "FAIL"], [])
-        mr.scan_text(mr.P_REDS + "p.reds", 'x = "D:\\\\Ultimate Third Person Project\\\\Data"', F, True)
+        mr.scan_text(mr.P_REDS + "p.reds", 'x = "D:\\\\Ultimate Third Person Project\\\\Data"', F)
         self.assertEqual([i["check"] for i in F.items if i["level"] == "FAIL"], ["dev-path"])
         F = mr.Findings()  # the display name inside a redscript string ends in an escaped quote, not a path separator
-        mr.scan_text(mr.P_REDS + "q.reds", r'"\"Ultimate Third Person Project\", \"Game Animations\""', F, True)
+        mr.scan_text(mr.P_REDS + "q.reds", r'"\"Ultimate Third Person Project\", \"Game Animations\""', F)
         self.assertEqual([i for i in F.items if i["level"] == "FAIL"], [])
         F = mr.Findings()  # ordinary game paths are not version suffixes
-        mr.scan_text(mr.P_REDS + "y.reds", 'r6\\scripts\\UTPP; x64; player_wa_fpp_ep1.ent; w_melee_fists', F, True)
+        mr.scan_text(mr.P_REDS + "y.reds", 'r6\\scripts\\UTPP; x64; player_wa_fpp_ep1.ent; w_melee_fists', F)
         self.assertEqual([i for i in F.items if i["level"] == "FAIL"], [])
 
     def test_required_checks(self):
@@ -658,12 +673,25 @@ class ReleaseTexts(unittest.TestCase):
         mr.check_required(texts, F, set())
         self.assertTrue([i for i in F.items if i["check"] == "default-off"])
 
+    def test_readme_describes_the_defaults_revision(self):
+        core = mr.P_CET + "utpp_core/init.lua"
+
+        def level(revision, dry_run):
+            F = mr.Findings()
+            mr.check_required({core: "M.DEFAULTS_REVISION = %d -- raised with every changed default" % revision}, F, set(), dry_run)
+            return [i["level"] for i in F.items if i["check"] == "readme-defaults"]
+        self.assertEqual(level(mr.README_DEFAULTS_REVISION, False), [])
+        self.assertEqual(level(mr.README_DEFAULTS_REVISION + 1, False), ["FAIL"])
+        self.assertEqual(level(mr.README_DEFAULTS_REVISION + 1, True), ["WARN"])
+        text = (Path(mr.__file__).resolve().parents[2] / "plugin" / "UTPP" / "cet" / "utpp_core" / "init.lua").read_text(encoding="utf-8")
+        self.assertRegex(text, r"M\.DEFAULTS_REVISION\s*=\s*\d+")   # the line the check reads
+
     def test_test_command_module_is_never_shipped(self):
         F = mr.Findings()
         mr.check_forbidden_names([mr.P_CET + "utpp_testcmd/init.lua"], True, F)
         self.assertEqual([i["check"] for i in F.items if i["level"] == "FAIL"], ["forbidden-file"])
         F = mr.Findings()
-        mr.scan_text(mr.P_CET + "utpp_core/init.lua", 'local t = GetMod("utpp_testcmd")', F, True)
+        mr.scan_text(mr.P_CET + "utpp_core/init.lua", 'local t = GetMod("utpp_testcmd")', F)
         self.assertTrue([i for i in F.items if i["check"] == "probe-name" and i["level"] == "FAIL"])
 
     def test_test_host_plugin_is_never_shipped(self):
@@ -673,7 +701,7 @@ class ReleaseTexts(unittest.TestCase):
             self.assertEqual([i["check"] for i in F.items if i["level"] == "FAIL"], ["forbidden-file"], rel)
         for line in ('Game.UTPPTestBackgroundInput(true)', 'local s = Game.UTPPTestBackgroundInputStatus()'):
             F = mr.Findings()
-            mr.scan_text(mr.P_CET + "utpp_core/init.lua", line, F, True)
+            mr.scan_text(mr.P_CET + "utpp_core/init.lua", line, F)
             self.assertTrue([i for i in F.items if i["check"] == "probe-name" and i["level"] == "FAIL"], line)
         for p in ShipLists().all_paths():
             self.assertNotIn("utpptesthost", p)
@@ -698,6 +726,55 @@ class ReleaseTexts(unittest.TestCase):
             self.assertEqual(rc, 2, stage)
             self.assertIn("--stage-dir", buf.getvalue())
             self.assertFalse(out.exists())
+
+
+class DllAge(unittest.TestCase):
+    def test_a_source_newer_than_the_dll_is_refused(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            files = {"CMakeLists.txt": "add_library(UTPP SHARED\n  src/Main.cpp # entry\n  src/A.hpp)\ntarget_sources(UTPP PRIVATE src/world/B.cpp)\n"
+                                       "# target_sources(UTPP PRIVATE src/Old.cpp)\nadd_executable(bench src/Bench.cpp)\n",
+                     "src/Main.cpp": '#include "A.hpp"\n', "src/A.hpp": '#include "mm/Deep.hpp"\n', "src/mm/Deep.hpp": "",
+                     "src/world/B.cpp": '#include "../A.hpp"\n', "src/Old.cpp": "", "src/Bench.cpp": "", "UTPP.dll": ""}
+            for name, text in files.items():
+                (root / name).parent.mkdir(parents=True, exist_ok=True)
+                (root / name).write_text(text, encoding="utf-8")
+                os.utime(root / name, (1000, 1000))
+            self.assertEqual(sorted(p.name for p in mr.dll_sources(root)), ["A.hpp", "B.cpp", "Deep.hpp", "Main.cpp"])
+
+            def levels(dry_run=False):
+                F = mr.Findings()
+                mr.check_dll_age(root, root / "UTPP.dll", F, dry_run)
+                return [(i["check"], i["level"]) for i in F.items]
+            self.assertEqual(levels(), [])
+            for name in ("src/Old.cpp", "src/Bench.cpp"):   # not in the DLL
+                os.utime(root / name, (2000, 2000))
+            self.assertEqual(levels(), [])
+            os.utime(root / "src/mm/Deep.hpp", (2000, 2000))
+            self.assertEqual(levels(), [("stale-dll", "FAIL")])
+            self.assertEqual(levels(True), [("stale-dll", "WARN")])
+            os.utime(root / "UTPP.dll", (3000, 3000))
+            self.assertEqual(levels(), [])
+
+    def test_the_real_tree_is_covered(self):
+        names = {p.name for p in mr.dll_sources(Path(mr.__file__).resolve().parents[2] / "plugin" / "UTPP")}
+        for name in ("Main.cpp", "MotionDriver.cpp", "MotionPose.hpp", "FkHook.cpp", "LootHead.cpp"):
+            self.assertIn(name, names)
+
+
+class LocalRules(unittest.TestCase):
+    def test_the_file_of_the_project_is_used_in_a_worktree(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            tool = root / "Build" / "wt" / "x" / "Source" / "tools" / "release"
+            shared = root / "Source" / "tools" / "release" / "scan_needles.local.json"
+            tool.mkdir(parents=True)
+            shared.parent.mkdir(parents=True)
+            shared.write_text("{}", encoding="utf-8")
+            self.assertEqual(mr.local_rules_file(tool, root), shared)
+            own = tool / shared.name
+            own.write_text("{}", encoding="utf-8")
+            self.assertEqual(mr.local_rules_file(tool, root), own)
 
 
 class ChooserTransform(unittest.TestCase):
@@ -886,10 +963,10 @@ class SkinHelperAudit(unittest.TestCase):
         self.assertEqual(F.items, [])   # the new layout passes the name rules
         for text in ("local p = 'helper_candidate/mode.txt'", "-- was helper_candidate", "// helper_candidate"):
             F = mr.Findings()
-            mr.scan_text(mr.P_REDS + "x.reds", text, F, True)
+            mr.scan_text(mr.P_REDS + "x.reds", text, F)
             self.assertEqual([i["check"] for i in F.items if i["level"] == "FAIL"], ["legacy-name"], text)   # comments fail too
         F = mr.Findings()
-        mr.scan_text(mr.P_REDS + "x.reds", "let dir = skin_helpers;", F, True)
+        mr.scan_text(mr.P_REDS + "x.reds", "let dir = skin_helpers;", F)
         self.assertEqual([i for i in F.items if i["level"] in ("FAIL", "WARN")], [])
         # binary scan: the data files and the DLL are checked for the old name in ASCII and UTF-16
         with tempfile.TemporaryDirectory() as d:

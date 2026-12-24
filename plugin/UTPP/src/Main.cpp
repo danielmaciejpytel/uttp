@@ -2264,6 +2264,26 @@ void Native_SetMotionShoulderNarrow(RED4ext::IScriptable*, RED4ext::CStackFrame*
         *aOut = ok;
 }
 
+// Setters that the scripts of 0.1.0 - 0.2.0 declare and this version no longer has. Without effect: they are registered only while such an
+// old script copy is in use (OldScriptCopyPresent), because the game does not start with a declared native that nobody registered.
+void Native_RetiredFloat(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, bool* aOut, int64_t)
+{
+    float value = 0.0f;
+    RED4ext::GetParameter(aFrame, &value);
+    aFrame->code++;
+    if (aOut)
+        *aOut = false;
+}
+void Native_RetiredFloatPair(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, bool* aOut, int64_t)
+{
+    float first = 0.0f, second = 0.0f;
+    RED4ext::GetParameter(aFrame, &first);
+    RED4ext::GetParameter(aFrame, &second);
+    aFrame->code++;
+    if (aOut)
+        *aOut = false;
+}
+
 // ---- run pelvis yaw trim (motiondriver::SetPelvisYawTrim; CET mm.pelvisYawTrim, default 0): deg, + = left, -10..10
 void Native_SetMotionPelvisYawTrim(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, bool* aOut, int64_t)
 {
@@ -4225,6 +4245,22 @@ void PostRegisterTypes()
         sn->AddParam("Float", "cm");
         sn->SetReturnType("Bool");
         rtti->RegisterFunction(sn);
+    }
+
+    // retired setters, only for an old script copy
+    if (OldScriptCopyPresent())
+    {
+        auto* one = utpp::sdk::CreateGlobal("UTPPSetMotionBodyYawOffset", "UTPPSetMotionBodyYawOffset", &Native_RetiredFloat);
+        one->flags = flags;
+        one->AddParam("Float", "deg");
+        one->SetReturnType("Bool");
+        rtti->RegisterFunction(one);
+        auto* pair = utpp::sdk::CreateGlobal("UTPPSetMotionBodyYawOffsets", "UTPPSetMotionBodyYawOffsets", &Native_RetiredFloatPair);
+        pair->flags = flags;
+        pair->AddParam("Float", "female");
+        pair->AddParam("Float", "male");
+        pair->SetReturnType("Bool");
+        rtti->RegisterFunction(pair);
     }
 
     // run pelvis yaw trim

@@ -32,6 +32,7 @@
 #include <vector>
 
 #include "MiniJson.hpp"
+#include "Utf8Path.hpp"
 
 namespace utpp::mm::chooser
 {
@@ -370,7 +371,7 @@ public:
     {
         std::string text;
         FILE* f = nullptr;
-        if (fopen_s(&f, aPath, "rb") != 0 || f == nullptr)
+        if (_wfopen_s(&f, Utf8Path(aPath).c_str(), L"rb") != 0 || f == nullptr)
         {
             aError = std::string("cannot open ") + aPath;
             return false;

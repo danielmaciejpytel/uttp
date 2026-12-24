@@ -269,8 +269,14 @@ class Ledger:
 
     # ---- read / apply
     def read(self, io, keys, label: str = 'settings_get') -> dict | None:
-        keys = list(keys)
-        return parse_get(io.run(get_cmd(keys), 'SETGET', label), keys)
+        keys, out = list(keys), {}
+        for i in range(0, len(keys), 6):            # a log line holds 479 characters: a longer echo is cut
+            part = keys[i:i + 6]
+            got = parse_get(io.run(get_cmd(part), 'SETGET', label), part)
+            if got is None:
+                return None
+            out.update(got)
+        return out
 
     def apply(self, io, key: str, value, owner: str, deps=(), no_save: bool = True) -> dict:
         """Reads key (+ deps), registers the restore and writes the new value (deps untouched here: the setting itself drives
@@ -325,6 +331,8 @@ class Ledger:
         res = {'why': why, 'restored': 0, 'failed': []}
         if not todo:
             return res
+        if any(e['key'] == DIAG_KEY and e['requested'] == 'timed' for e in self.entries):
+            no_save = False      # the mod saved its settings file when the five minutes ended: the player's values go back to disk too
         generic = [e for e in todo if not e['restore'] and not e['volatile']]
         for e in todo:                                  # listed only: no command can undo it, the macro's own cleanup did not finish
             if e['volatile'] and not e['restore']:
@@ -390,6 +398,7 @@ class Ledger:
             self.log(f'[settings] pending restore file unreadable: {e!r}')
             return self.startup
         rec = {'from_cycle': data.get('cycle'), 'written': data.get('written'), 'entries': []}
+        self.carried = []       # the file just read holds them; the branches below that restore nothing set the list again
         entries = data.get('entries', [])
         keys = []
         for e in entries:
@@ -409,11 +418,11 @@ class Ledger:
         for e in entries:
             prev = e.get('previous') or []
             now = cur.get(e.get('key'))
-            if prev and now == e.get('requested') and now != prev[0][1]:
+            if prev and _same(now, e.get('requested')) and not _same(now, prev[0][1]):   # a number given as text is stored as a number
                 pairs += [(k, v) for k, v in prev]              # the run's change is still there: it leaked
                 leaked.append(e)
                 verdict = 'leaked'
-            elif prev and now == prev[0][1]:
+            elif prev and _same(now, prev[0][1]):
                 verdict = 'already as before'
             else:
                 verdict = 'changed since: left alone'            # somebody set something else meanwhile: never overwritten

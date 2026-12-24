@@ -261,6 +261,57 @@ class LedgerTests(unittest.TestCase):
             keys = [e['key'] for e in json.load(f)['entries']]
         self.assertEqual(keys, [gs.DIAG_KEY, 'perspective.aiming'])
 
+    def test_many_leaked_values_are_restored_although_a_log_line_is_cut(self):
+        class CutIo(FakeIo):
+            def run(self, cmd, tag, label):
+                text = super().run(cmd, tag, label)
+                return text and text[:479]
+
+        plan = gs.session_plan(gs.SETTINGS_AUTHOR)
+        self.assertGreater(len(plan), 15)
+        before = {k: ((not v) if isinstance(v, bool) else v + 1 if isinstance(v, (int, float)) else 'player') for k, v in plan}
+        led = self.ledger()
+        io = CutIo(before, self.pending)
+        for k, v in plan:
+            self.assertEqual(led.apply(io, k, v, '--settings')['state'], 'applied', k)
+        led.game_gone('crash')
+        rec = self.ledger().restore_pending(io)
+        self.assertEqual({e['verdict'] for e in rec['entries']}, {'leaked'})
+        self.assertEqual({k: io.store[k] for k in before}, before)
+        self.assertFalse(os.path.exists(self.pending))
+        io.lose = {'get'}                       # no echo of one part = nothing is known
+        self.assertIsNone(led.read(io, list(before)))
+
+    def test_a_restored_pending_file_is_not_written_again_by_the_same_runner(self):
+        led = self.ledger()
+        led.apply(FakeIo(START, self.pending), gs.DIAG_KEY, 'until', '--diag', deps=gs.DIAG_DEPS)
+        led.game_gone('gone')
+        runner = self.ledger()                  # one runner, two cycles
+        self.assertIn('could not be read', runner.restore_pending(FakeIo(START, self.pending, lose=['get']))['result'])
+        self.assertEqual(runner.restore_pending(FakeIo({**START, gs.DIAG_KEY: 'until'}, self.pending))['result'], 'restored')
+        aim = runner.register('perspective.aiming', 'fpp', 'tpp', 'aim_probe')
+        with open(self.pending, encoding='utf-8') as f:
+            self.assertEqual([e['key'] for e in json.load(f)['entries']], ['perspective.aiming'])
+        runner.mark_restored(aim)
+        self.assertFalse(os.path.exists(self.pending))
+
+    def test_a_number_given_as_text_is_recognised_in_the_pending_file(self):
+        led = self.ledger()
+        led.apply(FakeIo({'mm.leanScale': 0.2}, self.pending), 'mm.leanScale', '0.5', '--option')
+        led.game_gone('crash')
+        io = FakeIo({'mm.leanScale': 0.5}, self.pending)      # the mod stores the number
+        self.assertEqual(self.ledger().restore_pending(io)['entries'][0]['verdict'], 'leaked')
+        self.assertEqual(io.store['mm.leanScale'], 0.2)
+
+    def test_timed_logs_put_the_values_back_on_disk_too(self):
+        for diag, no_save in (('timed', False), ('until', True)):
+            io = FakeIo({**START, 'mm.leanScale': 0.2}, self.pending)
+            led = self.ledger()
+            led.apply(io, gs.DIAG_KEY, diag, '--diag', deps=gs.DIAG_DEPS)
+            led.apply(io, 'mm.leanScale', 0.5, '--settings')
+            led.restore_all(io, 'before ExitGame')
+            self.assertEqual(io.no_save_seen, [True, True, no_save], diag)
+
     def test_unreadable_pending_file_is_reported(self):
         with open(self.pending, 'w') as f:
             f.write('{broken')

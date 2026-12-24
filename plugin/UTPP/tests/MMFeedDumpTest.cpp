@@ -412,6 +412,10 @@ void TestWriter(const fs::path& aDir)
               started4 && failed && !d.Accepting() && d.Push(Numbered(0)) == fd::PushResult::Off &&
                   stFail.find("error=CreateFileW_3 ") != std::string::npos,
               stFail);
+        Check("B status shows the file without an absolute path (no drive, no user folder)",
+              stFail.find("file=") != std::string::npos && stFail.find("utpp-feed-") != std::string::npos && stFail.find(":\\") == std::string::npos &&
+                  stFail.find(":/") == std::string::npos,
+              stFail);
         d.Stop();
 
         // restart after a failure and after a plain Stop (Start joins the previous writer)

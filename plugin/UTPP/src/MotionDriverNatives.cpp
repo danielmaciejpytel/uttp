@@ -801,17 +801,6 @@ void Native_RagdollCompDump(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame,
     }
 }
 
-std::string Narrow(const std::wstring& aW)
-{
-    if (aW.empty())
-        return {};
-    const int n = WideCharToMultiByte(CP_ACP, 0, aW.c_str(), static_cast<int>(aW.size()), nullptr, 0, nullptr, nullptr);
-    if (n <= 0)
-        return {};
-    std::string s(static_cast<size_t>(n), '\0');
-    WideCharToMultiByte(CP_ACP, 0, aW.c_str(), static_cast<int>(aW.size()), s.data(), n, nullptr, nullptr);
-    return s;
-}
 } // namespace
 
 // optional motion behaviours (default off; CET utpp_motion mm.pelvisPlacement, mm.handBackBlend, mm.stepDownReach,
@@ -1609,7 +1598,7 @@ void Install(const std::wstring& aDllDir)
 {
     try
     {
-        SetDataDir(Narrow(aDllDir));
+        SetDataDir(util::WideToUtf8(aDllDir)); // UTF-8: every loader opens its file through mm/Utf8Path.hpp
     }
     catch (...)
     {

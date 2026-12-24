@@ -77,6 +77,14 @@ int main(int argc,char** argv){
  save("UTPP_RECOIL 1\n3 .8\n0 0 0 0 1 0 0 0\n.4 nan 0 0 1 0 0 0\n.8 0 0 0 1 0 0 0\n");
  if(!Check(!clip.Load(file.string().c_str(),error),"nonfinite file rejected"))return 1;
 
+ // A game folder with letters outside the system code page: the path is UTF-8.
+ {
+  const auto folder=directory/L"\u0438\u0433\u0440\u0430 \u65e5\u672c";std::filesystem::create_directories(folder);const auto wide=folder/L"fixture.utpprecoil";
+  {std::ofstream f(wide);f<<Fixture();}
+  const std::u8string u8=wide.u8string();authored_recoil::Clip foreign;
+  if(!Check(foreign.Load(std::string(u8.begin(),u8.end()).c_str(),error)&&foreign.Valid(),"curve loads from a folder with letters outside the code page"))return 1;
+ }
+
  // A different clip of the same binding (hip <-> ADS inside a burst) carries the running offset instead of deleting it in one frame.
  {
   save(Fixture());if(!clip.Load(file.string().c_str(),error))return 2; // the malformed-file checks above left `clip` invalid

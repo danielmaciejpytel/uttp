@@ -229,11 +229,20 @@ void BodyHeightOnFeed(void* aPlayer, float aFeedZ, bool aTrace, void (*aLog)(con
     LARGE_INTEGER now{};
     QueryPerformanceCounter(&now);
     const int64_t tps = util::QpcFrequency();
+    // One animation step per feed at a steady height is the usual case: ten lines a second are enough for it. Every feed with another step
+    // count or a moving height offset is written.
+    static int64_t s_lineTicks = 0; // game thread only
+    static float s_lineOffset = 0.0f;
+    const float offset = bh::g_offset.load(std::memory_order_relaxed);
+    if (frames == 1 && std::fabs(offset - s_lineOffset) < 0.001f && now.QuadPart - s_lineTicks < tps / 10)
+        return;
+    s_lineTicks = now.QuadPart;
+    s_lineOffset = offset;
     const double ageMs = double(now.QuadPart - bh::g_drawTicks.load(std::memory_order_relaxed)) * 1000.0 / double(tps);
     char line[256];
     std::snprintf(line, sizeof(line), "UTPP BHZ t=%.6f feedZ=%.5f drawZ=%.5f drawAgeMs=%.2f frames=%u off=%.5f gate=0x%X steps=%llu noSrc=%llu",
                   double(now.QuadPart) / double(tps), double(aFeedZ), double(bh::g_drawZ.load(std::memory_order_relaxed)), ageMs, frames,
-                  double(bh::g_offset.load(std::memory_order_relaxed)), bh::g_gate.load(std::memory_order_relaxed),
+                  double(offset), bh::g_gate.load(std::memory_order_relaxed),
                   static_cast<unsigned long long>(bh::g_steps.load(std::memory_order_relaxed)),
                   static_cast<unsigned long long>(bh::g_noSource.load(std::memory_order_relaxed)));
     aLog(line);

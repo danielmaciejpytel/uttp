@@ -14,11 +14,13 @@
 #include <cstdio>
 #include <cstring>
 #include <deque>
+#include <functional>
 #include <limits>
 #include <type_traits>
 #include <memory>
 #include <random>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "../src/mm/BodyTraceContinuous.hpp"
@@ -253,6 +255,7 @@ struct FakeEnv final : IEnv
 {
     int64_t now = 0;
     std::vector<std::string> logs;
+    std::function<void()> duringOpen; // the control path at the moment the files are created
     int opens = 0, closes = 0, failOpen = 0;
     bool open = false, lastPost = false;
     Map lastMap;
@@ -268,6 +271,8 @@ struct FakeEnv final : IEnv
             return false;
         }
         ++opens; open = true; lastMap = aMap; lastPost = aPost;
+        if (duringOpen)
+            std::exchange(duringOpen, nullptr)();
         sinks[0] = FakeSink{}; sinks[1] = FakeSink{};
         return true;
     }
@@ -409,6 +414,17 @@ void Controller()
         r.c->SetMap(MakeMap(5), false, Topo());
         r.Run(100, 60, 4);
         Check(r.env.opens == 4 && r.legacy.live, "C: new rig after a gap -> a new session");
+    }
+    {   // a rig change that arrives while the files of the previous rig are being created
+        Rig r;
+        r.env.duringOpen = [&] { r.c->SetMap(MakeMap(2), false, Topo()); };
+        r.c->Enable(true);
+        r.c->SetMap(MakeMap(1), false, Topo());
+        r.Run(200, 60, 4);
+        Check(r.env.opens == 2 && r.env.closes == 1 && r.env.lastMap.rig == 2 && r.legacy.map.rig == 2,
+              F("C: rig change during the file creation -> the next session records the new rig (opens %d closes %d file rig %llu armed rig %llu)",
+                r.env.opens, r.env.closes, static_cast<unsigned long long>(r.env.lastMap.rig), static_cast<unsigned long long>(r.legacy.map.rig)));
+        Check(!r.c->SetMap(MakeMap(2), false, Topo()), "C: the published map is still the new one");
     }
     {   // size cap
         ContinuousController::Config cfg;
