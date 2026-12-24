@@ -18,7 +18,8 @@ struct Params
     float armTimeS = 0.12f;      // turning this long arms the exit (a key press that flips the heading at once stays below it)
     float armGapS = 0.10f;       // a pause longer than this (without an exit) forgets the turn
     float stopRateDegS = 20.0f;  // the turn has ended below this rate ...
-    float stopFraction = 0.25f;  // ... or below this fraction of the turn's own rate
+    float stopFraction = 0.25f;  // ... or below this fraction of the turn's own rate (never above armRateDegS: that still counts as turning)
+    float reopenGain = 1.5f;     // an open window is closed by a new turn from armRateDegS x this (uneven steps of the ending turn do not)
     float stopWindowS = 0.03f;   // window of the end-of-turn rate (mouse input arrives in uneven steps)
     float rateWindowS = 0.15f;   // window of the turn's own rate
     float rateMemoryS = 1.0f;    // time constant of the decay of the turn's own rate
@@ -69,7 +70,7 @@ public:
             return;
         Rate(m_p.rateWindowS, longRate);
         const float mag = std::fabs(shortRate);
-        if (mag >= m_p.armRateDegS)
+        if (mag >= m_p.armRateDegS * (m_left > 0.0f ? m_p.reopenGain : 1.0f))
         {
             const float sign = shortRate > 0.0f ? 1.0f : -1.0f;
             if (m_turnSign != sign)
@@ -85,7 +86,7 @@ public:
             m_turnRate = std::max(std::fabs(longRate), m_turnRate * std::max(0.0f, 1.0f - aDt / m_p.rateMemoryS));
             m_left = 0.0f; // a new turn closes the window at once
         }
-        const bool ended = mag < std::max(m_p.stopRateDegS, m_p.stopFraction * m_turnRate);
+        const bool ended = mag < std::max(m_p.stopRateDegS, std::min(m_p.armRateDegS, m_p.stopFraction * m_turnRate));
         if (m_turnS >= m_p.armTimeS && ended)
         {
             m_left = m_p.holdS;

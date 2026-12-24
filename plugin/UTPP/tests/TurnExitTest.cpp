@@ -82,6 +82,38 @@ int main()
               double(t.exits));
     }
     {
+        // a turn that eases off instead of stopping dead (a hand on the mouse; its counts arrive every 8 ms): the window opens once and stays open
+        int turns = 0, lost = 0, reopened = 0;
+        float shortest = 1.0f;
+        for (const float hz : {30.0f, 60.0f, 144.0f, 240.0f})
+            for (const float rate : {200.0f, 300.0f, -300.0f, 600.0f})
+                for (const float ease : {0.05f, 0.1f, 0.2f, 0.3f, 0.4f})
+                {
+                    te::Detector d;
+                    const float dt = 1.0f / hz, hold = 0.4f;
+                    auto heading = [&](float aT) { // deg: rate for `hold`, then linearly down to 0 over `ease`
+                        const float t = std::floor(aT / 0.008f) * 0.008f;
+                        const float u = std::fmin(std::fmax(t - hold, 0.0f), ease);
+                        return rate * (std::fmin(t, hold) + u - u * u / (2.0f * ease));
+                    };
+                    float open = 0.0f;
+                    for (int i = 0; i < int((hold + ease + 1.0f) * hz); ++i)
+                    {
+                        d.Step(dt, true, std::remainder(heading(float(i) * dt), 360.0f));
+                        open += d.Active() ? dt : 0.0f;
+                    }
+                    ++turns;
+                    lost += open < 0.45f ? 1 : 0;
+                    reopened += d.Exits() != 1 ? 1 : 0;
+                    shortest = std::fmin(shortest, open);
+                    if (open < 0.45f || d.Exits() != 1)
+                        std::printf("  %.0f Hz, %.0f deg/s, eased over %.2f s: open %.3f s, %d exits\n", hz, rate, ease, open, int(d.Exits()));
+                }
+        std::printf("easing turns: %d, window lost %d, not exactly one exit %d, shortest window %.3f s\n", turns, lost, reopened, shortest);
+        Check(lost == 0, "a turn that eases off keeps its exit window open", lost);
+        Check(reopened == 0, "a turn that eases off opens the window once", reopened);
+    }
+    {
         const Trace t = Turn(60.0f, 35.0f, 1.5f);
         Check(t.exits == 0, "a turn slower than the arm rate never opens the exit", double(t.exits));
     }

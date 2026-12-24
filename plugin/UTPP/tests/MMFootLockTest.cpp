@@ -23,6 +23,7 @@
 #include "../src/BaseDatabase.hpp"
 #include "../src/mm/FootLocker.hpp"
 #include "../src/mm/StanceGuard.hpp"
+#include "../src/mm/Steering.hpp"
 #include "../src/mm/BaseMatcher.hpp"
 
 using namespace utpp::mm;
@@ -1491,6 +1492,95 @@ static void SectionYawLock(const Database& db)
                ok && diff == 0 && polOff && polOn && b.Diagnostics().yawLockUpdates == 0,
                Fmt("updates that differ %.0f of 240, policy off %.0f on %.0f", double(diff), polOff, polOn));
     }
+    {
+        // (y5) standing idle: the held yaw settles back to the animated foot, without a jump, at any frame rate; the class default holds it
+        for (const float hz : {30.0f, 60.0f, 144.0f})
+        {
+            const float dt = 1.0f / hz;
+            struct R { float held = 0.0f, end = 0.0f, step = 0.0f, accel = 0.0f; };
+            auto stand = [&](bool aIdle) {
+                R r;
+                FootLocker fl;
+                fl.Init(db);
+                fl.SetYawLockConfig(c);
+                FootFeedPolicy pol;
+                pol.stance = 1;
+                pol.v2 = true;
+                pol.replantMask = 0;
+                pol.yawLock = true;
+                pol.classIdle = aIdle;
+                float yaw = 0.0f, prev = 0.0f, prevStep = 0.0f;
+                const int turn = int(std::lround(0.35f * hz)), n = turn + int(std::lround(3.0f * hz));
+                for (int i = 0; i < 20; ++i)
+                {
+                    ApplyFootFeedPolicy(fl, pol);
+                    fl.Update(dt, 0.0f, 0.0f, 0.0f, 1.0f, 1.0f, in);
+                }
+                for (int i = 1; i <= n; ++i)
+                {
+                    yaw = (45.0f / kRad2Deg) * float(std::min(i, turn)) / float(turn);
+                    ApplyFootFeedPolicy(fl, pol);
+                    fl.Update(dt, 0.0f, 0.0f, yaw, 1.0f, 1.0f, in);
+                    const float a = fl.Diagnostics().foot[0].yawLockOffset * kRad2Deg;
+                    if (i == turn)
+                        r.held = std::fabs(a);
+                    if (i > turn)
+                    {
+                        const float v = (a - prev) / dt;
+                        r.step = std::max(r.step, std::fabs(v));
+                        if (i > turn + 1)
+                            r.accel = std::max(r.accel, std::fabs(v - prevStep));
+                        prevStep = v;
+                    }
+                    prev = a;
+                }
+                r.end = std::fabs(prev);
+                return r;
+            };
+            const R idle = stand(true), other = stand(false);
+            Expect("(y5) yaw settle: a 45 deg yaw held in the standing idle returns to the clip in 3 s, at most 35 deg/s, no abrupt start or stop",
+                   idle.held > 40.0f && idle.end < 0.5f && idle.step < 35.0f && idle.accel < 2.0f * 171.9f * dt + 1.0f,
+                   Fmt("%.0f Hz: held %.1f deg, after 3 s %.2f deg, fastest %.1f deg/s", hz, idle.held, idle.end, idle.step));
+            Expect("(y5) yaw settle: other standing clips keep the planted yaw", other.held > 40.0f && std::fabs(other.end - other.held) < 0.1f,
+                   Fmt("%.0f Hz: held %.1f deg, after 3 s %.2f deg", hz, other.held, other.end));
+        }
+    }
+    {
+        // (y6) stand -> crouch -> stand on a planted foot with a held yaw: the shown yaw never steps, and the yaw lock does not come back
+        // with the heading of the first plant
+        for (const float hz : {30.0f, 60.0f, 144.0f})
+        {
+            const float dt = 1.0f / hz;
+            FootLocker fl;
+            fl.Init(db);
+            fl.SetYawLockConfig(c);
+            FootFeedPolicy pol;
+            pol.v2 = true;
+            pol.yawLock = true;
+            float held = 0.0f, crouchEnd = 0.0f, back = 0.0f, rate = 0.0f, prev = 0.0f;
+            auto step = [&](int aStance, float aSeconds, float aYaw0, float aYaw1) {
+                const int n = int(std::lround(aSeconds * hz));
+                for (int i = 1; i <= n; ++i)
+                {
+                    pol.stance = aStance;
+                    ApplyFootFeedPolicy(fl, pol);
+                    fl.Update(dt, 0.0f, 0.0f, (aYaw0 + (aYaw1 - aYaw0) * float(i) / float(n)) / kRad2Deg, 1.0f, 1.0f, in);
+                    const float a = fl.Diagnostics().foot[0].yawLockOffset * kRad2Deg;
+                    rate = std::max(rate, std::fabs(a - prev) / dt);
+                    prev = a;
+                }
+                return std::fabs(prev);
+            };
+            step(1, 0.4f, 0.0f, 0.0f);
+            step(1, 0.4f, 0.0f, 30.0f);
+            held = step(1, 0.1f, 30.0f, 30.0f);
+            crouchEnd = step(2, 1.0f, 30.0f, 30.0f);
+            back = step(1, 0.5f, 30.0f, 30.0f);
+            Expect("(y6) yaw lock: a held yaw eases out in the crouch and does not return on standing up",
+                   held > 28.0f && crouchEnd < 0.1f && back < 0.1f && rate < 240.0f,
+                   Fmt("%.0f Hz: held %.1f deg, crouch end %.2f deg, standing again %.2f deg, fastest %.0f deg/s", hz, held, crouchEnd, back, rate));
+        }
+    }
 }
 
 static void SectionPlantReference(const Database& db)
@@ -2053,6 +2143,136 @@ static void SectionSwivelPole(const Database& db)
     }
 }
 
+// Sideways push of the stance guard: (sq1) a turn in place ends without a push left on the foot that stepped (SetPushNearOnly);
+// (sq2) a push still held on a planted foot leaves in the standing idle, slowly and at any frame rate (SetPushRelease), and stays without
+// it; (sq3) the push follows the side of the drawn body (SetLateralYaw): a body turned by the offset root gets the turned result.
+static void SectionStancePush(const Database& db)
+{
+    const uint32_t nb = db.NumBones();
+    std::vector<BoneTransform> a(nb), b(nb), pose(nb);
+    auto sample = [&](uint32_t aFirst, uint32_t aFrames, float aTime, float (&aContact)[2]) {
+        const float x = std::min(aTime * db.Fps(), float(aFrames - 1));
+        const uint32_t f0 = aFirst + uint32_t(x), f1 = std::min(f0 + 1, aFirst + aFrames - 1);
+        const float u = x - std::floor(x);
+        FramePose(db, f0, a);
+        FramePose(db, f1, b);
+        for (uint32_t k = 0; k < nb; ++k)
+        {
+            const math::Quat &p = a[k].q, &q = b[k].q;
+            const float d = p.x * q.x + p.y * q.y + p.z * q.z + p.w * q.w < 0.0f ? -1.0f : 1.0f;
+            pose[k].p = a[k].p * (1.0f - u) + b[k].p * u;
+            pose[k].q = math::QuatNormalize(math::Quat{p.x * (1.0f - u) + d * q.x * u, p.y * (1.0f - u) + d * q.y * u,
+                                                       p.z * (1.0f - u) + d * q.z * u, p.w * (1.0f - u) + d * q.w * u});
+        }
+        for (int s = 0; s < 2; ++s)
+            aContact[s] = db.Contacts(f0)[size_t(s)] * (1.0f - u) + db.Contacts(f1)[size_t(s)] * u;
+    };
+    auto pushOf = [](const StanceGuard& aGuard) { return std::max(aGuard.Diagnostics().push[0], aGuard.Diagnostics().push[1]) * 100.0f; };
+    for (const char* name : {"M_Neutral_Stand_Turn_090_L", "M_Neutral_Stand_Turn_135_L"})
+    {
+        const int32_t clip = FindClip(name);
+        if (clip < 0)
+        {
+            Expect("(sq1) turn clip in the database", false, name);
+            continue;
+        }
+        const uint32_t first = db.Clips()[size_t(clip)].firstFrame, frames = db.Clips()[size_t(clip)].numFrames;
+        const bool side = steer::EndsInSideStep(steer::ClassifyClip(name), name);
+        for (const float hz : {30.0f, 60.0f, 144.0f})
+        {
+            const float dt = 1.0f / hz;
+            float left[2] = {}, after[2] = {}, rate = 0.0f;
+            for (int on = 0; on < 2; ++on)
+            {
+                StanceGuard sg;
+                sg.Init(db);
+                float c[2] = {};
+                for (float t = 0.0f; t < float(frames) / db.Fps(); t += dt)
+                {
+                    sample(first, frames, t, c);
+                    sg.SetPushNearOnly(on == 1 && side);
+                    sg.Apply(pose, c[0], c[1], dt);
+                }
+                left[on] = pushOf(sg);
+                // the plain push, then the standing idle: held without the release (on = 1 starts from the plain push as well)
+                if (on == 1)
+                {
+                    sg.Reset();
+                    sg.SetPushNearOnly(false);
+                    for (float t = 0.0f; t < float(frames) / db.Fps(); t += dt)
+                    {
+                        sample(first, frames, t, c);
+                        sg.Apply(pose, c[0], c[1], dt);
+                    }
+                }
+                sg.SetPushRelease(on == 1);
+                float prev = pushOf(sg);
+                for (float t = 0.0f; t < 3.0f; t += dt)
+                {
+                    sg.Apply(pose, 1.0f, 1.0f, dt);
+                    if (on == 1)
+                        rate = std::max(rate, std::fabs(pushOf(sg) - prev) / dt);
+                    prev = pushOf(sg);
+                }
+                after[on] = prev;
+            }
+            const std::string tag = Fmt(" (%.0f Hz)", double(hz));
+            Expect(("(sq1) a left turn in place ends without a sideways push" + tag).c_str(), left[0] > 6.0f && left[1] < 1.0f,
+                   std::string(name) + Fmt(": plain push %.1f cm at the end, near only %.1f cm", double(left[0]), double(left[1])));
+            Expect(("(sq2) a held push leaves in the standing idle, held without the release" + tag).c_str(),
+                   after[0] > left[0] - 1.0f && after[1] < 0.2f && rate < 20.0f,
+                   std::string(name) + Fmt(": after 3 s held %.1f cm, released %.2f cm, fastest %.1f cm/s", double(after[0]), double(after[1]),
+                                           double(rate)));
+        }
+    }
+    using steer::ClassifyClip;
+    auto sideStep = [](std::string_view n) { return steer::EndsInSideStep(ClassifyClip(n), n); };
+    Expect("(sq1) sideways last step: turns in place, sideways and diagonal stops; not forward / backward stops, starts or loops",
+           sideStep("M_Neutral_Crouch_Idle_Turn_090_R") && sideStep("M_Neutral_Walk_Stop_LL_Lfoot") && sideStep("M_Neutral_Run_Stop_FR_Rfoot") &&
+               sideStep("M_Neutral_Crouch_Stop_BL_Rfoot") && !sideStep("M_Neutral_Walk_Stop_F_Lfoot") && !sideStep("M_Neutral_Run_Stop_B_Rfoot") &&
+               !sideStep("M_Neutral_Walk_Loop_LL") && !sideStep("M_Neutral_Stand_Idle_Loop") && !sideStep("M_Neutral_Walk_Start_FL_Rfoot"));
+    // (sq3) walk loop, plain and turned about the vertical axis at the root
+    const int32_t wc = FindClip("M_Neutral_Walk_Loop_F");
+    if (wc < 0)
+        return;
+    const uint32_t first = db.Clips()[size_t(wc)].firstFrame, frames = db.Clips()[size_t(wc)].numFrames;
+    FootLocker fl;
+    fl.Init(db);
+    for (const float yawDeg : {0.0f, 40.0f, -120.0f})
+    {
+        const float yaw = yawDeg / kRad2Deg;
+        const math::Quat rz = legik::AxisAngle(math::Vec3{0.0f, 0.0f, 1.0f}, yaw);
+        StanceGuard plain, turned;
+        plain.Init(db);
+        turned.Init(db);
+        turned.SetLateralYaw(yaw);
+        double worst = 0.0, most = 0.0;
+        size_t bits = 0;
+        float c[2] = {};
+        for (int i = 0; i < 180; ++i)
+        {
+            sample(first, frames, std::fmod(float(i) / 60.0f, float(frames - 1) / db.Fps()), c);
+            plain.Apply(pose, c[0], c[1], 1.0f / 60.0f);
+            std::vector<BoneTransform> in = pose;
+            if (yawDeg != 0.0f)
+                for (uint32_t k = 0; k < nb; ++k)
+                    if (db.BoneParent(k) == 0 || (db.BoneParent(k) < 0 && k != 0)) // the children of the root, as the offset root turns them
+                        in[k] = BoneTransform{math::QuatRotate(rz, in[k].p), math::QuatNormalize(math::QuatMul(rz, in[k].q))};
+            turned.Apply(in, c[0], c[1], 1.0f / 60.0f);
+            bits += std::memcmp(plain.Output().data(), turned.Output().data(), nb * sizeof(BoneTransform)) != 0 ? 1 : 0;
+            for (int s = 0; s < 2; ++s)
+            {
+                const math::Vec3 want = math::QuatRotate(rz, fl.ModelSpace(plain.Output(), fl.ChainBone(s, 2)).p);
+                worst = std::max(worst, double(legik::Len(fl.ModelSpace(turned.Output(), fl.ChainBone(s, 2)).p - want)));
+                most = std::max(most, double(plain.Diagnostics().push[s]));
+            }
+        }
+        Expect("(sq3) the stance push follows the side of the drawn body", worst < 1.0e-3 && most > 0.01 && (yawDeg != 0.0f || bits == 0),
+               Fmt("body yaw %.0f deg: ankle against the turned plain result %.2f mm, largest push %.1f cm", double(yawDeg), worst * 1000.0,
+                   most * 100.0));
+    }
+}
+
 static void SectionFirmFeet(const Database& db)
 {
     FootLocker probe;
@@ -2589,6 +2809,7 @@ int main(int argc, char** argv)
     SectionYawLock(db);
     SectionFirmFeet(db);
     SectionSwivelPole(db);
+    SectionStancePush(db);
 
     std::printf("SUMMARY: %d passed, %d failed\n", g_pass, g_fail);
     return g_fail == 0 ? 0 : 1;
