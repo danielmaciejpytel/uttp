@@ -7,6 +7,7 @@
 // order, contact bone rule, root line count, curve length, pose lines / bones / unit quaternions, END, trailing data,
 // CR bytes) returns false with an error and leaves the output empty. Header only, no game dependency.
 #include "BaseTraversal.hpp"
+#include "Utf8Path.hpp"
 
 #include <charconv>
 #include <cmath>
@@ -351,7 +352,7 @@ inline bool ParseTraversalText(const std::string& aText, TraversalFile& aOut, st
 inline bool LoadTraversalFile(const std::string& aPath, TraversalFile& aOut, std::string& aErr)
 {
     aOut = TraversalFile{};
-    std::ifstream in(aPath, std::ios::binary);
+    std::ifstream in(Utf8Path(aPath), std::ios::binary);
     if (!in)
     {
         aErr = "cannot open " + aPath;

@@ -55,6 +55,8 @@
 #include <string_view>
 #include <thread>
 
+#include "../CommonUtil.hpp"
+
 namespace utpp::mm::feeddump
 {
 inline constexpr char kHeader[] = "# cols t dt vx vy vz mvx mvy yawDeg camDeg loco psm trans baseClip baseFlags baseCost baseMicros step haveTarget "
@@ -200,17 +202,6 @@ private:
     int m_cols = 0;
     bool m_ok = true;
 };
-
-inline std::string Narrow(const std::wstring& aWide)
-{
-    if (aWide.empty())
-        return {};
-    const int n = WideCharToMultiByte(CP_UTF8, 0, aWide.c_str(), static_cast<int>(aWide.size()), nullptr, 0, nullptr, nullptr);
-    std::string out(n > 0 ? static_cast<size_t>(n) : 0u, '\0');
-    if (n > 0)
-        WideCharToMultiByte(CP_UTF8, 0, aWide.c_str(), static_cast<int>(aWide.size()), out.data(), n, nullptr, nullptr);
-    return out;
-}
 } // namespace detail
 
 // One dump line incl. '\n' (NUL-terminated) into aBuf; returns its length without the NUL, 0 when it did not fit (kMaxLine always
@@ -471,7 +462,7 @@ public:
         {
             std::lock_guard lk(m_infoMutex);
             err = m_error.empty() ? std::string("-") : m_error;
-            path = detail::Narrow(m_path);
+            path = util::RelativeToGame(m_path); // no user name in the status text
         }
         char b[384];
         std::snprintf(b, sizeof b, "on=%d lines=%llu written=%llu dropped=%llu sessions=%llu totalLines=%llu totalDropped=%llu ring=%u error=%s file=",

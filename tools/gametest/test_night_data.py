@@ -216,6 +216,49 @@ class DiagTests(Base):
         self.assertTrue(os.path.isfile(n3.settings.pending_path))
 
 
+class LaunchTests(Base):
+    """A game that ends while the save loads is noticed at once, and a crash reporter left over is closed before the next launch."""
+
+    def test_game_that_ends_while_loading_ends_the_attempt(self):
+        n = self.make('--launch-timeout', '240')
+        ran, started = [], []
+
+        def runner(cmd, **k):
+            ran.append(cmd)
+            if cmd[0] == 'powershell':
+                started.append(night.time.monotonic())
+            return type('R', (), {'stdout': '"CrashReporter.exe","77"' if cmd[0] == 'tasklist' and 'CrashReporter' in cmd[2] else '',
+                                  'returncode': 0})()
+
+        def pids():                          # seen from second 3 to 30 after the start, then gone
+            return [4321] if started and 3 <= night.time.monotonic() - started[-1] <= 30 else []
+        n.runner, n.pids, n.fix_cet_overlay_state = runner, pids, lambda: None
+        t0 = night.time.monotonic()
+        with self.assertRaises(night.CycleError):
+            n.launch()
+        self.assertLess(night.time.monotonic() - t0, 120.0)     # two attempts; without the check 2 x 240 s
+        steps = [s for s in n.cycle['steps'] if str(s.get('name', '')).startswith('launch#')]
+        self.assertEqual([s.get('died') for s in steps], [True, True], n.cycle['steps'])
+        self.assertIn(['taskkill', '/F', '/IM', 'CrashReporter.exe'], ran)
+
+    def test_a_process_that_is_started_again_is_waited_for(self):
+        n = self.make('--launch-timeout', '60')
+        t0 = night.time.monotonic()
+
+        def pids():
+            t = night.time.monotonic() - t0
+            if t >= 40:
+                self.put('utpp-2026-11-14-01-50-00.log', b'x')
+            return [] if t < 3 or 8 <= t < 16 else [4321]       # 8 s without a process: not the end yet
+        n.pids, n.fix_cet_overlay_state = pids, lambda: None
+        orig = night.gn.gameplay_seen
+        night.gn.gameplay_seen = lambda text: 'x' if text else None
+        try:
+            self.assertTrue(n.launch().endswith('01-50-00.log'))
+        finally:
+            night.gn.gameplay_seen = orig
+
+
 class CycleErrorPathTests(Base):
     """A cycle that fails mid-scenario never leaves the game running: the quit, the collection and the record follow every error."""
 
@@ -260,6 +303,30 @@ class CycleErrorPathTests(Base):
         self.assertLess(calls.index(('ensure_closed', 'quit')), calls.index('collect'))
         self.assertLess(calls.index('collect'), calls.index('save'))
         self.assertIn('stop_idler', calls)
+
+    def test_ctrl_c_while_the_runner_waits_ends_the_cycle_like_a_stop(self):
+        def interrupt(*a):
+            raise KeyboardInterrupt
+        for launched in (True, False):       # Ctrl+C while arming, and before a game was started
+            n, calls = self.cycle(AssertionError('not reached'))
+            if launched:
+                launch = n.launch
+                n.launch = lambda: n.launched_pids.add(4321) or launch()
+                n.arm = interrupt
+            else:
+                n.launch = interrupt
+            with self.assertRaises(KeyboardInterrupt):
+                n.run_cycle(1)
+            self.assertEqual(n.cycle['result'], 'stopped: Ctrl+C')
+            self.assertEqual(('ensure_closed', 'quit_after_stop') in calls, launched)
+            self.assertIn('collect', calls)
+            self.assertIn('save', calls)
+
+    def test_console_and_overlay_counters_belong_to_one_cycle(self):
+        n, _ = self.cycle(night.PaddError('x'))
+        n.pos_stats['miss'], n.cet_stats['pos'], n.overlay_stats['open'] = 3, [0, 2], 1
+        n.run_cycle(1)
+        self.assertEqual((n.pos_stats, n.cet_stats, n.overlay_stats), ({'ok': 0, 'miss': 0}, {}, {}))
 
     def test_pad_client_reports_a_timeout_as_its_own_error(self):
         import gt_input

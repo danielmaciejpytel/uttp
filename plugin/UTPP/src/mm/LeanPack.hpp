@@ -51,6 +51,7 @@
 
 #include "Additive.hpp"
 #include "Smoothing.hpp"
+#include "Utf8Path.hpp"
 
 namespace utpp::mm::lean
 {
@@ -152,7 +153,7 @@ public:
         std::vector<uint8_t> bytes;
         FILE* f = nullptr;
 #ifdef _MSC_VER
-        if (fopen_s(&f, aPath, "rb") != 0)
+        if (_wfopen_s(&f, Utf8Path(aPath).c_str(), L"rb") != 0)
             f = nullptr;
 #else
         f = std::fopen(aPath, "rb");

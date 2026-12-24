@@ -285,7 +285,7 @@ public:
                 {
                     drained += DrainAll(s);
                     Absorb(s);
-                    if (m_stream[s]->Arm(m_map, m_cfg.budget))
+                    if (m_stream[s]->Arm(m_sessionMap, m_cfg.budget))
                     {
                         ++m_stats.rearms;
                         m_last[s] = 0;
@@ -387,7 +387,7 @@ private:
             ++m_stats.openFails;
             return false;
         }
-        m_map = aMap;
+        m_sessionMap = aMap; // m_map may already hold a newer map (SetMap during Open): the next Tick starts a session with it
         m_active[0] = true;
         m_active[1] = aPost;
         for (int s = 0; s < 2; ++s)
@@ -490,6 +490,7 @@ private:
     uint64_t m_mapGen = 0;
 
     // writer thread only
+    Map m_sessionMap; // the map the running session was armed with
     bool m_session = false, m_capped = false, m_failed = false;
     bool m_active[2] = {false, false};
     uint64_t m_armedGen = 0;

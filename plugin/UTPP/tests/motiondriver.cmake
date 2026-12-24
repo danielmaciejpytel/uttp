@@ -9,7 +9,7 @@ endif()
 file(TO_NATIVE_PATH "${_utpp_mdmotion_data}" _utpp_mdmotion_data_native)
 utpp_test_exe(utpp_motion_driver_unit_test tests/MotionDriverTest.cpp ${UTPP_DRIVER_FAULTS_OBJ} src/MotionDriver.hpp src/MotionHost.hpp
                src/mm/MotionAdapter.hpp src/mm/MotionPose.hpp src/mm/ChooserMatcher.hpp src/mm/MotionDatabase.hpp src/mm/Chooser.hpp
-               src/mm/OverlayFile.hpp src/mm/TraversalFile.hpp src/mm/GameIntegration.hpp)
+               src/mm/OverlayFile.hpp src/mm/TraversalFile.hpp src/mm/GameIntegration.hpp tests/WesternCodePage.manifest)
 target_compile_definitions(utpp_motion_driver_unit_test PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UTPP_MOTION_DRIVER_TEST_FAULTS) # test-only throw (fault path)
 target_compile_features(utpp_motion_driver_unit_test PRIVATE cxx_std_20)
 add_test(NAME utpp_motion_driver_unit_test COMMAND utpp_motion_driver_unit_test "${_utpp_mdmotion_data_native}")

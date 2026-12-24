@@ -2,6 +2,7 @@
 // Explicitly bound, immutable weapon-local recoil curves. Loading is startup-only;
 // Player is game-thread state, allocation-free, with no native FK or locomotion input.
 #include "Additive.hpp"
+#include "Utf8Path.hpp"
 #include <array>
 #include <fstream>
 #include <string>
@@ -30,7 +31,7 @@ public:
  // UTPP_RECOIL 1, followed by count duration and count rows t qx qy qz qw tx ty tz.
  // Failed load invalidates this object. Never mutate a Clip while a Player uses it.
  bool Load(const char* file,std::string& error){
-  count_=0;duration_=0;peakTranslation_=peakRotation_=0;error.clear();if(!file||!*file){error="missing recoil path";return false;}std::ifstream in(file);std::string magic;int version=0;size_t count=0;float duration=0;
+  count_=0;duration_=0;peakTranslation_=peakRotation_=0;error.clear();if(!file||!*file){error="missing recoil path";return false;}std::ifstream in(Utf8Path(file));std::string magic;int version=0;size_t count=0;float duration=0;
   if(!(in>>magic>>version)||magic!="UTPP_RECOIL"||version!=1){error="invalid recoil header";return false;}
   if(!(in>>count>>duration)||count<3||count>kMaxSamples||!std::isfinite(duration)||duration<.02f||duration>5){error="invalid recoil size/duration";return false;}
   for(size_t i=0;i<count;++i){auto& k=keys_[i];auto& x=k.delta;

@@ -2027,8 +2027,15 @@ def plan_path(lon: float, lat: float, door=(DOOR_LON, DOOR_LAT), end: float = EN
         if flipped:
             e = -e
         # going to the far end along the door side must stay outside the body (lat 0.3-1.6 is inside it)
-        own = max(lat, side) if flipped and at_end and not wrong_side else lat if at_end and not wrong_side else (math.copysign(max(abs(lat), side), lat) if abs(lat) > 0.3
-                                                      else 0.0)
+        if at_end and not flipped and (abs(lat) < clear or not wrong_side):
+            own = lat                    # V is past this end already: on across it, never back out to the far side
+        elif at_end and not wrong_side:
+            own = max(lat, side)
+        else:
+            own = math.copysign(max(abs(lat), side), lat) if abs(lat) > 0.3 else 0.0
+        if flipped and at_end and abs(lat) < clear:     # close to the blocked end: step out to the side first, then along the car
+            own = -side if wrong_side else side
+            wps.append((lon, own))
         wps += [(e, own), (e, side)]
         approach_lon = dl - 1.2 if e < 0 else dl + 1.2
         wps.append((approach_lon, side))
@@ -2069,7 +2076,8 @@ def load_mount_spots(path: str) -> dict:
     try:
         with open(path, encoding='utf-8') as f:
             d = json.load(f)
-        return {k: (float(v[0]), float(v[1])) for k, v in d.items() if k in DOOR_BY_BODY and len(v) == 2}
+        return {k: (float(v[0]), float(v[1])) for k, v in d.items()
+                if k in ('woman', 'man', 'female', 'male') and len(v) == 2}   # the names read from the log and the --body names
     except (OSError, ValueError, TypeError, IndexError):
         return {}
 

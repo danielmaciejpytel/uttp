@@ -2053,6 +2053,9 @@ class MacroTests(unittest.TestCase):
         gn.save_mount_spot(f, 'man', -0.174, 1.561)
         gn.save_mount_spot(f, 'woman', 0.31, 1.05)
         self.assertEqual(gn.load_mount_spots(f), {'man': (-0.17, 1.56), 'woman': (0.31, 1.05)})
+        gn.save_mount_spot(f, 'male', 0.19, 0.95)                        # the --body names, each kept next to the others
+        gn.save_mount_spot(f, 'female', 0.4, 1.2)
+        self.assertEqual(gn.load_mount_spots(f), {'man': (-0.17, 1.56), 'woman': (0.31, 1.05), 'male': (0.19, 0.95), 'female': (0.4, 1.2)})
         n = self.n
         n.body = 'man'
         old = night.MOUNT_SPOTS_FILE
@@ -2072,6 +2075,27 @@ class MacroTests(unittest.TestCase):
         self.assertEqual(gn.plan_path(-2.7, -2.2)[0], (-3.2, 2.2))
         self.assertEqual(gn.plan_path(-2.7, -2.2, blocked_end=-1.0)[0][0], 3.2)
         self.assertEqual(gn.plan_path(-2.7, -2.2, blocked_end=1.0)[0], (-3.2, 2.2))
+
+    def test_plan_path_replanned_after_every_move_arrives_and_stays_out_of_the_body(self):
+        def walk(lon, lat, step, blocked):
+            for k in range(60):
+                a, b = gn.plan_path(lon, lat, blocked_end=blocked)[0]
+                d = math.hypot(a - lon, b - lat)
+                f = min(1.0, step / d) if d else 1.0
+                for i in range(1, 21):
+                    x, y = lon + (a - lon) * f * i / 20, lat + (b - lat) * f * i / 20
+                    self.assertFalse(abs(x) < 2.3 and abs(y) < 0.95, (step, blocked, x, y))
+                lon, lat = lon + (a - lon) * f, lat + (b - lat) * f
+                if gn.at_door(lon, lat):
+                    return k
+            return None
+        for step in (1.0, 1.3, 1.7):
+            for lon in (-2.7, 2.7):                              # behind / in front of the car, from the far side to the door side
+                for lat in (-3.0, -2.2, -1.36, -1.0, -0.6, -0.2, 0.1, 0.5, 1.0):
+                    for blocked in (0.0, -1.0, 1.0):
+                        self.assertIsNotNone(walk(lon, lat, step, blocked), (lon, lat, step, blocked))
+        # once past the end V goes on across it, not back out to the far side
+        self.assertEqual(gn.plan_path(-3.2, -1.02)[0], (-3.2, 2.2))
 
     def test_approach_stops_when_stuck_and_remembers_the_end(self):
         n = self.n
@@ -2148,7 +2172,7 @@ class MacroTests(unittest.TestCase):
         world['dead'] = 0.3
         coarse = n.camera_align(_Pad(), _G(), {'runs': []}, pos(), target, {'events': []}, tol=3.0, why='t')
         self.assertGreater(abs(gn.bearing_deg(coarse['p'][:2], coarse['cf'], target)), 3.0)   # the coarse pulses cannot
-        self.assertTrue(newer and all(t is None for t in newer))                              # the coarse feedback as before
+        self.assertTrue(newer and all(t is not None for t in newer))                          # a position after each pulse here too
         for dead in (0.3, 0.6):                     # 0.6: the start stick 0.5 is in the dead zone, it is raised
             world['yaw'], newer[:] = 0.0, []
             for attr in ('cam_fine_rate', 'cam_fine_stick'):
@@ -2360,6 +2384,15 @@ class MacroTests(unittest.TestCase):
         self.assertEqual(fails, [])
         self.assertEqual(state['taps'], 2)                                          # on, then off after the scenario
         self.assertFalse(state['on'])
+
+    def test_walk_toggle_state_is_found_behind_seconds_of_diagnostic_lines(self):
+        self.append('[2026-10-07 22:59:59.000] [info] [1] [UTPP] [utpp_walk] walkToggled=1 detailed=1 state=stand')
+        self.append(('[2026-10-07 23:00:00.000] [info] [1] [UTPP] UTPP BHZ ' + 'x' * 180 + chr(10)) * 8000)       # 2 MB
+        n, g = self.n, _G()
+        self.assertIsNone(gn.walk_toggled(n.log_tail()))
+        self.assertEqual(n.walk_toggle_tap(_Pad(), g, True, 'toggle')['taps'], 0)                    # already on: not tapped off
+        n.walk_toggle_tap = lambda pad, guard, want, why: ('tap', want)
+        self.assertEqual(n.walk_toggle_cleanup(_Pad(), g, night.file_size(self.log)), ('tap', False))      # still on: switched off
 
     def test_walk_toggle_lost_tap_is_repeated_once(self):
         rec, fails, state, calls = self._walk_toggle(lose_first=True)
@@ -3677,6 +3710,27 @@ class EnemyLuaTests(unittest.TestCase):
         self.assertEqual((e['ok'], e['found'], e['hp'], e['hv'], e['at'], e['att']), (True, True, None, None, True, 2))
 
 
+class ShoulderPadTests(unittest.TestCase):
+    def test_the_holds_stay_pad_presses_and_the_swaps_are_checked(self):
+        sc = night.load_all_scenarios(night.build_parser().parse_args([]).scenario_file)['shoulder_swap_input']
+        self.assertEqual(gn.crouch_toggle_steps(sc), [])                 # no step is replaced by the crouch key
+        self.assertEqual([b.hold for s in sc.steps for b in s.buttons], [0.7, 0.7, 0.08, 0.08])
+        n = EnsureClosedTests.make(self, FakeApi(), None)
+        fd, n.utpp_log = tempfile.mkstemp(suffix='.log')
+        os.close(fd)
+        line = '[2026-10-07 23:00:01.000] [info] [1] [UTPP] UTPP CET [utpp_camera] shoulder -> %s (%s)' + chr(10)
+        try:
+            for sides, ok in ((['left', 'right'], True), (['right', 'left'], True), ([], False), (['left'], False),
+                              (['left', 'left'], False), (['left', 'right', 'left'], False)):
+                with open(n.utpp_log, 'w', encoding='utf-8') as f:
+                    f.write(line % ('left', 'pad'))                      # before the scenario
+                    off = f.tell()
+                    f.write(line % ('left', 'key') + ''.join(line % (s, 'pad') for s in sides))
+                self.assertEqual(n.shoulder_pad_fails(off) == [], ok, sides)
+        finally:
+            os.remove(n.utpp_log)
+
+
 class EnemyMacroTests(unittest.TestCase):
     """enemy_macro with stubbed console / play / camera: the target is a small world (see _EnemyWorld)."""
 
@@ -3705,6 +3759,14 @@ class EnemyMacroTests(unittest.TestCase):
         self.n.args = night.build_parser().parse_args(['--quit-timeout', '3', '--out-root', 'unused',
                                                        '--log-dir', self.n.args.log_dir, *args])
         return self.n.enemy_macro(_Pad(), _G(), {'runs': []})
+
+    def test_fists_that_stay_raised_are_not_recorded_as_put_away(self):
+        for stay, state in ((False, 'restored'), (True, 'applied')):
+            w = self.world()
+            w.fists_stay_up = stay
+            self.n.settings.entries = []
+            self.run_macro(w)
+            self.assertEqual([e['state'] for e in self.n.settings.record() if e['key'] == 'equipment.fists'], [state])
 
     def test_pass(self):
         w = self.world()
@@ -3996,7 +4058,7 @@ class _EnemyWorld:
         self.drops = drops if drops is not None else {'far': 0.0, 'near': 30.0, 'orbit': 30.0, 'block': 0.0}
         self.drop_global_at, self.raise_in, self.hp_unreadable = drop_global_at, raise_in, hp_unreadable
         self.spawn_at, self.spawn_at_nth = spawn_at, dict(spawn_at_nth or {})        # where a spawn really lands (wrong)
-        self.k, self.fists_pos = 0.0, fists_pos
+        self.k, self.fists_pos, self.fists_stay_up = 0.0, fists_pos, False
         self.cmds, self.played = [], []
         self.state = {'spawned': None, 'polls': 0, 'hv': 100.0, 'dist': 6.0, 'neutral': False, 'defined': False,
                       'n_spawn': 0}
@@ -4049,7 +4111,9 @@ class _EnemyWorld:
             self.emit('[night] FISTS ok=true quickslots', cet=True)
         elif cmd == gn.FISTS_OFF_CMD:
             self.emit('[night] FISTS_OFF ok=true eqsystem', cet=True)
-            self.emit('MMMASK off reasons=0x0 (was 0x1) gate=0x0 covered=0x0 loco=1 upperBody=0 melee=0 exit=0.00 w=1.00 mask=0.00')
+            on = self.fists_stay_up
+            self.emit(f'MMMASK {"on" if on else "off"} reasons=0x{on:d} (was 0x{not on:d}) gate=0x0 covered=0x0 loco=1 upperBody=0 '
+                      f'melee={on:d} exit=0.00 w=1.00 mask=0.00')
         elif cmd.startswith('GetMod("utpp_core").NightAuto('):
             self.emit('[night] auto on period=0.20 tag=x', cet=True)
         elif '[night] ENEMY_SPAWN ok=' in cmd:                                       # a placement: read the old one, spawn
@@ -4109,7 +4173,7 @@ class _EnemyWorld:
         night.time.sleep(2.0)
         if name == 'melee_draw':
             self.emit('MMMASK on reasons=0x1 (was 0x0) gate=0x0 covered=0x0 loco=1 upperBody=0 melee=1 exit=0.00 w=1.00 mask=0.00')
-        elif name == 'melee_holster':
+        elif name == 'melee_holster' and not self.fists_stay_up:
             self.emit('MMMASK off reasons=0x0 (was 0x1) gate=0x0 covered=0x0 loco=1 upperBody=0 melee=0 exit=0.00 w=1.00 mask=0.00')
         elif name in ('melee_punch', 'melee_block'):
             cur = gn.ENEMY_PHASES[s['n_spawn'] - 1][0]

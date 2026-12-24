@@ -21,6 +21,7 @@
 #include "mm/RootMontage.hpp"
 #include "mm/SlideDeRoll.hpp"
 #include "mm/Steering.hpp"
+#include "mm/Utf8Path.hpp"
 #include "mm/VaultShoulder.hpp" // vault shoulder limiter: the vehicle vault event without the overlay test
 #include "mm/VaultSlideMirror.hpp" // vault slide side: decision at the plan of a released vault
 #include "input/LocomotionCore.hpp" // Reason bits only (pure logic): H2 safeguard cause of a native body turn that is off
@@ -1532,7 +1533,7 @@ int BodyIndex(Body b) { return b == Body::Man ? 1 : 0; }
 
 bool ReadText(const std::string& aPath, std::string& aOut)
 {
-    std::ifstream f(aPath, std::ios::binary);
+    std::ifstream f(Utf8Path(aPath), std::ios::binary);
     if (!f)
         return false;
     std::stringstream ss;
@@ -1545,7 +1546,7 @@ using util::Sha256Hex; // hex SHA-256 (Windows CNG); "" on failure. Worker threa
 
 bool ReadBytes(const std::string& aPath, std::vector<uint8_t>& aOut)
 {
-    std::ifstream f(aPath, std::ios::binary | std::ios::ate);
+    std::ifstream f(Utf8Path(aPath), std::ios::binary | std::ios::ate);
     if (!f)
         return false;
     const std::streamoff n = f.tellg();
@@ -1626,7 +1627,7 @@ std::unique_ptr<Bundle> LoadBundle(Body aBody, const Paths& aPaths)
         b->err = "db rig identity of another body";
         return b;
     }
-    r.chooserFile = !aPaths.files.chooser.empty() && std::ifstream(aPaths.files.chooser).good();
+    r.chooserFile = !aPaths.files.chooser.empty() && std::ifstream(Utf8Path(aPaths.files.chooser)).good();
     if (!r.chooserFile)
     {
         b->err = "chooser file " + aPaths.files.chooser;
@@ -1695,7 +1696,7 @@ std::unique_ptr<Bundle> LoadBundle(Body aBody, const Paths& aPaths)
         return b;
     }
     b->pose.assign(n, BoneTransform{});
-    if (!aPaths.lean.empty() && std::ifstream(aPaths.lean, std::ios::binary).good())
+    if (!aPaths.lean.empty() && std::ifstream(Utf8Path(aPaths.lean), std::ios::binary).good())
     {
         // optional lean pack: any failure leaves leanOk false (one line in the load-done line), never the bundle
         std::string lerr;
@@ -1801,7 +1802,7 @@ std::unique_ptr<Bundle> LoadBundle(Body aBody, const Paths& aPaths)
         b->travPlay.poseBones = b->trav.poseBones;
         // hood slide montages: optional, own file, appended after the table's montages (the table never names them; the planner finds
         // them by their SIDE line). Only with the same rig and pose bone order as the traversal file, whose pose map plays them.
-        if (!aPaths.hoodslide.empty() && std::ifstream(aPaths.hoodslide, std::ios::binary).good())
+        if (!aPaths.hoodslide.empty() && std::ifstream(Utf8Path(aPaths.hoodslide), std::ios::binary).good())
         {
             traversal::TraversalFile hood;
             std::string herr;
@@ -1830,7 +1831,7 @@ std::unique_ptr<Bundle> LoadBundle(Body aBody, const Paths& aPaths)
     b->travOk = b->travFileOk && b->travTableOk && !b->travPlay.montages.empty();
     // native get-up clips: optional, own file (the traversal planner never sees these montages). Any problem leaves getupOk false and
     // the reason in getupErr; the vanilla recovery then stays exactly as it is.
-    if (!aPaths.getup.empty() && std::ifstream(aPaths.getup, std::ios::binary).good())
+    if (!aPaths.getup.empty() && std::ifstream(Utf8Path(aPaths.getup), std::ios::binary).good())
     {
         std::string gerr;
         if (!traversal::LoadTraversalFile(aPaths.getup, b->getup, gerr))
@@ -1846,7 +1847,7 @@ std::unique_ptr<Bundle> LoadBundle(Body aBody, const Paths& aPaths)
         }
     }
     // ground dodge clips: optional, own file. Any problem leaves dodgeOk false and the reason in dodgeErr (fail closed).
-    if (!aPaths.dodge.empty() && std::ifstream(aPaths.dodge, std::ios::binary).good())
+    if (!aPaths.dodge.empty() && std::ifstream(Utf8Path(aPaths.dodge), std::ios::binary).good())
     {
         std::string derr;
         if (!traversal::LoadTraversalFile(aPaths.dodge, b->dodgeFile, derr))

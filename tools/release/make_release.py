@@ -592,12 +592,7 @@ also after a game restart: only for long test sessions.
 {melee_line}
 Recoil: UTPP recoil profiles ship for the weapon families in data\\recoil; shotguns, sniper and precision rifles
 and heavy machine guns have no UTPP recoil profile in this version.
-
-Optional authored reload (female V with the Nue pistol only): archive\\pc\\mod\\utpp_nue_reload.archive (+ .archive.xl),
-red4ext\\plugins\\UTPP\\scripts\\utpp_reload_gate.reds and the CET mod utpp_reload_gate. The archive replaces the base-game animation graphs
-player_ranged.animgraph and weapon.animgraph, so it conflicts with other mods that replace them. To go back to the game's
-own reload, delete all of these files/folders together. Or choose the Game Animations pack, which also uses the game's own reload.
-
+{nue}
 Ragdoll after a vehicle hit (on by default): when a car or a motorcycle hits V, V falls as a physics ragdoll and then gets up with
 UTPP's own get-up animation, chosen by how V lies (face up, face down or on a side). If anything goes wrong the game's own knockdown
 plays. Switch it off: Mod Settings > Ultimate Third Person > Vehicles > "Ragdoll when hit by a vehicle" (the game's own knockdown plays
@@ -615,6 +610,14 @@ is exactly the one built into UTPP.dll. mode.txt in that folder contains APPLY; 
 Licence: see LICENSE.txt. Third-party code and notices: see THIRD_PARTY_NOTICES.txt.
 Not affiliated with or endorsed by CD PROJEKT RED, Epic Games, Polygon Hive{nvidia_unaffiliated}.
 """
+NUE_README = """
+Optional authored reload (female V with the Nue pistol only): archive\\pc\\mod\\utpp_nue_reload.archive (+ .archive.xl),
+red4ext\\plugins\\UTPP\\scripts\\utpp_reload_gate.reds and the CET mod utpp_reload_gate. The archive replaces the base-game animation graphs
+player_ranged.animgraph and weapon.animgraph, so it conflicts with other mods that replace them. To go back to the game's
+own reload, delete all of these files/folders together. Or choose the Game Animations pack, which also uses the game's own reload.
+"""
+# M.DEFAULTS_REVISION of utpp_core that the "Updating from" paragraph of README_TXT describes: raise it together with that text.
+README_DEFAULTS_REVISION = 12
 
 NOTICES_HEAD = """\
 UTPP {version} - third-party notices
@@ -655,8 +658,14 @@ NOTICE_ITEMS = [
 # Machine-local rules of the packer live in the untracked file scan_needles.local.json next to this script: extra word lists of
 # the package scan ("needles", "text_rules", "visible_text_fail", "visible_text_warn") and exact text replacements for the header
 # fields of chooser files ("chooser_replacements": [[old, new], ...], "chooser_prior_licence"). Without the file only the
-# generic checks run and chooser files must already carry the neutral header fields.
-LOCAL_RULES_FILE = Path(__file__).with_name("scan_needles.local.json")
+# generic checks run and chooser files must already carry the neutral header fields. A worktree has no copy (untracked): it uses the
+# one of <project>/Source.
+def local_rules_file(folder, root):
+    own = Path(folder) / "scan_needles.local.json"
+    return own if own.is_file() else Path(root) / "Source" / "tools" / "release" / own.name
+
+
+LOCAL_RULES_FILE = local_rules_file(Path(__file__).parent, ROOT)
 
 
 def load_local_rules(path=LOCAL_RULES_FILE):
@@ -1003,15 +1012,15 @@ is the version UTPP was tested with.""",
 }
 
 
-def gen_readme(melee=True, graph=False):
+def gen_readme(melee=True, graph=False, nue=True):
     nv = " or NVIDIA" if nvidia_tools() else ""
     melee_line = MELEE_LINE[bool(melee)] + (GRAPH_README if (melee and graph) else "")
     return README_TXT.format(version=VERSION, author=AUTHOR, nvidia_unaffiliated=nv, requirements=REQUIREMENTS[GAME_VERSION],
-                             melee_line=melee_line).replace("\n", "\r\n").encode("utf-8")
+                             melee_line=melee_line, nue=NUE_README if nue else "").replace("\n", "\r\n").encode("utf-8")
 
 
 # ---------------------------------------------------------------------------------------------- scanning
-SCAN_NEEDLES_FILE = Path(__file__).with_name("scan_needles.local.json")
+SCAN_NEEDLES_FILE = LOCAL_RULES_FILE
 AUTHOR_BYTES = AUTHOR.split()[-1].lower().encode()   # the author's surname: allowed in the licence texts and the DLL author field only
 
 
@@ -1124,7 +1133,6 @@ LEGACY_VERSION_RX = RX(r"[A-Za-z0-9]_v[0-9]+(?![A-Za-z0-9])|[A-Za-z0-9]_r[0-9]{1
 LEGACY_VERSION_EXEMPT = {README_REL, NOTICES_REL, LICENSE_REL}
 PROBE_RX = RX(r"(?:deform|mount|reload|helper)_probe|utpp_probe|utpp_testcmd|local_test_profile|reload_phase"
               r"|utpptesthost|utpptestbackgroundinput")
-GATE_RX = RX(r"reload_gate")
 TEXT_WARN = [
     ("research-ref", RX(r"Research[\\/]|Backups[\\/]|Tools[\\/]repos|Archives[\\/]|handoff")),
     ("abs-path", RX(r"\b[A-Za-z]:[\\/]")),
@@ -1325,7 +1333,35 @@ def check_manifest_parts(rel_to_text, dll_bytes, F, gen, want):
         F.add("FAIL", "manifest", DLL_REL, "the DLL does not carry manifest id %s (built from other sources: rebuild it)" % want)
 
 
-def check_required(rel_to_text, F, names):
+def dll_sources(plugin):
+    """The files UTPP.dll is built from: the src files that CMakeLists.txt adds to the target UTPP and every file they include."""
+    src = plugin / "src"
+    cmake = re.sub(r"#[^\n]*", "", (plugin / "CMakeLists.txt").read_text(encoding="utf-8"))
+    blocks = re.findall(r"(?:add_library\(\s*UTPP\s+SHARED|target_sources\(\s*UTPP\s+PRIVATE)([^)]*)\)", cmake)
+    todo = [plugin / name for block in blocks for name in re.findall(r"src/[\w./]+", block)]
+    seen = set()
+    while todo:
+        path = todo.pop().resolve()
+        if path in seen or not path.is_file():
+            continue
+        seen.add(path)
+        for name in re.findall(r'^[ \t]*#[ \t]*include[ \t]+"([^"]+)"', path.read_text(encoding="utf-8", errors="replace"), re.M):
+            todo += [path.parent / name, src / name]
+    return seen
+
+
+def check_dll_age(plugin, dll, F, dry_run):
+    """A source newer than the DLL (the rule of the build itself) means that the DLL does not hold the packed state of the sources. A DLL
+    built later from another tree is not noticed."""
+    built = Path(dll).stat().st_mtime
+    sources = dll_sources(plugin)
+    newer = sorted(p.name for p in sources if p.stat().st_mtime > built)
+    if newer or not sources:
+        F.add("WARN" if dry_run else "FAIL", "stale-dll", DLL_REL, "%d source files are newer than the DLL, rebuild it: %s" %
+              (len(newer), ", ".join(newer[:5])) if sources else "the sources of the DLL were not found in CMakeLists.txt")
+
+
+def check_required(rel_to_text, F, names, dry_run=False):
     """The Animation pack and Diagnostic logs menu entries, the diagnostic defaults and the README / licence texts must be staged;
     no early pose file of any name (the stage is built in; such a file can only turn it off)."""
     for rel, needles in REQUIRED_TEXT.items():
@@ -1345,6 +1381,10 @@ def check_required(rel_to_text, F, names):
             if not m or m.group(1) != want:
                 F.add("FAIL", "default-off" if want == "off" else "required", P_CET + "utpp_core/init.lua",
                       "%s default is %r, expected %r" % (key, m.group(1) if m else None, want))
+        m = re.search(r"M\.DEFAULTS_REVISION\s*=\s*(\d+)", core)
+        if m and int(m.group(1)) != README_DEFAULTS_REVISION:  # the text is written when a version is closed: a dry run only warns
+            F.add("WARN" if dry_run else "FAIL", "readme-defaults", README_REL, "the 'Updating from' text describes defaults revision %d, "
+                  "utpp_core has %s" % (README_DEFAULTS_REVISION, m.group(1)))
     for rel in sorted(names):  # the early stage is built into the DLL: an early pose file could only switch it off
         if "early-pose" in rel.lower() or "early_pose" in rel.lower():
             F.add("FAIL", "forbidden-file", rel, "early pose files do not ship (the early pose write stage is built into the DLL)")
@@ -1372,7 +1412,7 @@ def check_forbidden_names(rels, nue, F):
               "utpp_ragdoll.archive and utpp_ragdoll.archive.xl must ship together (found: %s)" % ", ".join(sorted(have)))
 
 
-def scan_text(rel, text, F, nue):
+def scan_text(rel, text, F):
     lines = text.splitlines()
     for i, line in enumerate(lines, 1):
         for name, rx, exempt in TEXT_FAIL:
@@ -1390,8 +1430,6 @@ def scan_text(rel, text, F, nue):
             cm = COMMENT_RX.search(line)
             lvl = "WARN" if (cm and cm.start() < m.start()) else "FAIL"
             F.add(lvl, "probe-name", rel, ("[comment] " if lvl == "WARN" else "") + line.strip(), i)
-        if not nue and GATE_RX.search(line):
-            F.add("FAIL", "reload-gate-name", rel, line.strip(), i)
         for name, rx in TEXT_WARN:
             if rx.search(line) and not (name == "abs-path" and rel.endswith(".json")):
                 F.add("WARN", name, rel, line.strip(), i)
@@ -1585,7 +1623,7 @@ def main():
     notices = gen_notices(errors, graph)
     for e in entries:
         if e.rel == README_REL:
-            e.data = gen_readme("melee" in dayof_shipped(args), graph)
+            e.data = gen_readme("melee" in dayof_shipped(args), graph, args.nue)
         elif e.rel == NOTICES_REL:
             e.data = notices
     if errors:
@@ -1609,7 +1647,7 @@ def main():
     code_paths = ["plugin/UTPP/" + sub for _, sub, _ in CODE + (CODE_NUE if args.nue else [])]
     code_paths += ["plugin/UTPP/" + sub for g, _, sub, _ in DAYOF_CODE if g in dayof_shipped(args)]
     code_paths.append("LICENSE")
-    code_paths.append("plugin/UTPP/" + SKIN_HEADER_SUB)   # source of the approved skin helper hashes the DLL was built from
+    code_paths += ["plugin/UTPP/src", "plugin/UTPP/CMakeLists.txt"]   # the DLL is built from these
     rc, dirty_out = run_git(tree_root, "status", "--porcelain", "--", *code_paths)
     dirty = [l for l in dirty_out.splitlines() if l.strip()] if rc == 0 else ["git status failed"]
     print("UTPP %s release packer | mode=%s | nue=%s | pose write stage=early (built in)" %
@@ -1619,7 +1657,7 @@ def main():
         print("            dirty:", l)
     F = Findings()
     if not LOCAL_RULES:
-        F.add("WARN", "local-rules", str(LOCAL_RULES_FILE), "local rules file missing or unreadable: only the generic checks run")
+        F.add("WARN" if args.dry_run else "FAIL", "local-rules", str(LOCAL_RULES_FILE), "local rules file missing or unreadable: only the generic checks run")
     for what, p in getattr(args, "soft_missing", []):  # dry run only; a final run stops with PLAN ERRORS
         F.add("FAIL", "missing-in-game", str(p), "%s not in the game folder (not installed yet?)" % what)
     if mf_err:  # dry run only (a final run returned above)
@@ -1627,6 +1665,7 @@ def main():
     if dirty:
         F.add("WARN" if (args.dry_run or args.allow_dirty) else "FAIL", "dirty-tree", str(tree_root),
               "%d shipped code files are not committed (commit before the final run)" % len(dirty))
+    check_dll_age(tree_root / "plugin" / "UTPP", args.dll, F, args.dry_run)
 
     for g, (title, _) in DAYOF_GROUPS.items():
         if args.dry_run:
@@ -1727,10 +1766,10 @@ def main():
         if e.kind != "data" and e.ext in TEXT_EXT:
             t = e.data.decode("utf-8", "replace")
             texts[e.rel] = t
-            scan_text(e.rel, t, F, args.nue)
+            scan_text(e.rel, t, F)
         if e.kind == "data" and e.ext in TEXT_EXT:
             t = (e.src if args.dry_run else stage / native(e.rel)).read_bytes().decode("utf-8", "replace")
-            scan_text(e.rel, t, F, args.nue)
+            scan_text(e.rel, t, F)
         if e.kind == "dll":
             scan_dll(e.src, F, e.rel, not args.dry_run)
             if e.sha == OLD_DLL_SHA:
@@ -1738,7 +1777,7 @@ def main():
                       "DLL is the 0.6.5 build (5a291a88...): full PDB path, old version/author (rebuild for %s)" % VERSION)
     names = {e.rel for e in entries}
     check_defaults(texts, F)
-    check_required(texts, F, names)
+    check_required(texts, F, names, args.dry_run)
     approved, approved_err = load_approved_table(tree_root)
     mode_e = next((e for e in entries if e.rel == SKIN_MODE_REL), None)
     dll_e = next((e for e in entries if e.kind == "dll"), None)

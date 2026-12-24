@@ -127,7 +127,8 @@ cycle finishes cleanly (ffmpeg 'q', pad neutral, game quit per --on-stop, collec
 STOP.consumed-<ts>; a STOP file present at start refuses to run.
 
 Safety: every key/click/pad report goes through ForegroundGuard (game foreground, alive). A focus loss or the user's
-ESC/Pause stops the whole night WITHOUT quitting the game (somebody is at the PC). Before each cycle the user idle
+ESC/Pause stops the whole night; the game of the running cycle is still closed (never left running), only a stop before the
+cycle (recent user input) leaves the game alone. Before each cycle the user idle
 time (GetLastInputInfo) must be >= --min-idle unless the last input was our own. Never run installers while the game
 runs. The system is kept awake (SetThreadExecutionState) only while --go runs; power settings are not changed.
 
@@ -244,6 +245,7 @@ INSTALL_CET = os.path.join(PROJECT, 'Source', 'tools', 'install', 'install_cet_m
 STEAM_URL = 'steam://rungameid/1091500'
 QUIT_TIMEOUT_S = 60.0      # --quit-timeout default: a game that echoed ExitGame is given this long before the first kill
 RECORDER_GRACE_S = 8.0     # --recorder-grace default: seconds a recorder gets after 'q' before it is ended (fragmented mp4 stays decodable)
+WALK_TAIL = 16 << 20       # bytes read for the newest walk line (written on a change only; with the diagnostic logs 400 kB hold about 3 s)
 BG_INPUT_ON = 'Game.UTPPTestBackgroundInput(true)'     # --background: test host plugin UTPPTestHost (test installs only)
 BG_INPUT_OFF = 'Game.UTPPTestBackgroundInput(false)'
 POST_HELPER_ON = 'Game.UTPPSetPostHelperStream(true)'   # --diag timed|until: the recording also gets the helper bones after the commit
@@ -252,7 +254,8 @@ TS = '%Y-%m-%d %H:%M:%S.%f'
 
 
 class StopNight(Exception):
-    """Somebody is at the PC (focus lost / abort key / recent user input): stop everything, leave the game alone."""
+    """Somebody is at the PC (focus lost / abort key / recent user input): stop everything. The game of a running cycle is still
+    quit; only with leave_game it is not touched."""
 
 
 class UserActive(StopNight):
@@ -1082,6 +1085,7 @@ class Night:
         res = {'path': 'not_running', 'cet_sent': False}
         pids = self.pids()
         if not pids:
+            self._close_crash_reporter(res, 'left over from an earlier crash')   # with it open the store client ignores the next launch
             self.done(st, **res)
             return res
         if not self.api.find_main_window(pids):
@@ -1123,7 +1127,7 @@ class Night:
         try:
             g = self.guard()
             g.ensure_focus()
-            if gn.mounted_state(None, self.log_tail()):
+            if gn.mounted_state(gn.latest_pos(self.log_tail(), datetime.now(), self.args.pos_max_age), self.log_tail()):
                 try:  # the padd daemon keeps the virtual pad plugged until the game is closed: reuse it for B holds
                     pad = gt_run.open_pad(self.run_args, g)[0] if padd_ping(port=self.run_args.padd_port) else None
                 except Exception as e:  # noqa: BLE001
@@ -1291,7 +1295,7 @@ class Night:
                             capture_output=True, text=True)
             end = time.monotonic() + self.args.launch_timeout
             info = {'process_at': None, 'log': None, 'gameplay_at': None, 'gameplay_by': None}
-            early_tries = 0
+            early_tries = gone = 0
             while time.monotonic() < end:
                 if not info['process_at'] and self.pids():
                     info['process_at'] = datetime.now()
@@ -1312,6 +1316,11 @@ class Night:
                     if by:
                         info['gameplay_at'], info['gameplay_by'] = datetime.now(), by
                         break
+                if info['process_at']:
+                    gone = 0 if self.pids() else gone + 1
+                    if gone >= 10:          # 10 s without a process: it ended while loading (a restart through the store client is shorter)
+                        info['died'] = True
+                        break
                 time.sleep(1.0)
             if info['gameplay_at']:
                 self.launched_pids |= set(self.pids())
@@ -1325,7 +1334,8 @@ class Night:
                     self.use_file()
                 return info['log']
             self.done(st, 'failed', **info)
-            self.log(f'[launch] attempt {attempt} timed out after {self.args.launch_timeout:.0f} s: {info}')
+            self.log(f'[launch] attempt {attempt} ' + ('the game process ended before gameplay' if info.get('died') else
+                     f'timed out after {self.args.launch_timeout:.0f} s') + f': {info}')
             if self.early_rec:            # the recording of a failed launch ends with it (the next attempt starts its own)
                 self.stop_recording(self.early_rec, check=False)
                 self.early_rec = None
@@ -2072,7 +2082,7 @@ class Night:
         line is awaited for --crouch-verify s, and the second tap is sent only when NO walk line came at all (the first
         tap was lost; a line with the other state means the game toggled, a second tap would only undo it)."""
         out = {'want': want, 'taps': 0, 'confirmed': False, 'start': datetime.now(), 'why': why}
-        if gn.walk_toggled(self.log_tail()) is want:
+        if gn.walk_toggled(self.log_tail(WALK_TAIL)) is want:
             out['confirmed'] = True
         else:
             for _ in range(2):
@@ -2101,10 +2111,10 @@ class Night:
         """After a scenario that switched the walk toggle on: the L3 sprint of its last step normally clears it (the walk
         line 'walkToggled=0' comes when V is back at Stand). Wait up to 2 s for that line; only while the newest walk line
         still says walkToggled=1 tap G (verified). None = nothing was needed."""
-        if gn.walk_toggled(self.log_tail()) is not True:
+        if gn.walk_toggled(self.log_tail(WALK_TAIL)) is not True:
             return None
         if wait_for_log(self.utpp_log, off, lambda t: gn.walk_toggled(t) is False, 2.0, sleep=guard.wait,
-                        clock=time.monotonic) and gn.walk_toggled(self.log_tail()) is not True:
+                        clock=time.monotonic) and gn.walk_toggled(self.log_tail(WALK_TAIL)) is not True:
             return None
         return self.walk_toggle_tap(pad, guard, False, 'end of the scenario')
 
@@ -2428,6 +2438,14 @@ class Night:
         self.log(f'[weapon] {res["verdict"]}' + (f': {"; ".join(fails)}' if fails else ''))
         return res
 
+    def shoulder_pad_fails(self, off: int) -> list[str]:
+        """shoulder_swap_input: the two R3 holds swap the shoulder, to the other side each time; the R3 taps never do."""
+        sides = ['left' if 'shoulder -> left' in ln else 'right' for ln in read_since(self.utpp_log, off).splitlines()
+                 if 'shoulder -> ' in ln and '(pad)' in ln]
+        if len(sides) == 2 and sides[0] != sides[1]:
+            return []
+        return [f'pad R3 holds: two alternating shoulder swaps expected, the log shows {sides or "none"}']
+
     def shoulder_key_macro(self, pad, guard, taps: int = 2) -> dict:
         """Keyboard shoulder swap: tap L `taps` times, 2.5 s apart, standing; every tap must write a
         '[utpp_camera] shoulder -> left|right (key)' line and the side must alternate."""
@@ -2727,7 +2745,7 @@ class Night:
                         elif wheel_note:
                             warns.append(f'melee_holster (cleanup): {wheel_note}')
                     st['fists'] = False
-                    if led.get('fists') is not None:
+                    if led.get('fists') is not None and not ms['active_now']:
                         self.settings.mark_restored(led['fists'])
                 except Exception as ex:  # noqa: BLE001
                     say(f'cleanup: fists error {ex!r}')
@@ -2972,9 +2990,9 @@ class Night:
                      why: str = 'align', fine: bool = False, pulses: int | None = None) -> dict:
         """Turn the camera with short right-stick pulses until the target is within `tol` deg of the camera forward.
         Each pulse is followed by a real POS (cf feedback); the yaw rate and the turn direction adapt to it.
-        fine=True (a tolerance of a few degrees): the feedback after every pulse is a POS line written after the pulse
-        (poll_pos newer_than; the NightAuto lines come every 0.5 s), and within FINE_ALIGN_DEG of the target the pulses use a
-        partial stick (cam_fine_stick, from FINE_ALIGN_STICK) with their own learned rate; a pulse that did not turn the
+        The feedback after every pulse is a POS line written after the pulse (poll_pos newer_than; the NightAuto lines come
+        every 0.5 s). fine=True (a tolerance of a few degrees): within FINE_ALIGN_DEG of the target the pulses use a partial
+        stick (cam_fine_stick, from FINE_ALIGN_STICK) with their own learned rate; a pulse that did not turn the
         camera at all raises that stick by FINE_ALIGN_STICK_STEP (up to FINE_ALIGN_STICK_MAX), so a stick inside the
         dead zone does not use up the pulses. `pulses` = the pulse budget (default --align-pulses). Returns the newest
         position; the caller checks the bearing."""
@@ -2999,7 +3017,7 @@ class Night:
                 {'name': 'turn', 'duration': dur + 0.25, 'interp': 'step', 'ls': [[0, 0, 0]],
                  'rs': [[0, 0, 0], [0.02, rx, 0], [0.02 + dur, 0, 0]], 'metrics': False}]})
             self.play(pad, guard, 'cam_turn', plan, sc)
-            new = self.poll_pos(guard, pad, newer_than=datetime.now()) if fine else self.poll_pos(guard, pad)
+            new = self.poll_pos(guard, pad, newer_than=datetime.now())     # a line from before or during the pulse shows the wrong turn
             if not new:  # no feedback: assume the pulse turned the camera by rate * duration
                 turn = (1.0 if rx * self.cam_sign > 0 else -1.0) * rate * dur if small else \
                     rx * self.cam_sign * self.cam_rate * dur
@@ -4903,7 +4921,7 @@ class Night:
         until seated (an enter animation may still run), then exit_vehicle. Returns the state before (None =
         unknown)."""
         if pos is None and self.auto_pos:   # the newest NightAuto line costs nothing and carries the m= flag
-            pos = gn.latest_pos(self.log_tail(60000), datetime.now(), self.args.pos_max_age)
+            pos = gn.latest_pos(self.log_tail(), datetime.now(), self.args.pos_max_age)
         state = gn.mounted_state(pos, self.log_tail())
         if state:
             self.wait_seated(pad, guard)
@@ -4915,7 +4933,7 @@ class Night:
         scenario instead of playing it seated (every attempt would only be reported as blocked). True = left one."""
         if not self.auto_pos:
             return False
-        pos = gn.latest_pos(self.log_tail(60000), datetime.now(), self.args.pos_max_age)
+        pos = gn.latest_pos(self.log_tail(), datetime.now(), self.args.pos_max_age)
         if not (pos and pos.get('mounted')):
             return False
         self.log(f'[scenarios] {name}: V sits in a vehicle (NightPos m=1) -> leaving it first')
@@ -5195,7 +5213,10 @@ class Night:
                                 elif key_crouch or self.scenario_key_steps(name):
                                     res, cfails = self.play_with_key_crouch(pad, guard, name, plan, crouch=key_crouch)
                                 else:
+                                    play_off = file_size(self.utpp_log)
                                     res, cfails = self.play(pad, guard, name, plan), []
+                                    if name == 'shoulder_swap_input':
+                                        cfails = self.shoulder_pad_fails(play_off)
                                 if cfails:
                                     rec['verdict'], rec['fails'] = 'FAIL', cfails
                                 if walks:
@@ -5686,6 +5707,7 @@ class Night:
         self.collector = None
         self.meter_job = None
         self.budget = gb.Budget()
+        self.pos_stats, self.cet_stats, self.overlay_stats = {'ok': 0, 'miss': 0}, {}, {}     # counted per cycle (summary.json)
         self.probe_cache = gt_flow.ProbeCache()
         self.early = gt_flow.EarlyStop(getattr(self.args, 'early_stop', 2))
         self.deep_check = None
@@ -5723,18 +5745,19 @@ class Night:
             self.marker(rec, f'{name}-end')
             self.cycle['result'] = 'ok' if early is None else f'failed: {early}'
             self.apply_macro_verdicts()
-        except StopNight as e:
+        except (StopNight, KeyboardInterrupt) as e:      # Ctrl+C while the runner waits ends the cycle like one during a pad play
             rec = rec or self.early_rec
-            self.cycle['result'] = f'stopped: {e}'
+            why = str(e) or 'Ctrl+C'
+            self.cycle['result'] = f'stopped: {why}'
             self.secure_session_files('stop', final=True)
             self.bg_input(False, 'stop')
             if rec:
                 self.stop_recording(rec, check=False)
-            if getattr(e, 'leave_game', False):
+            if getattr(e, 'leave_game', False) or (isinstance(e, KeyboardInterrupt) and not self.launched_pids):   # not a game of this cycle
                 self.settings_left('somebody is at the PC: nothing is typed into the game')
-                self.log(f'[night] STOP: {e} (before the cycle: game left alone)')
+                self.log(f'[night] STOP: {why} (before the cycle: game left alone)')
             else:
-                self.log(f'[night] STOP: {e} -> quitting the game anyway (never left running), then no more cycles')
+                self.log(f'[night] STOP: {why} -> quitting the game anyway (never left running), then no more cycles')
                 try:
                     self.ensure_closed('quit_after_stop')
                     self.stop_padd()
@@ -6030,6 +6053,10 @@ def dry_run(args) -> int:
     names = gn.resolve_sets(args.set)
     errs = gn.validate_sets(names, scenarios)
     item('scenario set', not errs, f'{names}' + (f' ERR {errs}' if errs else ''))
+    arg_errs = validate_args(args)
+    item('arguments', not arg_errs, '; '.join(arg_errs))
+    if arg_errs:
+        return 1
     if getattr(args, 'run_order', None):
         before = ro.parts_before_full(getattr(args, 'set_spec', ''))
         print('\n'.join(ro.plan_lines(args.run_order['entries'], gn.resolve_sets, args.run_order['path'],
@@ -6725,7 +6752,7 @@ def pg_session_conflicts(args) -> dict:
     """{key: (session value, expected)} where the session settings plan (--settings and its overrides) pins an option the
     playground cases rely on to another value: those cases would be SKIP (config_mismatch)."""
     try:
-        plan = dict(gs.session_plan(getattr(args, 'settings', gs.SETTINGS_AUTHOR), session_overrides(args)))
+        plan = dict(session_items(args, getattr(args, 'settings', gs.SETTINGS_AUTHOR)))
     except ValueError:
         return {}
     diff = pgc.expected_differences({k: v for k, v in plan.items() if k in pgc.EXPECTED},
@@ -6759,6 +6786,10 @@ def validate_args(args) -> list[str]:
         errs.append(f'--freeze-seconds {fz:g}: 0 (no watch) or at least 3')
     try:
         parse_home_at(getattr(args, 'home_at', ''))
+    except ValueError as e:
+        errs.append(str(e))
+    try:
+        option_extras(args)
     except ValueError as e:
         errs.append(str(e))
     return errs

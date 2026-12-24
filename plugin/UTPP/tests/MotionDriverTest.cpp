@@ -21,6 +21,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <string>
 #include <thread>
@@ -3236,6 +3237,71 @@ int main(int argc, char** argv)
               std::to_string(acc[0].n) + " / " + std::to_string(acc[1].n) + " frames");
         (void)motiondriver::SetOverlayInputs(0, 0, false, false);
         motiondriver::SetAimGameUpper(false);
+    }
+
+    // ---- 13. game folder with letters outside the system code page: every data file opens through its UTF-8 path. The files next to the
+    // database are copied there and must load like the originals; the database itself (large) is replaced by a file of a few bytes, which has
+    // to be found and refused as invalid instead of missing.
+    {
+        namespace fs = std::filesystem;
+        const fs::path dir = fs::temp_directory_path() / (L"utpp_\u0438\u0433\u0440\u0430_\u65e5\u672c_" + std::to_wstring(GetCurrentProcessId()));
+        fs::create_directories(dir);
+        const auto moved = [&](const std::string& aFile) {
+            const fs::path to = dir / fs::path(aFile).filename();
+            fs::copy_file(fs::path(aFile), to, fs::copy_options::overwrite_existing);
+            const std::u8string u8 = to.u8string();
+            return std::string(u8.begin(), u8.end());
+        };
+        // the "load done" line of a reload with these paths, without its number and time, plus the state of the files it does not name
+        const auto load = [&](const motiondriver::Paths& aPaths) {
+            motiondriver::SetPathsOverride(0, aPaths);
+            for (int i = 0; i < 2; ++i)
+            {
+                (void)motiondriver::Step(WalkFeed(), 0, 1.0f / 60.0f);
+                motiondriver::WaitLoader();
+            }
+            (void)motiondriver::Step(WalkFeed(), 0, 1.0f / 60.0f);
+            std::string line;
+            for (const std::string& l : g_logLines)
+                if (l.find("UTPP mm.motionDriver load done #") != std::string::npos)
+                    line = l;
+            const size_t body = line.find(" body="), ms = line.find(" ms="), db = line.find(" dbBytes=");
+            if (body == std::string::npos || ms == std::string::npos || db == std::string::npos)
+                return "no load line: " + line;
+            const std::string getup = motiondriver::RagdollGetUpStatus();
+            return line.substr(body, ms - body) + line.substr(db) + " getup " + StatusField(getup, "avail=") + " dodge " +
+                   (motiondriver::TestDodgeProbe().loaded ? "ok" : "no");
+        };
+        motiondriver::SetEnabled(true);
+        motiondriver::Paths plain = pw;
+        plain.traversal = data + "\\traversal\\utpp_traversal_woman_motion.utpptrav";
+        plain.traversalTable = data + "\\traversal\\traversal_table.json";
+        plain.lean = data + "\\utpp_lean_woman.bin";
+        plain.getup = data + "\\getup\\utpp_getup_woman.utpptrav";
+        plain.dodge = data + "\\dodge\\utpp_dodge_woman.utpptrav";
+        plain.hoodslide = data + "\\traversal\\utpp_hoodslide_woman.utpptrav";
+        const std::string want = load(plain);
+        motiondriver::Paths p = plain;
+        for (std::string* f : {&p.files.chooser, &p.files.overlay, &p.files.style, &p.traversal, &p.traversalTable, &p.lean, &p.getup, &p.dodge, &p.hoodslide})
+            *f = moved(*f);
+        const std::string got = load(p);
+        Check(want.find(" chooser=1 ") != std::string::npos && want.find(" ov=1 style=1 trav=1:") != std::string::npos &&
+                  want.find(" lean=ok:") != std::string::npos && want.find(" hood=bad") == std::string::npos &&
+                  want.find(" hood=missing") == std::string::npos && want.find(" getup ok dodge ok") != std::string::npos,
+              "13 all data files load from the data folder", want);
+        Check(got == want, "13 the same files load from a folder with letters outside the code page", got);
+        {
+            std::ofstream f(dir / L"small.utppmm", std::ios::binary);
+            f << "not a database";
+        }
+        const std::u8string small = (dir / L"small.utppmm").u8string();
+        p.files.db.assign(small.begin(), small.end());
+        (void)load(p);
+        Check(motiondriver::Reason() == Fallback::DbInvalid, "13 the database in that folder is found (refused as invalid, not missing)",
+              mm::adapter::FallbackName(motiondriver::Reason()));
+        (void)load(plain); // the next section plays a traversal
+        std::error_code ec;
+        fs::remove_all(dir, ec);
     }
 
     // ---- 10. 6.10.6 / commit A item 3: an exception inside Step fails closed to v1 for the session, cause logged once
