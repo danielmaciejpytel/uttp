@@ -75,7 +75,7 @@ local function boot(core)
       setMeleeFullBody = function(on) rec.fullBody[#rec.fullBody + 1] = on end,
       setMeleeAimParams = function(up) rec.aimTilt[#rec.aimTilt + 1] = up; return true end })
   for _, spec in ipairs({ { "mm.motionDriver", true }, { "bodyturn.shooterMode", true }, { "mm.aimAtCrosshair", true }, { "camera.idleOrbit", true },
-                          { "camera.followHoldOnFlip", true } }) do
+                          { "camera.followHoldOnFlip", true }, { "camera.aim.ownYaw", true } }) do
     local key = spec[1]
     rec.applied[key] = {}
     core.Register({ key = key, section = "test", type = "bool", default = spec[2], label = key, desc = "stub " .. key,
@@ -85,7 +85,7 @@ local function boot(core)
 end
 local function lastOf(t) return t[#t] end
 local FORCED_KEYS = { "mm.enabled", "mm.motionDriver", "bodyturn.shooterMode", "melee.fullBody", "melee.aimTilt", "mm.aimAtCrosshair",
-  "camera.idleOrbit", "camera.followHoldOnFlip" }
+  "camera.idleOrbit", "camera.followHoldOnFlip", "camera.aim.ownYaw" }
 
 local function companions()
   local c = { calls = {}, mods = {} }
@@ -139,7 +139,8 @@ local function shipped()
   check("game pack: the apply callbacks ran with the forced values (motion matching, motion, Shooter mode, melee, crosshair point, camera)",
     lastOf(rec.mm) == false and lastOf(rec.applied["mm.motionDriver"]) == false and lastOf(rec.applied["bodyturn.shooterMode"]) == false
     and lastOf(rec.fullBody) == false and lastOf(rec.applied["mm.aimAtCrosshair"]) == false
-    and lastOf(rec.applied["camera.idleOrbit"]) == false and lastOf(rec.applied["camera.followHoldOnFlip"]) == false)
+    and lastOf(rec.applied["camera.idleOrbit"]) == false and lastOf(rec.applied["camera.followHoldOnFlip"]) == false
+    and lastOf(rec.applied["camera.aim.ownYaw"]) == false)
   check("game pack: unrelated options keep their values", core.Effective("headLook.impl") == true and core.Effective("lootView.impl") == true)
   -- the body must go to the game's animation: the plugin's "keep the last pose" rule is switched off, and before the movement
   -- itself is switched off (otherwise the closing gate is held and V stays in the last pose of the mod)

@@ -17,7 +17,7 @@
 //   while V turns away from / toward a still camera at 30-240 deg/s, no wind-up, the error gone a few ticks after V stops;
 //   ahead order "before" / "late" measured and used;
 //   divergence trip on a graph that ignores the delta / a wrong sign while the target moves slowly; no trip on a constant
-//   large error (clamp, the game pulling the look);
+//   large error (clamp, the game pulling the look) nor when the game closes the yaw limits away from the target;
 //   sites, for each executable copy present: the reference build passes with the known addresses (apply group and guard
 //   group); the same code under an unknown file version passes through the address table and finds the same places; no
 //   table, a missing or shifted anchor, one changed byte anywhere in a checked place, or the other layout's selection are
@@ -910,6 +910,61 @@ void DivergenceTests()
             Check(!trip && errLate < 0.5f && maxCmd <= kMaxStep + 1e-4f, name, errLate);
         }
     }
+    // the game closes the yaw limits of the component (mirror, workspot: 180 / -180 -> 52.7 / -67.2 within 2 s) while the camera
+    // looks 170 deg away from V, then moves slowly, and opens them again: the look stops at the nearer limit, no trip, and it is
+    // back on the camera direction afterwards
+    for (const float fps : {30.0f, 60.0f, 130.0f, 240.0f})
+    {
+        for (const float side : {1.0f, -1.0f})
+        {
+            Controller c;
+            float yawIn = side * 170.0f, target = side * 170.0f;
+            const float dt = 1.0f / fps;
+            bool trip = false;
+            float atLimit = 0.0f;
+            const int n = static_cast<int>(8.0f * fps);
+            for (int i = 0; i < n; ++i)
+            {
+                const float t = static_cast<float>(i) * dt;
+                const float shut = t < 6.0f ? std::fmin(t / 2.0f, 1.0f) : 0.0f;
+                const float yl = 180.0f + shut * (52.7f - 180.0f), yr = -180.0f + shut * (180.0f - 67.2f);
+                if (t > 3.0f && t < 5.0f)
+                    target -= side * 20.0f * dt;
+                Inputs in;
+                in.targetYaw = target;
+                in.yawInput = yawIn;
+                in.yawMaxLeft = yl;
+                in.yawMaxRight = yr;
+                in.headingLocked = true;
+                in.dt = dt;
+                const Output o = c.Step(in);
+                trip = trip || o.trippedNow;
+                yawIn += o.write ? o.yawDelta : 0.0f;
+                yawIn = yawIn > yl ? yl : (yawIn < yr ? yr : yawIn);
+                if (t < 6.0f)
+                    atLimit = yawIn;
+            }
+            const float want = side > 0.0f ? 52.7f : -67.2f;
+            std::snprintf(name, sizeof(name), "%.0f fps yaw limits close to 52.7 / -67.2 with the camera at %.0f: no trip, the look at "
+                          "the nearer limit, then back on the camera", static_cast<double>(fps), static_cast<double>(side * 170.0f));
+            Check(!trip && std::fabs(atLimit - want) < 0.01f && std::fabs(Wrap180(yawIn - target)) < 0.5f, name, atLimit);
+        }
+    }
+    {
+        // limits that say nothing (180 / -180, 0 / 0, NaN) leave the wanted look alone
+        const float lim[][2] = {{180.0f, -180.0f}, {0.0f, 0.0f}, {std::nanf(""), -10.0f}};
+        for (const auto& l : lim)
+        {
+            Controller c;
+            Inputs in;
+            in.targetYaw = 170.0f;
+            in.yawMaxLeft = l[0];
+            in.yawMaxRight = l[1];
+            in.headingLocked = true;
+            const Output o = c.Step(in);
+            Check(o.write && o.desiredYaw == 170.0f, "yaw limits 180 / -180, 0 / 0 or NaN: the wanted yaw is not clamped", o.desiredYaw);
+        }
+    }
 }
 
 // ---- exe sites (copies of the 2.50 and the 2.51 executable)
@@ -1398,6 +1453,18 @@ void EdgeZeroTests()
                   !RotateYawZeroable(std::nanf("")),
               "rotate guard: only a real YawInput is replaced (999 / NaN kept)");
     }
+    // a pause during the exit does not use up its time
+    {
+        constexpr int64_t ms = 1'000'000;
+        Check(ExitStartAfterGap(5000 * ms, 5984 * ms, 6000 * ms) == 5000 * ms, "exit start: unchanged while the feed runs");
+        const int64_t moved = ExitStartAfterGap(5000 * ms, 6000 * ms, 26'000 * ms);
+        Check(moved == 25'000 * ms && RotateZeroGate(true, static_cast<double>(26'000 * ms - moved) * 1e-9, -1.0),
+              "exit start: a 20 s pause 1 s into the exit leaves the guard on (1 s old)");
+        Check(ExitStartAfterGap(5000 * ms, 4990 * ms, 25'000 * ms) == 25'000 * ms,
+              "exit start: a pause that begins before the next feed counts from the exit start");
+        Check(ExitStartAfterGap(0, 6000 * ms, 26'000 * ms) == 0 && ExitStartAfterGap(5000 * ms, 0, 26'000 * ms) == 5000 * ms,
+              "exit start: nothing to move without an exit or a feed");
+    }
     // round 3: the locked-exit model of the in-game failure and the guard
     {
         const LockedExit off = RunLockedExit(false);
@@ -1631,6 +1698,9 @@ void TravLookTests()
         Check(RotateZeroGate(true, -1.0, -1.0, true) && !RotateZeroGate(false, -1.0, -1.0, true) &&
                   !RotateZeroGate(true, -1.0, -1.0, false) && RotateZeroGate(true, 0.1, -1.0, false),
               "trav hold: the rotate guard zeroes the player's read while holding (vehicle windows unchanged)");
+        Check(RotateZeroGate(true, -1.0, -1.0, false, true) && !RotateZeroGate(false, -1.0, -1.0, false, true) &&
+                  !RotateZeroGate(true, -1.0, -1.0, false, false),
+              "rotate guard: also while UTPP steers V's heading with the look write on (the player's component only)");
     }
     {
         // the hold and the hand-back with the model graph (delay 0 and 1): YawInput 175 (V runs toward the camera); the hold

@@ -7,10 +7,13 @@
 //  - command applied before the feed (offline order): the fed yaw already holds the turn, the derived turn must stay 0 on every
 //    feed (also for steps below the match tolerance) and the run must equal one with the turn forced to 0.
 // A command the game applies only partly may cost one frame of heading (the part not applied) but never more.
+// The command runs on game time: with the real clock the steps are the same when the game runs at 0.6 of real time, and the first
+// command after a short release of the stick starts the turn from rest (the pause is not a frame).
 #define main UnusedIntegrationMain
 #include "MotionDriverIntegrationTest.cpp"
 #undef main
 #include <limits>
+#include "../src/CommonUtil.hpp"
 namespace
 {
 float g_hostAhead = 0; // FeedInput::capsuleYawAhead as the host handed it to the motion driver on the last feed (rad)
@@ -33,6 +36,8 @@ struct RunSpec
     bool forceZero = false; // FeedInput::yawAheadDeg = 0 (the turn is not derived)
     float targetDeg = 135.0f;
     float laterTurnDeg = 30.0f; // from feed kLater on, the target moves by this much (a followed turn: steps decay below 0.5 deg)
+    float timeScale = 0.0f;     // > 0: the command reads the (simulated) real clock and the game runs at this share of real time
+    int releaseAt = -1, releaseFeeds = 0; // the stick is released for these feeds
 };
 constexpr int kStand = 60, kLater = 200, kFeeds = 400;
 struct Rec
@@ -63,9 +68,11 @@ RunOut Run(const Rig& aRig, const RunSpec& s)
     f.distToGround = 0;
     f.psmBlock = mm::integ::kPsmWeaponKnown;
     float yaw = 0, vx = 0, vy = 0, prevCmdStep = 0;
+    int64_t ticks = utpp::util::QpcTicks();
+    motionhost::SetCommandDtFromFeed(s.timeScale <= 0.0f);
     for (int i = 0; i < kFeeds; ++i)
     {
-        const bool moving = i >= kStand;
+        const bool moving = i >= kStand && !(i >= s.releaseAt && i < s.releaseAt + s.releaseFeeds);
         float dt = 1.0f / 60.0f;
         Rec rec;
         // the long frame lands on a feed whose turn is fast (the previous command stepped more than 1.5 deg)
@@ -74,6 +81,11 @@ RunOut Run(const Rig& aRig, const RunSpec& s)
             dt = 0.06f;
             out.longAt = i;
             rec.longFrame = true;
+        }
+        if (s.timeScale > 0.0f)
+        {
+            ticks += static_cast<int64_t>(static_cast<double>(dt / s.timeScale) * static_cast<double>(utpp::util::QpcFrequency()));
+            motionhost::TestSetQpcTicks(ticks);
         }
         const float target = s.targetDeg + (i >= kLater ? s.laterTurnDeg : 0.0f);
         if (moving)
@@ -139,6 +151,8 @@ RunOut Run(const Rig& aRig, const RunSpec& s)
         prevCmdStep = cmdStep;
         out.r.push_back(rec);
     }
+    motionhost::TestSetQpcTicks(-1);
+    motionhost::SetCommandDtFromFeed(true);
     out.ok = true;
     return out;
 }
@@ -315,6 +329,51 @@ int main(int argc, char** argv)
         Check(cs.maxShortfallExcess <= 1e-3f, std::string(name) + ": the drawn heading misses only this feed's shortfall");
         Check(cs.maxIntendedDev <= 0.05f, std::string(name) + ": the intended heading still advances by the clip's turn");
         Check(cs.maxEndGap <= 1e-3f, std::string(name) + ": no lasting heading error once the turn is done");
+    }
+    // ---- the real clock: the game at 0.6 of real time turns V by the same steps as at full speed
+    {
+        RunSpec full = game;
+        full.timeScale = 1.0f;
+        RunSpec slow = game;
+        slow.timeScale = 0.6f;
+        const RunOut rf = Run(rig, full), rs = Run(rig, slow);
+        const Stats fs = Measure(rf, Order::Game), ss = Measure(rs, Order::Game);
+        std::printf("%s\n%s\n", Describe("real clock, full speed", rf, fs).c_str(), Describe("real clock, 0.6 of real time", rs, ss).c_str());
+        float diff = 0, top = 0;
+        for (size_t i = 0; i < rf.r.size() && i < rs.r.size(); ++i)
+        {
+            diff = std::fmax(diff, std::fabs(WrapDeg(rf.r[i].cmdStep - rs.r[i].cmdStep)));
+            top = std::fmax(top, std::fabs(rf.r[i].cmdStep));
+        }
+        Check(rf.ok && rs.ok && fs.commanded >= 20 && ss.commanded >= 20 && top >= 2.0f, "fixture: both real clock runs turn V", std::to_string(top));
+        Check(diff <= 1e-3f, "slow motion: the body turns by the same step per game frame as at full speed", "max diff " + std::to_string(diff) + " deg");
+    }
+
+    // ---- the stick released for 1/6 s in the middle of a followed turn: the turn starts again from rest
+    {
+        RunSpec tap = game;
+        tap.longFrame = tap.skipOne = false;
+        tap.laterTurnDeg = 90.0f;
+        tap.timeScale = 1.0f;
+        tap.releaseAt = kLater + 8;
+        tap.releaseFeeds = 10;
+        const RunOut c = Run(rig, tap);
+        if (dump)
+            Dump("tap", c, tap.releaseAt - 4, tap.releaseAt + 24);
+        int first = -1, gap = 0;
+        for (int i = tap.releaseAt; i < tap.releaseAt + 30 && first < 0; ++i)
+        {
+            if (!c.r[size_t(i)].commanded)
+                ++gap;
+            else if (gap > 0)
+                first = i;
+        }
+        const float before = std::fabs(c.r[size_t(tap.releaseAt - 1)].cmdStep), step = first > 0 ? std::fabs(c.r[size_t(first)].cmdStep) : -1.0f;
+        const float next = first > 0 ? std::fabs(c.r[size_t(first + 1)].cmdStep) : -1.0f;
+        const std::string what = "step before " + std::to_string(before) + ", pause " + std::to_string(gap) + " feeds, first " + std::to_string(step) +
+                                 ", next " + std::to_string(next) + " deg";
+        Check(c.ok && first > 0 && gap >= 3 && before >= 2.0f, "fixture: the release interrupts a fast turn", what);
+        Check(step >= 0.0f && step <= 0.6f, "release and press again: the turn starts from rest", what);
     }
     motionhost::SetMotionHooks(nullptr);
     motionhost::OnDisarmed();

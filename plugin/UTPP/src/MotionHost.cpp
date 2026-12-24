@@ -6809,12 +6809,17 @@ float BodyYawCommand(float aCurrentYawDeg, float aBaseYawDeg)
         g_cmdFeed = ~0ull; // no turn requested
         return aBaseYawDeg;
     }
-    // dt between commands (called once per frame while the body is turning); after a pause use the last feed dt.
+    // dt of the command (called once per frame while the body is turning): the last feed's, i.e. game time like the animation, the
+    // capsule and the foot lock (under slow motion the body must not turn faster than the legs step). Real time only for another
+    // command within the same feed. A pause without commands (stick released) is no frame: the turn starts again from rest.
+    if (g_cmdFeed == ~0ull || g_feedCalls > g_cmdFeed + 2)
+        g_bodyCtl.ClearRate();
+    const bool freshFeed = g_cmdFeed != g_feedCalls && std::isfinite(g_lastFeed.dt) && g_lastFeed.dt > 0.0f;
     float dt = g_lastCmdTicks ? static_cast<float>(static_cast<double>(now - g_lastCmdTicks) / QpcFreq()) : 1e9f;
-    if (g_cmdDtFromFeed) // 0.5.3 offline tests (faster than real time): command dt = feed dt
+    if (freshFeed || g_cmdDtFromFeed) // g_cmdDtFromFeed: 0.5.3 offline tests (faster than real time)
         dt = 1e9f;
     if (!(dt > 0.0f) || dt > 0.1f)
-        dt = (std::isfinite(g_lastFeed.dt) && g_lastFeed.dt > 0.0f) ? std::fmin(g_lastFeed.dt, 0.05f) : (1.0f / 60.0f);
+        dt = (std::isfinite(g_lastFeed.dt) && g_lastFeed.dt > 0.0f) ? std::fmin(g_lastFeed.dt, 0.1f) : (1.0f / 60.0f);
     g_lastCmdTicks = now;
     float target = g_targetYaw;
     g_stSign = 2;

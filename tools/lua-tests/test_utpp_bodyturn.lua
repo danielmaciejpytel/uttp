@@ -261,6 +261,32 @@ do
     and m6.lines[1] ~= nil and m6.lines[1]:find("src=view", 1, true) ~= nil, tostring(m6.lines[1]))
 end
 
+-- A view that keeps its own yaw while V hardly moves (pushing against a wall, the slowest walk): the player pans at a steady
+-- rate and V follows at the same rate. That is no coupling: no pause, at any speed below guardMoveSpeed.
+for _, fps in ipairs({ 30, 60, 144 }) do
+  for _, speed in ipairs({ 0, 0.82 }) do
+    local dt = 1 / fps
+    local pan = 60 * dt
+    local m = freshModule()
+    local w = newWorld({ utppCamera = true, dt = dt, cmd = function(x) return norm(x.view + 90) end })
+    w.view = -90
+    w.api.speed = function() return speed end
+    w.api.viewYaw = function() return w.view end
+    w.api.viewIndependent = function() return true end
+    m.SelectExecutor(w.api)
+    for _ = 1, fps * 20 do w.view = norm(w.view + pan); stepWorld(m, w, dt) end
+    local err = norm(w.view + 90 - w.body)
+    xcheck(string.format("independent view, V at %.2f m/s, %d fps: panning 60 deg/s for 20 s does not pause the body turn", speed, fps),
+      m.exec.trips == 0 and m.exec.pausedUntil == nil and m.exec.score == 0 and math.abs(err) <= pan + 1e-6
+      and string.find(m.Status(), "guardSrc=independent", 1, true) ~= nil,
+      string.format("trips %d err %.2f deg", m.exec.trips, err))
+    -- the view loses its independence (another camera is shown): the guard measures again and still trips on a real coupling
+    w.api.viewIndependent = function() return false end
+    for _ = 1, fps * 3 do w.view = norm(w.view + pan); stepWorld(m, w, dt) end
+    xcheck(string.format("dependent view, V at %.2f m/s, %d fps: the guard still trips", speed, fps), m.exec.trips >= 1, m.exec.trips)
+  end
+end
+
 -- Camera-turn regression: current-frame guard source must not feed its own pause admission.
 for _,fps in ipairs({30,60,144}) do
   local dt=1/fps
@@ -405,6 +431,7 @@ local function wired(world, opts)
       if world and world.pending then world.body = world.pending; world.pending = nil end
       if world and not world.camMod.rt.freeHeld then world.cam = world.body end
     end
+    opts.update = function() return handlers.onUpdate(1 / 60) end
     if opts.inspect then
       local okInspect, inspectErr = pcall(opts.inspect, mod)
       if not okInspect then err = inspectErr end
@@ -434,6 +461,26 @@ do
     string.format("body %.2f cam %.2f", world.body, world.cam))
   xcheck("wired: onShutdown disarms (native off, hold released)", world.native == false
     and world.camMod.rt.freeHeld == false and mod.exec.mode == "disabled")
+end
+
+-- a camera guard pause ends with the session: frames without a player (menu, loading) clear it, frames with one keep it
+for _, noPlayer in ipairs({ true, false }) do
+  local world = { body = 30, cam = 30, stick = -90, native = nil, pending = nil }
+  world.camMod = { rt = { freeHeld = false } }
+  world.camMod.FreeLook = function(on) world.camMod.rt.freeHeld = on and true or false; return world.camMod.rt.freeHeld end
+  local before, after
+  local opts = {}
+  opts.inspect = function(m)
+    local E = m.exec
+    E.pausedUntil, E.trips, E.score = math.huge, 3, 40
+    opts.noPlayer = noPlayer
+    before = E.pausedUntil == math.huge and E.trips == 3
+    opts.update()
+    after = string.format("%s/%d/%d", tostring(E.pausedUntil), E.trips, E.score)
+  end
+  local _, _, _, err = wired(world, opts)
+  xcheck("wired: camera guard pause " .. (noPlayer and "cleared by a load (no player)" or "kept while the player exists"),
+    err == nil and before == true and after == (noPlayer and "nil/0/0" or tostring(math.huge) .. "/3/40"), tostring(after) .. " " .. tostring(err))
 end
 
 -- 7a) CET raises on an unknown Game member: natives that neither the scripts nor the DLL provide must not raise out of the update
@@ -838,6 +885,36 @@ do -- 2026-10-12 round 3: utpp_camera reports the game look sync -> no spin guar
   for _, l in ipairs(logs) do if l:find("aim align STOPPED", 1, true) then stopped = stopped + 1 end end
   xcheck("aim align: look synced -> no spin guard after 1200 deg of turning, still aligning", stopped == 0
     and (why == "aim align" or why == "aim aligned"), tostring(why))
+end
+
+-- one long turn in a single aim: the camera's own aim yaw (synced) keeps the align going, V ends on the aim; a camera that
+-- could be dragged by V keeps the guard (stops, V left behind)
+for _, fps in ipairs({ 30, 60, 144 }) do
+  for _, synced in ipairs({ true, false }) do
+    local dt = 1 / fps
+    local m = freshModule(true)
+    local w = newWorld({ utppCamera = true, dt = dt, locomotion = function() return false end })
+    w.api.locomotionReasons = function() return 4096 end
+    w.api.lookSynced = function() return synced end
+    w.api.aimSignals = function() return { upper = 6, weaponDrawn = true } end
+    m.SelectExecutor(w.api)
+    local turned = 0
+    for k = 1, fps * 7 do -- 630 deg at 180 deg/s, then 3.5 s of rest
+      w.frame = w.frame + 1
+      if k <= fps * 3.5 then w.cam = norm(w.cam + 180 * dt) end
+      m.ExecStep(w.api, dt)
+      if w.pending ~= nil then turned = turned + norm(w.pending - w.body); w.body = w.pending; w.pending = nil end
+    end
+    local err = math.abs(norm(w.cam - w.body))
+    local got = string.format("turned %.1f deg, %.2f deg off", turned, err)
+    if synced then
+      xcheck("aim align: 630 deg at 180 deg/s with the camera's own yaw, " .. fps .. " fps -> V ends on the aim",
+        err < 2 and math.abs(turned - 630) < 2, got)
+    else
+      xcheck("aim align: the same turn with a camera that V may drag, " .. fps .. " fps -> the spin guard stops",
+        err > 45 and m.exec.why == "aim align stopped", got)
+    end
+  end
 end
 
 do -- 2026-10-12 23:27: fast mouse turns while aiming (not synced): V keeps up, the guard restarts whenever V gets close

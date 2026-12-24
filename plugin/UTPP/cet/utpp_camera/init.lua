@@ -1988,10 +1988,11 @@ function M.ViewIndependent()
     and not (M.vh and M.vh.held) and G.ragPhase == nil and M.T ~= nil and M.T.state == "tpp"
 end
 -- game look sync: true while the camera shows the game's look (heading lock on, param set sent,
--- confirmed, not broken) - utpp_bodyturn's aim align spin guard is not needed then
+-- confirmed, not broken) or keeps its own aim yaw (mouse only, CM.lookStep own): V's turn cannot drag it - utpp_bodyturn's
+-- aim align spin guard is not needed then
 function M.LookSynced()
   local G = M.G
-  return G ~= nil and G.lookUsed == true
+  return G ~= nil and (G.lookUsed == true or (M.S ~= nil and M.S.look ~= nil and M.S.look.own == true))
 end
 -- true while the game's look is written from the camera this frame (game look write ON);
 -- false otherwise (off, failed, tripped, unavailable, camera not written). utpp_bodyturn's camera coupling guard

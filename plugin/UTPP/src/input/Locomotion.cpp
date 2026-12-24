@@ -859,8 +859,8 @@ void LogResolved(const char* aPhase, const Resolved& aR, const freemove::Install
     std::snprintf(buf, sizeof(buf),
                   "check: expected GetActionValue(actionName:CName)->Float and GetInputHeading()->Float, native=1 "
                   "static=0; signatureOk av=%d ih=%d tableProven=%d handlerOk av=%d ih=%d distinct=%d",
-                  freemove::SignatureOk(aF.actionValue, 1, true) ? 1 : 0, aF.tableProven ? 1 : 0,
-                  freemove::SignatureOk(aF.inputHeading, 0, false) ? 1 : 0, freemove::HandlerOk(aF.actionValue) ? 1 : 0,
+                  freemove::SignatureOk(aF.actionValue, 1, true) ? 1 : 0, freemove::SignatureOk(aF.inputHeading, 0, false) ? 1 : 0,
+                  aF.tableProven ? 1 : 0, freemove::HandlerOk(aF.actionValue) ? 1 : 0,
                   freemove::HandlerOk(aF.inputHeading) ? 1 : 0, aF.handlersDistinct ? 1 : 0);
     line(buf);
 }
