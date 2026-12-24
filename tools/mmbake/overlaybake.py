@@ -22,6 +22,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import mmbake_base as v1  # noqa: E402
 import mmbake_motion as v2  # noqa: E402
+import foot_rest_pitch  # noqa: E402
 
 ROOT = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
 NUM_BONES = 73
@@ -201,7 +202,7 @@ def build_masks(names, parents, bonemap):
 
 
 class Clip:
-    def __init__(self, path, names, parents):
+    def __init__(self, path, names, parents, rest):
         c = load_json(path)
         if c.get("format") != "utppclip" or c.get("version") != 1:
             raise SystemExit(path + ": not utppclip v1")
@@ -212,6 +213,7 @@ class Clip:
         A = np.array([f["bones"][:NUM_BONES] for f in c["frames"]], np.float64)  # (F,B,10)
         self.P, self.Q, self.S = A[..., 0:3], A[..., 3:7], A[..., 7:10]
         self.Q = self.Q / np.linalg.norm(self.Q, axis=-1, keepdims=True)
+        self.Q = foot_rest_pitch.turn_feet(foot_rest_pitch.Rig(names, parents, rest), names, self.Q)  # feet at the rig's resting pitch
         self.GP, self.GQ = v1.fk_model(self.P, self.Q, parents)
         self.curves = {k.lower(): np.asarray(v, np.float64) for k, v in c.get("curves", {}).items()}
         self.n = A.shape[0]
@@ -255,7 +257,7 @@ def bake(rig_key, out_path, clips_dir=None, rig_path=None, style=None, overrides
     for _, _, _, cl in plan:
         for n in cl:
             if n not in clips:
-                clips[n] = Clip(files[n], names, parents)
+                clips[n] = Clip(files[n], names, parents, rest)
                 if clips[n].rig != rig_name:
                     raise SystemExit("%s: rig %s != %s" % (n, clips[n].rig, rig_name))
     curve_names = sorted({k for c in clips.values() for k in c.curves})

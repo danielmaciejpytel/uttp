@@ -24,6 +24,10 @@ import re
 import struct
 import sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import foot_rest_pitch  # noqa: E402
+import mmbake_motion  # noqa: E402
+
 FORMAT_VERSION = 1
 RIGS = {
     "woman": ("Extracted/game/json/vanilla/player_woman_skeleton.rig.json", "Animations/retarget/out_sourcepack_woman",
@@ -137,7 +141,13 @@ def pose_line(bones):
     return " ".join(out)
 
 
-def bake_montage(root, mname, rig_names, rig_parents, out_dir_clips, rtz_dir, poses=False):
+def rig_feet(rig_path):
+    """The rig for foot_rest_pitch.turn_clip."""
+    names, parents, _ = rig_info(rig_path)
+    return foot_rest_pitch.Rig(names, parents, mmbake_motion.rig_rest_local(rig_path, len(names)))
+
+
+def bake_montage(root, mname, rig_names, rig_parents, out_dir_clips, rtz_dir, poses=False, feet=None):
     """poses=True (format 2): returns the clip bone names as the third value and P lines before E."""
     meta = load_json(os.path.join(root, "Animations/sourcepack/als_export/meta", mname + ".json"))
     seq = meta["referenced_sequences"][0]
@@ -145,6 +155,8 @@ def bake_montage(root, mname, rig_names, rig_parents, out_dir_clips, rtz_dir, po
     rp = os.path.join(root, rtz_dir, seq + ".utppclip.json")
     rtz = os.path.isfile(rp)
     clip = load_json(rp if rtz else cp)
+    if feet is not None:
+        foot_rest_pitch.turn_clip(feet, clip)
     fps = float(clip["fps"])
     n = int(clip["num_frames"])
     names = clip["bone_names"]
@@ -261,11 +273,12 @@ def main():
             rig, ("_motion" + VARIANT_SUFFIX[a.variant]) if poses else ""))
         if poses and os.path.exists(op) and not a.overwrite:
             raise SystemExit("%s exists (format 2 never overwrites; --overwrite to replace)" % op)
+        feet = rig_feet(os.path.join(root, rig_json)) if poses else None
         body = []
         nw = 0
         pose_bones = None
         for m in mons:
-            r = bake_montage(root, m, rnames, rpar, cdir, rdir, poses)
+            r = bake_montage(root, m, rnames, rpar, cdir, rdir, poses, feet)
             body += r[0]
             nw += r[1]
             if poses:

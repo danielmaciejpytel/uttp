@@ -135,13 +135,13 @@ OLD_SKIN_FOLDER = "helper_candidate"   # test-install name of the folder; refuse
 DATA = [
     (P_DLL + "data/utpp_base.utppmm", 176048992, "c4886150a1eb774cc3eed8c30e629ace20194d5fc101e6d6f4cd6f4b77ecb784"),
     (P_DLL + "data/utpp_base.airz", 29252, "89873c49674a31b33757db42c272427b8f33816e492037d189eac526d3cf82aa"),
-    (P_DATA + "utpp_motion_woman.utppmm", 194926352, "00246ff4cfaac7088a8b9145ce856852f1b06b968702d71464d62af02ca871ff"),
+    (P_DATA + "utpp_motion_woman.utppmm", 194926352, "2a159608287e126aa1ae31794f2363b698c0d2ab61da82affa284e1220d7608d"),
     (P_DATA + "utpp_motion_man.utppmm", 194926368, "7aecff1674047d95e880b0463f55cbd51a583b4c0bb43f14dfb29b4b3dad75e5"),
-    (P_DATA + "utpp_overlays_woman.utppov", 3969280, "b22ce1e18c849270896ae78b858b42e103ef4290535cc592bfe076894d485271"),
+    (P_DATA + "utpp_overlays_woman.utppov", 3969280, "f663e2d465af7b3393aa31b3c84488cbd59c101f7cb0e5262dc3c3f2a3477389"),
     (P_DATA + "utpp_overlays_man.utppov", 3969280, "4a7401bba78b40db56a309a4ab59b2e625dc235460894201a059c47053d83f69"),
     (P_DATA + "utpp_lean_woman.bin", 98384, "408691ec73f9e7fe3cee3b69bb1f7bc2ecbf6d0e610400413afd78c0b32eb193"),
     (P_DATA + "utpp_lean_man.bin", 98384, "5b0281a21749ac2442e171efd2c409159eb57169872c783f7f531ec910619f50"),
-    (P_DATA + "utpp_traversal_woman.utpptrav", 16071474, "473871a0fded917c133b3521de9cb0dc153658049ddfa8263c71b39ea8c25688"),
+    (P_DATA + "utpp_traversal_woman.utpptrav", 16063837, "c50d989bd63e6f8fdea174a4d062ded1cfb21cd79983188baa410b57c541ef5a"),
     (P_DATA + "utpp_traversal_man.utpptrav", 16074696, "c7620f82a795bca6125229eeefa91174921418bef3598609a6630163ebce79fb"),
     (P_DATA + "utpp_traversal_table.json", 15013, "bbd5e0d32928fe91bc770bfdb1f2cc6509529f3e5474cf1183c80b4ea416ec9b"),
     # ground dodge clips, four per body (tools/mmbake/dodgebake.py); the driver fails closed without them
@@ -163,7 +163,7 @@ DATA = [
     (P_ARC + "utpp_ragdoll.archive", 143360, "fc03940f873574897ad90b5ababcf13e135e92a6a72feec3a9bf596ed7215607"),
     # get-up clips, one file per body (tools\mmbake\getupbake.py -> Data\getup); contacts.json and the reports are offline sidecars and do not ship
     (P_DATA + "utpp_getup_man.utpptrav", 1539311, "478b853a8cc6df0756e08615bed25812c310d143fac8091bef0e9544d4f4ab19"),
-    (P_DATA + "utpp_getup_woman.utpptrav", 1548507, "904919738d3ab7431d2a3fdd732eab91541b5607d7b40e48db96defac045d746"),
+    (P_DATA + "utpp_getup_woman.utpptrav", 1548271, "60dc6097fd92efe5989b8acf828ae9491d28f2dc911cb86dda048ce64783ea86"),
 ]
 # Folders searched by content in addition to the data roots, always (packed release assets kept outside the game folder; copy a new pack here)
 RELEASE_ASSET_ROOTS = [ROOT / "Data" / "release_assets"]

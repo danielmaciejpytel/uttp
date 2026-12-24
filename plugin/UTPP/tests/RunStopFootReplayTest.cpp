@@ -12,7 +12,8 @@
 //   - backward travel: the largest drop of either ankle's forward coordinate below its running maximum within 0.5 s (a foot moving
 //     backwards relative to the body while V stops) <= 25 cm;
 //   - right knee against the toe line (angle of the knee and toe directions about the hip-ankle axis) <= 30 deg in 207.2..208.6 s,
-//     frames with the knee bent less than 95 deg;
+//     frames with the knee bent less than 95 deg. The toe line is the ankle -> ball line of the foot turned back by the raised heel of
+//     her rig (kHeel): on a lifted foot the plain line runs along the leg and has no direction about it;
 //   - right toe yaw against the pelvis forward <= 45 deg in the same window, frames with the toe at least 6 cm off the ankle
 //     horizontally (a foot pointing down has no meaningful yaw);
 //   - horizontal foot lock correction of either foot <= 15 cm in the same window;
@@ -47,6 +48,7 @@ using replaypose::QNorm;
 using replaypose::QRot;
 using replaypose::Fk;
 constexpr double kDeg = 57.29577951308232;
+constexpr Q kHeel{0.0, 0.0, -0.15761020, 0.98750141}; // the turn of her resting feet (tools/mmbake/foot_rest_pitch.py), in the foot's frame
 
 struct StopFrame
 {
@@ -134,7 +136,15 @@ int main(int argc, char** argv)
             const V3 a = Sub(knee, hip), b = Sub(ank, knee);
             const V3 perp = Sub(a, Mul(axis, Dot(a, axis)));
             const V3 tv = Sub(toe, ank);
-            const V3 tp = Sub(tv, Mul(axis, Dot(tv, axis)));
+            Q foot; // model rotation of the right foot
+            for (int b = ankR; b >= 0; b = parents[size_t(b)])
+            {
+                const float* l = r.data() + metaN + nb * 7 + size_t(b) * 7;
+                foot = QMul(QNorm(Q{l[3], l[4], l[5], l[6]}), foot);
+            }
+            const Q back = QMul(QMul(foot, Q{-kHeel.x, -kHeel.y, -kHeel.z, kHeel.w}), Q{-foot.x, -foot.y, -foot.z, foot.w});
+            const V3 level = QRot(QNorm(back), tv);
+            const V3 tp = Sub(level, Mul(axis, Dot(level, axis)));
             fr.kneeToe = std::atan2(Dot(Cross(tp, perp), axis), Dot(tp, perp)) * kDeg;
             const double la = Len(a), lb = Len(b);
             if (la > 1e-9 && lb > 1e-9)

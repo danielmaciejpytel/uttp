@@ -11,6 +11,8 @@ import zlib
 import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import foot_rest_pitch  # noqa: E402
 ROOT = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
 FILES = {"woman": ("Data/overlay/utpp_overlays_woman.utppov", "Animations/retarget/out_sourcepack_woman",
                    "Extracted/game/json/vanilla/player_woman_skeleton.rig.json", "Feminine"),
@@ -151,6 +153,14 @@ def fk(Pl, Ql, parents):
     return gp, gq
 
 
+def feet_of(rig_path, nb):
+    """(names, rig) of a rig file, for the resting pitch of the feet."""
+    rc = json.load(open(rig_path, encoding="utf-8"))["Data"]["RootChunk"]
+    names = [n["$value"] if isinstance(n, dict) else n for n in rc["boneNames"]][:nb]
+    rest = [[float(t["Translation"][k]) for k in "XYZ"] + [float(t["Rotation"][k]) for k in "ijkr"] for t in rc["boneTransforms"][:nb]]
+    return names, foot_rest_pitch.Rig(names, [int(p) for p in rc["boneParentIndexes"][:nb]], np.array(rest))
+
+
 def rig_hash(rig_path, nb):
     rc = json.load(open(rig_path, encoding="utf-8"))["Data"]["RootChunk"]
     names = [n["$value"] if isinstance(n, dict) else n for n in rc["boneNames"]][:nb]
@@ -171,6 +181,7 @@ def test_file(key):
     nb = F["nb"]
     parents = [p for _, p in F["bones"]]
     check(F["rh"] == rig_hash(P(rig), nb), key + ": rig identity hash")
+    names_r, feet = feet_of(P(rig), nb)
     other = [k for k in FILES if k != key][0]
     check(F["rh"] != rig_hash(P(FILES[other][2]), nb), key + ": rig hash distinguishes the other rig")
     clips = {}
@@ -182,6 +193,7 @@ def test_file(key):
         c = json.load(open(P(cdir, p["name"] + ".utppclip.json"), encoding="utf-8"))
         check(c["rig"] == ("player_%s_skeleton" % key), p["name"] + ": rig")
         A = np.array([f["bones"][:nb] for f in c["frames"]], np.float64)
+        A[:, :, 3:7] = foot_rest_pitch.turn_feet(feet, names_r, A[:, :, 3:7])  # the bake gives the feet the resting pitch of the rig
         clips[p["name"]] = A
         if p["name"] in NEUTRAL_AO:
             # one frame per grid sample; the source clip must hold that pose on every frame (else frame 0 is not the sample)

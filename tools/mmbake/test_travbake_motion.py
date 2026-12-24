@@ -24,6 +24,8 @@ import sys
 import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import foot_rest_pitch  # noqa: E402
+import travbake  # noqa: E402  (rig_feet)
 import test_travbake as tb  # noqa: E402  (shared spec reader pieces, independent FK, check counters)
 
 BASE = {rig: tuple(v) for rig, v in tb.RIGS.items()}
@@ -32,7 +34,7 @@ VARIANTS = {"base": ("", BASE), "knee": ("_knee", KNEE)}  # suffix of the file /
 # The shipped generation: the knee clips with the root-z clips of the fixed leg-twist retarget. The installed
 # traversal files are baked from it (woman: Data/traversal/utpp_traversal_woman_motion.utpptrav; man: installed copy only).
 # Rebuild: travbake.py --format 2 --variant knee --rig <rig> --rtz-dir Animations/retarget/out_sourcepack_<rig>_rtz_knee_twistfix
-# --out-dir <dir>  (writes utpp_traversal_<rig>_motion_knee.utpptrav; woman = 473871a0..., man = c7620f82...).
+# --out-dir <dir>  (writes utpp_traversal_<rig>_motion_knee.utpptrav; woman = c50d989b..., man = c7620f82...).
 SHIPPED = {rig: (v[0], v[1] + "_knee", v[2] + "_knee_twistfix") for rig, v in tb.RIGS.items()}
 # clip generations a file of a variant may come from; the one whose clips reproduce the file's first montage is used
 GENERATIONS = {"base": [("base", BASE), ("shipped", SHIPPED)], "knee": [("knee", KNEE)]}
@@ -40,6 +42,10 @@ GENERATIONS = {"base": [("base", BASE), ("shipped", SHIPPED)], "knee": [("knee",
 
 # (rig, file suffix, sequence) of shipped montages whose clip in the motion database differs from the clip the
 # traversal file was baked from (female vault from standing, left foot: LeftUpLeg rotation differs by up to ~6e-2).
+FEET = {}  # rig file -> the rig for the resting feet
+# In a database whose rig stands on a raised heel the legs of a pushing-off foot follow the ball (foot_rest_pitch.raised_heels): these
+# bones may differ from the montage by this much (quaternion component; the knee opens 6 deg at most).
+RAISED_HEEL = {"woman": ({s + b for s in ("Left", "Right") for b in ("UpLeg", "Leg", "Foot")}, 0.06)}
 KNOWN_DB_MISMATCH = {("woman", "", "M_Neutral_Traversal_Vault_1_0_stand_F_Lfoot")}
 
 
@@ -101,6 +107,13 @@ def read_trav_format2(path):
     return data
 
 
+def turned_clip(root, rig_json, path):
+    """The clip with the feet as the baker writes them (at the resting pitch of the rig)."""
+    if rig_json not in FEET:
+        FEET[rig_json] = travbake.rig_feet(os.path.join(root, rig_json))
+    return foot_rest_pitch.turn_clip(FEET[rig_json], json.load(open(path, encoding="utf-8")))
+
+
 def pick_generation(root, rig, data, gens):
     """first generation whose clips reproduce the P lines of the first montage (fallback: the first generation)"""
     m = data["montages"][0]
@@ -110,7 +123,7 @@ def pick_generation(root, rig, data, gens):
         cp = rp if os.path.isfile(rp) else os.path.join(root, cdir, m["seq"] + ".utppclip.json")
         if not os.path.isfile(cp):
             continue
-        clip = json.load(open(cp, encoding="utf-8"))
+        clip = turned_clip(root, dirs[rig][0], cp)
         if clip["bone_names"] != data["pose_bones"]:
             continue
         worst = 0.0
@@ -133,8 +146,7 @@ def check_poses(root, rig, data, dirs):
     frames = 0
     for m in data["montages"]:
         rp = os.path.join(root, rdir, m["seq"] + ".utppclip.json")
-        clip = json.load(open(rp if os.path.isfile(rp) else os.path.join(root, cdir, m["seq"] + ".utppclip.json"),
-                              encoding="utf-8"))
+        clip = turned_clip(root, rig_json, rp if os.path.isfile(rp) else os.path.join(root, cdir, m["seq"] + ".utppclip.json"))
         tb.check(clip["bone_names"] == pb, "%s %s POSEBONES = clip bone list" % (rig, m["name"]))
         if clip["bone_names"] != pb:
             continue
@@ -196,29 +208,35 @@ def check_vs_db(root, rig, data, suffix):
     pb = data["pose_bones"]
     tb.check(all(x in pb for x in bones), "%s database bones all in POSEBONES" % rig)
     idx = [pb.index(x) for x in bones if x in pb]
-    n_in, worst = 0, 0.0
+    n_in, worst, worst_leg = 0, 0.0, 0.0
+    legs, leg_max = RAISED_HEEL.get(rig, (set(), 0.0))
     for m in data["montages"]:
         if m["seq"] not in clips:
             continue
         first, n = clips[m["seq"]]
         tb.check(n >= m["frames"], "%s %s db clip frames %d >= %d" % (rig, m["name"], n, m["frames"]))
         n_in += 1
-        mworst = 0.0
+        mworst = mleg = 0.0
         for k in range(min(n, m["frames"])):
             row = m["pose"][k]
             for bi, pi in enumerate(idx):
                 d = pose(first + k, bi)
                 x = row[7 * pi:7 * pi + 7]
-                mworst = max(mworst, max(abs(x[j] - d[j]) for j in range(7)))
+                e = max(abs(x[j] - d[j]) for j in range(7))
+                if pb[pi] in legs:
+                    mleg = max(mleg, e)
+                else:
+                    mworst = max(mworst, e)
         if (rig, suffix, m["seq"]) in KNOWN_DB_MISMATCH:
             # a clip that differs between the two shipped files: it must still differ (remove the entry once the
             # database clip is rebuilt from the traversal clip), and it does not count towards the match check
-            tb.check(mworst > 2e-6, "%s %s: known database / traversal clip mismatch still present (max %.2e)" % (
-                rig, m["name"], mworst))
+            tb.check(max(mworst, mleg) > 2e-6, "%s %s: known database / traversal clip mismatch still present (max %.2e)" % (
+                rig, m["name"], max(mworst, mleg)))
             continue
-        worst = max(worst, mworst)
+        worst, worst_leg = max(worst, mworst), max(worst_leg, mleg)
     tb.check(n_in >= 10 and worst <= 2e-6, "%s P lines = database POSE of the %d montages that are db clips (max %.2e)" % (
         rig, n_in, worst))
+    tb.check(worst_leg <= leg_max, "%s leg bones within the raised heel move (max %.3f)" % (rig, worst_leg))
     print("%s: %d of %d montages are clips of %s, max |P - POSE| %.2e" % (
         rig, n_in, len(data["montages"]), os.path.basename(path), worst))
 

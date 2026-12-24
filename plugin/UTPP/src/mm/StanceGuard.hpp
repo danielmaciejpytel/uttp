@@ -107,6 +107,19 @@ public:
     bool Ready() const { return m_ok; }
     // 0.3.9: capsule speed (m/s) of this update, used to fade the knee swivel above walking speed (smooth path only).
     void SetSpeed(float aSpeed) { m_speed = std::isfinite(aSpeed) ? std::fabs(aSpeed) : 0.0f; }
+    // How far the resting feet of the body point down beyond the source clips' (degrees; a raised heel): how level a planted foot is
+    // (SetKneeOverFoot) is measured from there. 0 (default) = kFootLevelLo / kFootLevelHi as they are.
+    void SetFootRest(float aDeg)
+    {
+        if (aDeg == m_footRest || !(aDeg >= 0.0f && aDeg <= 25.0f))
+            return;
+        m_footRest = aDeg;
+        const float r = aDeg * math::kPi / 180.0f;
+        m_levelLo = aDeg == 0.0f ? kFootLevelLo : std::cos(std::acos(kFootLevelLo) + r);
+        m_levelHi = aDeg == 0.0f ? kFootLevelHi : std::cos(std::acos(kFootLevelHi) + r);
+    }
+    float FootLevelLo() const { return m_levelLo; }
+    float FootLevelHi() const { return m_levelHi; }
     // batch 2 knee fix (UTPPSetMMKneeFix bit 1, the driver sets it per feed from the stance: crouch): knee swivel target 0 for
     // the next updates - on the smooth path the applied swivel fades out through its filter (no step), on the 0.3.8 path the
     // swivel is skipped. The bow-legged gait the swivel corrects is a standing walk problem; in crouch the forward pole (character
@@ -570,7 +583,7 @@ private:
         {
             const math::Vec3 d = Model(m_toe[aSide]).p - aAnkle;
             const float len = std::sqrt(math::Dot(d, d)), h = std::sqrt(d.x * d.x + d.y * d.y);
-            level = len > 1e-3f ? smooth((h / len - kFootLevelLo) / (kFootLevelHi - kFootLevelLo)) : 0.0f;
+            level = len > 1e-3f ? smooth((h / len - m_levelLo) / (m_levelHi - m_levelLo)) : 0.0f;
         }
         return smooth(aContact / m_cfg.contactOn) * level;
     }
@@ -578,6 +591,7 @@ private:
     static constexpr float kFootBlendTime = 0.12f; // s, filter time of the planted share (SetKneeOverFoot)
     static constexpr float kKneeOverFootRate = 1.0471976f; // rad/s (60 deg/s), largest knee angle change from the planted share (SetKneeOverFoot)
 
+    float m_footRest = 0.0f, m_levelLo = kFootLevelLo, m_levelHi = kFootLevelHi; // SetFootRest
     bool m_ok = false;
     StanceGuardConfig m_cfg{};
     int32_t m_toe[2] = {-1, -1};

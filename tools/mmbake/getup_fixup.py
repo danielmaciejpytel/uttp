@@ -26,6 +26,8 @@ import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import travbake as T  # noqa: E402
+import foot_rest_pitch  # noqa: E402
+import mmbake_motion  # noqa: E402
 
 FPS = 30.0
 # Shared contract (spec 3.4): clamp set radii in metres. Fingers use FINGER_R. Everything else is not a clamp joint.
@@ -123,6 +125,7 @@ class Rig:
         self.json_path = os.path.join(root, rj)
         self.names, self.parents, self.hash = T.rig_info(self.json_path)
         self.rig_name = os.path.basename(rj).split(".")[0]
+        self.feet = foot_rest_pitch.Rig(self.names, self.parents, mmbake_motion.rig_rest_local(self.json_path, len(self.names)))
 
 
 class Clip:
@@ -147,6 +150,8 @@ class Clip:
         for i, p in enumerate(self.par):
             if p >= i:
                 raise SystemExit("clip bone order: parent after child (%s)" % self.names[i])
+        if "getupfix" not in d:  # a retargeted source clip: feet at the rig's resting pitch
+            self.rot = foot_rest_pitch.turn_feet(rig.feet, self.names, self.rot)
         self.notifies = [(x.get("class", ""), float(x["trigger_time"])) for x in d.get("notifies", [])]
         self.name = d["source_clip"]
 

@@ -5,6 +5,7 @@
 #include "MotionDriverIntegrationTest.cpp"
 #undef main
 #include "../src/mm/HostBodyLengths.hpp"
+#include "../src/mm/StanceGuard.hpp"
 
 #include <map>
 namespace hl = utpp::mm::hostlengths;
@@ -107,18 +108,71 @@ int main(int argc, char** argv)
         bool rot = out.size() == in.size(), other = rot;
         for (size_t b = 0; b < in.size() && rot; ++b)
         {
-            rot = rot && std::memcmp(&in[b].q, &out[b].q, sizeof in[b].q) == 0;
+            const std::string& n = names.n[b];
+            if (body != 0 || (n != "LeftFoot" && n != "RightFoot" && n != "LeftToeBase" && n != "RightToeBase"))
+                rot = rot && std::memcmp(&in[b].q, &out[b].q, sizeof in[b].q) == 0;
             const bool listed = std::any_of(table.begin(), table.end(), [&](const hl::Offset& o) { return o.bone == names.n[b]; });
             if (!listed && static_cast<int>(b) != hips)
                 other = other && std::memcmp(&in[b].p, &out[b].p, sizeof in[b].p) == 0;
         }
         const float ratio = out[size_t(hips)].p.z / 0.95f;
-        Check(rot && other, "rotations and the other bones stay bit for bit");
+        Check(rot && other, "rotations (but the female feet) and the other bones stay bit for bit");
         Check(body == 1 ? std::fabs(ratio - 0.9643f) < 5.0e-4f && std::fabs(out[size_t(hips)].p.x - 0.04f * ratio) < 1.0e-6f : ratio == 1.0f,
               "the hips follow the leg length", std::to_string(ratio));
         const std::vector<utpp::mm::BoneTransform> once(out.begin(), out.end());
         const auto twice = stage.Apply(once, body);
-        Check(std::memcmp(twice.data(), once.data(), once.size() * sizeof once[0]) == 0, "a second call changes nothing");
+        bool same = true;
+        for (size_t b = 0; b < once.size(); ++b)
+            same = same && std::memcmp(&twice[b].p, &once[b].p, sizeof once[b].p) == 0;
+        Check(same, "a second call moves no joint");
+        // the feet of a standing host clip rest like the body's own: ankle to ball, the ball's height, the toes' direction
+        {
+            uint32_t frame = 0;
+            for (const auto& c : base.Clips())
+                if (std::string_view(base.ClipName(uint32_t(&c - base.Clips().data()))) == "M_Neutral_Stand_Idle_Loop")
+                    frame = c.firstFrame + 5;
+            std::vector<utpp::mm::BoneTransform> stand(db->NumBones());
+            for (uint32_t b = 0; b < base.NumBones(); ++b)
+            {
+                const auto h = base.Pose(frame);
+                stand[b].p = {h[size_t(b) * 7], h[size_t(b) * 7 + 1], h[size_t(b) * 7 + 2]};
+                stand[b].q = {h[size_t(b) * 7 + 3], h[size_t(b) * 7 + 4], h[size_t(b) * 7 + 5], h[size_t(b) * 7 + 6]};
+            }
+            const auto model = [&](std::span<const utpp::mm::BoneTransform> aPose, const char* aBone) {
+                utpp::mm::BoneTransform m;
+                for (int b = at.at(aBone); b >= 0; b = db->BoneParent(uint32_t(b)))
+                    m.p = aPose[size_t(b)].p + utpp::mm::math::QuatRotate(aPose[size_t(b)].q, m.p), m.q = utpp::mm::math::QuatMul(aPose[size_t(b)].q, m.q);
+                return m;
+            };
+            std::vector<utpp::mm::BoneTransform> rest(db->NumBones());
+            for (uint32_t b = 0; b < db->NumBones(); ++b)
+            {
+                const auto& r = db->RigRest(b);
+                rest[b].p = {r.px, r.py, r.pz}, rest[b].q = {r.qx, r.qy, r.qz, r.qw};
+            }
+            const auto shown = stage.Apply(stand, body);
+            const auto pitch = [](utpp::mm::math::Vec3 d) { return std::atan2(d.z, std::hypot(d.x, d.y)) * 57.29578f; };
+            for (const char* side : {"Left", "Right"})
+            {
+                const std::string foot = std::string(side) + "Foot", toe = std::string(side) + "ToeBase";
+                const auto f = model(shown, foot.c_str()), t = model(shown, toe.c_str()), t0 = model(stand, toe.c_str());
+                const float want = pitch(model(rest, toe.c_str()).p - model(rest, foot.c_str()).p), got = pitch(t.p - f.p);
+                const float turn = 2.0f * std::acos(std::fmin(1.0f, std::fabs(utpp::mm::math::QuatDot(t.q, t0.q)))) * 57.29578f;
+                char d[160];
+                std::snprintf(d, sizeof d, "pitch %.1f, rest %.1f deg; ball %.1f cm, rest %.1f; toe turned %.2f deg", got, want, t.p.z * 100.0f,
+                              model(rest, toe.c_str()).p.z * 100.0f, turn);
+                Check(std::fabs(got - want) < 3.0f && std::fabs(t.p.z - model(rest, toe.c_str()).p.z) < 0.02f && turn < 0.1f,
+                      std::string(side) + " foot of the standing host clip rests like the body's", d);
+            }
+        }
+        utpp::mm::StanceGuard guard;
+        const float lo = guard.FootLevelLo(), hi = guard.FootLevelHi();
+        guard.SetFootRest(hl::FootRestDeg(body));
+        Check(body == 1 ? guard.FootLevelLo() == lo && guard.FootLevelHi() == hi
+                        : std::fabs(guard.FootLevelLo() - 0.206f) < 1.0e-3f && std::fabs(guard.FootLevelHi() - 0.644f) < 1.0e-3f,
+              "a level foot is measured from the body's resting foot");
+        guard.SetFootRest(hl::FootRestDeg(-1));
+        Check(guard.FootLevelLo() == lo && guard.FootLevelHi() == hi, "an unknown body: the limits of the source clips");
         Check(stage.Apply(in, -1).data() == in.data(), "an unknown body: the pose as it is");
         Names cut = names;
         cut.n[size_t(at["Neck1"])] = "other";

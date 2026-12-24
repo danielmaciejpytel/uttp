@@ -1155,7 +1155,9 @@ uint64_t RunDigest(const Run& aR)
 // 0xbe0d68357f289848 is reproduced bit for bit (5/5 PASS) by a build with -DUTPP_CLAVLIMIT_MUTATION=6 (the bound never acts).
 // Re-recorded 2026-11-22 (knee swivel pole = pelvis forward by default): the previous 0x51231925325c38e5 is reproduced bit for bit
 // by a build with StanceGuardConfig::poleMode 0 (the capsule forward pole).
-constexpr uint64_t kBarrelLoopOffDigest = 0x22670b666a274b99ull;
+// Re-recorded 2026-12-24 as DATA IDENTITY (the woman's feet at the resting pitch of her rig, tools/mmbake/foot_rest_pitch.py): the
+// previous 0x22670b666a274b99 is reproduced bit for bit (5/5 PASS) by the same build on the databases before that change.
+constexpr uint64_t kBarrelLoopOffDigest = 0xeb13b55141dad117ull;
 void BarrelCase(Rt& rt)
 {
     RestoreDefaults();

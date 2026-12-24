@@ -1,10 +1,13 @@
-// Bone lengths of the host pose. The host's own motion database (the fallback while the motion driver hands over: fists, a grenade throw, a
+// Bone lengths and foot rest of the host pose. The host's own motion database (the fallback while the motion driver hands over: fists, a grenade throw, a
 // carried body, a time budget pause, the body's database still loading) holds one skeleton for both bodies. Its spine, neck and arms are
 // shorter than the bodies', and its legs are longer than the male body's. Shown on V the torso shrank by up to 8 cm while the fists came up.
 //
 // Apply writes the body's own joint offsets into a copy of that pose and scales the Hips position with the leg length, so the feet stay on
-// the floor. Rotations and every bone that is equal in both skeletons stay bit for bit. It runs on the raw pose, before the root offset and
-// the foot lock: planted feet are locked on the final leg lengths.
+// the floor. It runs on the raw pose (once: its output must not go in again), before the root offset and the foot lock: planted feet are
+// locked on the final leg lengths. The feet of the host clips rest like the male body's (ankle to ball 24.6 deg down); the female body
+// stands on a raised heel (42.7 deg): her feet are turned by the difference about the ankle and the toes keep their direction, like the
+// clips of her own database (tools/mmbake/foot_rest_pitch.py). Every other rotation and every bone that is equal in both skeletons stay
+// bit for bit.
 //
 // The offsets are the rest pose of the body databases (tests/HostBodyLengthsTest.cpp compares them with the shipped files).
 #pragma once
@@ -57,6 +60,12 @@ inline constexpr Offset kWoman[] = {
     {"Neck1", {0.0633226f, 0.0f, 0.0f}},
     {"Head", {0.0730072f, 0.0f, 0.0f}},
 };
+// Resting pitch of a body's feet beyond the one of the host clips, degrees (positive = the heel is raised); 0 for an unknown body.
+inline float FootRestDeg(int32_t aBody)
+{
+    return aBody == 0 ? 18.136421f : 0.0f;
+}
+inline constexpr float kWomanFootTurnZ = -0.1576102f, kWomanFootTurnW = 0.9875014f; // that turn in the foot's own frame (both feet)
 inline constexpr float kSame = 1.0e-6f;     // metres: an equal offset is not written
 inline constexpr float kLegRatioMin = 0.9f; // another skeleton than the known one: leave the pose alone
 inline constexpr float kLegRatioMax = 1.1f;
@@ -89,6 +98,10 @@ public:
         m_leg = find("LeftLeg");
         m_foot = find("LeftFoot");
         bool ok = m_hips >= 0 && m_leg >= 0 && m_foot >= 0;
+        static constexpr std::string_view kFeet[2][3] = {{"LeftFoot", "LeftHeel", "LeftToeBase"}, {"RightFoot", "RightHeel", "RightToeBase"}};
+        for (int s = 0; s < 2; ++s)
+            for (int k = 0; k < 3; ++k)
+                ok = (m_feet[s][k] = find(kFeet[s][k])) >= 0 && ok;
         for (int32_t body = 0; body < 2; ++body)
             for (size_t i = 0; i < TableOf(body).size(); ++i)
                 ok = (m_index[body][i] = find(TableOf(body)[i].bone)) >= 0 && ok;
@@ -128,6 +141,15 @@ public:
             auto& h = m_out[size_t(m_hips)].p;
             h.x *= ratio, h.y *= ratio, h.z *= ratio;
         }
+        if (aBody == 0)
+            for (const auto& f : m_feet)
+            {
+                const math::Quat turn{0.0f, 0.0f, kWomanFootTurnZ, kWomanFootTurnW}, back{0.0f, 0.0f, -kWomanFootTurnZ, kWomanFootTurnW};
+                math::Quat &foot = m_out[size_t(f[0])].q, &toe = m_out[size_t(f[2])].q;
+                const math::Quat heel = m_out[size_t(f[1])].q;
+                foot = math::QuatNormalize(math::QuatMul(foot, turn));
+                toe = math::QuatNormalize(math::QuatMul(math::QuatMul(math::QuatInv(heel), math::QuatMul(back, heel)), toe));
+            }
         return {m_out, m_bones};
     }
 
@@ -145,6 +167,7 @@ private:
     uint32_t m_bones = 0; // 0 = not resolved
     int32_t m_hips = -1, m_leg = -1, m_foot = -1;
     int32_t m_index[2][32] = {};
+    int32_t m_feet[2][3] = {}; // foot, heel, toe
     BoneTransform m_out[kMaxBones];
 };
 static_assert(std::size(kMan) <= 32 && std::size(kWoman) <= 32);

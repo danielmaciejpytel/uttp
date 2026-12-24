@@ -1913,6 +1913,7 @@ void ApplyLegPipelineLocked(std::span<const BoneTransform> aPose, const LegConte
     if (g_stanceOn && g_stanceGuard.Ready() && !stanceAirBypass)
     {
         g_stanceGuard.SetSpeed(aCtx.capsuleSpeed); // 0.3.9 swivel speed fade
+        g_stanceGuard.SetFootRest(mm::hostlengths::FootRestDeg(integ::KnownBody()));
         // batch 2 knee fix bit 1: no knee swivel in crouch (off = the 0.3.9 path)
         g_stanceGuard.SetSwivelSuppressed((g_kneeFixMask & kKneeFixCrouchSwivel) != 0 && aCtx.stance == kLocoCrouch);
         g_stanceGuard.SetPlantedHold((g_kneeFixMask & kKneeFixPlantedHold) != 0); // batch 5 knee fix bit 4
