@@ -2953,7 +2953,7 @@ return {
     ["faceEnterDot"] = "-0.29999999999999999",
     ["faceExitDot"] = "-0.10000000000000001",
     ["lookAtLoot"] = "true",
-    ["lookDistance"] = "4",
+    ["lookDistance"] = "20",
     ["maxPitchDown"] = "40",
     ["maxPitchUp"] = "35",
     ["maxYaw"] = "100",

@@ -1540,7 +1540,7 @@ HL.DEFAULTS = {
   stillSpeed = 0.3,       -- m/s: limit when whileWalking is off
   engageDelay = 0.35,     -- s without a block before the look starts
   eyeHeight = 1.62,       -- m above the player origin
-  lookDistance = 4.0,     -- m beyond the character along the camera ray
+  lookDistance = 20.0,    -- m beyond the character along the camera ray (near points turn the head toward the shoulder camera side)
   maxYaw = 100,           -- deg from the body forward (target clamped to it)
   maxPitchUp = 35, maxPitchDown = 40,
   faceCamera = true,      -- camera in front looking at V -> look at the camera

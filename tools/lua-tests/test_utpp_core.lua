@@ -255,6 +255,9 @@ do
   check("idle: apply after the delay, target ahead along the camera ray", cmd and cmd.op == "apply" and cmd.mode == "camera"
     and cmd.target.y > 3 and near(cmd.target.x, 0.5, 1e-6), cmd and string.format("%.2f %.2f %.2f", cmd.target.x, cmd.target.y, cmd.target.z))
   check("unchanged camera: no new request", HL.Step(c, 0.6, obs()) == nil)
+  local side = HL.Target(HL.New(), obs({ camPos = { x = 1.0, y = -2.5, z = 1.7 } }))
+  check("camera straight behind, 1 m to the side: V does not stand with her head turned to that side (at most 4 deg)",
+    math.deg(math.atan2(side.x, side.y)) < 4, string.format("%.1f deg", math.deg(math.atan2(side.x, side.y))))
   local r = HL.Step(c, 0.8, obs({ camFwd = { x = 0.5, y = 0.866, z = 0 } }))
   check("camera turned 30 deg: retarget", r and r.op == "apply" and r.target.x > 1)
   check("retarget rate limit", HL.Step(c, 0.85, obs({ camFwd = { x = -0.5, y = 0.866, z = 0 } })) == nil)
