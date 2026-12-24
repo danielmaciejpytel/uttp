@@ -36,6 +36,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include "CapsuleBraking.hpp"
 #include "CapsuleAcceleration.hpp"
 
@@ -306,6 +307,8 @@ struct FacingInput
     GenerationData gen = kGenMoving;
     bool aimTurnInPlace = false;
     bool shotTurn = false;
+    // The view yaw the controller yaw rate is measured on when controlYawDeg is a goal of a turn in place; not finite: controlYawDeg.
+    float viewYawDeg = std::numeric_limits<float>::quiet_NaN();
 };
 
 // QInterpConstantTo for yaw-only rotations (UnrealMath.cpp l. 2725-2743): speed <= 0 -> target; else Slerp by
@@ -386,8 +389,9 @@ public:
         m_ctrlYawRate = 0.0f;
         if (aFacing.valid)
         {
-            const float delta = aFacing.controlYawDeg - m_ctrlYawLast;
-            m_ctrlYawLast = aFacing.controlYawDeg;
+            const float view = std::isfinite(aFacing.viewYawDeg) ? aFacing.viewYawDeg : aFacing.controlYawDeg;
+            const float delta = m_init ? view - m_ctrlYawLast : 0.0f; // the first update has no previous view: no rate
+            m_ctrlYawLast = view;
             if (aDt > kSmall)
             {
                 m_ctrlYawRate = NormalizeAxis(delta) / aDt;
@@ -495,7 +499,8 @@ public:
                         s.pos.z = prevZ; // FPlane::PointPlaneProject onto the plane through PrevSample, normal up (l. 920-925)
                     s.pos.z -= 0.5f * aGravityCm * freeFall * freeFall;
                     // LineTraceSingle(sample + 150 up, sample) against the flat floor (l. 932)
-                    if (floor && s.pos.z <= floorZ && floorZ <= s.pos.z + kMaxObstacleHeight)
+                    // or a sample that crossed the floor in this step: a fast fall covers more than the trace between two samples
+                    if (floor && s.pos.z <= floorZ && floorZ <= std::max(s.pos.z + kMaxObstacleHeight, prevZ))
                     {
                         lastImpact = true;
                         s.pos.z = floorZ + kFloorCollisionsOffset; // l. 939

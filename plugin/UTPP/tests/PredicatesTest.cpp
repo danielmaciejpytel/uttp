@@ -179,12 +179,22 @@ int main()
         Trajectory n;
         n.Update(kDt, {}, {}, d, 980.0f, false, 0.0f);
         Check(!n.LandPredicted() && near(n.TimeToLand(), kDt + 1.5, 1e-5), "fall: no floor -> last sample time");
+        // fast fall: vz -2000, floor 450 cm below. The samples at 0.217 / 0.317 s are 423 / 649 cm down: the second one is more than the
+        // 150 cm trace below the floor, the step between them crossed it.
+        Trajectory f;
+        f.Update(kDt, {0, 0, -2000}, {}, d, 980.0f, true, -450.0f);
+        const double ttlf = (-2000.0 + std::sqrt(2000.0 * 2000.0 + 2.0 * g * 450.0)) / g;
+        Check(f.LandPredicted() && near(f.TimeToLand(), ttlf, 0.01) && near(f.Prediction(3).pos.z, -449.99, 1e-3) &&
+                  near(f.Prediction(15).pos.z, -449.99, 1e-3),
+              "fast fall: a step across the floor lands on it");
+        std::printf("fast fall ttl %.4f (expected %.4f)\n", f.TimeToLand(), ttlf);
     }
     // (4) MaxControllerYawRate: control yaw +5 deg per 1/60 s = 300 deg/s, Idle clamps to 100 -> 10 deg per 0.1 s step;
     // the acceleration rotates before each step (l. 451-458). Moving (0) -> no rotation.
     {
         MotionCmc c;
         const V3 acc{800, 0, 0};
+        const Derived d0 = MakeDerived(c, 1, 0, 1.0f, 0.0f, acc, false, false);
         auto run = [&](bool aOrient, GenerationData aGen, float aYawStep, float aActor) {
             const Derived d = MakeDerived(c, 1, 0, 1.0f, 0.0f, acc, aOrient, false);
             Trajectory t;
@@ -192,6 +202,16 @@ int main()
             t.Update(kDt, {}, acc, d, 0.0f, false, 0.0f, FacingInput{true, aActor, aYawStep, aGen});
             return t;
         };
+        // the first update after a reset has no previous view; the goal of a turn in place is not the view
+        Trajectory first;
+        first.Update(kDt, {}, acc, d0, 0.0f, false, 0.0f, FacingInput{true, 50.0f, 120.0f, kGenIdle});
+        Check(first.ControllerYawRate() == 0.0f, "yaw rate: none on the first update");
+        FacingInput goal{true, 50.0f, -60.0f, kGenIdle, true};
+        goal.viewYawDeg = 120.0f;
+        first.Update(kDt, {}, acc, d0, 0.0f, false, 0.0f, goal);
+        const float inTurn = first.ControllerYawRate();
+        first.Update(kDt, {}, acc, d0, 0.0f, false, 0.0f, FacingInput{true, 50.0f, 120.0f, kGenIdle});
+        Check(inTurn == 0.0f && first.ControllerYawRate() == 0.0f, "yaw rate: none when a turn in place begins or ends with the view still");
         const Trajectory si = run(false, kGenIdle, 5.0f, 50.0f);
         Check(near(si.ControllerYawRate(), 100, 1e-2), "yaw rate: idle clamp 100");
         Check(near(YawOf(si.Prediction(2).pos - si.Prediction(1).pos), 10, 1e-3), "yaw rate: acceleration rotated 10 deg");

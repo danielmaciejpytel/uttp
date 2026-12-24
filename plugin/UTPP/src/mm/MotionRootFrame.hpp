@@ -11,6 +11,13 @@
 
 namespace utpp::mm::rootframe
 {
+// A capsule step (speed x time of one feed) that no movement covers is a teleport. The speed is above every recorded one on foot (the
+// dash impulse peaks at 28 m/s) and the limit grows with the feed, so a dash at a low frame rate or a long frame in a sprint is movement.
+inline constexpr float kMaxCapsuleSpeed = 35.f; // m/s
+inline float TeleportStep(float dt)
+{
+    return std::fmax(.5f, std::isfinite(dt) ? kMaxCapsuleSpeed * dt : 0.f); // m
+}
 struct Inputs
 {
     float dt = 0,
@@ -44,6 +51,7 @@ struct Inputs
     // the bounded follow rate, never beyond aimLagHard (rad).
     bool aimAccumulate = false, aimSquareUp = false;
     float aimLagWorld = 0, aimLagMax = 0, aimLagHard = motionRoot::kAimLagHardDefault;
+    float teleportStep = .5f; // m, a longer capsule step in one feed reseeds the frame (the driver passes TeleportStep)
 };
 enum class Reseed
 {
@@ -179,7 +187,7 @@ class Processor
             p.m_reseed = Reseed::First;
         else if (in.dt > .25f)
             p.m_reseed = Reseed::Gap;
-        else if (in.teleport || displacement > .5)
+        else if (in.teleport || displacement > in.teleportStep)
             p.m_reseed = Reseed::Teleport;
         if (p.m_reseed != Reseed::None)
         {

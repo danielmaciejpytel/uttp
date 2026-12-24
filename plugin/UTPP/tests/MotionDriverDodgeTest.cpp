@@ -273,7 +273,8 @@ bool Session(int32_t aBody, const motiondriver::Paths& aPaths, const Db& aDb)
     return motiondriver::LoadedBody(lb) && lb == aBody && motiondriver::Reason() == mm::adapter::Fallback::None;
 }
 
-std::vector<Frame> Replay(const std::vector<Row>& aRows, const Db& aDb)
+// aVelocityDelta: the capsule step of a feed is velocity x time, as the host sends it, instead of the change of the position.
+std::vector<Frame> Replay(const std::vector<Row>& aRows, const Db& aDb, bool aVelocityDelta = false)
 {
     std::vector<Frame> out;
     out.reserve(aRows.size());
@@ -299,7 +300,8 @@ std::vector<Frame> Replay(const std::vector<Row>& aRows, const Db& aDb)
         if (prev)
         {
             const float yr = r.yaw * mm::integ::kDegToRad;
-            mm::integ::WorldToCharacter(r.cap[0] - prev->cap[0], r.cap[1] - prev->cap[1], yr, f.capsuleDeltaCurrent[0], f.capsuleDeltaCurrent[1]);
+            const float dx = aVelocityDelta ? r.v[0] * f.dt : r.cap[0] - prev->cap[0], dy = aVelocityDelta ? r.v[1] * f.dt : r.cap[1] - prev->cap[1];
+            mm::integ::WorldToCharacter(dx, dy, yr, f.capsuleDeltaCurrent[0], f.capsuleDeltaCurrent[1]);
             f.capsuleYawDelta = WrapDeg(r.yaw - prev->yaw) * mm::integ::kDegToRad;
         }
         prev = &r;
@@ -433,6 +435,8 @@ struct Metrics
         int32_t sector = -1;
     };
     std::vector<ClipReport> clipReports;
+    // per clip: how fast the drawn body falls behind the moving capsule over the hand-back blend (m/s, the worst feed)
+    std::vector<float> fallBack;
     size_t firstDodge = 0;
 };
 
@@ -734,6 +738,23 @@ Metrics Analyse(const std::string& aTag, const std::vector<Frame>& aWith, const 
         m.offsetEnd = std::fmax(m.offsetEnd, std::hypot(aWith[exitEnd].offset[0], aWith[exitEnd].offset[1]));
         if (exitEnd < aBase.size())
             m.offsetEndBase = std::fmax(m.offsetEndBase, std::hypot(aBase[exitEnd].offset[0], aBase[exitEnd].offset[1]));
+        {
+            const auto lag = [&](const Frame& f) { // visual - capsule, world axes
+                std::array<float, 2> w{};
+                mm::math::Rot2(f.yawDeg * mm::integ::kDegToRad, f.offset[0], f.offset[1], w[0], w[1]);
+                return w;
+            };
+            float worst = 0.0f;
+            for (size_t i = e.end; i <= exitEnd; ++i)
+            {
+                const Frame& f = aWith[i];
+                if (f.speed < 1.0f)
+                    continue;
+                const auto a = lag(aWith[i - 1]), b = lag(f);
+                worst = std::fmax(worst, -((b[0] - a[0]) * f.vel[0] + (b[1] - a[1]) * f.vel[1]) / (f.speed * f.dt));
+            }
+            m.fallBack.push_back(worst);
+        }
         // planted-foot slide: world foot (capsule + visual frame + model) of the lower foot while both frames are below 12 cm
         const float slideBefore = m.slideCm;
         for (size_t i = e.start + 1; i <= exitEnd; ++i)
@@ -993,6 +1014,80 @@ GaitHops CountGaitHops(const std::vector<Frame>& aFrames, const Db& aDb)
     return g;
 }
 
+// What the driver takes for a teleport: it restarts the drawn root (offset exactly 0) and the motion search. A long feed of a sprint, a
+// 28 m/s dash at 30 Hz and a hole in the feeds are movement; a move by script (the position jumps, the velocity stays 0) is a teleport.
+// aRows: a recording that holds a feed without the stick and a running feed.
+void TeleportChecks(const std::string& aTag, const std::vector<Row>& aRows, const Db& aDb, const motiondriver::Paths& aPaths, int32_t aBody)
+{
+    const Row *stand = nullptr, *run = nullptr;
+    for (const Row& r : aRows)
+    {
+        const float speed = std::hypot(r.v[0], r.v[1]);
+        const bool ground = r.loco == mm::integ::kLocoStand && r.detail == 0; // no detailed state
+        if (!stand && ground && !r.haveTgt)
+            stand = &r;
+        if (!run && ground && speed > 3.3f && r.haveTgt)
+            run = &r;
+    }
+    Check(stand && run, aTag + " teleport: a feed without the stick and a running feed in the recording");
+    if (!stand || !run)
+        return;
+    std::vector<Row> rows;
+    const auto hold = [&](const Row& aFrom, float aSpeed, float aDt, int aFeeds) {
+        for (int i = 0; i < aFeeds; ++i)
+        {
+            Row r = aFrom;
+            const float s = std::hypot(r.v[0], r.v[1]), k = s > 0.0f ? aSpeed / s : 0.0f;
+            r.v[0] *= k;
+            r.v[1] *= k;
+            r.v[2] = 0.0f;
+            r.dt = aDt;
+            r.t = rows.empty() ? 0.0f : rows.back().t + aDt;
+            for (int c = 0; c < 2; ++c)
+                r.cap[c] = rows.empty() ? 0.0f : rows.back().cap[c] + r.v[c] * aDt;
+            r.cap[2] = 0.0f;
+            rows.push_back(r);
+        }
+        return rows.size() - 1;
+    };
+    const auto reset = [](const Frame& f) { return f.offset[0] == 0.0f && f.offset[1] == 0.0f; };
+    const auto offsetText = [](const Frame& f) { return F("offset %.1f %.1f cm, %.1f deg", f.offset[0] * 100.0f, f.offset[1] * 100.0f, f.offset[2] * 57.29578f); };
+    const float hz60 = 1.0f / 60.0f;
+    hold(*run, 5.0f, hz60, 60);
+    const size_t longFeed = hold(*run, 8.2f, 0.066f, 1);
+    hold(*run, 5.0f, 1.0f / 30.0f, 30);
+    const size_t dash = hold(*run, 28.0f, 1.0f / 30.0f, 4);
+    hold(*run, 5.0f, hz60, 60);
+    const size_t hole = rows.size();
+    hold(*run, 5.0f, hz60, 30);
+    for (size_t i = hole; i < rows.size(); ++i) // 0.6 s without feeds: the capsule went on
+        for (int c = 0; c < 2; ++c)
+            rows[i].cap[c] += rows[i].v[c] * 0.6f;
+    Check(Session(aBody, aPaths, aDb), aTag + " teleport: session (moving)");
+    const std::vector<Frame> moving = Replay(rows, aDb, true);
+    Check(!reset(moving[longFeed]), aTag + " teleport: a 66 ms feed at 8.2 m/s is movement", offsetText(moving[longFeed]));
+    bool kept = true;
+    for (size_t i = dash - 3; i <= dash; ++i)
+        kept = kept && !reset(moving[i]);
+    Check(kept, aTag + " teleport: a 28 m/s dash at 30 Hz is movement", offsetText(moving[dash]));
+    Check(!reset(moving[hole]), aTag + " teleport: a hole of 0.6 s in the feeds of a run is movement", offsetText(moving[hole]));
+
+    rows.clear();
+    hold(*stand, 0.0f, hz60, 60);
+    const size_t moved = rows.size();
+    hold(*stand, 0.0f, hz60, 60);
+    for (size_t i = moved; i < rows.size(); ++i)
+    {
+        rows[i].cap[0] += 18.7f;
+        rows[i].cap[1] -= 3.7f;
+        rows[i].yaw = rows[i].cam = WrapDeg(rows[i].yaw + 91.3f);
+    }
+    Check(Session(aBody, aPaths, aDb), aTag + " teleport: session (standing)");
+    const std::vector<Frame> script = Replay(rows, aDb, true);
+    Check(std::fabs(script[moved].offset[2]) < 0.02f && std::fabs(script.back().offset[2]) < 0.1f,
+          aTag + " teleport: moved and turned by script while standing, V is drawn along the new facing", offsetText(script.back()));
+}
+
 // UTPP_DODGE_DUMP=<folder>: one binary file <tag>_<variant>.bin per replay: int32 frames, int32 bones, then per frame 10 floats
 // (t, capsule x y z, yaw deg, visual offset x y yaw rad, clip shown, sector) and bones * 7 floats of the local pose.
 void Dump(const std::string& aTag, const char* aVariant, const std::vector<Frame>& aFrames, const Db& aDb)
@@ -1034,6 +1129,7 @@ bool SamePoses(const std::vector<Frame>& a, const std::vector<Frame>& b, size_t 
 int main(int argc, char** argv)
 {
     utpp::testdefaults::LegacyDriverDefaults(); // scenarios below were tuned with the earlier DLL startup values
+    const bool brief = std::getenv("UTPP_DODGE_BRIEF") != nullptr; // only the recorded rate and the teleport cases (while iterating)
     if (argc < 3)
     {
         std::printf("usage: utpp_motion_driver_dodge_test <data dir> <fixture dir>\n");
@@ -1134,6 +1230,18 @@ int main(int argc, char** argv)
                     "%.1f cm with, %.1f cm without; planted-foot slide %.1f cm; hand-back vs capsule stop max %.3f s\n",
                     tag.c_str(), m.offsetMax * 100.0f, m.offsetMaxBase * 100.0f, m.offsetEnd * 100.0f, m.offsetEndBase * 100.0f, m.slideCm,
                     m.stopLagMax);
+        {
+            // the stored clip pose has no root motion of its own: it moves with the capsule while the motion search blends back in
+            std::vector<float> fb = m.fallBack;
+            std::sort(fb.begin(), fb.end());
+            const float mid = fb.empty() ? 1.0e9f : fb[fb.size() / 2];
+            Check(mid <= 0.5f, tag + ": the drawn body does not fall behind the running capsule over the hand-back blend (median over the dodges <= 0.5 m/s)",
+                  F("median %.2f, worst %.2f m/s", mid, fb.empty() ? 0.0f : fb.back()));
+        }
+        TeleportChecks(tag, rows, db, with, rec.index);
+        if (brief)
+            continue;
+        Check(Session(rec.index, with, db), tag + ": session after the teleport cases");
         for (float hz : {30.0f, 60.0f, 120.0f})
         {
             const std::vector<Row> rs = Resample(rows, hz);

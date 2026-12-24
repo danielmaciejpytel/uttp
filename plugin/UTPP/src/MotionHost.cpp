@@ -5670,6 +5670,8 @@ void Feed(const FeedInput& aRawIn)
             // 0.6.2: lower body shown while masked; AIR HOLD stage (H4): released in the air (fast return to the capsule)
             if (motionf && motionf->providedRoot)
                 (void)g_offsetRoot.AdoptFrame(motionf->rootOffsetX, motionf->rootOffsetY, motionf->rootOffsetYaw);
+            else if (motionf && motionf->travFrame) // the montage is placed in the entity frame before this tick's requested turn: nothing to integrate
+                (void)g_offsetRoot.AdoptFrame(0.0f, 0.0f, -g_yawAhead);
             else
                 g_offsetRoot.Update(dt, capVel, yawStepDrawn, animVel, offYawRate, g_effGate == 0 && !g_airDec.releaseOffsetRoot);
             g_offsetRoot.Apply(pose);
@@ -5744,6 +5746,8 @@ void Feed(const FeedInput& aRawIn)
             {
                 if (frame->providedRoot)
                     (void)g_offsetRoot.AdoptFrame(frame->rootOffsetX, frame->rootOffsetY, frame->rootOffsetYaw);
+                else if (frame->travFrame) // the montage is placed in the entity frame before this tick's requested turn: nothing to integrate
+                    (void)g_offsetRoot.AdoptFrame(0.0f, 0.0f, -g_yawAhead);
                 else
                 {
                     const float cap[2] = {bodyscale::ToBody(cx, g_bodyScaleNow), bodyscale::ToBody(cy, g_bodyScaleNow)};

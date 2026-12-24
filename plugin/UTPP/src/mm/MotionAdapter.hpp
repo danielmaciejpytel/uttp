@@ -2229,6 +2229,7 @@ inline motion::ChooserState MapToChooserCore(const MotionFeed& f, const MapConfi
     facing.valid = true;
     facing.actorYawDeg = actorYaw;
     facing.controlYawDeg = controlYaw;
+    facing.viewYawDeg = controlYaw; // the turns in place below replace controlYawDeg by their goal
     facing.gen = motiontraj::SelectGenerationData(st.speed2D);
     // A stationary rendered body may lag the gameplay capsule while its feet
     // turn. Query that visible heading, then predict toward the held view even

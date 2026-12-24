@@ -113,6 +113,20 @@ int main()
     in.capsuleDeltaCurrent = {.501f, 0, 0};
     C("capsule displacement above half metre resets", p.Prepare(in, tele) && tele.Reseeded() == Reseed::Teleport);
     p.Commit(tele);
+    // the driver's limit follows the feed time: a 28 m/s dash at 30 Hz and a 66 ms feed of a sprint are movement, 1.5 m in one is not
+    for (const auto &[dt, speed] : {std::pair{1.f / 30, 28.f}, std::pair{.066f, 8.2f}, std::pair{1.f / 144, 28.f}})
+    {
+        in.dt = dt;
+        in.teleportStep = TeleportStep(dt);
+        in.capsuleDeltaCurrent = {0, speed * dt, 0};
+        C("a dash or a long feed of a sprint is no teleport", p.Prepare(in, tele) && tele.Reseeded() == Reseed::None);
+        in.capsuleDeltaCurrent = {0, TeleportStep(dt) + .01f, 0};
+        C("a step above the limit of the feed resets", p.Prepare(in, tele) && tele.Reseeded() == Reseed::Teleport);
+    }
+    C("teleport limit: half a metre for short and invalid feeds", TeleportStep(.01f) == .5f && TeleportStep(-1.f) == .5f &&
+                                                                      TeleportStep(std::numeric_limits<float>::quiet_NaN()) == .5f);
+    in.dt = .016f;
+    in.teleportStep = .5f;
     in.capsuleDeltaCurrent = {.01f, 0, 0};
     in.staticTailWeight = .2f;
     in.rootReliable = true;
