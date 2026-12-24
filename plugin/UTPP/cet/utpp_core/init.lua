@@ -96,6 +96,7 @@ M.PACK_FORCED = {
   game = {
     ["mm.enabled"] = false, ["mm.motionDriver"] = false, ["bodyturn.shooterMode"] = false, ["melee.fullBody"] = false,
     ["melee.aimTilt"] = false, ["mm.aimAtCrosshair"] = false, ["camera.idleOrbit"] = false, ["camera.followHoldOnFlip"] = false,
+    ["camera.aim.ownYaw"] = false, -- no body turn onto the camera's own aim yaw: the game turns V with its look, the camera follows it
   },
 }
 -- options that only work with the mod's animations: their menu text ends with PACK_NOTE (added when the option is registered)

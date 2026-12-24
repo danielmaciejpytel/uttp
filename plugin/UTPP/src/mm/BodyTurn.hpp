@@ -285,6 +285,8 @@ public:
             m_animRate = 0.0f;
     }
     float AnimRate() const { return m_animRate; }
+    // The turn starts from rest (the first command after a pause without commands).
+    void ClearRate() { m_rate = 0.0f; }
 
     // Next body yaw (rad, wrapped) from the current yaw towards aTarget over aDt. aFollow (5.3c): continuous-steering law
     // (spring + rate / acceleration limits) instead of the animation-led law; aFollow false = 0.3.4 bit for bit.

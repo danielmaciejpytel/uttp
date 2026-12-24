@@ -1371,6 +1371,14 @@ public func OnUpdate(timeDelta: Float, stateContext: ref<StateContext>, scriptIn
   UTPPFeedFromLocomotion(this.GetStateName(), timeDelta, scriptInterface, stateContext.GetBoolParameter(n"WalkToggled", true),
     UTPPPaceWalks(this.GetStateName(), stateContext, scriptInterface));
 }
+// SuperheroLandEvents (the ground slam landing) overrides OnUpdate without calling super.OnUpdate as well: without this feed
+// V stays frozen in the last falling pose until the recovery state.
+@wrapMethod(SuperheroLandEvents)
+public func OnUpdate(timeDelta: Float, stateContext: ref<StateContext>, scriptInterface: ref<StateGameScriptInterface>) -> Void {
+  wrappedMethod(timeDelta, stateContext, scriptInterface);
+  UTPPFeedFromLocomotion(this.GetStateName(), timeDelta, scriptInterface, stateContext.GetBoolParameter(n"WalkToggled", true),
+    UTPPPaceWalks(this.GetStateName(), stateContext, scriptInterface));
+}
 // Diagnostic: log every MM clip transition and a 1 Hz summary to the UTPP RED4ext log.
 public native func UTPPSetMMTrace(on: Bool) -> Void
 // Speed map game -> database (defaults 1.6, 3.85, 2.19, 5.46, 0.6, 1.4); matcher time scaled by |v|/|v_db|.

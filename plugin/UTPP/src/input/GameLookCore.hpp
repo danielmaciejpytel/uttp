@@ -55,7 +55,9 @@
 // graph that ignores the delta while the target moves), or (b) the read-back moved > kDivergeChurn deg beyond the target
 // motion in a window while |e| did not halve (positive feedback / wrong sign: the look spins, the error stays). Flicks
 // (fast target) restart the count; kDivergeCalm s below kDivergeDeg end it. A large error that rises once and then stays
-// (a clamp, the game pulling the look) does not trip. A trip turns the write off; the native re-arms it after
+// (the game pulling the look) does not trip. The yaw and pitch limits of the component clamp the wanted look before the
+// comparison (a mirror or a workspot closes the yaw limits: the look stops there and the camera direction beyond them is no
+// error of the loop). A trip turns the write off; the native re-arms it after
 // kTripCooldown s, up to kMaxTrips trips per game session (round 2: was off for the session after the first trip).
 #pragma once
 
@@ -472,6 +474,8 @@ struct Inputs
     float pitchInput = 0.0f;  // +0x430 (PitchInput, deg)
     float pitchMin = -80.0f;  // +0x3E0 (reflected pitchMin)
     float pitchMax = 80.0f;   // +0x3E4 (reflected pitchMax)
+    float yawMaxLeft = 180.0f;   // +0x3E8 (reflected yawMaxLeft, positive)
+    float yawMaxRight = -180.0f; // +0x3EC (reflected yawMaxRight, negative; both 0 = not set)
     bool headingLocked = false; // +0x3F6 (reflected headingLocked)
     float aheadYaw = 0.0f;    // entity yaw turn requested for this tick (deg; utpp_bodyturn adjustTransform; 0 = none)
     float dt = 0.0f;          // tick time (s; <= 0 / invalid = 1/60)
@@ -749,7 +753,10 @@ struct Controller
         const float aEff = aheadOrder == AheadOrder::After ? a0 : (aheadOrder == AheadOrder::Late ? a1 : 0.0f);
         out.aheadEff = aEff;
         // wanted YawInput / PitchInput of this tick (relative to the entity after the turn expected in this tick)
-        const float relYaw = Wrap180(aIn.targetYaw - aIn.entityYaw - aEff);
+        float relYaw = Wrap180(aIn.targetYaw - aIn.entityYaw - aEff);
+        const float yl = aIn.yawMaxLeft, yr = aIn.yawMaxRight;
+        if (Finite(yl) && Finite(yr) && yr < yl && yl - yr < 359.0f && (relYaw > yl || relYaw < yr))
+            relYaw = std::fabs(Wrap180(relYaw - yl)) <= std::fabs(Wrap180(relYaw - yr)) ? yl : yr; // the nearer limit
         float relPitch = aIn.targetPitch;
         if (aIn.pitchMin <= aIn.pitchMax)
             relPitch = relPitch < aIn.pitchMin ? aIn.pitchMin : (relPitch > aIn.pitchMax ? aIn.pitchMax : relPitch);
@@ -931,6 +938,16 @@ inline bool EdgeZeroWanted(double aExitAge, double aEdgeAge)
         aExitAge >= static_cast<double>(kExitZeroDelay) && aExitAge <= static_cast<double>(kExitMaxSeconds);
     const bool edgeOn = aEdgeAge >= 0.0 && aEdgeAge <= static_cast<double>(kEdgeZeroSeconds);
     return exitOn || edgeOn;
+}
+
+// The exit phase counts game time: the locomotion feed (every frame of the exit) stops while the game is paused (menu, photo
+// mode), so the exit start moves forward by a gap between two feeds. ns of one monotonic clock; 0 = no exit start / no feed yet.
+constexpr int64_t kFeedGapNs = 250'000'000;
+inline int64_t ExitStartAfterGap(int64_t aExitAt, int64_t aPrevFeed, int64_t aNow)
+{
+    if (aExitAt == 0 || aPrevFeed == 0 || aNow - aPrevFeed <= kFeedGapNs)
+        return aExitAt;
+    return aExitAt + (aNow - (aPrevFeed > aExitAt ? aPrevFeed : aExitAt));
 }
 
 // Exit start (reds): zeroing only when UTPP shows third person and the ride's vehicle camera is not first person
@@ -1153,9 +1170,11 @@ struct TravLook
     }
 };
 
-// RotateZeroGate with the traversal hold: the player's component only.
-inline bool RotateZeroGate(bool aPlayerComp, double aExitAge, double aEdgeAge, bool aTravHold)
+// RotateZeroGate with the traversal hold and with aOwnHeading: the look write is live and UTPP Locomotion steers V's heading.
+// YawInput is then the camera offset the write put there, not a turn of V the player asked for; an unlock of the heading (the
+// end of a slide applies an unlocked camera set) would swing V onto the camera direction. The player's component only.
+inline bool RotateZeroGate(bool aPlayerComp, double aExitAge, double aEdgeAge, bool aTravHold, bool aOwnHeading = false)
 {
-    return RotateZeroGate(aPlayerComp, aExitAge, aEdgeAge) || (aPlayerComp && aTravHold);
+    return RotateZeroGate(aPlayerComp, aExitAge, aEdgeAge) || (aPlayerComp && (aTravHold || aOwnHeading));
 }
 } // namespace utpp::gamelook

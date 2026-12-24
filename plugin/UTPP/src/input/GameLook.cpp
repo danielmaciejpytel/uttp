@@ -24,9 +24,10 @@
 //     graph variables PitchInput / PitchRef / YawInput / YawRef; when they exist, the rubber band FUN_1404e12f0 (params
 //     +0x444..+0x460, limits +0x3E8 / +0x3EC / +0x3E0 / +0x3E4) returns the multiplier (+0xC4 / +0xC8) and a delta that
 //     REPLACES deltaYaw / deltaPitch when it is non-zero; yawMultiplier * delta + YawInput is clamped to the yaw limits.
-//     FUN_1404e1638 writes resetYawSpeed / resetPitchSpeed (+0x78 / +0x7C) before the apply (non-zero only with external
-//     input). Which of these (or a graph-side blend) overrides the look while adjustTransform turns V is not known: the
-//     status counters featRepl / resetTicks / overrideTicks and rawErr show it in game.
+//     FUN_1404e1638 writes resetYawSpeed / resetPitchSpeed (+0x78 / +0x7C) before the apply (10 / 10 with external input,
+//     else 0). In game they are set in exactly the ticks in which an adjustTransform turn of V lands (extZeroed ==
+//     resetTicks == aheadUsed), the ticks whose look is pulled to V's heading and pitch 0 (tau ~0.1 s): a written tick
+//     clears them together with the external deltas.
 // Fix: detour FUN_1404e0d88. While a target is set (UTPPSetGameLook, game thread, expires after 0.25 s) and the heading is
 // locked, the yaw / pitch delta of the player's FPP camera component is replaced by the delta that brings YawInput /
 // PitchInput to (targetYaw - entityYaw, targetPitch) (0.6.5b: feed-forward + low-gain feedback, stable for a graph delay
@@ -41,7 +42,7 @@
 // ticks for the controller (the game overrides the FPP look while adjustTransform turns V: log 01:05 / 01:25).
 // Round 2 diagnostics (read only, after the game's apply): the feature delta / multipliers the graph integrates (fed back to
 // the controller's prediction: Controller::NoteApplied), how often the apply changed our delta (rubber band / yaw clamp),
-// resetYawSpeed / resetPitchSpeed (+0x78 / +0x7C, set by the input update FUN_1404e1638 before the apply) and the override
+// resetYawSpeed / resetPitchSpeed (+0x78 / +0x7C) as the input update set them (before the write cleared them) and the override
 // weight (+0xDC) - to identify the mechanism of the override in game. A trip turns the write off for kTripCooldown s, then
 // SetTarget re-arms it (at most kMaxTrips per game session; was: off for the session).
 // Install checks (fail closed): the code places of the selected layout (the apply prologue, its only call site in the per-tick
@@ -54,6 +55,9 @@
 // climb runs in third person the normal write pauses and the look is held along V (YawInput driven to 0, the
 // RotateEntityToCamera read zeroed), so the game does not turn V onto the camera direction; the write resumes as a first
 // write at the end. A per-frame trace of the traversal (mm.trace, throttled) shows the mechanism with the setting on or off.
+// The RotateEntityToCamera read is also zeroed while the look write is live and UTPP Locomotion steers V's heading
+// (RotateZeroGate aOwnHeading): a heading unlock in that state (slide end) does not swing V onto the camera direction. With
+// Locomotion off (aiming, body carry, workspots) the game's turn onto the look stays.
 // Runtime checks (per SetTarget): RTTI sizes / property offsets, the component of the player (GetFPPCameraComponent, owner
 // +0x50), the feature type at +0x360, the graph source at +0x380, and the raw entity yaw against GetWorldOrientation.
 
@@ -86,6 +90,7 @@
 #include "../GameBuild.hpp"
 #include "GameLook.hpp"
 #include "GameLookCore.hpp"
+#include "Locomotion.hpp"
 
 namespace utpp::gamelook
 {
@@ -331,6 +336,29 @@ bool SehReadFeature(const uint8_t* aComp, FeatRead* aOut)
     }
 }
 
+// resetYawSpeed / resetPitchSpeed of this tick -> 0 (a written tick, before the game's apply); aYaw / aPitch: the values the
+// input update had set (unchanged on a failure).
+bool SehClearReset(uint8_t* aComp, float* aYaw, float* aPitch)
+{
+    __try
+    {
+        uint8_t* feat = *reinterpret_cast<uint8_t**>(aComp + kOffFeature);
+        if (!feat)
+            return false;
+        float* yaw = reinterpret_cast<float*>(feat + kOffFeatResetYaw);
+        float* pitch = reinterpret_cast<float*>(feat + kOffFeatResetPitch);
+        *aYaw = *yaw;
+        *aPitch = *pitch;
+        *yaw = 0.0f;
+        *pitch = 0.0f;
+        return true;
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER)
+    {
+        return false;
+    }
+}
+
 // 0 ok, 1 owner != player, 2 no feature, 3 feature type, 4 no graph source, 5 no entity transform, -1 fault
 int SehCheckComp(uint8_t* aComp, void* aPlayer, uint64_t aFeatHash, float* aRawYaw)
 {
@@ -416,6 +444,8 @@ void DetourApply(void* aComp, float aDt, float aYaw, float aPitch, float aExtYaw
                     in.pitchInput = r.pitchIn;
                     in.pitchMin = r.pitchMin;
                     in.pitchMax = r.pitchMax;
+                    in.yawMaxLeft = r.yawMaxLeft;
+                    in.yawMaxRight = r.yawMaxRight;
                     in.headingLocked = r.locked;
                     // 0.6.5b: the entity turn requested for this tick (consumed; round 2: dropped when older than the
                     // target TTL - no write consumed it) and the tick time (divergence window)
@@ -525,6 +555,8 @@ void DetourApply(void* aComp, float aDt, float aYaw, float aPitch, float aExtYaw
     const bool travTrace = g_travTrace.load(std::memory_order_relaxed);
     if ((travHold || travTrace) && comp && aComp == comp)
     {
+        if (travHold) // turns announced during the hold are done: not the feed-forward of the first write after it
+            g_ahead.store(0.0f, std::memory_order_relaxed);
         if (!locked && !g_busy.test_and_set(std::memory_order_acquire))
             locked = true;
         if (locked)
@@ -589,6 +621,7 @@ void DetourApply(void* aComp, float aDt, float aYaw, float aPitch, float aExtYaw
             const double edgeAge = edgeArm != 0 ? static_cast<double>(now - edgeArm) * 1e-9 : -1.0;
             const bool inWindow = EdgeZeroWanted(exitAge, edgeAge);
             if (exitArm != 0 && exitAge > static_cast<double>(kExitMaxSeconds) &&
+                now - g_travFeedNs.load(std::memory_order_relaxed) <= kFeedGapNs && // after a pause OnFeed moves the start first
                 g_exitArmNs.compare_exchange_strong(exitArm, 0, std::memory_order_acq_rel))
                 g_exitExpired.fetch_add(1, std::memory_order_relaxed); // an exit that never reached the edge
             const int64_t age = now - (edgeArm != 0 ? edgeArm : exitArm); // since the arm of this window
@@ -641,6 +674,11 @@ void DetourApply(void* aComp, float aDt, float aYaw, float aPitch, float aExtYaw
             }
         }
     }
+    // the reset speeds belong to the external deltas the write replaced: left set, the graph pulls the look to V's heading and
+    // pitch 0 in every tick in which a turn of V lands. The hold and the vehicle edge want YawInput 0: untouched there.
+    float resetYaw = 0.0f, resetPitch = 0.0f;
+    if (wrote)
+        SehClearReset(static_cast<uint8_t*>(aComp), &resetYaw, &resetPitch);
     g_origApply(aComp, aDt, aYaw, aPitch, aExtYaw, aExtPitch);
     if (travWrote)
     {
@@ -677,8 +715,8 @@ void DetourApply(void* aComp, float aDt, float aYaw, float aPitch, float aExtYaw
             g_lastPitchMult.store(pm ? f.pitchMult : 1.0f, std::memory_order_relaxed);
             // round 2: what the graph integrates goes to the controller's prediction (override ticks)
             g_ctl.NoteApplied(f.yaw * (ym ? f.yawMult : 1.0f), f.pitch * (pm ? f.pitchMult : 1.0f));
-            // round 2 diagnostics: the game's apply changed our delta (rubber band return / yaw clamp), reset speeds and
-            // the override weight of this tick
+            // round 2 diagnostics: the game's apply changed our delta (rubber band return / yaw clamp), the reset speeds the
+            // write cleared and the override weight of this tick
             const float dy = std::fabs(f.yaw - wroteYaw), dp = std::fabs(f.pitch - wrotePitch);
             if (Finite(dy) && dy > 1e-3f)
             {
@@ -692,11 +730,11 @@ void DetourApply(void* aComp, float aDt, float aYaw, float aPitch, float aExtYaw
             }
             if (wroteOvr && ((Finite(dy) && dy > 1e-3f) || (Finite(dp) && dp > 1e-3f)))
                 g_featReplOvr.fetch_add(1, std::memory_order_relaxed);
-            if (f.resetYaw != 0.0f || f.resetPitch != 0.0f)
+            if (resetYaw != 0.0f || resetPitch != 0.0f)
             {
                 g_resetTicks.fetch_add(1, std::memory_order_relaxed);
-                g_lastResetYaw.store(f.resetYaw, std::memory_order_relaxed);
-                g_lastResetPitch.store(f.resetPitch, std::memory_order_relaxed);
+                g_lastResetYaw.store(resetYaw, std::memory_order_relaxed);
+                g_lastResetPitch.store(resetPitch, std::memory_order_relaxed);
             }
             if (f.ovr != 0.0f)
             {
@@ -735,7 +773,9 @@ __declspec(noinline) bool DetourLookVars(void* aComp, float* aOut)
     g_rotLastNs.store(now, std::memory_order_relaxed);
     bool zeroed = false;
     const bool travHold = TravHoldLive(); // traversal look hold (traversal.keepFacing)
-    if (!RotateZeroGate(playerComp, exitAge, edgeAge, travHold))
+    const bool ownHeading = playerComp && g_active.load(std::memory_order_acquire) &&
+                            now - g_stampNs.load(std::memory_order_relaxed) <= kTtlNs && locomotion::CurrentReasons() == 0;
+    if (!RotateZeroGate(playerComp, exitAge, edgeAge, travHold, ownHeading))
         g_rotPassed.fetch_add(1, std::memory_order_relaxed);
     else if (!RotateYawZeroable(yaw))
         g_rotNotValue.fetch_add(1, std::memory_order_relaxed);
@@ -943,7 +983,8 @@ void Install(const RED4ext::v1::Sdk* aSdk, RED4ext::v1::PluginHandle aHandle)
             g_targetLookVars = rt;
             g_rotHook.store(true, std::memory_order_release);
             LogInfo("UTPP gamelook: rotate-to-camera guard attached (look read @%p, caller RotateEntityToCamera @%p): the "
-                    "unmount turn of V onto the look is zeroed in the third-person vehicle exit only",
+                    "turn of V onto the look is zeroed in the third-person vehicle exit, in the traversal hold and while UTPP "
+                    "Locomotion steers V with the look write on",
                     static_cast<void*>(rt), reinterpret_cast<void*>(addr.rotateFn));
         }
         else
@@ -1360,7 +1401,11 @@ void OnFeed(bool aVehicleBit, bool aTpp, bool aTraversal, bool aTrace, float aEn
 {
     std::lock_guard lock(g_coldMutex);
     const int64_t now = NowNs();
-    g_travFeedNs.store(now, std::memory_order_relaxed);
+    const int64_t prevFeed = g_travFeedNs.exchange(now, std::memory_order_relaxed);
+    int64_t exitAt = g_exitArmNs.load(std::memory_order_acquire);
+    const int64_t exitMoved = ExitStartAfterGap(exitAt, prevFeed, now); // a pause during the exit does not use up its time
+    if (exitMoved != exitAt)
+        g_exitArmNs.compare_exchange_strong(exitAt, exitMoved, std::memory_order_acq_rel);
     {
         // traversal look hold: opened by a traversal feed (unless a state enter opened it already), closed after the tail
         const TravEvent tev = g_travLook.Feed(g_travKeep.load(std::memory_order_relaxed), aTraversal, aTpp,

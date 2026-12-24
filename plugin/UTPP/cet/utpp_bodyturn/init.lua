@@ -1151,7 +1151,8 @@ function M.ExecStep(api, dt)
   elseif gsrc == "look" then
     gcam = cam
   end
-  if moving then gcam, gsrc = nil, "moving" end
+  -- a view that keeps its own yaw cannot be dragged by V: turning with her means the player turns it, at any speed
+  if moving then gcam, gsrc = nil, "moving" elseif independentView then gcam, gsrc = nil, "independent" end
   -- camera coupling guard: while the executor turns the body, a camera that turns by the same amount means the target
   -- (camera + stick) turns with the body -> V would spin. The body turn measured now is the step sent on the previous
   -- frame, so both per-frame thresholds scale with that frame's time (the same deg/s at any frame rate).
@@ -1534,6 +1535,7 @@ if type(registerForEvent) == "function" then
         hipFireForget()
         E.hipLeaseSent = nil -- new session: the lease flag is re-synced (false) by the first ExecStep with a player
         E.prevBody, E.prevCam, E.prevStep = nil, nil, 0
+        E.pausedUntil, E.trips, E.score = nil, 0, 0 -- a camera guard pause does not outlive a load
         E.strikeStart, E.strikeIdleSpeed = nil, nil -- no strike episode across a load (a held lock is released by the next ExecStep)
         E.freeStrikeAt = 0 -- new session: the free-strike switch is sent again with the first player
         W.dirty, W.sent = true, nil -- new session: the mask is sent again once the player exists

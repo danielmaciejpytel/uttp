@@ -3540,6 +3540,7 @@ for _, ownYaw in ipairs({ true, false }) do
         errEnd < 0.05, string.format("%.4f", errEnd))
   check(tag .. ": ViewIndependent false while aiming (only the free view counts, as on the world camera)",
         cam.ViewIndependent() == false)
+  check(tag .. ": LookSynced while aiming with the camera's own yaw (V's turn cannot drag it)", cam.LookSynced() == true)
   bt.exec.why = "deadband"
   W.yaw = cam.G.last.yaw -- the align ends with V on the camera direction (the mock steps above did not aim at it)
   frames(W, 0.3, 60, function() W.lwTick(0, 0) end)
@@ -3552,6 +3553,7 @@ for _, ownYaw in ipairs({ true, false }) do
     frames(W, 1 / 60, 60, function() W.lwTick(0, 0) end)
     if W.fpp.headingLocked then held = held + 1 end
   end
+  check(tag .. ": aim released: LookSynced false again", cam.LookSynced() == false)
   check(tag .. ": aim released: lock held 1 frame (release flush), unlock turns V by < 0.01 deg (correction > 1 deg)",
         not cam.aim.on and held == 1 and #W.gl.sets - sets0 == 1 and W.unlocks - unl0 == 1 and W.unlockTurns - turns0 < 0.01
         and math.abs(CM.wrapDeg(look0 - yaw0)) > 1, string.format("held %d sets %d unlocks %d turn %.4f correction %.3f", held,
