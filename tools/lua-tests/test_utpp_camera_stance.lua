@@ -702,6 +702,11 @@ do
     if i > 150 then settled = settled and math.abs(with[i].arm - last.arm) < 1e-3 end
   end
   check("doorway: moves smoothly and then stays still", jump <= 0.12 and settled, jump)
+  local opened = run(ON, 60, stand, bath, function(i) foot(i) i.moving = false end)
+  local shift = 0
+  for i = 2, #opened do shift = math.max(shift, CM.dist(opened[i].world, opened[1].world)) end
+  check("doorway: a view that opens at full weight is in front of the passage from its first frame and stays there", opened[1].world.y > -2.2
+    and shift < 0.01, string.format("y %.2f, moved %.3f m", opened[1].world.y, shift))
   -- V walks off: the same view as without the rule, nothing left
   local function walkOff(t) return { x = 0, y = math.min(2.6, math.max(0, t - 2) * 1.9), z = 0 } end
   local gone, Sgone = run(ON, 300, walkOff, room(-2.2), foot)

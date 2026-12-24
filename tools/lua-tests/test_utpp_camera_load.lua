@@ -54,7 +54,7 @@ local function makeWorld(opts)
     return { X = { x = r.x, y = r.y, z = r.z, w = 0 }, Y = { x = f.x, y = f.y, z = f.z, w = 0 },
              Z = { x = u.x, y = u.y, z = u.z, w = 0 }, W = { x = pos.x, y = pos.y, z = pos.z, w = 1 } }
   end
-  function utpp:Activate(b, audio) self.activations = self.activations + 1; W.active = "utpp" end
+  function utpp:Activate(b, audio) self.activations = self.activations + 1; self.audio = audio; W.active = "utpp" end
   function utpp:Deactivate() self.deactivations = self.deactivations + 1; if W.active == "utpp" then W.active = "none" end end
   function utpp:SetLocalTransform(p, q) self.lp = CM.v3(p.x, p.y, p.z); self.lq = CM.q(q.i, q.j, q.k, q.r); self.writes = self.writes + 1 end
   function utpp:SetLocalPosition(p) self.lp = CM.v3(p.x, p.y, p.z) end
@@ -67,7 +67,7 @@ local function makeWorld(opts)
   function utpp:IsEnabled() return true end
   local fpp = { headingLocked = false, activations = 0, lockedEver = false }
   W.fpp = fpp
-  function fpp:Activate() self.activations = self.activations + 1; W.active = "fpp" end
+  function fpp:Activate(b, audio) self.activations = self.activations + 1; self.audio = audio; W.active = "fpp" end
   function fpp:Deactivate() end
   -- 2026-10-12 round 3: W.look = the game's look yaw when it differs from V's yaw (S: game look sync), nil = V's yaw
   function fpp:GetLocalToWorld() return rowsMatrix(eye(), CM.qFromYawPitch(W.look or W.yaw, W.fppPitch)) end
@@ -681,6 +681,117 @@ do
   withEnv(W, function() cam.QuickFpp(true) end)
   check("F: quick FPP forwarded to utpp_perspective", st.quick == true)
   check("F: no errors", cam.stats.errors == 0 and count(W.lines, "update error") == 0)
+  os.remove(settingsFile)
+end
+
+-- ================================================================ F2) third person opens with a cut ("instant" decision) and behind V's back
+do
+  local W = makeWorld()
+  W.psm.LocomotionDetailed = 1
+  W.sens = { FPP_MouseX = 10, FPP_MouseY = 10 }
+  loadCore(W)
+  local st = { tpp = false, style = "instant" }
+  local persp = {
+    Desired = function() return { tpp = st.tpp, perspective = st.tpp and "TPP" or "FPP", style = st.style, reason = "test" } end,
+    Mode = function() return "active" end, ToggleUser = function() return true end, SetQuickFpp = function(d) return d end,
+  }
+  local baseGetMod = W.env.GetMod
+  W.env.GetMod = function(n) if n == "utpp_perspective" then return persp end return baseGetMod(n) end
+  local cam = loadCamera(W)
+  withEnv(W, function() W.handlers.onInit() end)
+  local hides = 0
+  cam.headGuardValue = function(v) if v == cam.INSIDE_HIDE.insideValue then hides = hides + 1 end return true, "mock" end
+  frames(W, 2.0)
+  -- enter from a new look direction of V; returns the frames shown: arm / full length, angle to V's back, pitch, FOV
+  local function enter(fps, secs)
+    local seen = {}
+    st.tpp = true
+    for _ = 1, math.floor(secs * fps + 0.5) do
+      frames(W, 1 / fps, fps)
+      if W.active == "utpp" then
+        local _, q = W.utppWorld()
+        local y, p = CM.yawPitchFromForward(CM.qrot(q, CM.v3(0, 1, 0)))
+        local r = cam.G.last
+        seen[#seen + 1] = { arm = r.arm / r.fullLen, len = r.fullLen, off = math.abs(CM.wrapDeg(y - W.yaw)), pitch = p, fov = W.utpp.fov }
+      end
+    end
+    return seen
+  end
+  for _, fps in ipairs({ 30, 60, 144 }) do
+    st.style = "instant"
+    local seen = enter(fps, 1.0)
+    local a, z = seen[1], seen[#seen]
+    check(string.format("F2: 'instant' decision (%d fps): the first camera frame has the full boom, view and FOV of the last one", fps),
+          a ~= nil and math.abs(a.len * a.arm - z.len * z.arm) < 1e-3 and a.off < 0.01 and math.abs(a.fov - z.fov) < 0.01,
+          a and string.format("%.2f / %.2f m, off %.1f, fov %.1f / %.1f", a.len * a.arm, z.len * z.arm, a.off, a.fov, z.fov))
+    -- look aside in third person, go to first person, turn round, come back
+    frames(W, 0.4, fps, function() action(W, "CameraMouseX", -40 * 60 / fps); action(W, "CameraMouseY", 6 * 60 / fps) end)
+    for _, style in ipairs({ "instant", "blend" }) do
+      st.tpp, st.style = false, "instant"
+      frames(W, 0.4, fps)
+      W.yaw, W.fppPitch = W.yaw + 170, -12
+      frames(W, 0.4, fps)
+      st.style = style
+      seen = enter(fps, 1.2)
+      local worst, wp = 0, 0
+      for _, f in ipairs(seen) do worst = math.max(worst, f.off); wp = math.max(wp, math.abs(f.pitch + 12)) end
+      check(string.format("F2: V turned 170 deg in first person (%d fps, %s): the view opens behind her back and stays there", fps, style),
+            #seen > 0 and worst < 1 and wp < 1, string.format("off %.1f deg, pitch off %.1f deg", worst, wp))
+    end
+    st.tpp, st.style = false, "instant"
+    frames(W, 0.4, fps)
+  end
+  check("F2: a cut never switches the near-camera head hide on", hides == 0, hides)
+  -- a load while third person is wanted: the new session opens with a cut as well
+  st.style = "instant"
+  enter(60, 1.0)
+  W.player = false
+  frames(W, 0.2)
+  W.player = true
+  local seen = enter(60, 3.0)
+  check("F2: after a load the first camera frame has the full boom", #seen > 0
+        and math.abs(seen[1].len * seen[1].arm - seen[#seen].len * seen[#seen].arm) < 1e-3 and cam.T.state == "tpp",
+        #seen > 0 and seen[1].len * seen[1].arm)
+  check("F2: no errors", cam.stats.errors == 0 and count(W.lines, "update error") == 0, table.concat(W.lines, " | "))
+  os.remove(settingsFile)
+end
+
+-- ================================================================ F3) the look pitch check (own pitch fallback)
+do
+  local W = makeWorld()
+  W.psm.LocomotionDetailed = 1
+  local C = loadCore(W)
+  local cam = loadCamera(W)
+  withEnv(W, function() W.handlers.onInit() end)
+  frames(W, 2.0)
+  withEnv(W, function() cam.Toggle() end)
+  frames(W, 1.0)
+  W.speed = 2 -- (the camera follows V, no idle orbit)
+  frames(W, 1.0, 60, function() action(W, "CameraMouseY", 20) end)
+  check("F3: the mouse pushed against one end of the look range: the pitch still comes from the game", cam.cfg.pitchSource == "fpp"
+        and count(W.lines, "own pitch (camera.pitchSource=input)") == 0, cam.cfg.pitchSource)
+  frames(W, 1.0, 60, function() action(W, "CameraMouseY", -20) end)
+  check("F3: the pitch stands still in both directions: own pitch, logged once", cam.cfg.pitchSource == "input"
+        and count(W.lines, "own pitch (camera.pitchSource=input)") == 1, cam.cfg.pitchSource)
+  W.player = false
+  frames(W, 0.2)
+  W.player = true
+  frames(W, 0.2)
+  check("F3: a new session checks again", cam.cfg.pitchSource == "fpp", cam.cfg.pitchSource)
+  -- the audio listener: option off = the third-person camera does not take it, first person always has it
+  withEnv(W, function() C.Set("camera.audio", false) end)
+  frames(W, 3.0)
+  for _ = 1, 2 do -- (into third person with the option off, whatever the view was before)
+    withEnv(W, function() cam.Toggle() end)
+    frames(W, 1.0)
+    if W.active == "utpp" and W.utpp.audio == false then break end
+  end
+  local third = W.active == "utpp" and W.utpp.audio
+  W.fpp.audio = nil
+  withEnv(W, function() cam.Toggle() end)
+  frames(W, 1.0)
+  check("F3: audio listener at the camera off: first person still takes the listener back", third == false and W.active == "fpp"
+        and W.fpp.audio == true, tostring(third) .. " " .. tostring(W.fpp.audio))
   os.remove(settingsFile)
 end
 

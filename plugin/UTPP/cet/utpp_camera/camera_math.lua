@@ -461,6 +461,7 @@ CM.DEFAULTS = {
   aimBlendIn = 0.12, aimBlendOut = 0.20,
   aimSwapWall = 0.5, aimSwapHold = 0.3, -- m / s: shoulder-side wall within aimSwapWall for aimSwapHold s -> swap
   crouchPitchMax = 30, -- orbit look-up cap while crouched (camera under V otherwise)
+  crouchPitchRate = 60, -- deg/s: the cap moves to and from crouchPitchMax at this rate
   aimOwnYaw = true,     -- aim / unarmed zoom yaw = own camera yaw (V is turned onto it), not the game's look
   aimZoomFov = false,   -- no FOV zoom when aiming without a scope (the profile FOV stays)
   aimPitchMin = -85, aimPitchMax = 85, -- was -70/70 (camera and shot disagreed at the extremes; the partial boom below keeps the camera sane)  -- wider than the orbit range: the camera forward is the aim direction
@@ -568,6 +569,10 @@ CM.DEFAULTS = {
   ownPitchHold = 0.5, ownPitchGlideRate = 120, ownPitchVehMax = 3.0, ownPitchVehMargin = 5,
   vehReleasePitchMin = -25, vehReleasePitchMax = 5,
   vehFrameHeight = 1.4, vehFrameLow = -0.35, vehFrameHigh = 0.25, vehFrameRate = 120,
+  -- walls around a vehicle (M.VehClear): the poses shown during a hold are swept from V's pivot (player + vehFrameHeight) like the boom on foot.
+  -- vehWallRate m/s = the fastest pull-in towards V (faster than the pull-out moves, so a wall is followed exactly; 0 = no wall test),
+  -- vehWallReturn m/s = the fastest way back out (returnTime as on foot)
+  vehWallRate = 15, vehWallReturn = 6,
   -- jump-out hold (vh.exitHold; a car also once V was seen in flight, vh.airAt): the framing correction ramps with vehFrameAccel (deg/s^2, 0 = the plain vehFrameRate clamp) up to
   -- vehFrameEaseRate (deg/s) and eases into its target (VehicleCompose); a normal exit keeps the plain clamp bit for bit unless V's z jumps by more than vehLandVz m/s in one frame
   -- after the unmount (that sets vh.airAt too) AND her pivot then leaves the framing band: only then the eased path is used on a plain car exit
@@ -771,7 +776,7 @@ end
 -- limiter glides back instead of a jump)
 function CM.lookReset(L, bodyYaw, keepOut)
   L.yawOff, L.free, L.recovering, L.still, L.freeYaw, L.hold, L.hist = 0, false, false, 0, bodyYaw, 0, {}
-  L.sync, L.syncP = false, false
+  L.sync, L.syncP, L.capP = false, false, nil
   if not keepOut then L.out, L.vel = nil, 0 end
 end
 -- follow-mode limiter: shown yaw L.out towards target (deg/s capped, ease-in), the mouse part dyaw applied at once
@@ -977,8 +982,12 @@ function CM.lookStep(L, cfg, dt, dyaw, dpitch, env)
   local aw = clamp(env.aimW or (aim and 1 or 0), 0, 1)
   -- crouched, looking up put the camera on the ground under V (pivot 1.05 m, collision pulls
   -- the boom in) - the orbit look-up is capped lower while crouched (camera cfg crouchPitchMax)
-  local pMax = cfg.pitchMax
-  if env.crouch == true and cfg.crouchPitchMax then pMax = math.min(pMax, cfg.crouchPitchMax) end
+  local cap = cfg.pitchMax
+  if env.crouch == true and cfg.crouchPitchMax then cap = math.min(cap, cfg.crouchPitchMax) end
+  -- the cap itself moves at crouchPitchRate deg/s: a crouch / stand-up while looking up turns the view with the height blend, not in one frame
+  local capStep = (cfg.crouchPitchRate or 60) * math.max(dt or 0, 0)
+  L.capP = L.capP == nil and cap or (L.capP + clamp(cap - L.capP, -capStep, capStep))
+  local pMax = L.capP
   L.pitch = clamp(L.pitch, cfg.pitchMin + ((cfg.aimPitchMin or cfg.pitchMin) - cfg.pitchMin) * aw,
     pMax + ((cfg.aimPitchMax or pMax) - pMax) * aw)
   return CM.wrapDeg(L.out), L.pitch
@@ -1136,7 +1145,9 @@ end
 -- live profile (profile blend) mixed with the aim pose by the aim weight
 function CM.aimCompose(base, A, cfg, fov)
   if not A or A.w <= 0 then return base end
-  return CM.profileLerp(base, CM.aimProfile(base, cfg, fov), A.w)
+  local pose = CM.aimProfile(base, cfg, fov)
+  if (base.side or 0) < 0 then pose.side = -pose.side end -- a profile over the left shoulder aims over the left shoulder
+  return CM.profileLerp(base, pose, A.w)
 end
 -- shoulder auto-swap: hitCur = distance of the shoulder-side ray hit (nil = clear); a wall within aimSwapWall m for
 -- aimSwapHold s continuously -> swap, when the other side (other() -> distance | nil, asked only then) is clearer.
@@ -1287,6 +1298,7 @@ function CM.zoomUnarmedCompose(base, Z)
   if not Z or Z.w <= 0 or not Z.pose then return base end
   local zp = CM.blendCurrent(Z.pose)
   zp.sens = base.sens
+  if (base.side or 0) < 0 then zp.side = -zp.side end -- (as CM.aimCompose)
   return CM.profileLerp(base, zp, Z.w)
 end
 
@@ -2239,7 +2251,8 @@ end
 -- ================================================================ perspective state machine
 -- States: fpp -> rep_wait -> entering -> tpp -> leaving -> settle -> fpp. Weight w: 0 = camera in the eyes, 1 = boom.
 -- env: enabled (UTPP camera allowed), blocked (reason|nil: forces first person), cut (blocked reason wants a cut),
---      freeze (menu / photo mode: nothing changes), canEnter (component present), repReady (representation ready)
+--      freeze (menu / photo mode: nothing changes), canEnter (component present), repReady (representation ready),
+--      cutIn (third person opens with a cut: weight 1 from the first camera frame; not with an enter time of its own, T.enterOverride)
 -- Returns a list of commands: rep_on, cam_on, fpp_on, rep_off, cam_off (executed in this order by the adapter).
 function CM.newTransition(useRep)
   return { state = "fpp", w = 0, epoch = 0, want = false, quick = false, timer = 0, useRep = useRep ~= false,
@@ -2261,6 +2274,7 @@ function CM.trStep(T, cfg, dt, env)
   local blocked = (not env.enabled and "disabled") or env.blocked or (T.quick and "quick") or nil
   local cut = (not env.enabled) or env.cut or T.quick
   local wantTpp = T.want and not blocked
+  local open = T.instantEnter or (env.cutIn == true and T.enterOverride == nil)
   local s = T.state
   if s == "fpp" then
     T.w = 0
@@ -2271,7 +2285,7 @@ function CM.trStep(T, cfg, dt, env)
         T.state, T.timer = "rep_wait", 0
       else
         out[#out + 1] = "cam_on"
-        T.state = "entering"
+        T.state, T.w = open and "tpp" or "entering", open and 1 or 0
         T.enters = T.enters + 1
       end
     end
@@ -2282,12 +2296,12 @@ function CM.trStep(T, cfg, dt, env)
       T.state = "fpp"
     elseif env.repReady and T.timer >= cfg.repWait or T.timer >= cfg.repWaitMax then
       out[#out + 1] = "cam_on"
-      T.state = "entering"
+      T.state, T.w = open and "tpp" or "entering", open and 1 or 0
       T.enters = T.enters + 1
     end
   elseif s == "entering" or s == "tpp" or s == "leaving" then
     if wantTpp then
-      if T.instantEnter then T.w = 1 end
+      if open then T.w = 1 end
       T.w = math.min(1, T.w + dt / math.max(T.enterOverride or cfg.enterTime, 1e-3))
       T.state = (T.w >= 1) and "tpp" or "entering"
     elseif cut then
@@ -2310,6 +2324,7 @@ function CM.trStep(T, cfg, dt, env)
   if T.state == "tpp" then T.instantEnter = false end
   -- per-transition enter time (return from aiming) only for this entry
   if T.state == "tpp" or not T.want then T.enterOverride = nil end
+  if not T.want then T.keepOrbit = nil end
   T.blocked = blocked
   return out
 end
@@ -2635,8 +2650,9 @@ end
 -- aims, rides, falls) lets the limit go. off = the boom offset of the whole view, room = how far it is free, arm = the boom shown.
 -- One scan runs over several frames (two stations = four rays each) and is repeated when the view changed, else every
 -- doorwayRecheck s. S.dw = { i, best = widest width so far, sides = hits of the last places, at = passage found (m) | nil, cap, v, key,
--- wait } while in use.
-function CM.doorwayStep(S, cfg, dt, on, ray, pivot, off, room, arm)
+-- wait } while in use. now = true (the first frame of a view that opens with a cut): the whole scan runs in this frame and the limit is
+-- there at once, so the view does not open behind the passage and slide back through it.
+function CM.doorwayStep(S, cfg, dt, on, ray, pivot, off, room, arm, now)
   local st = S.dw
   if st == nil then
     if not on or ray == nil then return nil end
@@ -2655,7 +2671,7 @@ function CM.doorwayStep(S, cfg, dt, on, ray, pivot, off, room, arm)
       if st.i == 0 then st.key, st.wait = { pivot = pivot, off = off, room = room }, cfg.doorwayRecheck or 0.5 end
       local side, step = cfg.doorwaySide or 1.7, math.max(cfg.doorwayStep or 0.2, 0.05)
       local across = v3(-off.y / flat * side, off.x / flat * side, 0)
-      for _ = 1, 2 do
+      for _ = 1, now and 200 or 2 do
         local s = st.i * step
         if s > room then -- the whole boom seen without a passage
           st.i, st.best, st.at = 0, 0, nil
@@ -2692,7 +2708,7 @@ function CM.doorwayStep(S, cfg, dt, on, ray, pivot, off, room, arm)
       if not on then S.dw = nil end
       return nil
     end
-    st.cap, st.v = math.max(arm, want), 0 -- from the boom shown (no jump); a boom still growing just stops at the passage
+    st.cap, st.v = now and want or math.max(arm, want), 0 -- from the boom shown (no jump); a boom still growing just stops at the passage
   end
   st.cap, st.v = CM.smoothDamp(st.cap, want, st.v, cfg.doorwaySmooth or 0.25, dt)
   if want >= full - 1e-6 and st.cap >= math.min(full, math.max(room, arm)) - 0.01 then
@@ -2920,6 +2936,7 @@ function CM.solve(S, inp)
     -- doorway rule: V stands (or a scene holds her) and the boom would end behind a narrow passage. Scanned on the boom of the whole
     -- view, so that a blend into third person already knows the passage when it gets there
     local still = vel ~= nil and vel.x * vel.x + vel.y * vel.y < (cfg.doorwaySpeed or 0.5) ^ 2
+    local opens = S.dwStill == nil and ew >= 1 and inp.moving ~= true -- the first frame of a view shown at full weight, V stands
     if S.dwStill == nil then S.dwStill = cfg.doorwayStill or 0.3 -- the first frame of a view: standing until she is seen to move
     else S.dwStill = still and math.min(S.dwStill + dt, 10) or 0 end
     if cfg.doorway or S.dw ~= nil then
@@ -2927,7 +2944,7 @@ function CM.solve(S, inp)
         and not inp.followSnap and inp.colInRate == nil and S.dwStill >= (cfg.doorwayStill or 0.3)
       local k = ewB > 1e-3 and 1 / ewB or 1
       local cap = CM.doorwayStep(S, cfg, dt, on, inp.rayWalls or inp.raycast, pivot, CM.scale(off, k),
-        allowed < fullLen - 1e-6 and allowed or fullLen * k, arm)
+        allowed < fullLen - 1e-6 and allowed or fullLen * k, arm, opens)
       if cap ~= nil and cap < arm then arm, doorCap = cap, cap end
     end
   else

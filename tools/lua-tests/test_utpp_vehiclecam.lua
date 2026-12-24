@@ -983,6 +983,23 @@ runBlock(function() -- entry glide target: learned > class default, sanity rules
   check("glide: handGlide off -> nothing", g4.handMatch == nil and not g4.handGlideTried)
 end)
 
+runBlock(function() -- the time limit of the mount hold: counted from Driving once V drives, not while the vehicle state is still 0
+  local c = newOwn({})
+  local r = seq(c, { { n = 30, obs = FOOT }, { n = 318, obs = obsOf(4) }, { n = 54, obs = obsOf(1) }, { n = 120, obs = obsOf(1, { activePersp = 3 }) } })
+  local free = 0
+  for _, m in ipairs(r.cmds) do if m.op == "free" then free = free + 1 end end
+  check("slow entry (Driving after 5.3 s, vehicle TPP after 6.2 s): no timeout, handed over", free == 0 and nLines(r, "(timeout)") == 0
+    and keepPath(r) == "off>mount>ride", keepPath(r))
+  local c0 = newOwn({})
+  local r0 = seq(c0, { { n = 30, obs = FOOT }, { n = 600, obs = obsOf(0) }, { n = 150, acc = true, obs = obsOf(1) } })
+  check("seated in a loaded save, the vehicle state 0 for 10 s: hold and request survive", nLines(r0, "(timeout)") == 0
+    and keepPath(r0) == "off>mount>ride" and #r0.requests == 1, keepPath(r0))
+  local cL = newOwn({})
+  local rL = seq(cL, { { n = 30, obs = FOOT }, { n = 60 * 35, obs = obsOf(0) }, { n = 90, obs = obsOf(0) } })
+  check("the vehicle state stays 0: the hold still ends (30 s + keepTimeout)", nLines(rL, "keepTpp mount -> off (timeout)") == 1
+    and keepPath(rL) == "off>mount>off", keepPath(rL))
+end)
+
 runBlock(function() -- learning: a standing vehicle's stable camera outside the vehicle, behind it, not orbited, not closer than a stored pose
   local function learnCtrl()
     local c = newOwn({})
@@ -1008,40 +1025,44 @@ runBlock(function() -- learning: a standing vehicle's stable camera outside the 
     for _, l in ipairs(c.lines) do if string.find(l, needle, 1, true) then n = n + 1 end end
     return n
   end
-  local REST = { x = 0.01, y = -9.0, z = 2.5, yaw = 0, pitch = -9, fov = 69, src = "active camera" }
+  local REST = { x = 0.01, y = -9.0, z = 2.5, yaw = 0, pitch = -2, fov = 69, src = "active camera" }
   local c = learnCtrl()
   drive(c, function() return REST end, 0.5)
   local L = c.vehTppLearned["Vehicle.v_test_car|3"]
-  check("learn: a stable camera is stored once (record|perspective), pitch / FOV kept, logged", L and L.y == -9 and L.pitch == -9
+  check("learn: a stable camera is stored once (record|perspective), pitch / FOV kept, logged", L and L.y == -9 and L.pitch == -2
     and L.fov == 69 and lastLine(c, "vehicle TPP pose learned: Vehicle.v_test_car|3 TPPFar (0.01,-9.00,2.50)") == 1
     and (c.stats.vehTppLearns or 0) == 1)
   local c2 = learnCtrl()
-  drive(c2, function(_, t) return { x = 0, y = -9 + 0.4 * t, z = 2.5, yaw = 0, pitch = -9, fov = 69, src = "active camera" } end, 1.0)
+  drive(c2, function(_, t) return { x = 0, y = -9 + 0.4 * t, z = 2.5, yaw = 0, pitch = -2, fov = 69, src = "active camera" } end, 1.0)
   check("learn: a camera that is still moving (0.4 m/s) is not learned", next(c2.vehTppLearned) == nil)
   local c3 = learnCtrl()
   c3.vehSpeed = 3
   drive(c3, function() return REST end, 0.5)
   check("learn: a moving vehicle learns nothing", next(c3.vehTppLearned) == nil)
   local c4 = learnCtrl()
-  drive(c4, function() return { x = 3.2, y = -9.0, z = 2.5, yaw = 20, pitch = -9, fov = 69, src = "active camera" } end, 0.5)
+  drive(c4, function() return { x = 3.2, y = -9.0, z = 2.5, yaw = 20, pitch = -2, fov = 69, src = "active camera" } end, 0.5)
   check("learn: a camera orbited sideways (20 deg) is not stored, logged once", next(c4.vehTppLearned) == nil
     and lastLine(c4, "vehicle TPP pose not learned: Vehicle.v_test_car|3 TPPFar") == 1 and lastLine(c4, "orbited") == 1)
+  local c4t = learnCtrl()
+  drive(c4t, function() return { x = 0.01, y = -8.34, z = 3.27, yaw = 0, pitch = -7, fov = 69, src = "active camera" } end, 0.5)
+  check("learn: a camera tilted by the player (7 deg) is not stored, logged once", next(c4t.vehTppLearned) == nil
+    and lastLine(c4t, "tilted -7 deg") == 1)
   local c5 = learnCtrl()
   drive(c5, function() return { x = 0, y = -0.8, z = 1.6, yaw = 0, pitch = 0, fov = 80, src = "active camera" } end, 0.5)
   check("learn: a camera inside the vehicle (first person) is never read as a pose", next(c5.vehTppLearned) == nil)
   local c6 = learnCtrl()
-  c6.vehTppLearned["Vehicle.v_test_car|3"] = { x = 0, y = -9.0, z = 2.5, yaw = 0, pitch = -9, fov = 69, src = "learned" }
-  drive(c6, function() return { x = 0, y = -7.0, z = 2.4, yaw = 0, pitch = -9, fov = 69, src = "active camera" } end, 0.5)
+  c6.vehTppLearned["Vehicle.v_test_car|3"] = { x = 0, y = -9.0, z = 2.5, yaw = 0, pitch = -2, fov = 69, src = "learned" }
+  drive(c6, function() return { x = 0, y = -7.0, z = 2.4, yaw = 0, pitch = -2, fov = 69, src = "active camera" } end, 0.5)
   check("learn: a settled camera 2 m closer than the stored pose (collision) does not replace it",
     c6.vehTppLearned["Vehicle.v_test_car|3"].y == -9.0 and lastLine(c6, "collision?") == 1)
   local c7 = learnCtrl()
-  c7.vehTppLearned["Vehicle.v_test_car|3"] = { x = 0, y = -8.5, z = 2.5, yaw = 0, pitch = -9, fov = 69, src = "learned" }
-  drive(c7, function() return { x = 0, y = -9.0, z = 2.5, yaw = 0, pitch = -9, fov = 69, src = "active camera" } end, 0.5)
+  c7.vehTppLearned["Vehicle.v_test_car|3"] = { x = 0, y = -8.5, z = 2.5, yaw = 0, pitch = -2, fov = 69, src = "learned" }
+  drive(c7, function() return { x = 0, y = -9.0, z = 2.5, yaw = 0, pitch = -2, fov = 69, src = "active camera" } end, 0.5)
   check("learn: a farther reading refines the stored pose (0.5 m apart: not confirmed)",
     c7.vehTppLearned["Vehicle.v_test_car|3"].y == -9.0 and c7.vehTppLearned["Vehicle.v_test_car|3"].confirmed == false)
   check("learn: the first reading is unconfirmed", L.confirmed == false)
   local c7b = learnCtrl()
-  c7b.vehTppLearned["Vehicle.v_test_car|3"] = { x = 0, y = -8.9, z = 2.5, yaw = 0, pitch = -9, fov = 69, src = "learned", confirmed = false }
+  c7b.vehTppLearned["Vehicle.v_test_car|3"] = { x = 0, y = -8.9, z = 2.5, yaw = 0, pitch = -2, fov = 69, src = "learned", confirmed = false }
   drive(c7b, function() return REST end, 0.5)
   check("learn: a reading within 0.3 m of the stored one confirms it (logged)", c7b.vehTppLearned["Vehicle.v_test_car|3"].confirmed == true
     and lastLine(c7b, "confirmed by an earlier reading") == 1)
