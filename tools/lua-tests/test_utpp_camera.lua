@@ -1094,6 +1094,34 @@ do
   trRun(T, cfg, 60, 1.0, env, log)
   check("exit: fpp_on, rep_off, then cam_off one frame later", #log == 3 and log[1][1] == "fpp_on" and log[2][1] == "rep_off"
         and log[3][1] == "cam_off" and T.state == "fpp" and T.w == 0, #log)
+  -- a cut into third person: the full weight from the first camera frame (no frame inside the head), at any frame rate
+  for _, fps in ipairs({ 30, 60, 144 }) do
+    for _, rep in ipairs({ true, false }) do
+      local TC, first, state = CM.newTransition(rep), nil, nil
+      CM.trRequest(TC, true)
+      for _ = 1, fps do
+        for _, x in ipairs(CM.trStep(TC, cfg, 1 / fps, { enabled = true, canEnter = true, repReady = true, cutIn = true })) do
+          if x == "cam_on" then first, state = TC.w, TC.state end
+        end
+      end
+      check(string.format("cut into third person (%d fps, body %s): full weight on the first camera frame", fps, tostring(rep)),
+            first == 1 and state == "tpp" and TC.w == 1 and TC.enters == 1, tostring(first))
+    end
+  end
+  do -- the return from aiming keeps its own time also when the decision is a cut; the entry after it is a cut again
+    local cutEnv = { enabled = true, canEnter = true, repReady = true, cutIn = true }
+    local TA = CM.newTransition(false)
+    CM.trRequest(TA, true)
+    TA.enterOverride = 0.35
+    local n = 0
+    repeat CM.trStep(TA, cfg, 1 / 60, cutEnv); n = n + 1 until TA.state == "tpp" or n > 1000
+    CM.trRequest(TA, false)
+    trRun(TA, cfg, 60, 1.0, { enabled = true, canEnter = true, repReady = true, cut = true })
+    CM.trRequest(TA, true)
+    CM.trStep(TA, cfg, 1 / 60, cutEnv)
+    check("cut into third person: the aim return still takes 0.35 s, the next entry is a cut", math.abs(n / 60 - 0.35) <= 2 / 60 + 1e-9
+          and TA.state == "tpp" and TA.w == 1, string.format("%d frames, w %.2f", n, TA.w))
+  end
   -- frame-rate independence of the enter time
   local function enterTime(fps)
     local TT = CM.newTransition(false)
@@ -1396,6 +1424,11 @@ do
   local ph = CM.aimCompose(P2, A1, cfg, 42)
   check("aim compose: half weight = halfway between the profile and the aim pose",
         near(ph.distance, (P2.distance + 0.8) / 2) and near(ph.side, (P2.side + 0.45) / 2) and near(ph.fov, (P2.fov + 42) / 2))
+  local leftP = CM.copyProfile(P2)
+  leftP.side = -P2.side
+  local pl = CM.aimCompose(leftP, A1, cfg, 42)
+  check("aim compose: a profile over the left shoulder aims over the left shoulder", near(pl.side, -ph.side) and near(pl.distance, ph.distance)
+        and near(pl.height, ph.height), pl.side)
 
   -- full solver run with the aim state at 30 / 60 / 144 fps
   local function aimRun(fps, opts)
@@ -2415,6 +2448,19 @@ do
   envc.crouch = false
   for _ = 1, 60 do _, pc = CM.lookStep(Lc, cfg, 1 / 60, 0, 5, envc) end
   check("standing: orbit look-up keeps pitchMax 55", near(pc, 55, 1e-6), pc)
+  -- looking up at 50 deg, V crouches and stands up again: the view turns to the cap and back at a limited rate, no jump in one frame
+  for _, fps in ipairs({ 30, 60, 144 }) do
+    local L, last, step, low = CM.newLook(), nil, 0, 90
+    local e = { bodyYaw = 0, fppPitch = 50, moving = true, crouch = false }
+    for i = 1, 3 * fps do
+      e.crouch = i > 0.5 * fps and i <= 1.5 * fps
+      local _, pt = CM.lookStep(L, CM.config(), 1 / fps, 0, 0, e)
+      if last ~= nil then step = math.max(step, math.abs(pt - last)) end
+      last, low = pt, math.min(low, pt)
+    end
+    check(string.format("crouch while looking up (%d fps): at most 60 deg/s down to 30 deg, back at 50 deg after standing up", fps),
+      step <= 60 / fps + 1e-6 and near(low, 30, 1e-6) and near(last, 50, 1e-6), string.format("step %.2f low %.1f end %.1f", step, low, last))
+  end
 end
 
 -- ================================================================ 0.1.6 unarmed zoom (RMB with empty hands)
@@ -2516,6 +2562,9 @@ do
   local full = CM.zoomUnarmedCompose({ name = "P", distance = 2.1, height = 0.12, side = 0.5, fov = 56, sens = 1.3 }, Z)
   check("zoomUnarmed compose: step 1 pose at full weight (0.75 m, FOV 35.5), profile sensitivity kept",
         near(full.distance, 0.75) and near(full.fov, math.sqrt(45 * 28)) and near(full.sens, 1.3) and near(full.side, 0.45))
+  check("zoomUnarmed compose: a profile over the left shoulder zooms over the left shoulder, the right one is unchanged after it",
+        near(CM.zoomUnarmedCompose({ name = "P", distance = 2.1, height = 0.12, side = -0.5, fov = 56, sens = 1.3 }, Z).side, -0.45)
+        and near(CM.zoomUnarmedCompose({ name = "P", distance = 2.1, height = 0.12, side = 0.5, fov = 56, sens = 1.3 }, Z).side, 0.45))
   ev = CM.zoomUnarmedStep(Z, cfg, dt, true, "unarmed zoom", -1)
   check("zoomUnarmed step: wheel out -> step 0", #ev == 1 and ev[1].kind == "step" and ev[1].k == 0 and ev[1].dir == -1)
   ev = CM.zoomUnarmedStep(Z, cfg, dt, true, "unarmed zoom", -1)

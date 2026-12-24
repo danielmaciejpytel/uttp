@@ -630,7 +630,7 @@ function M.HoldForVehicle(on, why, mode, blendS)
     vh.held, vh.why, vh.since, vh.handed, vh.override, vh.release, vh.lastWant = true, why, vh.clock, false, nil, nil, nil
     vh.onFoot = false
     vh.frameOff, vh.frameLogged, vh.composeAt, vh.frameVel = 0, false, nil, nil
-    vh.hist, vh.basePitch, vh.dtEma = nil, nil, nil
+    vh.hist, vh.basePitch, vh.dtEma, vh.wall = nil, nil, nil, nil
     vh.airAt, vh.airZ, vh.landWait, vh.exitHold, vh.gov, vh.govTail = nil, nil, nil, false, nil, nil
     if M.S and M.S.col then M.S.col.press, M.S.col.inV = 0, 0 end -- a pull-in delay timer of an earlier hold does not carry over
     vh.holds = vh.holds + 1
@@ -647,7 +647,7 @@ function M.HoldForVehicle(on, why, mode, blendS)
   end
   local handed = vh.handed
   vh.held, vh.override, vh.release, vh.handed = false, nil, nil, false
-  vh.onFoot = false
+  vh.onFoot, vh.wall = false, nil
   -- The first aim after a vehicle hold blends in softer; own pitch for cfg.ownPitchHold s more
   vh.endedAt, vh.aimSoftAt, vh.frame, vh.frameOff, vh.frameLogged, vh.composeAt, vh.frameVel = vh.clock, vh.clock, nil, 0, false, nil, nil
   vh.quietAt = vh.clock -- as endedAt, but kept when the own-pitch phase ends (INSIDE_HIDE.vehicleQuiet, pose write diagnostic)
@@ -806,6 +806,7 @@ function M.TakeForVehicleExit(pos, yaw, pitch, blendS, why, fov)
   vh.override = { x = tonumber(pos.x) or 0, y = tonumber(pos.y) or 0, z = tonumber(pos.z) or 0, yaw = tonumber(yaw) or 0,
                   pitch = tonumber(pitch) or 0, fov = vehFov(fov) }
   vh.overrides = vh.overrides + 1
+  vh.wall = b <= 0 and { cut = true } or nil -- a cut shows its first pose on the free side of a wall at once
   local fromFpp = T.state == "fpp"
   T.state, T.w, T.want, T.last, T.timer = "tpp", 1, true, "vehicle exit take-over", 0
   T.epoch = T.epoch + 1
@@ -1050,11 +1051,75 @@ local function vehAirStep(vh, dt, clock)
   if vh.airZ ~= nil and dt > 1e-4 and fr.unmounted and math.abs(z - vh.airZ) / dt > (M.cfg.vehLandVz or 3) then vh.airAt = clock end
   vh.airZ = z
 end
+-- walls around a vehicle: a pose shown during a hold (pull-out, exit hold, chase, release) keeps the line from V to the camera free. The sweep is
+-- the on-foot camera's (CM.collisionRays / collisionLength), against static geometry and terrain only: V sits in a vehicle, whose body is no wall.
+-- The camera moves along the line to V, so its look and V's place in the frame stay. The shown distance (vh.wall.len, nil = nothing in the way:
+-- the pose as it is) comes in with at most cfg.vehWallRate m/s - a wall the camera moves into is followed exactly, something that steps between V
+-- and the camera makes a short glide instead of a cut - and eases back out. ppos = V's position. One step per clock value: a pose written later in
+-- the same frame repeats the step of that frame (near a wall with its own sweep, else it is held to the result).
+function M.VehClear(pos, ppos, clock)
+  local vh, cfg = M.vh, M.cfg
+  local rate = cfg.vehWallRate or 0
+  if pos == nil or ppos == nil or rate <= 0 or cfg.collision == false then return pos end
+  local pv = CM.v3(ppos.x, ppos.y, ppos.z + (cfg.vehFrameHeight or 1.4))
+  local dir, len = CM.norm(CM.sub(pos, pv))
+  if len < CM.clearance(cfg) then return pos end
+  local st = vh.wall or {}
+  vh.wall = st
+  local newFrame = st.at ~= clock
+  if newFrame or st.near then
+    if newFrame then
+      st.dt = st.at and math.max(0, clock - st.at) or 0
+      st.at, st.from = clock, st.len
+    else
+      st.len = st.from
+    end
+    local dt = st.dt
+    st.near = false
+    local ray = type(M.vehOps) == "table" and type(M.vehOps.wallRay) == "function" and M.vehOps.wallRay() or nil
+    local allowed = len
+    if ray then
+      local col = st.col or CM.newCollision()
+      st.col = col
+      if newFrame then col.clock = col.clock + dt end
+      local byaw, bpitch = CM.yawPitchFromForward(CM.scale(dir, -1))
+      -- (the rays end 0.4 m behind the camera: the pull-in starts from zero one margin before the wall, and a wall that comes near is known
+      -- before it matters: all rays of the sweep are on, the later poses of a frame have their own)
+      local rays = CM.collisionRays(pv, CM.add(pos, CM.scale(dir, 0.4)), byaw, bpitch, cfg.radius, CM.collisionPlan(col, cfg))
+      local hits, count = {}, 0
+      for i = 1, #rays do hits[i] = ray(rays[i].from, rays[i].to) end
+      allowed, count = CM.collisionLength(hits, #rays, len, cfg)
+      if count > 0 then col.lastHit, st.near = col.clock, true end
+    end
+    if newFrame then st.first, st.cut = st.cut, nil end
+    local cur = st.len or (st.first and allowed) or len
+    if allowed < cur then
+      cur = math.max(allowed, math.min(cur, len) - rate * dt)
+    else
+      cur = cur + math.min(CM.approach(cur, allowed, 3 / math.max(cfg.returnTime, 1e-3), dt) - cur, (cfg.vehWallReturn or rate) * dt)
+    end
+    st.len = (allowed < len or len - cur > 0.002) and cur or nil
+    if st.len ~= nil and len - st.len > 0.1 and not st.logged then
+      st.logged = true
+      M.Log(string.format("vehicle camera: a wall on the line from V - shown %.2f m from her instead of %.2f m", allowed, len))
+    end
+  end
+  if st.len == nil or len - st.len < 1e-4 then return pos end
+  return CM.add(pv, CM.scale(dir, st.len))
+end
 local vehComposeCore
 function M.VehicleCompose(res, clock)
   local pos, yaw, pitch, kind, fov = vehComposeCore(res, clock)
-  -- shown pose / orbit pivot history (two frames): the start velocity of a release (ReleaseToOrbit)
   local vh = M.vh
+  if pos == nil or kind == "orbit" then
+    vh.wall = nil -- (the orbit has its own collision)
+  else
+    pos = M.VehClear(pos, vh.frame and vh.frame.ppos, clock)
+    -- the last pose of the hold beside a wall: the orbit goes on from that distance (its boom eases out as after any obstacle)
+    local col = M.S and M.S.col
+    if kind == "release_end" and vh.wall and vh.wall.len and col and col.len then col.len = math.min(col.len, vh.wall.len) end
+  end
+  -- shown pose / orbit pivot history (two frames): the start velocity of a release (ReleaseToOrbit)
   if pos ~= nil then
     local h = vh.hist or {}
     vh.hist = h
@@ -1535,7 +1600,10 @@ end
 -- return from aiming: shorter entry blend for this transition and the orbit yaw behind V's back. bodyYaw nil =
 -- applied by the game adapter on its next frame (it knows the body yaw).
 function M.AimReturn(why, bodyYaw)
-  if not M.rt.aimReturn then return false end
+  if not M.rt.aimReturn then
+    M.T.keepOrbit = true -- this entry comes back to the orbit from before the aim
+    return false
+  end
   if bodyYaw == nil then M.aimReturnPending = why or "aim return"; return true end
   local T = M.T
   T.enterOverride = math.max(0, tonumber(M.rt.aimReturnBlend) or 0.35)
@@ -2330,7 +2398,7 @@ end
 -- ================================================================ game adapter (skipped by the offline math tests)
 if type(registerForEvent) == "function" then
   local G = { clock = 0, player = nil, playerKey = nil, comp = nil, fpp = nil, compState = "unknown", repOwned = false,
-              layout = nil, rayForm = nil, lockSet = false, present = 0, prevBodyYaw = nil, frozen = 0,
+              layout = nil, rayForm = nil, lockSet = false, present = 0, prevBodyYaw = nil, frozenUp = 0, frozenDn = 0,
               watch = 0, misses = 0, reactWindow = 0, reactCount = 0, diagUntil = -1, diagNext = 0, last = nil,
               sessionStarted = false, ls = CM.newLookSync(), lookUsed = false, lwState = "off" }
   M.G = G
@@ -2786,6 +2854,7 @@ if type(registerForEvent) == "function" then
   -- raycast: nearest hit distance over the collision groups (all of them, or the given ones); the CET return form of the out parameter
   -- is detected
   local WALLS = { "Static" }
+  local VEH_WALLS = { "Static", "Terrain" }
   local function makeRaycast(sqs, groups)
     return function(from, to)
       local dir, len = CM.norm(CM.sub(to, from))
@@ -3789,21 +3858,27 @@ if type(registerForEvent) == "function" then
       if o.fov then pcall(function() comp:SetFOV(o.fov) end) end -- optional override FOV
       -- the exit framing pitch (VehicleCompose) belongs to the written pose as well, else the release starts one step away
       local pitch = o.pitch + (M.vh.frameOff or 0)
-      if isWorld then -- world camera: the override is the world pose itself
-        local wq = CM.qFromYawPitch(o.yaw, pitch)
-        comp:SetLocalTransform(V4(o), Quaternion.new(wq.i, wq.j, wq.k, wq.r))
-        M.vh.last = { x = o.x, y = o.y, z = o.z, yaw = o.yaw, pitch = pitch, fov = o.fov }
-        return true
-      end
       local player = Game.GetPlayer()
       local pp = vec(player:GetWorldPosition())
+      local wp = M.VehClear(CM.v3(o.x, o.y, o.z), pp, M.vh.clock)
+      if isWorld then -- world camera: the override is the world pose itself
+        local wq = CM.qFromYawPitch(o.yaw, pitch)
+        comp:SetLocalTransform(V4(wp), Quaternion.new(wq.i, wq.j, wq.k, wq.r))
+        M.vh.last = { x = wp.x, y = wp.y, z = wp.z, yaw = o.yaw, pitch = pitch, fov = o.fov }
+        return true
+      end
       local okQ, pq = pcall(function() return player:GetWorldOrientation() end)
       local q = (okQ and pq) and CM.q(pq.i, pq.j, pq.k, pq.r) or
         CM.qFromYawPitch(CM.yawPitchFromForward(vec(player:GetWorldForward())) or 0, 0)
-      local lp, lq = CM.toLocal(pp, q, CM.v3(o.x, o.y, o.z), CM.qFromYawPitch(o.yaw, pitch))
+      local lp, lq = CM.toLocal(pp, q, wp, CM.qFromYawPitch(o.yaw, pitch))
       comp:SetLocalTransform(V4(lp), Quaternion.new(lq.i, lq.j, lq.k, lq.r))
-      M.vh.last = { x = o.x, y = o.y, z = o.z, yaw = o.yaw, pitch = pitch, fov = o.fov }
+      M.vh.last = { x = wp.x, y = wp.y, z = wp.z, yaw = o.yaw, pitch = pitch, fov = o.fov }
       return true
+    end,
+    -- ray of the wall test (M.VehClear): static geometry and terrain; nil = no spatial queries
+    wallRay = function()
+      local ok, sqs = pcall(function() return Game.GetSpatialQueriesSystem() end)
+      return (ok and sqs) and makeRaycast(sqs, VEH_WALLS) or nil
     end,
     -- the player is mounted on a vehicle (TakeForVehicleExit)
     mounted = function()
@@ -3937,7 +4012,7 @@ if type(registerForEvent) == "function" then
               tostring(gwhy)))
           end
         else
-          local ok, err = pcall(function() fpp:Activate(0, M.rt.audio) end)
+          local ok, err = pcall(function() fpp:Activate(0, true) end) -- (the audio listener always comes back to V's head)
           M.Log(string.format("exit epoch=%d (%s): camera.Activate %s", M.T.epoch, tostring(M.T.blocked or M.T.last),
             ok and "ok" or ("FAILED " .. tostring(err))))
         end
@@ -4010,6 +4085,10 @@ if type(registerForEvent) == "function" then
     G.lwState, G.lwSent, G.lwErr, G.lwPErr, G.lwTarget = "off", nil, nil, nil, nil
     G.lwRamp = nil
     G.lwp, G.lwpDist, G.lwpAt = nil, nil, nil -- parallax look target (crosshair point distance)
+    G.frozenUp, G.frozenDn, G.lastPitch = 0, 0, nil -- the look pitch of the new session is checked again
+    if G.pitchFallback then
+      M.cfg.pitchSource, G.pitchFallback = (M.core and M.core.Get and M.core.Get("camera.pitchSource")) or "fpp", nil
+    end
     G.lwPar, G.lwFlush = nil, nil -- parallax correction state, release flush frames
     wcForget("session reset: " .. tostring(why)) -- no game call (the world is going away)
     M.AimReset("session reset: " .. tostring(why))
@@ -4019,7 +4098,7 @@ if type(registerForEvent) == "function" then
     local vh = M.vh
     if vh.held then M.Log("vehicle hold dropped (session reset: " .. tostring(why) .. ")") end
     vh.held, vh.handed, vh.prio, vh.override, vh.release, vh.last, vh.pending = false, false, false, nil, nil, nil, nil
-    vh.onFoot = false
+    vh.onFoot, vh.wall = false, nil
     vh.endedAt, vh.aimSoftAt, vh.frame, vh.frameOff, vh.composeAt, vh.frameVel = nil, nil, nil, 0, nil, nil
     vh.quietAt = nil
     G.lwOffAt, G.ownPitchWhy, G.ownPitchLoud = nil, nil, false
@@ -4085,7 +4164,7 @@ if type(registerForEvent) == "function" then
     end
     if CM.trActive(M.T) or M.T.state == "settle" then
       pcall(function()
-        if G.fpp then G.fpp:Activate(0, M.rt.audio) end
+        if G.fpp then G.fpp:Activate(0, true) end
         if G.comp then G.comp:Deactivate(0, false) end
         M.FootIntent(false, "utpp_camera shutdown")
         if G.repOwned == "utpp_body" then pcall(M.bodyMod.SetTppBody, false, "utpp_camera shutdown")
@@ -4160,6 +4239,7 @@ if type(registerForEvent) == "function" then
       if not freeze and not M.gameMouse.read then M.ReadGameMouse() end
       -- blocked reasons (5N step 4 owns the full rule set; MVP: cuts that keep the game consistent)
       local blocked, cut = nil, true
+      local cutIn = false
       local P = M.Perspective()
       local vh = M.vh
       vh.clock = G.clock
@@ -4208,6 +4288,7 @@ if type(registerForEvent) == "function" then
           -- a mirror reflection showed V without a face for the whole visit; at the first frame (and with the head item put
           -- back at once) it is intact - checked in game at the apartment mirror, Male V, 2026-12-14
           cut = d.style == "instant" or d.style == "combat" or (not want and (d.rule == "scene" or d.rule == "mirror"))
+          cutIn = want and (d.style == "instant" or d.style == "combat")
         end
       end
       if G.present < 1.5 then blocked, cut = "loading", true
@@ -4407,7 +4488,7 @@ if type(registerForEvent) == "function" then
       -- state machine
       local camOK = comp ~= nil or wcomp ~= nil -- utppCamera or the world camera
       local env = { enabled = M.Enabled(), blocked = blocked, cut = cut, freeze = freeze, canEnter = camOK,
-                    repReady = true }
+                    repReady = true, cutIn = cutIn }
       if M.T.want and not camOK and M.T.state == "fpp" then M.LogOnce("nocomp", "TPP requested but utppCamera is missing") end
       local cmds = CM.trStep(M.T, M.cfg, dt, env)
       local active = CM.trActive(M.T) or M.T.state == "settle"
@@ -4444,13 +4525,14 @@ if type(registerForEvent) == "function" then
         -- written (its pitch is our own target then - no evidence about the game's mouse pitch)
         if M.cfg.pitchSource == "fpp" and view and M.T.state == "tpp" and not M.S.look.free and G.lwState ~= "on" then
           if G.lastPitch and math.abs(view.pitch - G.lastPitch) < 1e-3 and math.abs(IN.mouseY) > 0 then
-            G.frozen = G.frozen + math.abs(IN.mouseY)
-            if G.frozen > 300 then
-              M.cfg.pitchSource = "input"
+            -- (at the upper / lower end of the look range the pitch stands still in one direction only)
+            if IN.mouseY > 0 then G.frozenUp = G.frozenUp + IN.mouseY else G.frozenDn = G.frozenDn - IN.mouseY end
+            if G.frozenUp > 300 and G.frozenDn > 300 then
+              M.cfg.pitchSource, G.pitchFallback = "input", true
               M.Log("FPP camera pitch does not follow the mouse while utppCamera is active -> own pitch (camera.pitchSource=input)")
             end
           elseif G.lastPitch and math.abs(view.pitch - G.lastPitch) >= 1e-3 then
-            G.frozen = 0
+            G.frozenUp, G.frozenDn = 0, 0
           end
         end
         G.lastPitch = view and view.pitch or nil
@@ -4577,6 +4659,24 @@ if type(registerForEvent) == "function" then
         end
         G.vrN = G.updN
         local vaultIn = LOCK_GAME_DETAILED[det] == "vault" and not vh.held and not platIn
+        for _, c in ipairs(cmds) do
+          if c == "cam_on" and not vh.held then
+            local look = M.S.look
+            -- a cut shows the first solve at full weight: the boom, pivot and field of view of an earlier view must not glide into it
+            if M.T.w >= 1 then
+              M.S = CM.newSolver(M.cfg)
+              M.S.look = look
+            end
+            -- V has turned and looked around in first person: the view opens behind her back, not on the yaw and pitch from before
+            if not M.T.keepOrbit then
+              CM.lookReset(look, bodyYaw, false)
+              look.prevBody = nil
+              -- (an exit animation or a climb drives the game's look pitch)
+              if viewPitch and not (trav or afterHold or mountedFree) then look.pitch = viewPitch end
+            end
+            M.T.keepOrbit = nil
+          end
+        end
         res = CM.solve(M.S, {
           ragdoll = ragIn,
           dt = dt, playerPos = ppos, playerQ = playerQ, bodyYaw = bodyYaw,
@@ -4755,6 +4855,7 @@ if type(registerForEvent) == "function" then
         if A.on and M.cfg.aimAutoSwap and rayFn and res.pivot then
           local right = CM.qrot(CM.qFromYawPitch(res.yaw, 0), CM.v3(1, 0, 0))
           local sgn = (M.shoulder.target or 1) >= 0 and 1 or -1
+          if (p.side or 0) < 0 then sgn = -sgn end -- (a profile over the left shoulder)
           local len = M.cfg.aimSwapWall or 0.5
           local function cast(s) return rayFn(res.pivot, CM.add(res.pivot, CM.scale(right, s * len))) end
           local swap, d = CM.aimSwapStep(A.swap, M.cfg, dt, cast(sgn), function() return cast(-sgn) end)

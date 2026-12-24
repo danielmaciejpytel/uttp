@@ -224,7 +224,10 @@ local function makeWorld(opts)
   function mgr:GetPersistentPerspective() return W.v.persistent end
   function mgr:IsTPPActive() return W.v.active ~= 0 end
   local veh = {}
-  function veh:GetCameraManager() return mgr end
+  function veh:GetCameraManager()
+    if opts.mgrAt and W.t < opts.mgrAt then return nil end -- not there yet (a save loaded with V seated)
+    return mgr
+  end
   function veh:IsA(cls)
     if opts.isaFails then error("IsA failed") end -- the class cannot be read: neither car nor bike is known
     return W.v.bike and cls == "vehicleBikeBaseObject"
@@ -293,7 +296,7 @@ local function makeWorld(opts)
       return nil
     end,
     Game = {
-      GetPlayer = function() return player end,
+      GetPlayer = function() if W.noPlayer then return nil end return player end,
       GetCameraSystem = function() return camSys end,
       GetStaticEntitySystem = function() return ses end,
       GetSpatialQueriesSystem = function() return sqs end,
@@ -309,7 +312,7 @@ local function makeWorld(opts)
                  Get = function() return bb({}) end }
       end,
       GetPhotoModeSystem = function() return { IsPhotoModeActive = function() return false end } end,
-      GetSystemRequestsHandler = function() return { IsGamePaused = function() return false end } end,
+      GetSystemRequestsHandler = function() return { IsGamePaused = function() return W.paused == true end } end,
       GetMountedVehicle = function() return W.mounted and veh or nil end,
       GetMountingFacility = function()
         return { GetMountingInfoSingleWithObjects = function()
@@ -1717,19 +1720,20 @@ runBlock(function() -- E1: the entry glide to the measured vehicle camera: eased
 end)
 
 runBlock(function() -- E2: a wrong class default (stock mock camera (0,-6.8,2.6), 2.2 m from the default) is still smooth; learning fixes later rides
-  local W1, _, vc1, T1 = session({ rideMove = 0, ride = 4.0 })
+  local REST = { y = -6.8, z = 2.6, pitch = -1 } -- the settled vehicle camera is level
+  local W1, _, vc1, T1 = session({ rideMove = 0, ride = 4.0, far = REST })
   local hd = W1.deacts[1]
   local maxD, atD, maxA = continuity(W1, (hd and hd.t or 0) - 0.9, (hd and hd.t or 0) + 0.9)
   check("E2: wrong default (2.2 m off): the glide + 0.80 s residual blend stay <= 0.45 m / 5 deg per 50 ms",
     hd and math.abs(hd.b - 0.80) < 1e-6 and maxD <= 0.45 and maxA <= 5, string.format("%.3f m at %.2f, %.1f deg", maxD, atD or -1, maxA))
-  local lAt = firstAt(W1, "vehicle TPP pose learned: Vehicle.v_mock_car|3 TPPFar (0.00,-6.80,2.60) yaw=0 pitch=-12 fov=69")
+  local lAt = firstAt(W1, "vehicle TPP pose learned: Vehicle.v_mock_car|3 TPPFar (0.00,-6.80,2.60) yaw=0 pitch=-1 fov=69")
   check("E2: after the release the standing vehicle's settled camera is learned (record + perspective), error vs the default "
     .. "glide target logged", lAt ~= nil and hd and lAt >= hd.t + 0.80 + 0.1 and count(W1, "error vs the default glide target 2.2") == 1
     and count(W1, "vehicle TPP pose learned") == 1, dump(W1, { "learned", "glide" }))
   -- the next ride of the same session (same record / perspective) glides to the learned pose; unconfirmed = the 0.45 s residual
   local learned = vc1.ctrl.vehTppLearned
   check("E2: the first reading is stored unconfirmed", learned["Vehicle.v_mock_car|3"] and learned["Vehicle.v_mock_car|3"].confirmed == false)
-  local W2 = select(1, session({ rideMove = 0, ride = 4.0, before = function(_, _, v) v.ctrl.vehTppLearned = learned end }))
+  local W2 = select(1, session({ rideMove = 0, ride = 4.0, far = REST, before = function(_, _, v) v.ctrl.vehTppLearned = learned end }))
   local hd2 = W2.deacts[1]
   local g2 = firstAt(W2, "handover glide: learned target (0.00,-6.80,2.60)")
   local atH2 = recNear(W2, hd2 and hd2.t or 0)
@@ -1740,13 +1744,13 @@ runBlock(function() -- E2: a wrong class default (stock mock camera (0,-6.8,2.6)
     string.format("%.3f m, step %.3f m", CM.dist(atH2.pos, W2.vehToWorld(0, -6.8, 2.6)), maxD2))
   check("E2: the second ride's reading within 0.3 m confirms the pose (logged)", learned["Vehicle.v_mock_car|3"].confirmed == true
     and count(W2, "confirmed by an earlier reading") == 1)
-  local W3 = select(1, session({ rideMove = 0, ride = 4.0, before = function(_, _, v) v.ctrl.vehTppLearned = learned end }))
+  local W3 = select(1, session({ rideMove = 0, ride = 4.0, far = REST, before = function(_, _, v) v.ctrl.vehTppLearned = learned end }))
   local hd3 = W3.deacts[1]
   check("E2: the confirmed pose is handed over with the short residual blend Deactivate(0.20)", hd3 and math.abs(hd3.b - 0.20) < 1e-6
     and count(W3, "handover glide: learned target") == 1)
   -- a car that drives off right after the hand-over: nothing is learned until it stands again (the mock car moves 6 m/s from
   -- td + 0.8 to td + 3.5)
-  local Wm, _, _, Tm = session({})
+  local Wm, _, _, Tm = session({ far = REST })
   local lm = firstAt(Wm, "vehicle TPP pose learned")
   check("E2: a moving vehicle learns nothing; the pose is read only once it stands again", lm == nil or lm >= Tm.td + 3.5,
     tostring(lm))
@@ -1755,6 +1759,9 @@ runBlock(function() -- E2: a wrong class default (stock mock camera (0,-6.8,2.6)
   check("E2: a camera orbited sideways (20 deg) is not stored (logged), no learned pose",
     count(Wo, "vehicle TPP pose not learned: Vehicle.v_mock_car|3 TPPFar") == 1 and count(Wo, "orbited") == 1
     and count(Wo, "vehicle TPP pose learned") == 0, dump(Wo, { "learned" }))
+  local Wt = select(1, session({ rideMove = 0, ride = 4.0, far = { y = -8.3, z = 3.3, pitch = -7 } }))
+  check("E2: a camera tilted by the player is not stored (logged)", count(Wt, "vehicle TPP pose not learned: Vehicle.v_mock_car|3 TPPFar") == 1
+    and count(Wt, "tilted -7 deg") == 1 and count(Wt, "vehicle TPP pose learned") == 0, dump(Wt, { "learned" }))
   local Wi = select(1, session({ rideMove = 0, ride = 4.0, far = { y = -1.0, z = 2.0, pitch = -10 } }))
   check("E2: a camera inside the vehicle's radius (first-person-like) is never stored", count(Wi, "vehicle TPP pose learned") == 0)
 end)
@@ -2681,8 +2688,9 @@ runBlock(function()
       local c, v = load(w)
       for k, val in pairs(cam0 or {}) do c.cfg[k] = val end
       local sqs = {}
-      function sqs:SyncRaycastByCollisionGroup(from, to)
+      function sqs:SyncRaycastByCollisionGroup(from, to, group)
         local mt = w.t - tm
+        if group ~= "Vehicle" then return false, { position = { x = 0, y = 0, z = 0 } } end -- (a door of the car)
         if door and mt >= door[1] and mt <= door[2] then
           local dx, dy, dz = to.x - from.x, to.y - from.y, to.z - from.z
           local l = math.sqrt(dx * dx + dy * dy + dz * dz)
@@ -3177,9 +3185,9 @@ runBlock(function()
         for k, val in pairs(cc or {}) do c.cfg[k] = val end
         for k, val in pairs(vcc or {}) do v.ctrl.cfg[k] = val end
         local sqs = {}
-        function sqs:SyncRaycastByCollisionGroup(from, to)
+        function sqs:SyncRaycastByCollisionGroup(from, to, group)
           local mt = w.t - tm
-          if mt >= 0.10 then
+          if group == "Vehicle" and mt >= 0.10 then -- (the body of the car)
             local dx, dy, dz = to.x - from.x, to.y - from.y, to.z - from.z
             local l = math.sqrt(dx * dx + dy * dy + dz * dz)
             if l > 1.0 then return true, { position = { x = from.x + dx / l * 1.0, y = from.y + dy / l * 1.0, z = from.z + dz / l * 1.0 } } end
@@ -3420,9 +3428,9 @@ runBlock(function()
       for k, val in pairs(cc or {}) do c.cfg[k] = val end
       for k, val in pairs(o.vc or {}) do v.ctrl.cfg[k] = val end
       local sqs = {}
-      function sqs:SyncRaycastByCollisionGroup(from, to)
+      function sqs:SyncRaycastByCollisionGroup(from, to, group)
         local mt = w.t - tm
-        if mt >= (o.from or 0.10) then
+        if group == "Vehicle" and mt >= (o.from or 0.10) then -- (the body of the car)
           local dx, dy, dz = to.x - from.x, to.y - from.y, to.z - from.z
           local l = math.sqrt(dx * dx + dy * dy + dz * dz)
           local d = o.dist or 1.0
@@ -3783,10 +3791,10 @@ runBlock(function()
     local base = T.script
     local seat, out = CM.v3(-0.35, 0.25, -0.3), CM.v3(-1.30, -0.7, -0.48)
     local sqs = {} -- after the unmount every camera ray hits a surface 1.3 m from its start (the orbit boom of the log: 1.27 m)
-    function sqs:SyncRaycastByCollisionGroup(from, to)
+    function sqs:SyncRaycastByCollisionGroup(from, to, group)
       local dx, dy, dz = to.x - from.x, to.y - from.y, to.z - from.z
       local L = math.sqrt(dx * dx + dy * dy + dz * dz)
-      if W.t <= T.tu or L <= 1.3 then return false, { position = { x = 0, y = 0, z = 0 } } end
+      if group ~= "Vehicle" or W.t <= T.tu or L <= 1.3 then return false, { position = { x = 0, y = 0, z = 0 } } end
       local k = 1.3 / L
       return true, { position = { x = from.x + dx * k, y = from.y + dy * k, z = from.z + dz * k } }
     end
@@ -3855,6 +3863,173 @@ runBlock(function()
   end
   check("r13f control: a car still rolling at the unmount keeps the straight jump-out follow, bit for bit the path with exitFollowAroundAtRest = false",
     same and c1.rest == 0 and c1.fol == 1, string.format("same %s, rest %d, follows %d", tostring(same), c1.rest, c1.fol))
+end)
+
+-- ================================================================ walls behind a standing vehicle: the shown pose stays on V's side of them
+runBlock(function()
+  local WALL = -4.4 -- 2 m behind the rear of the mock car (world y; the pull-out / exit pose is 5.5 m behind the centre)
+  local function wallRun(o)
+    local keepFps, keepDt = FPS, DT
+    FPS, DT = o.fps or 60, 1 / (o.fps or 60)
+    local W, T
+    local ok, err = pcall(function()
+      W, _, _, T = session({ rideMove = 0, ride = 3.0, after = 3.0, bike = o.bike, tm = (o.fps or 60) < 60 and 12.0 or nil,
+        far = o.bike and { y = -2.6, z = 1.8, pitch = -2 } or { y = -4.0, z = 2.4, pitch = -2 },
+        before = function(w, cam)
+          if o.rate then cam.cfg.vehWallRate = o.rate end
+          local sqs = {}
+          function sqs:SyncRaycastByCollisionGroup(from, to, group)
+            if o.wall and group == "Static" and from.y > o.wall and to.y < o.wall and (o.from == nil or w.t >= o.from) then
+              local k = (from.y - o.wall) / (from.y - to.y)
+              return true, { position = { x = from.x + (to.x - from.x) * k, y = o.wall, z = from.z + (to.z - from.z) * k } }
+            end
+            return false, { position = { x = 0, y = 0, z = 0 } }
+          end
+          w.env.Game.GetSpatialQueriesSystem = function() return sqs end
+        end })
+    end)
+    FPS, DT = keepFps, keepDt
+    if not ok then error(err, 0) end
+    local r = { W = W, T = T, behind = 0, minY = 0, step = 0 }
+    for i = 2, #W.rec do
+      local a, b = W.rec[i - 1], W.rec[i]
+      if b.win == "utpp" and b.held then
+        r.minY = math.min(r.minY, b.pos.y)
+        if b.pos.y < (o.wall or -1e9) + 0.05 then r.behind = r.behind + 1 end
+        if a.win == "utpp" then r.step = math.max(r.step, CM.dist(a.pos, b.pos) * (1 / 60) / (b.t - a.t)) end
+      end
+    end
+    r.maxD, r.atD = 0, 0
+    for i = 1, #W.rec do -- camera move per 50 ms
+      local j = i + math.floor(0.05 * (o.fps or 60) + 0.5)
+      if W.rec[j] and W.rec[i].t >= T.tm - 0.5 then
+        local d = CM.dist(W.rec[i].pos, W.rec[j].pos) * 0.05 / (W.rec[j].t - W.rec[i].t)
+        if d > r.maxD then r.maxD, r.atD = d, W.rec[j].t end
+      end
+    end
+    return r
+  end
+  for _, fps in ipairs({ 30, 60, 144 }) do
+    local r, open = wallRun({ fps = fps, wall = WALL }), wallRun({ fps = fps })
+    check(string.format("wall 2 m behind a parked car, %d fps: entry, exit hold and release stay in front of it (nearest y %.2f, wall %.2f), no jump "
+      .. "(%.2f m per 50 ms, without the wall %.2f)", fps, r.minY, WALL, r.maxD, open.maxD), r.behind == 0 and r.minY < WALL + 0.8
+      and r.maxD <= 0.8 and r.maxD <= open.maxD + 0.15 and count(r.W, "vehicle camera: a wall") >= 2 and count(r.W, "FAILED") == 0,
+      string.format("%d frames behind, step %.3f m at %.2f s", r.behind, r.maxD, r.atD))
+  end
+  local bk = wallRun({ bike = true, wall = -3.2 })
+  check("wall behind a parked motorcycle: entry and exit stay in front of it, no jump", bk.behind == 0 and bk.maxD <= 0.8
+    and count(bk.W, "vehicle camera: a wall") >= 1, string.format("%d frames behind, y %.2f, %.3f m per 50 ms", bk.behind, bk.minY, bk.maxD))
+  local off = wallRun({ wall = WALL, rate = 0 })
+  check("wall test off (vehWallRate 0): the poses go behind the wall", off.behind > 60, off.behind)
+  -- nothing in the way: bit for bit the poses without the test
+  local a, b = wallRun({}), wallRun({ rate = 0 })
+  local same = #a.W.rec == #b.W.rec
+  for i = 1, #a.W.rec do if not same then break end
+    same = CM.dist(a.W.rec[i].pos, b.W.rec[i].pos) == 0 and CM.dist(a.W.rec[i].fwd, b.W.rec[i].fwd) == 0 end
+  check("no wall: the shown poses are bit for bit those without the wall test", same)
+  -- something that steps between V and the camera while the exit pose is held: a short glide, no cut
+  local late = wallRun({ wall = WALL, from = 13.2 }) -- (0.3 s before the unmount)
+  check("a wall that appears while the pose stands behind it: pulled in with at most 15 m/s, no cut", late.step <= 15 / 60 + 0.06 and late.step >= 0.2,
+    string.format("%.3f m per 60 fps frame", late.step))
+end)
+
+-- ================================================================ rides that do not start or end the plain way
+runBlock(function() -- the camera manager is missing on the first mounted frames (a save loaded with V seated): the class is known all the same
+  local Wb, _, vb, Tb = session({ bike = true, mgrAt = 7.4, rideMove = 0 })
+  local hd = Wb.deacts[1]
+  local p = hd and Wb.worldToVeh(recNear(Wb, hd.t - 2 * DT).pos) or CM.v3(0, 0, 0)
+  check("late camera manager, motorcycle: its own pull-out pose (3.6 m / 1.7 m), one failed read logged, the read goes on", hd ~= nil
+    and math.abs(p.y + 3.6) < 0.1 and math.abs(p.z - 1.7) < 0.1 and count(Wb, "GetCameraManager failed") == 1
+    and count(Wb, "motorcycle") >= 1 and Wb.reqs[1] ~= nil, string.format("(%.2f,%.2f,%.2f)", p.x, p.y, p.z))
+  local Wc = select(1, session({ mgrAt = 7.4, rideMove = 0 }))
+  check("late camera manager, car: the pull-out path has its keep-out box, the hand-over glide runs", count(Wc, "pull-out path: box") == 1
+    and count(Wc, "handover glide: default target") == 1 and count(Wc, "blend unread") == 0, dump(Wc, { "pull-out path", "handover" }))
+end)
+runBlock(function() -- the option switched off during the ride: the vehicle camera keeps the view
+  local W = makeWorld({ rideMove = 0 })
+  local cam, vc = load(W)
+  local T = timeline({ rideMove = 0, ride = 6.0 })
+  vc.SaveSettings = function() end
+  run(W, T.td + 3.5, T.script)
+  local wasRide, acts, fpp = vc.ctrl.keep, #W.acts, #W.fppActs
+  withEnv(W, function() vc.SetKeepTpp(false) end)
+  run(W, T.td + 5.0, T.script)
+  local other = 0
+  for _, r in ipairs(W.rec) do if r.t > T.td + 3.5 and r.win ~= "veh" then other = other + 1 end end
+  check("keep-TPP switched off while driving: the view stays with the vehicle camera, nothing is activated", wasRide == "ride" and other == 0
+    and #W.acts == acts and #W.fppActs == fpp and vc.ctrl.keep == "off" and cam.vh.held == false
+    and count(W, "ride ended (switched off)): view left to the game's vehicle camera") == 1,
+    string.format("%s, %d frames of another camera, %s", tostring(wasRide), other, dump(W, { "hold OFF" })))
+end)
+runBlock(function() -- the game paused for 10 s in the middle of the entry
+  local W = makeWorld({ rideMove = 0 })
+  local cam, vc = load(W)
+  local T = timeline({ rideMove = 0 })
+  run(W, T.tm + 1.0, T.script)
+  W.paused = true
+  run(W, T.tm + 11.0, function() end)
+  W.paused = false
+  local keep = vc.ctrl.keep
+  run(W, T.te + 10.0, function(w, t) T.script(w, t - 10.0) end)
+  local other = 0
+  local hd = W.deacts[1] or { t = 0 }
+  for _, r in ipairs(W.rec) do if r.t >= T.tm and r.t < hd.t and r.win ~= "utpp" then other = other + 1 end end
+  check("paused for 10 s during the entry: the hold goes on where it was, no first person", keep == "mount" and count(W, "(timeout)") == 0
+    and other == 0 and #W.fppActs == 0 and vc.ctrl.stats.ownHandovers == 1 and vc.ctrl.stats.ownExits == 1,
+    string.format("%s, %d frames, %s", tostring(keep), other, dump(W, { "timeout", "hold OFF" })))
+end)
+runBlock(function() -- a save loaded during a held ride whose first frame is mounted again
+  local W = makeWorld({ rideMove = 0, perspExitDelay = 0.4 })
+  local cam, vc = load(W)
+  local T = timeline({ rideMove = 0, ride = 6.0 })
+  run(W, T.td + 3.0, T.script)
+  local wasRide = vc.ctrl.keep
+  W.noPlayer = true
+  run(W, T.td + 3.5, T.script)
+  W.noPlayer = false
+  local rideAfter = vc.ctrl.keep
+  run(W, T.te, T.script)
+  local other = 0
+  for _, r in ipairs(W.rec) do if r.t >= T.tx + 0.1 and r.t < T.tu and r.win ~= "utpp" then other = other + 1 end end
+  check("a save loaded while driving: the old ride is over, the next exit has the third-person camera", wasRide == "ride" and rideAfter == "off"
+    and count(W, "vehicle exit take-over (") == 1 and other == 0 and count(W, "=FAILED not held") == 0,
+    string.format("%s > %s, %d frames of another camera, %s", tostring(wasRide), tostring(rideAfter), other, dump(W, { "take-over", "not held" })))
+end)
+runBlock(function() -- V gets back in before the exit camera is over: during its hold (0.3 s after the unmount) and during its release
+  local function again(gap, fps)
+    local keepFps, keepDt = FPS, DT
+    FPS, DT = fps, 1 / fps
+    local W, T, tm2
+    local ok, err = pcall(function()
+      W = makeWorld({ rideMove = 0 })
+      local _, vc = load(W)
+      vc.ctrl.cfg.pullStart = 0.3 -- (V is at the seat early: the second pull-out starts while the release of the first exit still runs)
+      T = timeline({ rideMove = 0, ride = 3.0, tm = fps < 60 and 12.0 or nil })
+      tm2 = T.tu + gap
+      run(W, tm2, T.script)
+      -- the second entry: the timeline of the first one from its mount on
+      run(W, tm2 + (T.tx - T.tm) - 0.5, function(w, t) T.script(w, t - tm2 + T.tm) end)
+    end)
+    FPS, DT = keepFps, keepDt
+    if not ok then error(err, 0) end
+    local r = { W = W, step = 0, other = 0, hand = nil }
+    for _, d in ipairs(W.deacts) do if d.t > tm2 then r.hand = r.hand or d.t end end
+    for i = 2, #W.rec do
+      local a, b = W.rec[i - 1], W.rec[i]
+      if b.t > tm2 + 2 / fps and b.t < (r.hand or 0) then
+        if b.win ~= "utpp" or not b.held then r.other = r.other + 1 end
+        r.step = math.max(r.step, math.max(0, CM.dist(a.pos, b.pos) - CM.dist(a.ppos, b.ppos)) * (1 / 60) / (b.t - a.t))
+      end
+    end
+    return r
+  end
+  for _, fps in ipairs({ 30, 60, 144 }) do
+    local h, rl = again(0.3, fps), again(0.75, fps)
+    check(string.format("mounted again during the exit hold, %d fps: held until the new hand-over, no jump", fps), h.hand ~= nil and h.other == 0
+      and h.step <= 0.3, string.format("%d frames not held, step %.3f m per 60 fps frame", h.other, h.step))
+    check(string.format("mounted again during the exit release, %d fps: the pull-out starts at the shown pose, no jump", fps), rl.hand ~= nil
+      and rl.other == 0 and rl.step <= 0.3, string.format("%d frames not held, step %.3f m per 60 fps frame", rl.other, rl.step))
+  end
 end)
 
 print(string.format("utpp vehicle path test: %d passed, %d failed", results.pass, results.fail))

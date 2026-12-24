@@ -276,6 +276,7 @@ M.DEFAULTS = {
   vehTppLearnStable = 0.2,        -- s: the active camera must stay within vehTppLearnTol this long
   vehTppLearnTol = 0.05,          -- m
   vehTppLearnAzimuth = 8,         -- deg: a camera orbited sideways by the player is not the rest pose
+  vehTppLearnPitch = 3,           -- deg: a camera tilted by the player is not the rest pose either (the settled camera reads pitch 0)
   vehTppLearnLookHeight = 1.05,   -- m above the vehicle origin: look-at point for an unread orientation (tweak lookAt z)
   -- (Columbus / Emperor / Turbo-R / Bratsk rides): the pitch of the
   -- class default and of every learned pose used to be computed to a look-at point 1.05 m above the vehicle origin (-8 ...
@@ -1072,7 +1073,7 @@ function M.NewController(cfg)
       c.phase, c.reason = "passive", "disabled"
       return nil
     end
-    if (clock - c.armedAt) > c.cfg.armWindow then finish("failed", "timeout"); return nil end
+    if (clock - math.max(c.armedAt, c.entryFrom or 0)) > c.cfg.armWindow then finish("failed", "timeout"); return nil end
     if vs == 2 or vs == 3 or vs == 5 or vs == 7 then
       finish("failed", "vehicle state " .. tostring(vs)); return nil
     end
@@ -1206,11 +1207,22 @@ function M.NewController(cfg)
       return false
     end
     c.keepReady = false -- one decision per ride
+    if c.exitPull ~= nil then
+      -- mounted again before the exit camera ended: its hold and release belong to the old ride. The release to the orbit starts now; the
+      -- vhold below finds it running and keeps the hold on while it blends out (left to its timer it ended the hold of the new ride)
+      if c.exitPull == "hold" then
+        camCmd("orbit", c.cfg.exitPullTime, "mounted again during the exit hold")
+        if c.exitFollow then c.cam.cmds[#c.cam.cmds].carry = true end
+      end
+      c.exitPull, c.pull, c.release = nil, 0, nil
+      c.cam.hold, c.cam.early, c.cam.holdUntil = nil, false, nil
+      endMatch("dropped (mounted again)")
+    end
     local late = (vs == 1 or vs == 6 or passChaseNow)
     c.keep, c.keepSince, c.keepReason = "mount", clock, ""
     c.handMatch, c.handMatchTried, c.rideFppSince, c.ownLast, c.unmountAt = nil, false, nil, nil, nil
     c.exitFollow, c.exitJump, c.vehSample, c.vehSpeed, c.exitJumpSpeed = nil, false, nil, nil, nil
-    c.joEpoch = nil
+    c.joEpoch, c.entryFrom = nil, nil
     c.handGate, c.wd, c.wdTrips, c.rideRetakes, c.wdFinal, c.forceRequest = nil, nil, 0, 0, false, nil
     c.handAt, c.handOwnPose, c.exitKeep = nil, nil, nil -- bike exit state
     c.pullWaited = nil -- mount pivot continuity
@@ -1583,6 +1595,9 @@ function M.NewController(cfg)
     local why = poseRejected(pose, nil)
     local az = math.deg(math.atan2(math.abs(pose.x), math.max(0.01, -pose.y)))
     if not why and az > (tonumber(c.cfg.vehTppLearnAzimuth) or 8) then why = string.format("orbited %.0f deg sideways", az) end
+    if not why and not pose.unsure and math.abs(tonumber(pose.pitch) or 0) > (tonumber(c.cfg.vehTppLearnPitch) or 3) then
+      why = string.format("tilted %.0f deg", pose.pitch)
+    end
     local fv = tonumber(pose.fov)
     if fv and (fv < 10 or fv > 120) then fv = nil end
     local pitch, how = pose.pitch or 0, tostring(pose.src)
@@ -1771,9 +1786,17 @@ function M.NewController(cfg)
         c.gamePersp = M.PERSP.FPP
       end
     elseif c.keep == "mount" then
+      -- keepTimeout limits an entry that does not reach Driving: once V drives it counts from there (the vehicle camera is on its way), and it
+      -- does not run while the vehicle state is still 0 (a save loaded with V seated, at most 30 s)
+      if vs == 0 and not c.sawDrive and clock - c.keepSince < 30 then c.entryFrom = clock end
+      local capFrom = math.max(c.keepSince, c.entryFrom or 0)
+      if vs == 1 or driverCombat(vs) then
+        if c.sawDrive then capFrom = math.max(capFrom, c.driveAt or 0)
+        elseif c.phase == "armed" then capFrom = clock end -- (first Driving frame: StepRide notes the time after this step)
+      end
       if (vs == 1 or driverCombat(vs)) and c.phase ~= "armed" and c.phaseEndAt ~= nil then c.TryHandGlide(clock, obs) end
       if passengerState(vs) then gameBlend = seatLeave(vs, obs)
-      elseif (clock - c.keepSince) > c.cfg.keepTimeout and not (c.handMatch ~= nil and c.handMatch.glide) then
+      elseif (clock - capFrom) > c.cfg.keepTimeout and not (c.handMatch ~= nil and c.handMatch.glide) then
         -- (an entry glide in progress is not cut by the cap: it ends within handGlideTime with the hand-over)
         c.keep, c.keepReason = "off", "timeout"
       elseif vs == 4 and c.sawDrive then startOwnExit(clock, "exit before the handover", false)
@@ -3248,8 +3271,7 @@ function M.SetForceTppOnEnter(on, viaCore)
 end
 -- Console / Native Settings: keep the third-person camera while entering vehicles (default true).
 function M.SetKeepTpp(on)
-  ctrl.cfg.keepTpp = on and true or false
-  if not ctrl.cfg.keepTpp then ctrl.keep = "off" end
+  ctrl.cfg.keepTpp = on and true or false -- a running hold ends in the next step (UpdateOwn), the way its phase ends
   pcall(M.SaveSettings)
   return ctrl.cfg.keepTpp
 end
@@ -3448,6 +3470,38 @@ if type(registerForEvent) == "function" then
       if num ~= nil then return num, "tonumber", raw end
       return nil, "unconverted", raw
     end
+    -- class, record and blend time belong to the vehicle itself: they are read on the first mounted frame, where the camera manager can still be
+    -- missing (a save loaded with V seated); read again for a moment when the vehicle does not answer yet
+    if not wiring.classDone then
+      wiring.classTries = (wiring.classTries or 0) + 1
+      -- vehicle camera blend (VehicleCameraManager_Record.cameraBlendTime via Vehicle_Record.CameraManagerParams)
+      local blendInfo = "?"
+      local okB, isBike = pcall(function() return veh:IsA("vehicleBikeBaseObject") end) -- exit match 2
+      ctrl.vehBike = (okB and isBike == true) or nil
+      -- positive car identification (the IsA read succeeded and said no); vehBike alone is nil for both a
+      -- car and an unread class (a motorcycle whose first camera read failed)
+      ctrl.vehCar = (okB and isBike == false) or nil
+      pcall(function() -- vehicle record: the key of the learned vehicle TPP camera poses
+        local key = TDBID.ToStringDEBUG(veh:GetRecordID())
+        if type(key) == "string" and key ~= "" then ctrl.vehRecKey = key end
+      end)
+      pcall(function()
+        local rec = veh:GetRecord():CameraManagerParams()
+        local id = rec:GetID()
+        local idStr = TDBID.ToStringDEBUG(id)
+        local cur = TweakDB:GetFlat(idStr .. ".cameraBlendTime")
+        blendInfo = string.format("%s.cameraBlendTime=%s", tostring(idStr), tostring(cur))
+        if type(cur) == "number" then ctrl.vehBlend = cur end -- mount handover fix
+        if string.find(tostring(idStr), "_2w_", 1, true) then ctrl.vehBike = true; ctrl.vehCar = nil end -- exit match 2 (fallback)
+        if ctrl.cfg.blendTime ~= nil and type(cur) == "number" and cur ~= ctrl.cfg.blendTime then
+          local okSet = TweakDB:SetFlat(idStr .. ".cameraBlendTime", ctrl.cfg.blendTime)
+          if okSet ~= false then ctrl.vehBlend = ctrl.cfg.blendTime end
+          blendInfo = blendInfo .. string.format(" -> set %.2f (%s)", ctrl.cfg.blendTime, tostring(okSet))
+        end
+      end)
+      wiring.blendInfo = blendInfo
+      wiring.classDone = (ctrl.vehBike or ctrl.vehCar) ~= nil or wiring.classTries >= 120
+    end
     if okM and mgr ~= nil then
       local a, how, raw = persp(function(m) return m:GetActivePerspective() end)
       local p = persp(function(m) return m:GetPersistentPerspective() end)
@@ -3457,36 +3511,11 @@ if type(registerForEvent) == "function" then
       if okT and type(tpp) == "boolean" then obs.vehTppActive = tpp end
       if not wiring.camDiagDone then
         wiring.camDiagDone = true
-        -- vehicle camera blend (VehicleCameraManager_Record.cameraBlendTime via Vehicle_Record.CameraManagerParams)
-        local blendInfo = "?"
-        local okB, isBike = pcall(function() return veh:IsA("vehicleBikeBaseObject") end) -- exit match 2
-        ctrl.vehBike = (okB and isBike == true) or nil
-        -- positive car identification (the IsA read succeeded and said no); vehBike alone is nil for both a
-        -- car and an unread class (a motorcycle whose first camera read failed)
-        ctrl.vehCar = (okB and isBike == false) or nil
-        pcall(function() -- vehicle record: the key of the learned vehicle TPP camera poses
-          local key = TDBID.ToStringDEBUG(veh:GetRecordID())
-          if type(key) == "string" and key ~= "" then ctrl.vehRecKey = key end
-        end)
-        pcall(function()
-          local rec = veh:GetRecord():CameraManagerParams()
-          local id = rec:GetID()
-          local idStr = TDBID.ToStringDEBUG(id)
-          local cur = TweakDB:GetFlat(idStr .. ".cameraBlendTime")
-          blendInfo = string.format("%s.cameraBlendTime=%s", tostring(idStr), tostring(cur))
-          if type(cur) == "number" then ctrl.vehBlend = cur end -- mount handover fix
-          if string.find(tostring(idStr), "_2w_", 1, true) then ctrl.vehBike = true; ctrl.vehCar = nil end -- exit match 2 (fallback)
-          if ctrl.cfg.blendTime ~= nil and type(cur) == "number" and cur ~= ctrl.cfg.blendTime then
-            local okSet = TweakDB:SetFlat(idStr .. ".cameraBlendTime", ctrl.cfg.blendTime)
-            if okSet ~= false then ctrl.vehBlend = ctrl.cfg.blendTime end
-            blendInfo = blendInfo .. string.format(" -> set %.2f (%s)", ctrl.cfg.blendTime, tostring(okSet))
-          end
-        end)
         wiring.camDiag = string.format("veh=%s mgr=%s activeRaw=%s:%s -> %s (%s) blend %s%s", type(veh), type(mgr),
-          type(raw), tostring(raw), tostring(a), tostring(how), blendInfo, ctrl.vehBike and " motorcycle" or "")
+          type(raw), tostring(raw), tostring(a), tostring(how), tostring(wiring.blendInfo), ctrl.vehBike and " motorcycle" or "")
       end
-    elseif not wiring.camDiagDone then
-      wiring.camDiagDone = true
+    elseif not wiring.camDiagDone and not wiring.camDiagFailed then
+      wiring.camDiagFailed = true -- (logged once; the read above goes on when the manager appears)
       wiring.camDiag = string.format("veh=%s GetCameraManager failed: %s", type(veh), tostring(mgr))
     end
     pcall(function()
@@ -3956,8 +3985,21 @@ if type(registerForEvent) == "function" then
     done = startPath(false)
   end)
 
+  local function gamePaused()
+    local ok, p = pcall(function() return Game.GetPlayer() ~= nil and Game.GetSystemRequestsHandler():IsGamePaused() end)
+    return ok and p == true
+  end
+  -- V is not in a vehicle (any more): the reads of the ride are due again for the next one
+  local function rideReadsDue()
+    wiring.camDiagDone, wiring.camDiagFailed, wiring.reqDiagDone, wiring.classDone, wiring.classTries = false, false, false, false, 0
+    -- the class stays known through the exit hold / release after the unmount (bike poses)
+    if ctrl.keep == "off" and ctrl.exitPull == nil then ctrl.vehBlend, ctrl.vehBike, ctrl.vehCar, ctrl.vehRecKey = nil, nil, nil, nil end
+  end
+
   registerForEvent("onUpdate", function(delta)
     if nativeIdle() then return end
+    -- a paused game stands still: the time limits of a running entry / exit wait with it
+    if done and (ctrl.keep == "mount" or ctrl.keep == "exit" or ctrl.exitPull ~= nil) and gamePaused() then return end
     clock = clock + math.max(delta or 0, 0)
     if not done then
       tries = tries + 1
@@ -3971,7 +4013,15 @@ if type(registerForEvent) == "function" then
     end
     if not wiring.own then return end
     local okP, player = pcall(Game.GetPlayer)
-    if not okP or player == nil then return end
+    if not okP or player == nil then
+      -- a save is loading: utpp_camera has dropped its hold, so the ride ends here as well (else the next one starts as a ride that is held)
+      if ctrl.keep ~= "off" or ctrl.exitPull ~= nil then
+        pcall(ctrl.Step, clock, { mounted = false, vehicleState = 0 })
+        pcall(ctrl.TakeCamCmds) -- nothing to send: the camera holds nothing
+      end
+      rideReadsDue()
+      return
+    end
     -- controller -> pose -> utpp_camera API commands -> perspective request -> trace
     local obs, vehEnt = observe(player)
     if vehEnt ~= nil then wiring.joVeh = vehEnt end -- the car entity of the ride (jo diag reads its live pose after the unmount)
@@ -3979,11 +4029,7 @@ if type(registerForEvent) == "function" then
       sink(string.format("[utpp_vehiclecam] t=%.2f camera read %s", clock, wiring.camDiag))
       wiring.camDiag = nil
     end
-    if not obs.mounted then
-      wiring.camDiagDone, wiring.reqDiagDone = false, false
-      -- the class stays known through the exit hold / release after the unmount (bike poses)
-      if ctrl.keep == "off" and ctrl.exitPull == nil then ctrl.vehBlend, ctrl.vehBike, ctrl.vehCar, ctrl.vehRecKey = nil, nil, nil, nil end
-    end
+    if not obs.mounted then rideReadsDue() end
     -- review: utpp_camera limits the boom pull-in during a mount hold only for a positively identified car
     if type(wiring.cam.SetVehicleCar) == "function" then pcall(wiring.cam.SetVehicleCar, ctrl.vehCar == true) end
     local key = string.format("state=%s mounted=%s driver=%s active=%s persistent=%s keep=%s phase=%s",
@@ -3994,11 +4040,17 @@ if type(registerForEvent) == "function" then
       sink(string.format("[utpp_vehiclecam] t=%.2f obs %s", clock, key))
     end
     local okS, p = pcall(ctrl.Step, clock, obs)
-    if not okS then sink("[utpp_vehiclecam] Step error: " .. tostring(p)) end
+    if not okS and wiring.stepErr ~= tostring(p) then -- once per error, not on every frame
+      wiring.stepErr = tostring(p)
+      sink("[utpp_vehiclecam] Step error: " .. wiring.stepErr)
+    end
     pcall(updatePullTarget, player)
     local okC, errC = pcall(function()
       local cam = wiring.cam
       local okO, orbit = pcall(cam.OrbitPose)
+      -- the release of the previous exit still blends: the pull-out starts at the pose shown now, not at the orbit behind it
+      local vh = cam.vh
+      if ctrl.keep == "mount" and ctrl.pathStart == nil and type(vh) == "table" and vh.release ~= nil and vh.last ~= nil then okO, orbit = true, vh.last end
       local pose = M.OwnPose(ctrl, ctrl.pullFrame, okO and orbit or nil)
       M.RunOwnCmds(ctrl, cam, pose)
       if cam.VehicleHeld() then
