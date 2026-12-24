@@ -1408,6 +1408,15 @@ function M.SideReliefLog(G, res)
   return line
 end
 
+-- Log of the doorway rule (res.doorway, CM.doorwayStep): the line to write this frame or nil; one line per use of the rule
+function M.DoorwayLog(G, res)
+  local cap = res and res.doorway or nil
+  local was = G.doorOn == true
+  G.doorOn = cap ~= nil
+  if cap == nil or was then return nil end
+  return string.format("camera kept on V's side of a narrow passage (yaw %.1f, boom %.2f m of %.2f m)", res.yaw or 0, cap, res.fullLen or 0)
+end
+
 function M.PlatformRead(G)
   if G.platNaAt ~= nil and (G.clock or 0) < G.platNaAt then return false end
   local ok, on = pcall(function() return Game.UTPPMMOnMovingPlatform() end)
@@ -2773,13 +2782,15 @@ if type(registerForEvent) == "function" then
     return { yaw = yaw, pitch = pitch, pos = p }
   end
 
-  -- raycast: nearest hit distance over the collision groups; the CET return form of the out parameter is detected
-  local function makeRaycast(sqs)
+  -- raycast: nearest hit distance over the collision groups (all of them, or the given ones); the CET return form of the out parameter
+  -- is detected
+  local WALLS = { "Static" }
+  local function makeRaycast(sqs, groups)
     return function(from, to)
       local dir, len = CM.norm(CM.sub(to, from))
       if len < 1e-3 then return nil end
       local best = nil
-      for _, group in ipairs(M.rt.groups) do
+      for _, group in ipairs(groups or M.rt.groups) do
         local endP = best and CM.add(from, CM.scale(dir, best)) or to
         M.stats.rays = M.stats.rays + 1
         local ok, a, b = pcall(function()
@@ -4507,7 +4518,10 @@ if type(registerForEvent) == "function" then
         local platIn = not vh.held and M.PlatformRead(G)
         local airIn, jumpIn = CM.pivotAirInput(det, vh.held, platIn)
         -- camera rise over obstacles (CM.vaultRiseStep): a running rise is dropped after frames without a solve (first person, menu)
-        if G.vrN ~= (G.updN or 0) - 1 then M.S.vr, G.vaultEp, M.S.sr, G.reliefEp, M.S.lastWorld = nil, nil, nil, nil, nil end
+        if G.vrN ~= (G.updN or 0) - 1 then 
+          M.S.vr, G.vaultEp, M.S.sr, G.reliefEp, M.S.lastWorld = nil, nil, nil, nil, nil
+          M.S.dw, M.S.dwStill = nil, nil
+        end
         G.vrN = G.updN
         local vaultIn = LOCK_GAME_DETAILED[det] == "vault" and not vh.held and not platIn
         res = CM.solve(M.S, {
@@ -4550,6 +4564,10 @@ if type(registerForEvent) == "function" then
           vault = vaultIn, -- camera rise over obstacles (CM.vaultRiseStep)
           bodyScale = M.BodyScale(), -- V's drawn size (body height settings): the pivot height follows it
           sideRelief = not vh.held and not mshMounted, -- side relief on foot only (CM.sideReliefStep)
+          entering = M.T.state == "entering", -- the running blend goes into third person (cfg clearanceBlend "enter")
+          -- the camera stays on V's side of a narrow passage while she stands (CM.doorwayStep), on foot and not in a moving elevator
+          doorway = not vh.held and not mshMounted and not platIn,
+          rayWalls = rayFn and makeRaycast(sqs, WALLS) or nil,
           -- a hold that still shows the orbit (vehicle mount, before the pull-out override / release): the boom's
           -- pull-in by a car body is rate limited (cfg.vehHoldColRate m/s, 0 = instant)
           -- capped at vehHoldColMountRate on both gate paths (the immediate one ran at 12 m/s while V was still moving), lengthening at vehHoldColLift
@@ -4579,6 +4597,11 @@ if type(registerForEvent) == "function" then
             if sline:find(" ON ", 1, true) then G.reliefShown = show end
             if G.reliefShown then M.Log(sline) end
             if sline:find(" OFF ", 1, true) and G.reliefShown then G.reliefQuietUntil = G.clock + 1 end
+          end
+          local dline = M.DoorwayLog(G, res)
+          if dline and (M.rt.trace == true or G.doorQuietUntil == nil or G.clock >= G.doorQuietUntil) then
+            G.doorQuietUntil = G.clock + 10
+            M.Log(dline)
           end
         end
         G.lastSolve = { n = G.updN or 0, t = G.clock, x = ppos.x, y = ppos.y, z = ppos.z or 0 } -- V's position / clock / update of this solve (mount camera watch)

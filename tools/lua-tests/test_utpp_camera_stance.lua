@@ -678,6 +678,85 @@ do
     run(CM.config({ vaultRise = 0.6, vaultDropExtra = 0 }), frames, levelPos, level, vflags)))
   local _, Soff = run(CM.config(), frames, dropPos, ledge, flags)
   check("vault drop: with the rise at 0 nothing is kept", Soff.vr == nil)
+
+  -- ================================================================ doorway rule (CM.doorwayStep)
+  -- V in a small room, the wall behind her has a 1.5 m wide passage; what hangs in it (y = -2.3) has no collision
+  local function room(wallY)
+    return rayBoxes({ { -5, 0.2, wallY - 0.2, wallY, -1, 5 }, { 1.7, 6, wallY - 0.2, wallY, -1, 5 }, { -2.2, -2, wallY, 3, -1, 5 },
+      { 3, 3.2, wallY, 3, -1, 5 }, { -5, 6, 3, 3.2, -1, 5 }, { -5, 6, wallY - 4.2, wallY - 4, -1, 5 } })
+  end
+  local ON, OFF = CM.config(), CM.config({ doorway = false })
+  local function foot(i) i.doorway = true end
+  local bath = room(-2.2)
+  local without, with, Sd = run(OFF, 180, stand, bath, foot), run(ON, 180, stand, bath, foot)
+  with, Sd = run(ON, 180, stand, bath, foot)
+  local last = with[#with]
+  print(string.format("doorway rule: V stands 2.2 m from a passage: boom %.2f -> %.2f m, camera y %.2f -> %.2f", without[#without].arm,
+    last.arm, without[#without].world.y, last.world.y))
+  check("doorway: without the rule the camera stands behind the passage", without[#without].world.y < -2.35, without[#without].world.y)
+  check("doorway: V stands: the camera stays on her side, V not closer than 1.5 m", last.world.y > -2.2 and last.arm >= 1.5
+    and last.doorway ~= nil, string.format("y %.2f arm %.2f", last.world.y, last.arm))
+  local jump, settled = 0, true
+  for i = 2, #with do
+    jump = math.max(jump, CM.dist(with[i].world, with[i - 1].world))
+    if i > 150 then settled = settled and math.abs(with[i].arm - last.arm) < 1e-3 end
+  end
+  check("doorway: moves smoothly and then stays still", jump <= 0.12 and settled, jump)
+  -- V walks off: the same view as without the rule, nothing left
+  local function walkOff(t) return { x = 0, y = math.min(2.6, math.max(0, t - 2) * 1.9), z = 0 } end
+  local gone, Sgone = run(ON, 300, walkOff, room(-2.2), foot)
+  check("doorway: V walks away: the full view comes back, no limit left", Sgone.dw ~= nil and Sgone.dw.cap == nil and gone[#gone].doorway == nil
+    and math.abs(gone[#gone].arm - gone[#gone].fullLen) < 0.02, gone[#gone].arm)
+  local function walkBy(t) return { x = 0, y = -3 + 1.9 * t, z = 0 } end
+  local lead = 12 -- (a view starts with V taken as standing; from the second frame on she is seen to move)
+  local wOn, wOff = run(ON, 150, walkBy, bath, foot), run(OFF, 150, walkBy, bath, foot)
+  for _ = 1, lead do table.remove(wOn, 1) table.remove(wOff, 1) end
+  check("doorway: nothing changes while V walks through a door", sameRes(wOn, wOff))
+  check("doorway: none while aiming", sameRes(run(ON, 120, stand, bath, function(i) foot(i) aiming(i) end),
+    run(OFF, 120, stand, bath, function(i) foot(i) aiming(i) end)))
+  check("doorway: none when the caller does not allow it (vehicle, elevator)", sameRes(run(ON, 120, stand, bath), run(OFF, 120, stand, bath)))
+  local corridor = rayBoxes({ { -0.9, -0.7, -20, 20, -1, 5 }, { 1.2, 1.4, -20, 20, -1, 5 } })
+  local pier = rayBoxes({ { 1.4, 2.4, -2.6, -1.6, -1, 5 } })
+  for name, world in pairs({ corridor = corridor, ["open field"] = empty, ["one pillar"] = pier, ["door 1.1 m behind V"] = room(-1.1) }) do
+    check("doorway: " .. name .. ": unchanged", sameRes(run(ON, 120, stand, world, foot), run(OFF, 120, stand, world, foot)))
+  end
+  -- the blend into third person in front of the passage: the camera never goes through it
+  local function enter(cfg, stages)
+    return run(cfg, 150, stand, bath, function(i, t)
+      foot(i)
+      i.eyePos, i.eyeZ = { x = 0, y = 0.05, z = 1.65 }, 1.65
+      i.w, i.entering = stages(t)
+    end)
+  end
+  local function up(t) local w = math.min(1, t / 0.45) return w, w < 1 end
+  local lowest = 0
+  for _, r in ipairs(enter(ON, up)) do lowest = math.min(lowest, r.world.y) end
+  check("doorway: a blend into third person stops in front of the passage", lowest > -2.2, lowest)
+  local casts = 0
+  run(ON, 300, stand, bath, function(i) foot(i) i.rayWalls = function(a, b) casts = casts + 1 return bath(a, b) end end)
+  check("doorway: standing costs less than 2 casts per frame", casts / 300 < 2, casts / 300)
+
+  -- ================================================================ clearanceBlend "enter" (default)
+  local eyes = { x = 0, y = 0.05, z = 1.65 }
+  local first = enter(ON, function() return 0, true end)[1]
+  check("clearance blend: into third person it starts outside the head", first.inside == false
+    and math.abs(CM.dist(first.world, first.pivot) - CM.clearance(ON)) < 1e-6, CM.dist(first.world, first.pivot))
+  local hid = false
+  for _, r in ipairs(enter(ON, up)) do hid = hid or r.inside end
+  check("clearance blend: the head is never hidden on the way out", not hid)
+  local function down(t) return math.max(0, 1 - t / 0.35), false end
+  local back1, back0 = enter(ON, down), enter(CM.config({ clearanceBlend = false }), down)
+  check("clearance blend: back into the eyes as before (ends at the eye point)", sameRes(back1, back0)
+    and CM.dist(back1[#back1].world, eyes) < 1e-9, CM.dist(back1[#back1].world, eyes))
+  local function turn(t) if t < 0.2 then return t / 0.45, true end return math.max(0.02, 0.2 / 0.45 - (t - 0.2) / 0.35), false end
+  local turned, tstep = enter(ON, turn), 0
+  for i = 2, #turned do tstep = math.max(tstep, CM.dist(turned[i].world, turned[i - 1].world)) end
+  check("clearance blend: no jump when the blend turns around half way", tstep < 0.2, tstep)
+  local full = CM.solve(CM.newSolver(ON), { dt = DT, playerPos = stand(), playerQ = CM.QID, bodyYaw = 0, fppPitch = -15, dyaw = 0, dpitch = 0,
+    moving = true, profile = MEDIUM, side = 1, w = 1, entering = true })
+  local fullOld = CM.solve(CM.newSolver(CM.config({ clearanceBlend = false })), { dt = DT, playerPos = stand(), playerQ = CM.QID, bodyYaw = 0,
+    fppPitch = -15, dyaw = 0, dpitch = 0, moving = true, profile = MEDIUM, side = 1, w = 1 })
+  check("clearance blend: the finished blend is the same view as before", CM.dist(full.world, fullOld.world) == 0)
 end
 
 print(string.format("utpp_camera stance test: %d passed, %d failed", results.pass, results.fail))

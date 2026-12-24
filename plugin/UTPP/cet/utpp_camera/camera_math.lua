@@ -443,12 +443,13 @@ CM.DEFAULTS = {
   -- res.inside = the placed boom is shorter than the clearance; res.insideWall = because a surface shortened it (not only the
   -- blend); utpp_camera: vanilla near-camera head hide while inside (CM.solve, init.lua M.InsideHideStep).
   -- minArm <= hardMin = the previous floor. Hits farther than clearance + margin: unchanged.
-  -- clearanceBlend: the enter / exit blend scales the boom from the clearance (w = 0: pivot + boom direction * clearance)
-  -- instead of starting at the FPP eye point inside the TPP head (CM.solve); orientation and FOV still blend from the FPP
-  -- view. false = the previous blend from the eye point. w = 1: identical either way. Default false (opt-in): on,
-  -- the camera position jumps ~0.35 m at both blend ends (eye <-> clearance point) - every scoped-ADS return goes through them.
+  -- clearanceBlend: a blend scales the boom from the clearance (w = 0: pivot + boom direction * clearance) instead of
+  -- starting at the FPP eye point inside the TPP head (CM.solve); orientation and FOV still blend from the FPP view.
+  -- "enter" (default) = the blend into third person only: from the eye point the head had to be hidden for the first part of the
+  -- pull-out, and V came back from a mirror without a head for half a second. The blend back into the eyes still ends at the eye
+  -- point (no position jump there). true = both blends, false = none. w = 1: identical either way.
   collision = true, radius = 0.18, margin = 0.12, minArm = 0.3, hardMin = 0.08,
-  clearanceWallGap = 0.06, clearanceBlend = false,
+  clearanceWallGap = 0.06, clearanceBlend = "enter",
   returnTime = 0.3, deadzone = 0.015, fullEvery = 3, fullHold = 0.6,
   -- transitions
   enterTime = 0.45, exitTime = 0.35, repWait = 0.15, repWaitMax = 1.0,
@@ -550,6 +551,15 @@ CM.DEFAULTS = {
   -- the wider view has been free for sideReliefClear s.
   sideRelief = true, sideReliefShare = 0.75, sideReliefSteps = { 0.55, 0.25, 0.0 }, sideReliefAhead = 0.25,
   sideReliefIn = 0.12, sideReliefOut = 0.35, sideReliefClear = 0.3, sideReliefGain = 0.4,
+  -- doorway rule (CM.doorwayStep, on foot, not aiming, V standing for doorwayStill s): the camera does not back through a narrow
+  -- passage behind V. Curtains and beads hang there without collision, no ray finds them, and they covered V in small rooms
+  -- (bathroom mirror). The free width across the boom is measured every doorwayStep m with level rays of doorwaySide m to both
+  -- sides (the nearest hits of the last four places count together: the boom crosses a thin wall at an angle); where it falls below
+  -- doorwayNarrow with both sides closed, after being doorwayWider wider nearer to V, a passage begins, and the boom ends doorwayBack
+  -- before it. A passage nearer than doorwayFrom counts less and less, nearer than
+  -- doorwayNear not at all (V in or just behind a door keeps the normal view).
+  doorway = true, doorwayStill = 0.3, doorwaySpeed = 0.5, doorwaySide = 1.7, doorwayNarrow = 1.9, doorwayWider = 0.5,
+  doorwayStep = 0.2, doorwayBack = 0.2, doorwayNear = 1.3, doorwayFrom = 1.7, doorwaySmooth = 0.25, doorwayRecheck = 0.5,
   -- vehicle (internal constants, not registered settings): own pitch (vehicle hold, traversal, ownPitchHold s
   -- after the game look write turned off) and its glide cap (deg/s); the vehicle release pitch target range (deg);
   -- framing band after the unmount (V's pivot = player + vehFrameHeight m inside [vehFrameLow, vehFrameHigh] of the
@@ -2621,6 +2631,78 @@ function CM.sideReliefStep(S, cfg, dt, on, ray, pivot, vel, oyaw, boomPitch, sid
   return clamp(st.k, 0, 1)
 end
 
+-- doorway rule (cfg doorway*): the longest boom (m) that stays on V's side of a narrow passage, or nil (no limit). on = false (V walks,
+-- aims, rides, falls) lets the limit go. off = the boom offset of the whole view, room = how far it is free, arm = the boom shown.
+-- One scan runs over several frames (two stations = four rays each) and is repeated when the view changed, else every
+-- doorwayRecheck s. S.dw = { i, best = widest width so far, sides = hits of the last places, at = passage found (m) | nil, cap, v, key,
+-- wait } while in use.
+function CM.doorwayStep(S, cfg, dt, on, ray, pivot, off, room, arm)
+  local st = S.dw
+  if st == nil then
+    if not on or ray == nil then return nil end
+    st = { i = 0, best = 0, sides = {}, wait = 0 }
+    S.dw = st
+  end
+  local full = CM.len(off)
+  local flat = math.sqrt(off.x * off.x + off.y * off.y)
+  if not on or ray == nil or flat < 0.5 * full or full < 1e-3 then -- (a steep view looks down into the room, not through a door)
+    st.i, st.best, st.at, st.key, st.wait = 0, 0, nil, nil, 0
+  else
+    local k = st.key
+    local moved = k == nil or CM.dist(k.pivot, pivot) > 0.02 or CM.dist(k.off, off) > 0.02 or math.abs(k.room - room) > 0.02
+    st.wait = math.max(0, st.wait - dt)
+    if st.i > 0 or moved or st.wait <= 0 then
+      if st.i == 0 then st.key, st.wait = { pivot = pivot, off = off, room = room }, cfg.doorwayRecheck or 0.5 end
+      local side, step = cfg.doorwaySide or 1.7, math.max(cfg.doorwayStep or 0.2, 0.05)
+      local across = v3(-off.y / flat * side, off.x / flat * side, 0)
+      for _ = 1, 2 do
+        local s = st.i * step
+        if s > room then -- the whole boom seen without a passage
+          st.i, st.best, st.at = 0, 0, nil
+          break
+        end
+        local p = CM.add(pivot, CM.scale(off, s / full))
+        local l, r = ray(p, CM.add(p, across)), ray(p, CM.sub(p, across))
+        if st.i == 0 then st.sides = {} end
+        local h = st.sides
+        table.insert(h, 1, { s = s, l = l, r = r })
+        h[5] = nil
+        local ln, rn = nil, nil -- the nearest hit on each side
+        for _, e in ipairs(h) do
+          if e.l ~= nil and (ln == nil or e.l <= ln.l) then ln = e end
+          if e.r ~= nil and (rn == nil or e.r <= rn.r) then rn = e end
+        end
+        if ln ~= nil and rn ~= nil and ln.l + rn.r < (cfg.doorwayNarrow or 1.9) and st.best >= ln.l + rn.r + (cfg.doorwayWider or 0.5)
+          and math.min(ln.s, rn.s) > (cfg.doorwayNear or 1.3) then
+          st.i, st.best, st.at = 0, 0, math.min(ln.s, rn.s)
+          break
+        end
+        st.i, st.best = st.i + 1, math.max(st.best, math.min(l or side, side) + math.min(r or side, side))
+      end
+    end
+  end
+  local want = full
+  if st.at ~= nil then
+    local near, from = cfg.doorwayNear or 1.3, cfg.doorwayFrom or 1.7
+    local keep = clamp((st.at - near) / math.max(from - near, 1e-3), 0, 1)
+    want = full - math.max(0, full - (st.at - (cfg.doorwayBack or 0.2))) * keep
+  end
+  if st.cap == nil then
+    if want >= full - 1e-6 then
+      if not on then S.dw = nil end
+      return nil
+    end
+    st.cap, st.v = math.max(arm, want), 0 -- from the boom shown (no jump); a boom still growing just stops at the passage
+  end
+  st.cap, st.v = CM.smoothDamp(st.cap, want, st.v, cfg.doorwaySmooth or 0.25, dt)
+  if want >= full - 1e-6 and st.cap >= math.min(full, math.max(room, arm)) - 0.01 then
+    st.cap, st.v = nil, nil
+    if not on then S.dw = nil end
+    return nil
+  end
+  return st.cap
+end
+
 -- S = CM.newSolver(cfg); in = { dt, playerPos, playerQ, bodyYaw, eyeZ, fppPitch, dyaw, dpitch, freeHeld, moving,
 --   profile (blended), side (shoulder s), w (transition weight), zoom (m), raycast(from, to) -> distance|nil,
 --   crouch (PSM crouch state after CM.stanceFilterStep, pivotSource "capsule"), stanceFast (the last change was a clean in-place
@@ -2636,7 +2718,8 @@ end
 --   unarmed zoom in the aim pose shown, ZU.w / (A.w + ZU.w); the boom lag of both rule sets blended by it; nil = zoomOnly),
 --   jumpOut (bool: the vehicle exit hold is on, the pivot base follows V with the jump-out landing mode, CM.jumpOutStep; raycast is its
 --   ground probe), vault (V is in a vault: the camera rise over obstacles, CM.vaultRiseStep), sideRelief (true = V is on
---   foot: CM.sideReliefStep may run) }
+--   foot: CM.sideReliefStep may run), entering (true = this blend goes into third person: cfg clearanceBlend "enter"), doorway (true = V
+--   is on foot and not on a moving platform: CM.doorwayStep may run), rayWalls (the ray of that rule: fixed world geometry; nil = raycast) }
 -- returns { world = pos, q = quat, localPos, localQ, fov, yaw, pitch, arm, full, hits, pivot, flip (event|nil), teleport }
 function CM.newSolver(cfg)
   return { cfg = cfg or CM.config(), look = CM.newLook(), pivot = CM.newPivot(), col = CM.newCollision(), fov = nil }
@@ -2685,12 +2768,19 @@ function CM.solve(S, inp)
   local ragW = (S.rag ~= nil and S.rag.bw > 0) and CM.smoothstep(S.rag.bw) or 0
   local dist = clamp(p.distance + (inp.zoom or 0), cfg.distMin, cfg.distMax)
   if ragW > 0 then dist = dist + (cfg.ragDistAdd or 0) * ragW end -- the boom is longer while the body lies (after the clamp: distMax does not eat it)
-  -- clearance blend (cfg clearanceBlend): the boom geometry below scales with ewB = c + (1 - c) * ew, c = the
+  -- clearance blend (cfg clearanceBlend; "enter" = decided at the start of a blend and kept until it ends, also when it turns
+  -- around half way: no position jump in the middle): the boom geometry below scales with ewB = c + (1 - c) * ew, c = the
   -- clearance / the unscaled boom length (rotation-invariant), instead of ew: w = 0 is pivot + boom direction * clearance (outside
   -- the head), not the FPP eye point (inside the shown TPP head), and the boom length grows monotonically from there. The
-  -- orientation and the FOV keep ew (w = 0 still looks exactly like the FPP view). ew = 1 or clearanceBlend off (default): ewB = ew.
+  -- orientation and the FOV keep ew (w = 0 still looks exactly like the FPP view). ew = 1 or no clearance blend: ewB = ew.
   local ewB = ew
   local clrBlend = cfg.clearanceBlend == true
+  if cfg.clearanceBlend == "enter" then
+    local w = inp.w or 1
+    if w >= 1 or (w <= 0 and inp.entering ~= true) then S.clrEnter = nil
+    elseif S.clrEnter == nil then S.clrEnter = inp.entering == true end
+    clrBlend = S.clrEnter == true
+  end
   if clrBlend and ew < 1 then
     local sd = p.side * (inp.side or 1)
     local Lu = math.sqrt(sd * sd + dist * dist + p.height * p.height)
@@ -2774,7 +2864,7 @@ function CM.solve(S, inp)
   end
   -- camera rise over obstacles (CM.vaultRiseStep): faded out by the transition, the aim pose and a ragdoll episode; the boom and the
   -- shown pitch turn down together (the pivot keeps its place on screen), res.pitch stays the look pitch
-  if teleport then S.vr, S.sr, S.lastWorld = nil, nil, nil end
+  if teleport then S.vr, S.sr, S.dw, S.lastWorld = nil, nil, nil, nil end
   local live = ragPhase == nil and not teleport
   local wantRise = CM.vaultDropStep(S, cfg, inp.playerPos, vel, inp.vault == true and live, inp.air == true and live,
     cfg.collision and inp.raycast or nil)
@@ -2817,6 +2907,7 @@ function CM.solve(S, inp)
   local target = CM.add(pivot, off)
   local fullLen = CM.len(off)
   local arm, full, hits = fullLen, false, 0
+  local doorCap = nil -- the boom length of the doorway rule while it is the limit
   if cfg.collision and inp.raycast and fullLen > 1e-3 then
     full = CM.collisionPlan(S.col, cfg)
     local rays = CM.collisionRays(pivot, target, oyaw, boomPitch, cfg.radius, full) -- rays follow the actual boom
@@ -2826,13 +2917,26 @@ function CM.solve(S, inp)
     allowed, hits = CM.collisionLength(res, #rays, fullLen, cfg)
     arm = CM.collisionSmooth(S.col, cfg, dt, allowed, hits, inp.colInRate, inp.colInDelay, inp.colInMin, inp.colInLift)
     arm = math.min(arm, fullLen)
+    -- doorway rule: V stands (or a scene holds her) and the boom would end behind a narrow passage. Scanned on the boom of the whole
+    -- view, so that a blend into third person already knows the passage when it gets there
+    local still = vel ~= nil and vel.x * vel.x + vel.y * vel.y < (cfg.doorwaySpeed or 0.5) ^ 2
+    if S.dwStill == nil then S.dwStill = cfg.doorwayStill or 0.3 -- the first frame of a view: standing until she is seen to move
+    else S.dwStill = still and math.min(S.dwStill + dt, 10) or 0 end
+    if cfg.doorway or S.dw ~= nil then
+      local on = cfg.doorway == true and inp.doorway == true and aw <= 0 and ragPhase == nil and ragW <= 0 and not teleport
+        and not inp.followSnap and inp.colInRate == nil and S.dwStill >= (cfg.doorwayStill or 0.3)
+      local k = ewB > 1e-3 and 1 / ewB or 1
+      local cap = CM.doorwayStep(S, cfg, dt, on, inp.rayWalls or inp.raycast, pivot, CM.scale(off, k),
+        allowed < fullLen - 1e-6 and allowed or fullLen * k, arm)
+      if cap ~= nil and cap < arm then arm, doorCap = cap, cap end
+    end
   else
-    S.col.len = nil
+    S.col.len, S.dw, S.dwStill = nil, nil, nil
   end
   local world = pivot
   if fullLen > 1e-6 then world = CM.add(pivot, CM.scale(off, arm / fullLen)) end
   -- start the boom from the real eye point when it is known (w -> 0 converges to the FPP camera position);
-  -- not with the opt-in clearanceBlend (w = 0 is the clearance point there, see ewB above)
+  -- not with the clearance blend (w = 0 is the clearance point there, see ewB above)
   if not clrBlend and inp.eyePos and ew < 1 then world = CM.vlerp(inp.eyePos, world, ew) end
   -- jump-out landing framing (cfg.jumpOutFrame, CM.jumpOutFrameStep): the shown orientation only (the boom, res.pitch and the look state
   -- are untouched); res.joPitch = the tilt of this frame for the vehicle hold's own poses (utpp_camera VehicleCompose)
@@ -2867,6 +2971,7 @@ function CM.solve(S, inp)
            vaultRise = rise, vaultTilt = riseTilt, -- camera rise over obstacles of this frame (m) and its tilt (deg, in shownPitch)
            vaultDrop = S.vr and S.vr.drop or nil, -- "ahead" | "hidden" while the running rise is the one into a drop
            sideRelief = reliefK, -- factor of the shoulder offset (1 = the full offset)
+           doorway = doorCap, -- boom length (m) kept by the doorway rule | nil
            mountShift = mshEv, inside = inside, insideWall = inside and arm < fullLen - 1e-9,
            ragdoll = (ragPhase ~= nil or ragEv ~= nil or ragW > 0) and { phase = ragPhase, ev = ragEv, w = ragW, target = ragTarget } or nil }
 end

@@ -4565,8 +4565,8 @@ do
 end
 
 -- ================================================================ 2026-11-01 NP-3 (C2): near-camera head hide while inside
--- Default eye-start blend (camera.clearanceBlend off): the start of the enter blend is inside the body clearance -> HeadGuard TPP
--- value 0.2025 there, back to 0 once the boom is out (blend timing unchanged; the edge lines only with camera.trace, which the
+-- The enter blend starts outside the head (clearanceBlend "enter"): no head hide. With the eye-start blend (clearanceBlend = false) its
+-- start is inside the body clearance -> HeadGuard TPP value 0.2025 there, back to 0 once the boom is out (blend timing unchanged; the edge lines only with camera.trace, which the
 -- fixture sets). Wall 0.2 m behind V: the boom is placed before the wall, inside -> 0.2025 on that frame, one line; wall gone ->
 -- back to 0 after releaseDelay, one line; a session reset while inside releases it; the TPP signal is not touched.
 local function c2World(native, trace)
@@ -4582,7 +4582,13 @@ local function c2World(native, trace)
   return W, cam
 end
 do
+  local Wd, camd = c2World(true)
+  withEnv(Wd, function() camd.Toggle("key") end)
+  frames(Wd, 2.5)
+  check("C2: default enter blend: V keeps her head all the way (no hide, no line)", camd.T.state == "tpp" and #Wd.hg == 0
+    and count(Wd.lines, "body clearance") == 0, table.concat(Wd.hg, ","))
   local W, cam = c2World(true)
+  cam.cfg.clearanceBlend = false
   withEnv(W, function() cam.Toggle("key") end)
   local ws = {}
   frames(W, 2.5, 60, function() ws[#ws + 1] = string.format("%s:%.6f", cam.T.state, cam.T.w) end)
@@ -4593,6 +4599,7 @@ do
       and count(W.lines, "camera out of the body clearance (") == 1, table.concat(W.hg, ",") .. " | " .. table.concat(W.lines, " | "))
   -- the same enter without the native: identical blend (state and w every frame), one 'unavailable' line, no FAILED
   local W0, cam0 = c2World(nil)
+  cam0.cfg.clearanceBlend = false
   withEnv(W0, function() cam0.Toggle("key") end)
   local ws0 = {}
   frames(W0, 2.5, 60, function() ws0[#ws0 + 1] = string.format("%s:%.6f", cam0.T.state, cam0.T.w) end)
@@ -4604,6 +4611,7 @@ do
     table.concat(W0.lines, " | "))
   -- camera.trace off: the blend edges write the value without a log line
   local Wq, camq = c2World(true, false)
+  camq.cfg.clearanceBlend = false
   withEnv(Wq, function() camq.Toggle("key") end)
   frames(Wq, 2.5)
   check("C2: trace off: blend-only edges are silent (value written and restored, no line)", #Wq.hg == 2 and Wq.hg[2] == 0
