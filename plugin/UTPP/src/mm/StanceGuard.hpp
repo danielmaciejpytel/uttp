@@ -138,6 +138,24 @@ public:
     // False (default) = the 0.3.9 / batch 2 path bit for bit.
     static constexpr float kPlantedSwivelGain = 0.3f; // offline sweep 0 / 0.15 / 0.3 / 0.5 (v6, utpp_base): 0.3 best on both
     void SetPlantedHold(bool aOn) { m_plantedHold = aOn; }
+    // Clips whose last step goes sideways into a standing pose (steer::EndsInSideStep: turns in place, sideways and diagonal stops): the
+    // foot lands while the ankle is still near the pelvis midline and the hips move over it afterwards, so a push measured from the
+    // midline stays in the standing pose (up to 12 cm on one side). There a swinging foot is pushed only while the ankles are near each
+    // other (horizontal distance: full up to kPushNearFull, none from kPushNearOff on). Forward and backward stops keep the plain push:
+    // their legs cross above ankles that are further apart. False (default) = the push without the distance, bit for bit.
+    static constexpr float kPushNearFull = 0.12f, kPushNearOff = 0.20f; // m
+    void SetPushNearOnly(bool aOn) { m_pushNearOnly = aOn; }
+    // Standing idle: a planted foot gives back the part of its held push that the pose no longer asks for (critically damped,
+    // kPushReleaseHalflife: 10 cm leave at 15 cm/s at most, near the settle speed of a locked toe). An interrupted step, or a clip whose
+    // foot lands with a push, ends in the stance of the idle clip. False (default) = held while planted, bit for bit.
+    static constexpr float kPushReleaseHalflife = 0.35f; // s
+    void SetPushRelease(bool aOn) { m_pushRelease = aOn; }
+    // Sideways axis of the drawn body: its yaw against the character frame (the offset root turns the pose before this stage). The width
+    // of the stance, the push and the knee floor are measured along it. 0 (default) = the character's x axis, bit for bit.
+    void SetLateralYaw(float aYaw)
+    {
+        m_lat = std::isfinite(aYaw) && aYaw != 0.0f ? math::Vec3{std::cos(aYaw), std::sin(aYaw), 0.0f} : math::Vec3{1.0f, 0.0f, 0.0f};
+    }
     // Knee over the planted foot (host option mm.kneeOverFoot; false in a fresh guard = the poleMode path bit for bit). Smooth path
     // with contacts only: a planted leg keeps the knee direction of the animation instead of the swivel toward the pole; the share is
     // the foot's planted weight (contact, full at contactOn, x how level the foot is) through a kFootBlendTime filter, and the share
@@ -221,7 +239,7 @@ public:
         m_diag.push[0] = m_diag.push[1] = 0.0f;
         m_diag.swivel[0] = m_diag.swivel[1] = 0.0f;
         const BoneTransform hipL = Model(m_chain[0][0]), hipR = Model(m_chain[1][0]);
-        const float mid = 0.5f * (hipL.p.x + hipR.p.x);
+        const float mid = 0.5f * (Lateral(hipL.p) + Lateral(hipR.p));
         if (!std::isfinite(mid))
         {
             ++m_diag.nonFinite;
@@ -235,7 +253,7 @@ public:
         {
             const BoneTransform gp = Model(m_parents[size_t(m_chain[s][0])]);
             gcs[s] = Mul(Mul(Mul(gp, m_out[size_t(m_chain[s][0])]), m_out[size_t(m_chain[s][1])]), m_out[size_t(m_chain[s][2])]);
-            outward0[s] = (s == 0 ? -1.0f : 1.0f) * (gcs[s].p.x - mid);
+            outward0[s] = (s == 0 ? -1.0f : 1.0f) * (Lateral(gcs[s].p) - mid);
         }
         if (!swing)
             m_held[0] = m_held[1] = 0.0f;
@@ -243,12 +261,12 @@ public:
         bool any = false;
         for (int s = 0; s < 2; ++s)
         {
-            const float sign = s == 0 ? -1.0f : 1.0f; // outward direction (x) of this leg
+            const float sign = s == 0 ? -1.0f : 1.0f; // outward direction (lateral axis) of this leg
             const BoneTransform gp = Model(m_parents[size_t(m_chain[s][0])]);
             const BoneTransform ga = Mul(gp, m_out[size_t(m_chain[s][0])]);
             const BoneTransform gb = Mul(ga, m_out[size_t(m_chain[s][1])]);
             const BoneTransform gc = Mul(gb, m_out[size_t(m_chain[s][2])]);
-            const float outward = sign * (gc.p.x - mid);     // >= minHalfWidth wanted
+            const float outward = sign * (Lateral(gc.p) - mid); // >= minHalfWidth wanted
             float need = m_cfg.minHalfWidth;
             if (swing) // the other ankle (with its held push) must stay minSeparation away
                 need = std::fmax(need, m_cfg.minSeparation - (outward0[1 - s] + m_held[1 - s]));
@@ -256,6 +274,14 @@ public:
             const float k = m_cfg.softWidth;
             float push = e <= -k ? 0.0f : (e >= k ? e : (e + k) * (e + k) / (4.0f * k));
             push = std::fmin(push, m_cfg.maxPush);
+            if (swing && m_pushNearOnly)
+            {
+                const math::Vec3 d = gcs[0].p - gcs[1].p;
+                const float across = outward0[0] + outward0[1] + m_held[1 - s], along = d.y * m_lat.x - d.x * m_lat.y;
+                const float u = (kPushNearOff - std::sqrt(across * across + along * along)) / (kPushNearOff - kPushNearFull);
+                const float c = std::fmin(1.0f, std::fmax(0.0f, u));
+                push *= c * c * (3.0f - 2.0f * c);
+            }
             if (swing)
             {
                 const float dt = (std::isfinite(aDt) && aDt > 0.0f) ? std::fmin(aDt, 0.1f) : 0.0f;
@@ -265,8 +291,9 @@ public:
                     // velocity on / off at 0.8 m/s = a 13 mm/update kink at every swing start / end -> leg jitter). The
                     // goal is the wanted push while swinging and the current value while planted, so a planted foot only
                     // settles its residual velocity (no lateral slide target).
-                    const float goal = contacts[s] < m_cfg.contactOn ? push : m_held[s];
-                    math::SimpleSpringDamperExact(m_held[s], m_heldVel[s], goal, m_cfg.smoothTime, dt);
+                    const bool release = m_pushRelease && !(contacts[s] < m_cfg.contactOn) && push < m_held[s];
+                    const float goal = contacts[s] < m_cfg.contactOn || release ? push : m_held[s];
+                    math::SimpleSpringDamperExact(m_held[s], m_heldVel[s], goal, release ? kPushReleaseHalflife : m_cfg.smoothTime, dt);
                     m_held[s] = std::fmax(0.0f, std::fmin(m_cfg.maxPush, m_held[s]));
                     if (!std::isfinite(m_held[s]) || !std::isfinite(m_heldVel[s]))
                         m_held[s] = m_heldVel[s] = 0.0f;
@@ -282,7 +309,7 @@ public:
             if (!(push > 1e-6f))
                 continue;
             math::Quat qa{}, qb{};
-            const math::Vec3 t = gc.p + math::Vec3{sign * push, 0.0f, 0.0f};
+            const math::Vec3 t = gc.p + m_lat * (sign * push);
             bool solved = false;
             // 0.3.9: with smoothing on the push uses the rigid hip rotation and the (filtered) knee swivel brings the knee
             // forward; the knee-keeping IK was the jitter source (offline jerk with only the IK off 0.79 vs 0.71 mm/update^2
@@ -355,10 +382,10 @@ public:
                         // pulled the shins together (DB Sprint_Loop_F shins < 6 cm 0 -> 1.1 %)
                         const float vs = std::fmin(1.0f, std::fmax(0.0f, (m_speed - 2.0f) / 2.0f));
                         a0 *= 1.0f - vs * vs * (3.0f - 2.0f * vs);
-                        const float kneeFloor = std::fmax(m_cfg.kneeMinHalf, sgn * (gc.p.x - mid));
+                        const float kneeFloor = std::fmax(m_cfg.kneeMinHalf, sgn * (Lateral(gc.p) - mid));
                         auto meets = [&](float aScale) {
                             const math::Vec3 kb = ga.p + math::QuatRotate(rotS(a0 * aScale), gb.p - ga.p);
-                            return sgn * (kb.x - mid) >= kneeFloor;
+                            return sgn * (Lateral(kb) - mid) >= kneeFloor;
                         };
                         float sc = 1.0f;
                         if (!meets(1.0f))
@@ -450,7 +477,7 @@ public:
                 ang = std::fmax(-m_cfg.maxSwivel, std::fmin(m_cfg.maxSwivel, ang));
                 // never knock-kneed: the knee stays at least kneeMinHalf from the midline and not inside its own ankle
                 const float sgn = s == 0 ? -1.0f : 1.0f;
-                const float kneeFloor = std::fmax(m_cfg.kneeMinHalf, sgn * (gc.p.x - mid));
+                const float kneeFloor = std::fmax(m_cfg.kneeMinHalf, sgn * (Lateral(gc.p) - mid));
                 auto rot = [&](float aAng) {
                     const float hh = 0.5f * aAng;
                     return math::Quat{axis.x * std::sin(hh), axis.y * std::sin(hh), axis.z * std::sin(hh), std::cos(hh)};
@@ -460,7 +487,7 @@ public:
                     for (int it = 0; it < 4; ++it, scale -= 0.25f)
                     {
                         const math::Vec3 kb = ga.p + math::QuatRotate(rot(ang * scale), gb.p - ga.p);
-                        if (sgn * (kb.x - mid) >= kneeFloor || sgn * (gb.p.x - mid) < kneeFloor)
+                        if (sgn * (Lateral(kb) - mid) >= kneeFloor || sgn * (Lateral(gb.p) - mid) < kneeFloor)
                             break; // ok (or the animated knee is already inside the floor: only reduce further)
                     }
                     ang *= std::fmax(scale, 0.0f) * m_weight;
@@ -587,6 +614,7 @@ private:
         }
         return smooth(aContact / m_cfg.contactOn) * level;
     }
+    float Lateral(const math::Vec3& aP) const { return aP.x * m_lat.x + aP.y * m_lat.y; }
     static constexpr float kFootLevelLo = 0.5f, kFootLevelHi = 0.85f; // horizontal share of ankle -> toe: not / fully level
     static constexpr float kFootBlendTime = 0.12f; // s, filter time of the planted share (SetKneeOverFoot)
     static constexpr float kKneeOverFootRate = 1.0471976f; // rad/s (60 deg/s), largest knee angle change from the planted share (SetKneeOverFoot)
@@ -604,6 +632,9 @@ private:
     float m_heldVel[2] = {0.0f, 0.0f}; // 0.3.9 push spring velocity
     bool m_swivelOff = false;          // batch 2 knee fix (SetSwivelSuppressed)
     bool m_plantedHold = false;        // batch 5 knee fix bit 4 (SetPlantedHold)
+    bool m_pushNearOnly = false;       // SetPushNearOnly
+    bool m_pushRelease = false;        // SetPushRelease
+    math::Vec3 m_lat{1.0f, 0.0f, 0.0f}; // SetLateralYaw: sideways axis of the drawn body
     bool m_kneeOverFoot = false;           // SetKneeOverFoot (knee over the planted foot)
     bool m_seed[2] = {false, false};    // ResetAndSeed: the next filtered swivel starts at its target
     float m_footW[2] = {0.0f, 0.0f};    // SetKneeOverFoot: filtered planted share per leg

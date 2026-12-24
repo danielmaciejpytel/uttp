@@ -1591,6 +1591,7 @@ struct LegContext
     int32_t clip = -1;               // playing clip after the matcher update (-1 none)
     uint8_t clipClass = 0;           // its driver class (g_clipClasses)
     bool stops = false;              // clip class idle / stop (replant Stops profile, loco C1b)
+    bool sideStepEnd = false;        // the clip ends with a sideways step into a standing pose (v2 frame, MotionSetFrame::sideStepEnd)
     bool aimStrafePivot = false;     // a pivot clip plays in aimed strafing (v2 frame, MotionSetFrame::aimStrafePivot)
     bool aimStrafe = false;          // aimed strafing (v2 frame, MotionSetFrame::aimStrafe)
     float capsuleSpeed = 0.0f;       // m/s, planar capsule speed (after the 0.5.8 query clamp)
@@ -1867,6 +1868,7 @@ LegContext MotionLegContextLocked(const MotionSetFrame& aF, const FeedInput& aIn
     c.clip = -1; // UTPP-MOTION SEAM v1 clip / class do not apply
     c.clipClass = aF.clipClass; // actual v2 class, never the frozen v1 clip
     c.stops = aF.stops; // UTPP-MOTION SEAM
+    c.sideStepEnd = aF.sideStepEnd;
     c.aimStrafePivot = aF.aimStrafePivot;
     c.aimStrafe = aF.aimStrafe;
     c.v2 = true; // UTPP-MOTION SEAM
@@ -1917,6 +1919,10 @@ void ApplyLegPipelineLocked(std::span<const BoneTransform> aPose, const LegConte
         // batch 2 knee fix bit 1: no knee swivel in crouch (off = the 0.3.9 path)
         g_stanceGuard.SetSwivelSuppressed((g_kneeFixMask & kKneeFixCrouchSwivel) != 0 && aCtx.stance == kLocoCrouch);
         g_stanceGuard.SetPlantedHold((g_kneeFixMask & kKneeFixPlantedHold) != 0); // batch 5 knee fix bit 4
+        g_stanceGuard.SetPushNearOnly(aCtx.sideStepEnd);
+        g_stanceGuard.SetPushRelease(aCtx.v2 && aCtx.clipClass == steer::kClassIdle && aCtx.capsuleSpeed < 0.3f); // V stands
+        // the pose arrives turned by the offset root: sideways is the drawn body's side, not the capsule's
+        g_stanceGuard.SetLateralYaw(g_offsetRootOn && g_offsetRoot.Ready() ? g_offsetRoot.Yaw() : 0.0f);
         // knee over the planted foot: a planted leg keeps the animation's knee, except in moving turn clips (reface, pivot, turn: the
         // planted foot pivots under a turning hip and the swivel keeps undoing the hip twist there: walk reface start, 12 deg beyond the
         // anatomy band otherwise). Turns in place keep the animation's knee too: with the swivel back the planted right knee turned up
@@ -2007,7 +2013,7 @@ void ApplyLegPipelineLocked(std::span<const BoneTransform> aPose, const LegConte
         pol.firmGate = g_effGate == 0 && !g_holdActive && aIn.tppActive;
         pol.aimStrafePivot = aCtx.aimStrafePivot;
         pol.aimStrafe = aCtx.aimStrafe;
-        pol.yawLock = g_footYawLockOn;
+        pol.yawLock = g_footYawLockOn && aIn.tppActive; // a yaw built up unseen in first person would show at the switch
         pol.yawStopDrag = g_kneeOverFootOn;
         if (g_firmFeetOn)
             g_footLock.SetFirmFeetConfig(g_firmFeetCfg);

@@ -285,6 +285,17 @@ struct FootYawLockConfig
 // the yaw may add and the largest held yaw (rad).
 inline constexpr float kYawStopDragExtra = 0.02f;
 inline constexpr float kYawStopMaxAngle = 0.10471976f; // 6 deg
+// Settle of a planted yaw while V stands in the idle clip (FootLocker::SetYawSettle): the held yaw turns back to the animated foot at up to
+// kYawSettleRate (the heel moves about as fast as a settling toe), reached and left at kYawSettleAccel and eased out over the last
+// degrees at kYawSettleEase. It waits while the animated foot turns in the world (the body is turning over the planted foot).
+inline constexpr float kYawSettleRate = 0.6f;   // rad/s
+inline constexpr float kYawSettleAccel = 3.0f;  // rad/s^2
+inline constexpr float kYawSettleEase = 4.0f;   // 1/s
+inline constexpr float kYawSettleTurnRate = 0.1f; // rad/s, animated foot world yaw rate above which the settle waits
+// A held yaw whose planted foot leaves the yaw lock (another foot model takes the standing foot over, the option is switched off) turns
+// back at most at kYawHandOverRate, eased out at kYawHandOverEase, instead of in one update.
+inline constexpr float kYawHandOverRate = 4.0f; // rad/s
+inline constexpr float kYawHandOverEase = 8.0f; // 1/s
 
 // Critically damped spring towards 0, exact for any step (x: value, v: its rate, w = sqrt(stiffness)).
 inline void SpringCritical(float& aX, float& aV, float aOmega, float aDt)
@@ -608,9 +619,13 @@ public:
     const FootReplantConfig& ReplantConfig() const { return m_rcfg; }
     // Reference plant model (FootPlantReferenceConfig) for the feet that lock while it is on; the driver sets it per feed with the
     // replant mode (ApplyFootFeedPolicy). Off (default) = the previous paths bit for bit.
-    // planted foot yaw lock (FootYawLockConfig); switched off, every foot's yaw state ends at its next update
+    // planted foot yaw lock (FootYawLockConfig); switched off, a yaw still held by a planted foot eases out (kYawHandOverRate)
     void SetYawLock(bool aOn) { m_yawLockOn = aOn; }
     bool YawLock() const { return m_yawLockOn; }
+    // Settle of the planted yaw on a standing capsule (kYawSettleRate; FootFeedPolicy: the standing idle clip). Off (default) = the yaw is
+    // held for as long as the foot stays planted, bit for bit.
+    void SetYawSettle(bool aOn) { m_yawSettle = aOn; }
+    bool YawSettle() const { return m_yawSettle; }
     bool SetYawLockConfig(const FootYawLockConfig& aCfg)
     {
         if (!FootYawLockConfig::Valid(aCfg))
@@ -821,6 +836,7 @@ private:
         float ylShown = 0.0f;     // rad, applied yaw x IK weight of the last locked update (relock during the blend-out)
         float ylDrag = -1.0f;     // m, SetYawStopDrag: extra ankle correction the yaw may add now (< 0: not tracked yet)
         float ylAngle = -1.0f;    // rad, SetYawStopDrag: largest held yaw now (< 0: not tracked yet)
+        float ylSettle = 0.0f;    // rad/s, SetYawSettle: current settle rate
         // animated toe world position / foot world yaw of the previous update (unplant start velocity)
         float prevToeX = 0.0f, prevToeY = 0.0f, prevYaw = 0.0f;
         bool prevValid = false;
@@ -1149,9 +1165,20 @@ private:
         if (!f.ylFree)
         {
             // a rotation of the foot about +Z adds to its heading exactly, so the held yaw is the heading difference
-            const float err = math::WrapAngle(f.ylLock - animTw);
+            float err = math::WrapAngle(f.ylLock - animTw);
             if (std::fabs(err) <= c.unplantAngle)
             {
+                const bool settle = m_yawSettle && m_capsuleSpeed < m_cfg.settleCapsuleSpeed &&
+                                    std::fabs(m_animHeadingRate[aSide]) < kYawSettleTurnRate;
+                const float dv = kYawSettleAccel * std::fmax(0.0f, aDt);
+                f.ylSettle = settle ? std::fmin(kYawSettleRate, f.ylSettle + dv) : std::fmax(0.0f, f.ylSettle - dv);
+                if (f.ylSettle > 0.0f && err != 0.0f)
+                {
+                    const float left = std::fabs(err);
+                    const float step = std::fmin(f.ylSettle * aDt, left * (1.0f - std::exp(-kYawSettleEase * aDt)));
+                    err = left - step > 1.0e-4f ? std::copysign(left - step, err) : 0.0f;
+                    f.ylLock = math::WrapAngle(animTw + err);
+                }
 #if defined(UTPP_FLYAW_MUTATION) && UTPP_FLYAW_MUTATION == 1 // mutation 1: nothing held while planted
                 float apply = 0.0f;
 #else
@@ -1168,6 +1195,7 @@ private:
             }
             // unplant: the spring starts from the shown yaw of the previous update and runs this update's dt (no step)
             f.ylFree = true;
+            f.ylSettle = 0.0f;
             f.ylX = (err + m_animHeadingRate[aSide] * aDt) * keep;
             f.ylV = -m_animHeadingRate[aSide] * keep;
             ++m_diag.yawLockUnplants;
@@ -1461,7 +1489,7 @@ private:
             f.ylFree = false;
             f.ylLock = math::WrapAngle(m_animHeadingW[aSide] +
                                        (wPrev > 0.0f ? f.ylShown * relockRelease / (1.0f - m_ycfg.twistReduction) : 0.0f));
-            f.ylX = f.ylV = f.ylApply = 0.0f;
+            f.ylX = f.ylV = f.ylApply = f.ylSettle = 0.0f;
             f.firm = false; // firm feet: latched in the locked update below
             f.firmTurn = false;
             f.firmHold = f.firmShown = f.releaseTime = 0.0f;
@@ -1472,7 +1500,10 @@ private:
                 : -1.0f;
             justLocked = true;
         }
-        f.ylApply = 0.0f; // yaw lock: set by the soft-slip path below
+        // yaw lock: set by the soft-slip path below; ylHeld = the yaw shown until now
+        const float ylKeep = 1.0f - m_ycfg.twistReduction;
+        const float ylHeld = justLocked ? math::WrapAngle(f.ylLock - m_animHeadingW[aSide]) * ylKeep : f.ylApply;
+        f.ylApply = 0.0f;
         bool ylOn = false;
         if (f.locked && !justLocked && !(f.landFollow < 0.0f))
         {
@@ -1667,6 +1698,17 @@ private:
                 }
             }
         }
+        if (f.locked && !ylOn && !f.plantRef && m_toePathLen[aSide] > 0)
+        {
+            // planted without the yaw lock (crouch contact policy, replant, option off): the held yaw eases out, and the planted yaw follows
+            // the shown foot, so the lock never comes back with a heading from before
+            const float left = std::fabs(ylHeld);
+            const float step = std::fmin(kYawHandOverRate * aDt, left * (1.0f - std::exp(-kYawHandOverEase * aDt)));
+            f.ylApply = left - step > 1.0e-3f ? std::copysign(left - step, ylHeld) : 0.0f;
+            f.ylLock = math::WrapAngle(m_animHeadingW[aSide] + f.ylApply / ylKeep);
+            f.ylFree = false;
+            f.ylX = f.ylV = f.ylSettle = 0.0f;
+        }
         if (!f.locked)
         {
             f.crouchContact = f.crouchTidy = false;
@@ -1692,7 +1734,7 @@ private:
         d.plantRef = f.locked && f.plantRef;
         d.unplanted = d.plantRef && f.unplanted;
         d.yawOffset = d.plantRef ? f.yawApply : 0.0f;
-        d.yawLockOffset = f.locked && ylOn ? f.ylApply : 0.0f;
+        d.yawLockOffset = f.locked ? f.ylApply : 0.0f;
         d.yawLockFree = f.locked && ylOn && f.ylFree;
         if (f.locked)
             f.ylShown = f.ylApply * w;
@@ -1971,6 +2013,7 @@ private:
     bool m_plantRef = false;                           // reference plant model for new locks (SetPlantReference)
     FootPlantReferenceConfig m_pcfg{};
     bool m_yawLockOn = false; // planted foot yaw lock (SetYawLock)
+    bool m_yawSettle = false; // its settle on a standing capsule (SetYawSettle)
     float m_yawStopDrag = -1.0f; // SetYawStopDrag (< 0 = off)
     float m_yawStopAngle = 1.0e9f; // SetYawStopDrag: held yaw bound (rad)
     FootYawLockConfig m_ycfg{};
@@ -2096,6 +2139,9 @@ inline void ApplyFootFeedPolicy(FootLocker& aLocker, const FootFeedPolicy& p)
     // firm feet: stand / sprint on the ground in a turn or stop clip (crouch keeps its replant / contact policy)
     aLocker.SetFirmFeet(p.firmFeet);
     aLocker.SetYawLock(p.yawLock);
+    // standing idle: a yaw left from a stop, a landing or a body turn returns to the stance of the clip. The other standing clips keep it:
+    // turns in place hold the pivot foot, stops have their own bound below, and the idle follows them.
+    aLocker.SetYawSettle(p.yawLock && p.classIdle && p.stance == 1 && !p.airborne);
     // knee over the planted foot: the 2 cm extra drag bound in stop clips (the clip pivots the planted foot on the ground); elsewhere,
     // idle clips included, the U28 bound (maxCorrection, tracked so the bound tightens smoothly when a stop starts). The bound slides
     // the stored planted yaw, so a foot bounded in the stop keeps that yaw into the idle (no snap back at the clip change); a body

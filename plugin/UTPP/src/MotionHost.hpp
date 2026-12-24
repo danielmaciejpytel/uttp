@@ -735,6 +735,7 @@ struct MotionSetFrame // UTPP-MOTION SEAM
     uint8_t clipClass = 0; // actual current clip class; idle databases can also contain turns
     bool aimStrafePivot = false; // a pivot clip plays in aimed strafing (ChooserState::aimStrafeRotation): firm feet latch at a jog
     bool aimStrafe = false; // aimed strafing (ChooserState::aimStrafeRotation): firm feet fade a latch with a fading contact
+    bool sideStepEnd = false; // the playing clip ends with a sideways step into a standing pose (steer::EndsInSideStep)
     int8_t moveTurnSign = 0; // authored root turn of the playing moving turn / pivot clip: +1 left, -1 right, 0 none (ChooserMatcher::MoveTurnSign)
     bool stops = false; // UTPP-MOTION SEAM idle / stop database (replant Stops profile)
     bool liftedRoot = false;                 // the visual root is still above / below the capsule after a traversal

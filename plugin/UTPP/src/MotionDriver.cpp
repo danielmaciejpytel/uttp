@@ -7734,6 +7734,7 @@ bool FrameLocked(const int32_t* aBaseGameIndex, uint32_t aBaseBones, motionhost:
     aOut.pose = aOut.buf;
     aOut.numBones = n;
     aOut.clipClass = steer::kClassNone;
+    aOut.sideStepEnd = false;
     aOut.aimStrafePivot = false;
     aOut.aimStrafe = b.matcher.AimStrafeRotation();
     // a hand-back offset still lifting (or sinking) the visual root: the ground stages must not pull the feet to the floor
@@ -7815,6 +7816,7 @@ bool FrameLocked(const int32_t* aBaseGameIndex, uint32_t aBaseBones, motionhost:
     else if (r.clip >= 0 && static_cast<uint32_t>(r.clip) < b.db.NumClips())
     {
         aOut.clipClass = steer::ClassifyClip(b.db.ClipName(static_cast<uint32_t>(r.clip)));
+        aOut.sideStepEnd = steer::EndsInSideStep(aOut.clipClass, b.db.ClipName(static_cast<uint32_t>(r.clip)));
         aOut.moveTurnSign = static_cast<int8_t>(b.matcher.MoveTurnSign(r.clip));
         aOut.aimStrafePivot = b.matcher.AimStrafeRotation() && steer::IsPivot(aOut.clipClass);
     }

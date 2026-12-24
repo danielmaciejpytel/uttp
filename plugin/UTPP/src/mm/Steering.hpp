@@ -152,6 +152,19 @@ inline bool IsStanceTransitionName(std::string_view aName)
     return has("tocrouch") || has("crouchto") || has("crouchedto") || has("crouch_to_") || has("_to_crouch");
 }
 
+// A clip whose last step goes sideways into a standing pose: a turn in place, or a stop from sideways / diagonal travel
+// (*_Stop_<two direction letters>_*, e.g. _Stop_LL_, _Stop_FR_; _Stop_F_ / _Stop_B_ are forward / backward stops).
+inline bool EndsInSideStep(uint8_t aClipClass, std::string_view aName)
+{
+    if (aClipClass == kClassTurnInPlace)
+        return true;
+    const size_t p = aClipClass == kClassStop ? aName.find("_Stop_") : std::string_view::npos;
+    if (p == std::string_view::npos || aName.size() < p + 8)
+        return false;
+    constexpr std::string_view kDir = "FBLR";
+    return kDir.find(aName[p + 6]) != std::string_view::npos && kDir.find(aName[p + 7]) != std::string_view::npos;
+}
+
 inline uint8_t ClassifyClip(std::string_view aName)
 {
     auto has = [&](std::string_view s) { return aName.find(s) != std::string_view::npos; };
