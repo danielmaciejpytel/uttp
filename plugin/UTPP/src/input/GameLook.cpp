@@ -198,6 +198,9 @@ std::atomic<uint64_t> g_edgeArms{0}, g_edgeWritesTotal{0};
 // (state enter / feed): the sequence, then the hold flag. Hook state only inside g_busy.
 std::atomic<bool> g_travKeep{true};   // the setting (default on)
 std::atomic<bool> g_travHold{false};  // hold window open
+TravStick g_travStick;                 // hook side: the stick turn of the hold and the way back
+std::atomic<float> g_travStickDeg{0.0f};
+std::atomic<int64_t> g_travStickNs{0};
 std::atomic<int64_t> g_travFeedNs{0}; // last locomotion feed or hold start; a hold without feeds ends (kTravStaleNs)
 std::atomic<bool> g_travTrace{false}; // diagnostic trace window (traversal in third person while mm.trace is on)
 std::atomic<uint32_t> g_travSeq{0};
@@ -265,6 +268,16 @@ bool TravHoldLive()
     if (g_travHold.exchange(false, std::memory_order_acq_rel))
         g_resetReq.store(true, std::memory_order_relaxed); // the normal write restarts as a first write
     return false;
+}
+
+// Hook side, g_busy held: the stick turn of this look tick for the input reader.
+void PublishTravStick(bool aHold, bool aTarget, float aEntityYaw, float aYawInput, float aDelta)
+{
+    if (!aHold && !g_travStick.open)
+        return;
+    g_travStickDeg.store(g_travStick.Step(aHold, aTarget, g_targetYaw.load(std::memory_order_relaxed), aEntityYaw, aYawInput, aDelta),
+                         std::memory_order_relaxed);
+    g_travStickNs.store(NowNs(), std::memory_order_release);
 }
 
 struct CompRead
@@ -462,6 +475,7 @@ void DetourApply(void* aComp, float aDt, float aYaw, float aPitch, float aExtYaw
                     g_yawMaxLeft.store(r.yawMaxLeft, std::memory_order_relaxed);
                     g_yawMaxRight.store(r.yawMaxRight, std::memory_order_relaxed);
                     const Output o = g_ctl.Step(in);
+                    PublishTravStick(false, true, in.entityYaw, r.yawIn, o.write ? o.yawDelta : 0.0f);
                     g_lastEntYaw.store(in.entityYaw, std::memory_order_relaxed);
                     g_lastYawIn.store(r.yawIn, std::memory_order_relaxed);
                     g_lastPitchIn.store(r.pitchIn, std::memory_order_relaxed);
@@ -590,6 +604,10 @@ void DetourApply(void* aComp, float aDt, float aYaw, float aPitch, float aExtYaw
                         g_travLastDelta.store(o.yawDelta, std::memory_order_relaxed);
                         g_travWritesTotal.fetch_add(1, std::memory_order_relaxed);
                     }
+                    PublishTravStick(true,
+                                     g_active.load(std::memory_order_acquire) &&
+                                         NowNs() - g_stampNs.load(std::memory_order_relaxed) <= kTtlNs,
+                                     YawFromQuat(r.q[0], r.q[1], r.q[2], r.q[3]), r.yawIn, o.write ? o.yawDelta : 0.0f);
                 }
             }
         }
@@ -1395,6 +1413,14 @@ bool TraversalStart(bool aUtppTpp)
     const TravEvent ev = g_travLook.Arm(g_travKeep.load(std::memory_order_relaxed), aUtppTpp, static_cast<double>(now) * 1e-9);
     TravEventLocked(ev, true, now);
     return g_travHold.load(std::memory_order_relaxed);
+}
+
+float TraversalStickTurn()
+{
+    constexpr int64_t kFreshNs = 100000000; // 0.1 s: older = the look hook no longer runs for V
+    if (NowNs() - g_travStickNs.load(std::memory_order_acquire) > kFreshNs)
+        return 0.0f;
+    return g_travStickDeg.load(std::memory_order_relaxed);
 }
 
 void OnFeed(bool aVehicleBit, bool aTpp, bool aTraversal, bool aTrace, float aEntityYaw, float aCameraYaw)

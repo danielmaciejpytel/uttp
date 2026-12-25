@@ -1170,6 +1170,39 @@ struct TravLook
     }
 };
 
+// The game moves V along its look plus the stick. While the look is held along V, and until it is back on the camera, the stick
+// has to be turned by the difference: without it a V whose camera stands to the side left an obstacle 1-1.5 m sideways.
+constexpr float kTravStickMin = 1.0f; // deg: a smaller difference is none (the end of the way back)
+
+// Hook side, one Step per look tick.
+struct TravStick
+{
+    bool open = false; // held, or on the way back to the camera
+
+    // Degrees to turn the stick by (CCW), 0 = none. aHold: the look is held along V; aTarget: a fresh look target (the camera);
+    // aYawInput, aDelta: the read-back and this tick's write (deg).
+    float Step(bool aHold, bool aTarget, float aTargetYaw, float aEntityYaw, float aYawInput, float aDelta)
+    {
+        open = open || aHold;
+        if (!open)
+            return 0.0f;
+        const float turn = Wrap180(aTargetYaw - aEntityYaw - aYawInput - aDelta);
+        if (aTarget && Finite(turn) && aYawInput != kSentinel && std::fabs(turn) >= kTravStickMin)
+            return turn;
+        open = aHold;
+        return 0.0f;
+    }
+};
+
+// Turns the stick (x right, y forward) by aDeg CCW; the length stays.
+inline void TurnStick(float aDeg, float& aX, float& aY)
+{
+    const float c = std::cos(aDeg / kRadToDeg), s = std::sin(aDeg / kRadToDeg);
+    const float x = aX * c - aY * s;
+    aY = aX * s + aY * c;
+    aX = x;
+}
+
 // RotateZeroGate with the traversal hold and with aOwnHeading: the look write is live and UTPP Locomotion steers V's heading.
 // YawInput is then the camera offset the write put there, not a turn of V the player asked for; an unlock of the heading (the
 // end of a slide applies an unlocked camera set) would swing V onto the camera direction. The player's component only.

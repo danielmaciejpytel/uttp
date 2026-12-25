@@ -1703,6 +1703,60 @@ void TravLookTests()
               "rotate guard: also while UTPP steers V's heading with the look write on (the player's component only)");
     }
     {
+        // the stick turn of the hold and the way back: look + turned stick is the camera plus the stick in every tick, for V
+        // facing the course at 0 with the camera anywhere around and the stick held along the course. A graph that shows a write
+        // one tick later is off by that one write, k * the rest of the way
+        float worst = 0.0f, late = 0.0f, after = 0.0f, length = 0.0f;
+        int back = 0;
+        for (Delay d : {Delay::D0, Delay::D1})
+            for (float cam = -175.0f; cam <= 180.0f; cam += 5.0f)
+            {
+                Graph g;
+                g.delay = d;
+                g.yawIn = cam;
+                EdgeZero z;
+                TravStick s;
+                Controller c;
+                Inputs in;
+                in.targetYaw = cam;
+                in.headingLocked = true;
+                for (int i = 0; i < 90; ++i)
+                {
+                    const bool hold = i < 30;
+                    const float read = g.ReadYaw();
+                    in.yawInput = read;
+                    in.pitchInput = g.ReadPitch();
+                    float delta = 0.0f;
+                    if (hold)
+                        delta = z.Step(read, true, 1.0f).yawDelta;
+                    else if (const Output o = c.Step(in); o.write)
+                        delta = o.yawDelta;
+                    const float turn = s.Step(hold, true, cam, 0.0f, read, delta);
+                    g.Apply(delta, 0.0f);
+                    float x = -std::sin(-cam / kRadToDeg), y = std::cos(-cam / kRadToDeg);
+                    TurnStick(turn, x, y);
+                    length = std::fmax(length, std::fabs(std::sqrt(x * x + y * y) - 1.0f));
+                    const float went = Wrap180(g.ReadYaw() + std::atan2(-x, y) * kRadToDeg);
+                    const float write = d == Delay::D1 && i >= 30 ? std::fabs(delta) : 0.0f;
+                    if (i >= 3)
+                        worst = std::fmax(worst, std::fabs(went) - write);
+                    if (i >= 40)
+                        late = std::fmax(late, std::fabs(went));
+                    if (i > 85)
+                        after = std::fmax(after, std::fabs(turn));
+                }
+                back += s.open ? 0 : 1;
+            }
+        Check(worst < kTravStickMin && length < 1e-4f, "trav stick: V keeps the course through the hold and the way back", worst);
+        Check(late < 3.0f, "trav stick: within 3 deg from the tenth tick of the way back", late);
+        Check(after == 0.0f && back == 2 * 72, "trav stick: it ends with the look back on the camera", static_cast<float>(back));
+        TravStick n;
+        Check(n.Step(false, true, 90.0f, 0.0f, 0.0f, 0.0f) == 0.0f && n.Step(true, false, 90.0f, 0.0f, 0.0f, 0.0f) == 0.0f &&
+                  n.Step(true, true, std::nanf(""), 0.0f, 0.0f, 0.0f) == 0.0f && n.Step(true, true, 90.0f, 0.0f, kSentinel, 0.0f) == 0.0f &&
+                  n.Step(true, true, 90.0f, 0.0f, 0.0f, 0.0f) == 90.0f && n.Step(false, false, 90.0f, 0.0f, 0.0f, 0.0f) == 0.0f && !n.open,
+              "trav stick: none without a hold, a look target or a readable look");
+    }
+    {
         // the hold and the hand-back with the model graph (delay 0 and 1): YawInput 175 (V runs toward the camera); the hold
         // drives it to 0 (look along V); then the normal write restarts as a first write: feedback only, so the first delta is
         // k * 175 (no 175 deg jump) and the look reaches the camera direction within a few ticks

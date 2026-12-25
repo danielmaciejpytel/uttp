@@ -70,6 +70,8 @@
 #include "../CommonUtil.hpp"
 #include "../PluginLog.hpp"
 #include "ApproachCore.hpp"
+#include "GameLook.hpp"
+#include "GameLookCore.hpp"
 #include "Locomotion.hpp"
 #include "LocomotionCore.hpp"
 #include "NativeInputCore.hpp"
@@ -133,6 +135,8 @@ const uint64_t* g_animKeyX = nullptr;
 const uint64_t* g_animKeyY = nullptr;
 nin::Arming g_nativeArm; // armed by the approach step only
 nin::InstanceLatch g_nativeInst; // the override applies to one reader instance per arm session
+nin::InstanceLatch g_turnInst;   // the same for the stick turn around a vault or climb (gamelook::TraversalStickTurn)
+std::atomic<uint64_t> g_nativeTurned{0};
 std::atomic<uint64_t> g_nativeReaderBail{0}; // applying frames on which the reader itself bailed out (no write made)
 std::atomic<bool> g_nativeFault{false};
 std::atomic<uint64_t> g_readerCalls{0};
@@ -399,6 +403,30 @@ void MirrorAfterReader(void* aSelf, float aX, float aY, double aNow)
     g_mirOutYBits.store(FloatToBits(out[1]), std::memory_order_relaxed);
 }
 
+// Vault or climb with the game's look held along V: the reader's vector is turned so that it still counts from the camera.
+void TurnReaderInput(void* aSelf, bool aSampled, float aX, float aY)
+{
+    const float turn = gamelook::TraversalStickTurn();
+    if (turn == 0.0f)
+    {
+        g_turnInst.Release();
+        return;
+    }
+    if (!aSampled || g_nativeFault.load(std::memory_order_relaxed) || !g_core.OverrideAllowed() ||
+        !(freemove::StickMagnitude(aX, aY) >= g_core.Deadzone()) || !g_turnInst.Admit(aSelf))
+        return;
+    gamelook::TurnStick(turn, aX, aY);
+    nin::ClampUnit(aX, aY);
+    bool anim = false, fallback = false, bail = false;
+    if (!ApplyReaderInput(aSelf, aX, aY, anim, fallback, bail))
+    {
+        g_nativeFaults.fetch_add(1, std::memory_order_relaxed);
+        g_nativeFault.store(true, std::memory_order_relaxed);
+    }
+    else if (!bail)
+        g_nativeTurned.fetch_add(1, std::memory_order_relaxed);
+}
+
 void DetourReader(void* aSelf)
 {
     g_origReader(aSelf);
@@ -420,6 +448,7 @@ void DetourReader(void* aSelf)
     if (!armed)
     {
         g_nativeInst.Release(); // the arm session ended: the next one latches afresh
+        TurnReaderInput(aSelf, sampled, hx, hy);
         return;
     }
     g_nativeInst.Track(aSelf);
@@ -1084,7 +1113,7 @@ std::string Status()
     std::snprintf(buf + used, sizeof(buf) - used,
                   " rdAttached=%d rdAnimOk=%d rdCalls=%llu rdHwX=%.3f rdHwY=%.3f rdArmed=%d nativeApplied=%llu rdAnimWrites=%llu "
                   "rdFallbackBranch=%llu rdFaults=%llu rdFault=%d rdDistinctThis=%zu rdLatches=%llu rdOtherInstRefused=%llu "
-                  "rdReaderBail=%llu",
+                  "rdReaderBail=%llu rdTurned=%llu",
                   g_readerAttached.load() ? 1 : 0, g_animRewriteOk ? 1 : 0, static_cast<unsigned long long>(g_readerCalls.load()),
                   static_cast<double>(BitsToFloat(g_hwXBits.load())), static_cast<double>(BitsToFloat(g_hwYBits.load())),
                   g_nativeArm.Armed(now) ? 1 : 0, static_cast<unsigned long long>(g_nativeApplied.load()),
@@ -1093,7 +1122,8 @@ std::string Status()
                   static_cast<unsigned long long>(g_nativeFaults.load()), g_nativeFault.load() ? 1 : 0,
                   g_nativeInst.Distinct(), static_cast<unsigned long long>(g_nativeInst.Latches()),
                   static_cast<unsigned long long>(g_nativeInst.Refused()),
-                  static_cast<unsigned long long>(g_nativeReaderBail.load()));
+                  static_cast<unsigned long long>(g_nativeReaderBail.load()),
+                  static_cast<unsigned long long>(g_nativeTurned.load()));
     const size_t used2 = std::strlen(buf);
     if (used2 + 1 < sizeof(buf))
         std::snprintf(buf + used2, sizeof(buf) - used2,

@@ -43,6 +43,9 @@ bool TraversalKeepFacing();
 // Game thread (native UTPPGameLookTraversalStart, scripts/utpp.reds: PSM Climb / Vault state enter, before the vanilla
 // enter code). Opens the hold early when the setting is on and aUtppTpp; a traversal feed confirms it. True = holding.
 bool TraversalStart(bool aUtppTpp);
+// Degrees (CCW) by which the game's movement stick has to be turned now, because its look is held along V around a vault or
+// climb instead of on the camera (GameLookCore.hpp TravStick); 0 = none. Thread-safe (atomics).
+float TraversalStickTurn();
 // Game thread (script native UTPPGameLookVehicleExit, scripts/utpp_gamelook_exit.reds: PSM exit state enter). Round 2: the
 // zeroing starts at the exit start and runs through the exit until the edge window ends (max 5 s), so the game's
 // RotateEntityToCamera at the unmount (~0.13 s before the vehicle bit clears) finds YawInput 0. aUtppTpp: UTPP third
