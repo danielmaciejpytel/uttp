@@ -112,6 +112,8 @@ struct FeedInput
     float bodyScale = 1.0f;
     // Native host -> MOTION only: a turn exit window is open (mm/TurnExit.hpp, SetFastTurnExit; false with the setting off).
     bool turnExit = false;
+    // Native host -> MOTION only: how far the drawn body stands off the pose of the leg chain (m, axes of playerYawDeg; mm/StandingLegs.hpp).
+    float drawnBodyShift[3] = {0, 0, 0};
 };
 
 // Loads <aPath> (wide path). Fail closed: on error MM stays unavailable, reason kept for the status.
@@ -498,6 +500,8 @@ bool KneeOverFoot();
 // the knee swivel: within 12 deg; against the source pose: at most 240 deg/s). Off = the previous leg tail bit for bit. Always true.
 bool SetKneeGuard(bool aOn);
 bool KneeGuard();
+// Straighter standing legs (mm/StandingLegs.hpp, a part of mm.naturalStance): on / off for comparisons, no setting. Default on.
+void SetStandingLegs(bool aOn);
 // Its limits (deg, deg/s; a negative value keeps the current one). False = invalid / NaN, previous kept. C++ API (tools, tests).
 bool SetKneeGuardParams(float aMaxAfterSwivelDeg, float aMaxRateDegS = -1.0f);
 // Counters since the DLL start: updates clamped by the after-swivel limit, by the rate limit, animation-thread stage clamps,
@@ -742,6 +746,8 @@ struct MotionSetFrame // UTPP-MOTION SEAM
                                              // hand-back (fading offset): no ground / pelvis / body height stage
     bool travFrame = false;                  // UTPP-MOTION SEAM trav: traversal montage frame (root already
                                              // warped onto the capsule: offset root gets animVel = capVel)
+    bool standingPosture = false; // mm.naturalStance shapes this frame: V may stand on straighter legs (mm/StandingLegs.hpp)
+    bool teleported = false;      // the root and the pose restarted at a teleport in this step
     bool dodgeClip = false; // a ground dodge clip is shown (mm/Dodge.hpp): the body turn holds the capsule yaw (BodyYawCommand)
     // Prepared from the same live base as pose/AO. Host applies once, bypassing
     // legacy integration.

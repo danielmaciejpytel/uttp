@@ -992,6 +992,18 @@ void Native_SetMMNaturalStance(RED4ext::IScriptable*, RED4ext::CStackFrame* aFra
     if (aOut)
         *aOut = ok;
 }
+// straighter standing legs, the part of mm.naturalStance the host adds (mm/StandingLegs.hpp; no setting, on by default): console switch
+// for comparisons. The offset goes out and comes in over the next feeds.
+void Native_SetStandingLegs(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, bool* aOut, int64_t)
+{
+    bool on = true;
+    RED4ext::GetParameter(aFrame, &on);
+    aFrame->code++;
+    motionhost::SetStandingLegs(on);
+    pluginlog::LogInfo("UTPPSetStandingLegs(%d)", on ? 1 : 0);
+    if (aOut)
+        *aOut = on;
+}
 // firm feet in turns and stops (CET utpp_motion mm.firmFeet; DLL default on). Logged in the setting-call form the offline replay applies.
 void Native_SetMMFirmFeet(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, bool* aOut, int64_t)
 {
@@ -1575,6 +1587,8 @@ void RegisterNatives()
     okf->flags = flags; okf->AddParam("Bool", "on"); okf->SetReturnType("Bool"); rtti->RegisterFunction(okf);
     auto* okg = utpp::sdk::CreateGlobal("UTPPSetKneeGuard", "UTPPSetKneeGuard", &Native_SetKneeGuard);
     okg->flags = flags; okg->AddParam("Bool", "on"); okg->SetReturnType("Bool"); rtti->RegisterFunction(okg);
+    auto* osl = utpp::sdk::CreateGlobal("UTPPSetStandingLegs", "UTPPSetStandingLegs", &Native_SetStandingLegs);
+    osl->flags = flags; osl->AddParam("Bool", "on"); osl->SetReturnType("Bool"); rtti->RegisterFunction(osl);
     auto* o13 = utpp::sdk::CreateGlobal("UTPPSetMMTurnFootPin", "UTPPSetMMTurnFootPin", &Native_SetMMTurnFootPin);
     o13->flags = flags; o13->AddParam("Bool", "on"); o13->SetReturnType("Bool"); rtti->RegisterFunction(o13);
     auto* osf = utpp::sdk::CreateGlobal("UTPPSetMMStopFootPhase", "UTPPSetMMStopFootPhase", &Native_SetMMStopFootPhase);

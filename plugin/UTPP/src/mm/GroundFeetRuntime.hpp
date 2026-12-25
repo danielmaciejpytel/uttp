@@ -398,7 +398,7 @@ inline bool StepAndApply(integ::PoseSnapshot& aSnap, int64_t aNow, int64_t aTick
         g_identity.fetch_add(1, std::memory_order_relaxed);
         return false;
     }
-    const ApplyResult r = Apply(Config{}, rig, aSnap.pose, aSnap.numBones, plan, bodyscale::ToBody(aBodyOffset, scale)); // the apply does not read the bias
+    const ApplyResult r = Apply(Config{}, rig, aSnap.pose, aSnap.numBones, plan, bodyscale::ToBody(aBodyOffset, scale), aSnap.straightenedDeg); // the apply does not read the bias
     if (!r.applied)
     {
         g_identity.fetch_add(1, std::memory_order_relaxed);

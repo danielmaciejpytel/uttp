@@ -67,6 +67,7 @@
 #include "mm/BodyHeightRuntime.hpp" // body height smoothing (option, default on): gate + leg rig for the animation-thread stage
 #include "mm/GroundFeetRuntime.hpp" // feet on uneven ground (option, default on): gate + probe points for the animation-thread stage
 #include "mm/KneeGuard.hpp" // knee guard (option body.kneeGuard, default on): last stage of the leg tail
+#include "mm/StandingLegs.hpp" // straighter standing legs (option mm.naturalStance): on the published pose, after the leg tail
 #include "mm/VehicleTransition.hpp" // vehicle batch W1 P2: mount pop / exit hand-in (CAR-5 / MOTO-3, MOTO-6 / CAR-1 step 5)
 
 namespace utpp::motionhost
@@ -364,6 +365,13 @@ StanceGuardConfig g_stanceCfg;
 // knee guard (body.kneeGuard; mm/KneeGuard.hpp): the feed-side stage and the leg chains of the loaded database (invalid: no guard)
 kneeguard::KneeGuard g_kneeGuard;
 bodyheight::LegRig g_kneeRig;
+// Straighter standing legs (mm/StandingLegs.hpp, a part of mm.naturalStance): its pose is published, the live pose history and the leg
+// stages keep g_legPipelineOutput. The switch is for comparisons only (SetStandingLegs, no setting).
+standinglegs::Stage g_standingLegs;
+bool g_standingLegsOn = true;
+bool g_standingLegsV2 = false; // pose owner of its last update (v2 / v1): a change resets it
+std::array<BoneTransform, integ::kMaxMMBones> g_standingLegsPose{};
+std::span<const BoneTransform> g_standingLegsOutput{}; // empty: the output of the leg chain is published
 bool g_stanceOn = true;          // kill switch UTPPSetMMStanceGuard (default on); off = 0.3.5 pose path
 // 0.3.7 (all default on; off = 0.3.6)
 bool g_rootWarpOn = true;        // UTPPSetMMRootWarp: animation root velocity turned towards the capsule velocity
@@ -1535,6 +1543,8 @@ bool InitMatcherLocked()
     g_stanceAirBypassed = false;
     g_stanceGuard.SetOutputWeight(1.0f);
     g_legPipelineOutput = {};
+    g_standingLegsOutput = {};
+    g_standingLegs.Reset();
     // Foot lock is optional: a failed init (missing leg bones) leaves the matcher output unchanged.
     if (ok && g_footLock.Init(g_db))
     {
@@ -1752,6 +1762,11 @@ const MotionSetFrame* MotionStepLocked(const FeedInput& aRaw, float aDt, float c
     raw.meleeGuardFacing = g_meleeBlockHeld && !g_meleeBlockMoving && !raw.meleeOwnsBody && !g_meleeRagdollHold.Held();
     raw.capsuleYawAhead = g_yawAhead; // the pose is drawn with the capsule turned by the coming tick's request
     raw.turnExit = g_turnExit.Active();
+    if (g_standingLegs.Active()) // the barrel aims from the drawn place of the gun
+    {
+        const math::Vec3 shift = g_standingLegs.Shift(aRaw.playerYawDeg * kDegToRad);
+        raw.drawnBodyShift[0] = shift.x, raw.drawnBodyShift[1] = shift.y, raw.drawnBodyShift[2] = shift.z;
+    }
     if (!g_motion || !g_motion->step || !g_motion->step(raw, g_effGate, aDt)) // UTPP-MOTION SEAM
         return nullptr; // UTPP-MOTION SEAM
     // UTPP-MOTION SEAM no leg stage ready -> PipelineOutputLocked would be the v1 matcher pose: v2 publishes its raw pose (apply)
@@ -1887,6 +1902,35 @@ LegContext MotionLegContextLocked(const MotionSetFrame& aF, const FeedInput& aIn
     c.cancelStartSupport = aF.cancelStartSupport;
     return c; // UTPP-MOTION SEAM
 } // UTPP-MOTION SEAM
+
+// Straighter standing legs (mm/StandingLegs.hpp) on the output of the leg chain, for the published pose only (PublishLocked). Allowed on a
+// v2 frame of the standing posture (MotionSetFrame::standingPosture) while V stands: an idle clip, a turn in place or a stop that has come to
+// rest. Everything else releases it; a teleport and a change of the pose owner drop it at once.
+void ApplyStandingLegsLocked(std::span<const BoneTransform> aPose, const LegContext& aCtx, float aDt, const FeedInput& aIn, float aYaw)
+{
+    g_standingLegsOutput = {};
+    if (aCtx.v2 != g_standingLegsV2 || (aCtx.v2 && g_motionFrame.teleported))
+    {
+        g_standingLegsV2 = aCtx.v2;
+        g_standingLegs.Reset();
+    }
+    const bool standClip = aCtx.clipClass == steer::kClassIdle || aCtx.clipClass == steer::kClassTurnInPlace || aCtx.clipClass == steer::kClassStop;
+    const bool grounded = !aCtx.airborne && (aCtx.placementAllowed || (aCtx.groundedLoco && g_bodyHeightPlatform)); // a lift carries V
+    standinglegs::Input in;
+    in.allowed = g_standingLegsOn && aCtx.v2 && g_motionFrame.standingPosture && standClip && aCtx.capsuleSpeed < 0.3f && aCtx.stance == kLocoStand &&
+                 grounded && !g_motionFrame.liftedRoot && aIn.tppActive;
+    in.planted = std::fmin(aCtx.contact[0], aCtx.contact[1]) * aCtx.contactScale >= standinglegs::kPlantedContact;
+    in.turning = aCtx.clipClass == steer::kClassTurnInPlace;
+    in.shown = g_weight.Weight() > 0.0f;
+    in.yaw = aYaw;
+    in.dt = aDt;
+    if (groundfeet::rt::Enabled()) // the ground under the feet as the ground feet stage has it: a high step and a step on a slope take the raise back
+        in.ground = (groundfeet::rt::g_planeH[1].load(std::memory_order_relaxed) - groundfeet::rt::g_planeH[0].load(std::memory_order_relaxed)) *
+                    std::fmin(groundfeet::rt::g_weight[0].load(std::memory_order_relaxed), groundfeet::rt::g_weight[1].load(std::memory_order_relaxed));
+    if (aPose.size() <= g_standingLegsPose.size() &&
+        g_standingLegs.Update(g_kneeRig, aPose.data(), static_cast<uint32_t>(aPose.size()), in, g_standingLegsPose.data()))
+        g_standingLegsOutput = std::span<const BoneTransform>(g_standingLegsPose.data(), aPose.size());
+}
 
 // The leg stages after the offset root (aPose = offset-root output, or the matcher output with the offset root off). The result
 // is published through PipelineOutputLocked.
@@ -2107,6 +2151,7 @@ void ApplyLegPipelineLocked(std::span<const BoneTransform> aPose, const LegConte
         }
     }
     g_legPipelineOutput = pose;
+    ApplyStandingLegsLocked(pose, aCtx, aDt, aIn, aYaw);
     if (g_bodyHeightOn)
     {
         // body height smoothing gate: ground locomotion (gate open, no hold, grounded, stand / crouch / sprint, small vz), not a traversal
@@ -2179,7 +2224,7 @@ std::span<const BoneTransform> HostBodyPoseLocked()
 #endif
 }
 
-// The pose PublishLocked writes: the output of the last leg-pipeline stage that runs (the only selector of the published pose).
+// The output of the last leg-pipeline stage that runs (the only selector of the pose before the standing legs, ShownPoseLocked).
 std::span<const BoneTransform> PipelineOutputLocked()
 {
     if (g_bootPending && g_bootShown) // load pose before the first feed: the seed reset the leg stages (identity outputs) - the matcher's own pose
@@ -2192,6 +2237,10 @@ std::span<const BoneTransform> PipelineOutputLocked()
            : (g_offsetRootOn && g_offsetRoot.Ready()) ? g_offsetRoot.Output()
                                                       : HostBodyPoseLocked();
 }
+
+// The pose PublishLocked writes: the pipeline output, with the standing legs raised over it.
+bool StandingLegsShownLocked() { return !g_standingLegsOutput.empty() && !(g_bootPending && g_bootShown); }
+std::span<const BoneTransform> ShownPoseLocked() { return StandingLegsShownLocked() ? g_standingLegsOutput : PipelineOutputLocked(); }
 
 void PublishLocked(float aWeight)
 {
@@ -2231,7 +2280,7 @@ void PublishLocked(float aWeight)
     if (g_matcher.Ready())
     {
         // Phase 5.3: the foot locker already ran on the offset-root pose (see Feed); loco leg pipeline: one selector.
-        const std::span<const BoneTransform> bones = PipelineOutputLocked();
+        const std::span<const BoneTransform> bones = ShownPoseLocked();
         const uint32_t n = static_cast<uint32_t>(bones.size()) < kMaxMMBones ? static_cast<uint32_t>(bones.size()) : kMaxMMBones;
         for (uint32_t b = 0; b < n; ++b)
         {
@@ -2244,6 +2293,8 @@ void PublishLocked(float aWeight)
             d[5] = bones[b].q.z;
             d[6] = bones[b].q.w;
         }
+        for (int s = 0; s < 2; ++s) // for the fold limit of the ground feet stage
+            g_snap.straightenedDeg[s] = StandingLegsShownLocked() ? g_standingLegs.Straightened(s) : 0.0f;
     }
     else
     {
@@ -2943,6 +2994,8 @@ void ResetSessionStateLocked()
     g_stanceAirBypassed = false;
     g_stanceGuard.SetOutputWeight(1.0f);
     g_legPipelineOutput = {};
+    g_standingLegsOutput = {};
+    g_standingLegs.Reset();
     // melee / mount / upper-body mask / hold / release
     g_meleeGate = MeleeGate{}; // with its counters
     g_meleeActive = false;
@@ -8507,6 +8560,12 @@ bool KneeGuard()
 {
     std::lock_guard lock(g_mutex);
     return g_kneeGuardOn;
+}
+
+void SetStandingLegs(bool aOn)
+{
+    std::lock_guard lock(g_mutex);
+    g_standingLegsOn = aOn; // read at the next feed; off releases the offset
 }
 
 bool SetKneeGuardParams(float aMaxAfterSwivelDeg, float aMaxRateDegS)

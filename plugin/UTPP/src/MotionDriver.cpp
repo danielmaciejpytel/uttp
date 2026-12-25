@@ -403,6 +403,8 @@ int32_t g_handBackBlendReq = -1; // SetHandBackBlend: -1 = the build default of 
 bool g_overlayInertialSwitchOn = true; // SetOverlayInertialSwitch (default on, like the setting)
 bool g_uprightPosture = false; // SetUprightPosture (CET mm.uprightPosture; default off)
 bool g_naturalStance = false; // SetNaturalStance (CET mm.naturalStance; default off)
+bool g_teleported = false; // the last step began with a teleport: root and pose restarted there (MotionSetFrame::teleported)
+math::Vec3 g_drawnBodyShift{}; // FeedInput::drawnBodyShift of the running step
 bool g_keepStanceOnDraw = false; // SetKeepStanceOnDraw (DLL default off; the setting mm.keepStanceOnDraw defaults on and is sent by CET)
 int32_t g_strideWarpReq = 1;     // SetStrideWarp: 0 / 1 (starts on like the setting mm.strideWarp); -1 = the build default of the blend stack
 bool g_stepDownReachOn = adapter::kStepDownReachDefault; // SetStepDownReach (chooser mapping + runtime air state)
@@ -3764,6 +3766,7 @@ struct RootEvaluation
     rootframe::Proposal proposal;
     bool prepared = false, haveActorAim = false;
     math::Vec3 actorAim{};
+    math::Vec3 bodyShift{}; // the drawn body stands this far off the evaluated pose (FeedInput::drawnBodyShift, the axes of actorAim)
     bool aimFromRoot = false; // seam C: the barrel loop target came from the root frame (diagnostics)
 };
 bool PrepareRootOverlay(void *opaque, const motionpose::BaseFrameView &base, motionpose::OverlayFrameInputs &in)
@@ -3792,7 +3795,14 @@ bool PrepareRootOverlay(void *opaque, const motionpose::BaseFrameView &base, mot
             in.aimYawDeg = motionpose::WrapDeg180(aim.yawDeg + in.aimSmoothDeltaYawDeg);
             in.aimPitchDeg = aim.pitchDeg + in.aimSmoothDeltaPitchDeg;
         }
-        // seam C: the barrel loop target is the same actor point in the same frame as the aim angles above (pose frame)
+        // seam C: the barrel loop target is the same actor point in the same frame as the aim angles above (pose frame), moved against
+        // the shift of the drawn body: the drawn barrel, carried along by that shift, points at the target itself
+        if (const math::Vec3 s = ctx.bodyShift; s.x != 0.0f || s.y != 0.0f || s.z != 0.0f)
+        {
+            aimPoint = ctx.actorAim - s;
+            if (ctx.proposal.Ahead() != 0.0f)
+                math::Rot2(-ctx.proposal.Ahead(), ctx.actorAim.x - s.x, ctx.actorAim.y - s.y, aimPoint.x, aimPoint.y);
+        }
         math::Vec3 visual;
         in.haveAimPointVisual = visualroot::InversePoint(ctx.proposal.Frame(), aimPoint, visual);
         if (in.haveAimPointVisual)
@@ -4127,13 +4137,14 @@ motionpose::OverlayFrameInputs FrameInputsLocked(const Bundle& b, const motion::
 #endif
     // Aim pitch plan 2026-10-30 seam C: the barrel loop target P in the pose frame. Without a root frame (Quintic base, montage frames,
     // no root evaluation) the pose frame is the actor frame, the same one AimAnglesFromModel used above; PrepareRootOverlay replaces it
-    // with the root-frame point on the live path. Loop off: MotionPose bypasses the loop, these fields change nothing.
+    // with the root-frame point on the live path. Moved against the shift of the drawn body as there.
+    // Loop off: MotionPose bypasses the loop, these fields change nothing.
     in.barrelLoop = g_barrelLoop;
     in.barrelAxis = g_barrelAxis;
     in.barrelMuzzle = g_barrelMuzzle;
     in.haveAimPointVisual = in.haveAim && in.haveActorAimPoint;
     if (in.haveAimPointVisual)
-        in.aimPointVisual = in.actorAimPoint;
+        in.aimPointVisual = in.actorAimPoint - g_drawnBodyShift;
     // Rifle and two-handed pistol overlays author their own left-hand contact. Their weapon-relative
     // grip must follow that pose; an FPP game-pose target can be far from the TPP overlay weapon.
     const bool gripWanted = g_gripEnabled && !handback && f.haveWeapon && f.weaponDrawn &&
@@ -6596,6 +6607,7 @@ bool StepLocked(const motionhost::FeedInput& aRaw, uint32_t aEffGate, float aDt)
         throw std::runtime_error("utpp mm.motionDriver test fault");
     }
 #endif
+    g_drawnBodyShift = {aRaw.drawnBodyShift[0], aRaw.drawnBodyShift[1], aRaw.drawnBodyShift[2]};
     MaybeLoadLocked();
     BudgetPauseStepLocked(aDt); // feed budget: a pause ends on feed time, before this Step resolves its path
     g_stepRangedDrawn = !g_release && ov::RangedPose(OverlayLocked()) && integ::PsmWeaponDrawn(aRaw.psmBlock);
@@ -6657,6 +6669,7 @@ bool StepLocked(const motionhost::FeedInput& aRaw, uint32_t aEffGate, float aDt)
     }
     const bool teleported =
         rootWanted && (positionJump || std::hypot(aRaw.capsuleDeltaCurrent[0], aRaw.capsuleDeltaCurrent[1]) > teleportM);
+    g_teleported = teleported;
     const bool rootDiscontinuity = teleported || (rootWanted && aRaw.dt > .25f);
     if (reentry || rootWanted != b.rootPolicyEnabled || rootDiscontinuity)
     {
@@ -7608,6 +7621,7 @@ bool StepLocked(const motionhost::FeedInput& aRaw, uint32_t aEffGate, float aDt)
         }
         rootEvaluation.haveActorAim = in.haveAim && in.haveActorAimPoint;
         rootEvaluation.actorAim = in.actorAimPoint;
+        rootEvaluation.bodyShift = g_drawnBodyShift;
         in.preOverlay = &PrepareRootOverlay;
         in.preOverlayContext = &rootEvaluation;
     }
@@ -7913,6 +7927,9 @@ bool FrameLocked(const int32_t* aBaseGameIndex, uint32_t aBaseBones, motionhost:
     aOut.rootYawRate = signals.rootYawRate;
     aOut.startTurnDirection = b.startTurn.direction;
     aOut.dodgeClip = g_dodgeSt.frame;
+    // not the injured pose: it bends V on purpose (the standing pass leaves it alone as well)
+    aOut.standingPosture = g_naturalStance && !g_meleeMasked && !g_dodgeSt.frame && !g_slideFrame && OverlayLocked() != ov::PoseOverlay::Injured;
+    aOut.teleported = g_teleported;
     aOut.cancelStartSupport = b.eval.CancelledStartSupport();
     if (g_trav.noContactLeft > 0.0f)
         aOut.contact[0] = aOut.contact[1] = 0.0f;

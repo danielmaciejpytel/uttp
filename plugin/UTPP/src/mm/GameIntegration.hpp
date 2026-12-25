@@ -654,6 +654,9 @@ struct PoseSnapshot
     float pistolWeight = 0.0f;
     float twoHandWeight = 0.0f;
     float ledgeHand[2] = {};
+    // deg, how much straighter the knees (0 left, 1 right) are than the leg chain left them (mm/StandingLegs.hpp): the ground feet stage
+    // keeps its fold limit where it was without that. Written by the host with every pose; 0 (default) = as the leg chain left them.
+    float straightenedDeg[2] = {};
 };
 static_assert(std::is_trivially_copyable_v<PoseSnapshot>);
 static_assert(sizeof(PoseSnapshot) % 4 == 0);

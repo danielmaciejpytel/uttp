@@ -394,29 +394,34 @@ inline float PelvisTarget(const Config& c, const PoseFrame& f, const FootGoal (&
 }
 
 // Knee limit: the hip-target distance at which the knee folds kneeFreeDeg more than in the animated pose (interior angle at least
-// minKneeDeg); 0 when the leg is degenerate.
-inline float MinReach(const Config& c, const LegFrame& l)
+// minKneeDeg); 0 when the leg is degenerate. aStraightenedDeg: bend this knee had before a stage straightened it for the publish (deg, over
+// the pose); the limit stays the one of the pose before that.
+inline float MinReach(const Config& c, const LegFrame& l, float aStraightenedDeg = 0.0f)
 {
     const float lab = l.thigh, lcb = l.shin;
     const float lac = detail::Len(l.gc.p - l.ga.p);
     const float cos0 = std::clamp((lab * lab + lcb * lcb - lac * lac) / (2.0f * lab * lcb), -1.0f, 1.0f);
     const float phi0 = std::acos(cos0);
-    const float phi = std::fmax(phi0 - detail::Deg(c.kneeFreeDeg), detail::Deg(c.minKneeDeg));
+    const float phi = std::fmax(phi0 - detail::Deg(c.kneeFreeDeg + aStraightenedDeg), detail::Deg(c.minKneeDeg));
     if (phi >= phi0)
         return lac; // already at the limit: no further fold
     return std::sqrt(std::fmax(lab * lab + lcb * lcb - 2.0f * lab * lcb * std::cos(phi), 0.0f));
 }
 
 // Applies the plan and the body height offset to aPose with one leg solve. Untouched when the rig / pose does not match. The caller
-// runs this only for an active plan (an inactive one is the body height stage alone, bit for bit).
+// runs this only for an active plan (an inactive one is the body height stage alone, bit for bit). aStraightenedDeg: see MinReach, per leg
+// (integ::PoseSnapshot::straightenedDeg; nullptr = none).
 inline ApplyResult Apply(const Config& aCfg, const bodyheight::LegRig& aRig, float* aPose, uint32_t aNumBones, const Plan& aPlan,
-                         float aBodyOffset)
+                         float aBodyOffset, const float* aStraightenedDeg = nullptr)
 {
     using detail::Load;
     using detail::Mul;
     Config c = aCfg;
     if (std::isfinite(aPlan.kneeFreeDeg) && aPlan.kneeFreeDeg > 0.0f && aPlan.kneeFreeDeg < 150.0f)
         c.kneeFreeDeg = aPlan.kneeFreeDeg;
+    float straightened[2] = {0.0f, 0.0f};
+    for (int s = 0; s < 2 && aStraightenedDeg; ++s)
+        straightened[s] = std::isfinite(aStraightenedDeg[s]) ? std::clamp(aStraightenedDeg[s], 0.0f, 60.0f) : 0.0f;
     ApplyResult r;
     PoseFrame f;
     if (!std::isfinite(aBodyOffset) || !std::isfinite(aPlan.pelvis) || !Gather(aRig, aPose, aNumBones, f))
@@ -452,7 +457,7 @@ inline ApplyResult Apply(const Config& aCfg, const bodyheight::LegRig& aRig, flo
         for (int s = 0; s < 2; ++s)
         {
             const LegFrame& l = f.leg[s];
-            const float lmin = MinReach(c, l);
+            const float lmin = MinReach(c, l, straightened[s]);
             const math::Vec3 d = l.ga.p - l.gc.p;
             const float disc = d.z * d.z - math::Dot(d, d) + lmin * lmin;
             if (disc < 0.0f)
@@ -492,7 +497,7 @@ inline ApplyResult Apply(const Config& aCfg, const bodyheight::LegRig& aRig, flo
         gc.q = g[s].foot;
         math::Vec3 t = g[s].ankle;
         // knee limit: shorten the ground correction (towards the animated ankle) instead of folding the knee further
-        const float lmin = MinReach(c, l);
+        const float lmin = MinReach(c, l, straightened[s]);
         const math::Vec3 h = ga.p;
         if (g[s].active && detail::Len(t - h) < lmin)
         {
