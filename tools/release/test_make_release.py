@@ -638,7 +638,7 @@ class ReleaseTexts(unittest.TestCase):
         F = mr.Findings()  # json tables hold game / source clip names; a real project path is still a dev path
         mr.scan_text(mr.P_DATA + "t.json", '"asset": "AM_M_Neutral_Hurdle_F_V2_Lfoot"', F)
         self.assertEqual([i for i in F.items if i["level"] == "FAIL"], [])
-        mr.scan_text(mr.P_REDS + "p.reds", 'x = "D:\\\\Ultimate Third Person Project\\\\Data"', F)
+        mr.scan_text(mr.P_REDS + "p.reds", 'x = "D:' + r"\\" + "Ultimate Third Person Project" + r"\\" + 'Data"', F)
         self.assertEqual([i["check"] for i in F.items if i["level"] == "FAIL"], ["dev-path"])
         F = mr.Findings()  # the display name inside a redscript string ends in an escaped quote, not a path separator
         mr.scan_text(mr.P_REDS + "q.reds", r'"\"Ultimate Third Person Project\", \"Game Animations\""', F)
