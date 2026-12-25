@@ -201,6 +201,7 @@ std::atomic<bool> g_travHold{false};  // hold window open
 TravStick g_travStick;                 // hook side: the stick turn of the hold and the way back
 std::atomic<float> g_travStickDeg{0.0f};
 std::atomic<int64_t> g_travStickNs{0};
+std::atomic<bool> g_travSprint{false}; // game thread: the feed's locomotion state is a sprint
 std::atomic<int64_t> g_travFeedNs{0}; // last locomotion feed or hold start; a hold without feeds ends (kTravStaleNs)
 std::atomic<bool> g_travTrace{false}; // diagnostic trace window (traversal in third person while mm.trace is on)
 std::atomic<uint32_t> g_travSeq{0};
@@ -1420,11 +1421,12 @@ float TraversalStickTurn()
     constexpr int64_t kFreshNs = 100000000; // 0.1 s: older = the look hook no longer runs for V
     if (NowNs() - g_travStickNs.load(std::memory_order_acquire) > kFreshNs)
         return 0.0f;
-    return g_travStickDeg.load(std::memory_order_relaxed);
+    return TravStickFor(g_travStickDeg.load(std::memory_order_relaxed), g_travSprint.load(std::memory_order_relaxed));
 }
 
-void OnFeed(bool aVehicleBit, bool aTpp, bool aTraversal, bool aTrace, float aEntityYaw, float aCameraYaw)
+void OnFeed(bool aVehicleBit, bool aTpp, bool aTraversal, bool aSprint, bool aTrace, float aEntityYaw, float aCameraYaw)
 {
+    g_travSprint.store(aSprint, std::memory_order_relaxed);
     std::lock_guard lock(g_coldMutex);
     const int64_t now = NowNs();
     const int64_t prevFeed = g_travFeedNs.exchange(now, std::memory_order_relaxed);

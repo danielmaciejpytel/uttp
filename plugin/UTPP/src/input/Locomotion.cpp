@@ -135,8 +135,7 @@ const uint64_t* g_animKeyX = nullptr;
 const uint64_t* g_animKeyY = nullptr;
 nin::Arming g_nativeArm; // armed by the approach step only
 nin::InstanceLatch g_nativeInst; // the override applies to one reader instance per arm session
-nin::InstanceLatch g_turnInst;   // the same for the stick turn around a vault or climb (gamelook::TraversalStickTurn)
-std::atomic<uint64_t> g_nativeTurned{0};
+std::atomic<uint64_t> g_nativeTurned{0}; // reader calls with the stick turned around a vault or climb (gamelook::TraversalStickTurn)
 std::atomic<uint64_t> g_nativeReaderBail{0}; // applying frames on which the reader itself bailed out (no write made)
 std::atomic<bool> g_nativeFault{false};
 std::atomic<uint64_t> g_readerCalls{0};
@@ -404,16 +403,15 @@ void MirrorAfterReader(void* aSelf, float aX, float aY, double aNow)
 }
 
 // Vault or climb with the game's look held along V: the reader's vector is turned so that it still counts from the camera.
+// Every reader instance is turned: the game goes from one to the next on the very frame V leaves the obstacle, and that frame
+// gives V the direction of the exit.
 void TurnReaderInput(void* aSelf, bool aSampled, float aX, float aY)
 {
     const float turn = gamelook::TraversalStickTurn();
     if (turn == 0.0f)
-    {
-        g_turnInst.Release();
         return;
-    }
     if (!aSampled || g_nativeFault.load(std::memory_order_relaxed) || !g_core.OverrideAllowed() ||
-        !(freemove::StickMagnitude(aX, aY) >= g_core.Deadzone()) || !g_turnInst.Admit(aSelf))
+        !(freemove::StickMagnitude(aX, aY) >= g_core.Deadzone()))
         return;
     gamelook::TurnStick(turn, aX, aY);
     nin::ClampUnit(aX, aY);

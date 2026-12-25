@@ -32,10 +32,11 @@ bool Stop();
 // after a vehicle feed in third person starts the vehicle edge zeroing (GameLookCore.hpp EdgeZero: for 0.3 s the hook
 // drives the game's YawInput to 0, so the on-foot controller does not turn V from the exit yaw onto the held look), with or
 // without the heading lock and UTPPSetGameLook. One log line at the edge and one summary at +0.4 s (entity yaw drift).
-// Traversal look hold (traversal.keepFacing): aTraversal = PSM LocomotionDetailed Climb 8 / Vault 9 in this feed. aTrace
+// Traversal look hold (traversal.keepFacing): aTraversal = PSM LocomotionDetailed Climb 8 / Vault 9 in this feed; aSprint = V sprints
+// (TraversalStickTurn is 0 then: the game counts the stick of a sprint from the camera). aTrace
 // (mm.trace) logs a throttled per-frame trace of each traversal in third person (aEntityYaw / aCameraYaw: the feed's player
 // and camera yaw, deg), with the setting on or off.
-void OnFeed(bool aVehicleBit, bool aTpp, bool aTraversal, bool aTrace, float aEntityYaw, float aCameraYaw);
+void OnFeed(bool aVehicleBit, bool aTpp, bool aTraversal, bool aSprint, bool aTrace, float aEntityYaw, float aCameraYaw);
 // Game thread (native UTPPSetMMTraversalKeepFacing; default off). While on, the look is held along V during the game's own
 // vaults and climbs in third person (GameLookCore.hpp TravLook). Off ends a running hold at once. Always true.
 bool SetTraversalKeepFacing(bool aOn);

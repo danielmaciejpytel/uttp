@@ -1195,6 +1195,9 @@ struct TravStick
 };
 
 // Turns the stick (x right, y forward) by aDeg CCW; the length stays.
+// The turn for the state V moves in: a sprint on the ground counts the stick from the camera itself, not from the look.
+constexpr float TravStickFor(float aTurn, bool aSprint) { return aSprint ? 0.0f : aTurn; }
+
 inline void TurnStick(float aDeg, float& aX, float& aY)
 {
     const float c = std::cos(aDeg / kRadToDeg), s = std::sin(aDeg / kRadToDeg);

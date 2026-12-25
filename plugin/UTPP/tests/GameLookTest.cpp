@@ -1706,7 +1706,7 @@ void TravLookTests()
         // the stick turn of the hold and the way back: look + turned stick is the camera plus the stick in every tick, for V
         // facing the course at 0 with the camera anywhere around and the stick held along the course. A graph that shows a write
         // one tick later is off by that one write, k * the rest of the way
-        float worst = 0.0f, late = 0.0f, after = 0.0f, length = 0.0f;
+        float worst = 0.0f, late = 0.0f, after = 0.0f, length = 0.0f, sprint = 0.0f;
         int back = 0;
         for (Delay d : {Delay::D0, Delay::D1})
             for (float cam = -175.0f; cam <= 180.0f; cam += 5.0f)
@@ -1734,7 +1734,10 @@ void TravLookTests()
                     const float turn = s.Step(hold, true, cam, 0.0f, read, delta);
                     g.Apply(delta, 0.0f);
                     float x = -std::sin(-cam / kRadToDeg), y = std::cos(-cam / kRadToDeg);
-                    TurnStick(turn, x, y);
+                    float sx = x, sy = y;
+                    TurnStick(TravStickFor(turn, true), sx, sy);
+                    sprint = std::fmax(sprint, std::fabs(Wrap180(cam + std::atan2(-sx, sy) * kRadToDeg)));
+                    TurnStick(TravStickFor(turn, false), x, y);
                     length = std::fmax(length, std::fabs(std::sqrt(x * x + y * y) - 1.0f));
                     const float went = Wrap180(g.ReadYaw() + std::atan2(-x, y) * kRadToDeg);
                     const float write = d == Delay::D1 && i >= 30 ? std::fabs(delta) : 0.0f;
@@ -1748,6 +1751,7 @@ void TravLookTests()
                 back += s.open ? 0 : 1;
             }
         Check(worst < kTravStickMin && length < 1e-4f, "trav stick: V keeps the course through the hold and the way back", worst);
+        Check(sprint < 0.01f, "trav stick: a sprint, counted from the camera, keeps the course too", sprint);
         Check(late < 3.0f, "trav stick: within 3 deg from the tenth tick of the way back", late);
         Check(after == 0.0f && back == 2 * 72, "trav stick: it ends with the look back on the camera", static_cast<float>(back));
         TravStick n;

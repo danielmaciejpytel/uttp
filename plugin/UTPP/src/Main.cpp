@@ -3572,7 +3572,8 @@ void Native_FeedLocomotion(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, 
         // vehicle edge look zeroing; traversal look hold (traversal.keepFacing) and its trace (mm.trace)
         const uint32_t psm = static_cast<uint32_t>(psmBlock);
         const bool traversal = (psm & mm::integ::kPsmDetailed) != 0 && mm::integ::PsmIsClimbDetail(mm::integ::PsmDetailOf(psm));
-        utpp::gamelook::OnFeed((psm & mm::integ::kPsmVehicle) != 0, tpp, traversal, motionhost::TraceOn(), playerYaw, camYaw);
+        utpp::gamelook::OnFeed((psm & mm::integ::kPsmVehicle) != 0, tpp, traversal, loco == 3, motionhost::TraceOn(), playerYaw,
+                               camYaw); // loco 3 = sprint (UTPPLocoStateId)
     }
     // rig length guard: 'UTPP RIGLEN' lines (learned lengths once per arm, one line per finished episode) with the trace only; after the
     // motion feed, one relaxed load while the trace is off
