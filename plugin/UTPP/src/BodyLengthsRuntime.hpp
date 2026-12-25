@@ -6,7 +6,8 @@
 //   - the helper gate: her lengths are drawn only as far as the skin helpers are computed for them (BodyHelperRuntime.hpp
 //     QueryDrawnLengths). The first pose of a view has them at once: the call is marked, so its helpers are computed from this very pose;
 //     helpers that do not come for 0.1 s take the lengths back, on foot and in a seat;
-//   - what the hands hold: the published motion pose says it for its share of the arms, its last weapon for the rest;
+//   - what the hands hold: the published motion pose says it for its share of the arms, its last weapon for the rest, eased from pose to
+//     pose and gone in a vehicle;
 //   - whether the armed skeleton is the expected one: names at arming, forearm and hand lengths on the first poses.
 // Every call of the female body with an arm share is marked, also when no length changes (seat clips): the helpers follow the same program
 // on foot and in the seat. With nothing to do the pose thread does one relaxed load. An exception, a skeleton that does not fit or poses

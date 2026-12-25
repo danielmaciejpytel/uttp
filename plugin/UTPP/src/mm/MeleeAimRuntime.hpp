@@ -7,6 +7,7 @@
 //   P = org + norm(fwd) * 60 m (the crosshair point when utpp_camera knows it) in the player's model space -> SetTarget();
 //   MMDriver PublishLocked -> PoseSnapshot::meleeAimWeight (fade of the v1 melee mask reason);
 //   FK detour -> ApplyPoseSnapshot -> BlendIntoRecords -> aimofs::Apply -> Apply() here on the local records.
+// The ages of the targets and of the held angles run on the hook clock (HookClock.hpp), which the FK detour drives.
 
 #include <cstddef>
 #include <cstdint>

@@ -14,6 +14,7 @@
 
 #include "../src/mm/AimOffset.hpp"
 #include "../src/mm/AimOffsetRuntime.hpp"
+#include "../src/mm/HookClock.hpp"
 
 using namespace utpp::mm;
 using namespace utpp::mm::aim;
@@ -553,6 +554,7 @@ static void TestRuntimeAimEnd()
         utpp::aimofs::OnFeed(aTpp, uint32_t((aAim ? integ::kPsmUpperBodyAim : 0) + 1) << integ::kPsmUpperShift);
         utpp::aimofs::SetTarget(aAim, aAim, target);
         QueryPerformanceCounter(&now);
+        hookclock::NoteCall(now.QuadPart);
         Pose p = source;
         utpp::aimofs::Apply(p.bytes.data(), p.count, &rig, 1.0f, 0.0f, now.QuadPart);
         Xf m[kTestBones];
@@ -593,6 +595,85 @@ static void TestRuntimeAimEnd()
     utpp::aimofs::OnDisarmed();
 }
 
+// The runtime on picture times given by the test: one long picture keeps the correction (its ages run on the hook clock, see
+// src/mm/HookClock.hpp), an aim that ends in it takes at most half of the fade, and what really stops ends.
+static void TestRuntimeLongPicture()
+{
+    static int rig = 0;
+    std::vector<uint64_t> hashes;
+    for (const char* n : kTestNames)
+        hashes.push_back(integ::CNameHash(n));
+    utpp::aimofs::OnArmed(&rig, hashes, std::vector<int16_t>(kTestParents, kTestParents + kTestBones));
+    const Pose source = SourcePose();
+    const Vec3 at = TargetAt(25.0f, 0.0f, Params{});
+    const float target[3] = {at.x, at.y, at.z};
+    LARGE_INTEGER freq, now;
+    QueryPerformanceFrequency(&freq);
+    QueryPerformanceCounter(&now);
+    enum Scripts { None, Before, After }; // when the feed and the target of a picture come: never, before or after the pose
+    float turned = 0.0f;                  // the barrel against the source pose (deg) in the last picture that went through the layer
+    const auto picture = [&](double aMs, Scripts aScripts, bool aAim = true, bool aLayer = true) {
+        const auto scripts = [&] {
+            utpp::aimofs::OnFeed(true, uint32_t((aAim ? integ::kPsmUpperBodyAim : 0) + 1) << integ::kPsmUpperShift);
+            utpp::aimofs::SetTarget(aAim, aAim, target);
+        };
+        now.QuadPart += static_cast<int64_t>(aMs * 1e-3 * static_cast<double>(freq.QuadPart));
+        if (aScripts == Before)
+            scripts();
+        hookclock::NoteCall(now.QuadPart);
+        if (aLayer)
+        {
+            Pose p = source;
+            utpp::aimofs::Apply(p.bytes.data(), p.count, &rig, 1.0f, 0.0f, now.QuadPart);
+            Xf m[kTestBones];
+            turned = Model(p, m) ? QuatAngleDeg(m[kWeapon].q, g_srcModel[kWeapon].q) : -1.0f;
+        }
+        if (aScripts == After)
+            scripts();
+    };
+    for (const Scripts order : {Before, After})
+    {
+        for (int i = 0; i < 90; ++i)
+            picture(16, order);
+        const float held = turned;
+        float worst = 0.0f;
+        for (const double ms : {240.0, 260.0, 400.0, 1200.0, 10000.0, 600.0, 600.0})
+            for (int i = 0; i < 3; ++i)
+            {
+                picture(i == 0 ? ms : 16.0, order);
+                worst = std::fmax(worst, std::fabs(turned - held));
+            }
+        Expect(order == Before ? "runtime: long pictures keep the correction, scripts before the pose" : "runtime: long pictures keep the correction, scripts after the pose",
+               held > 20.0f && worst < 0.05f, Fmt("%.2f deg, at most %.3f deg off", held, worst));
+    }
+    for (int i = 0; i < 90; ++i)
+        picture(16, Before);
+    const float held = turned;
+    picture(400, Before, false);
+    const float first = turned;
+    picture(400, Before, false);
+    Expect("runtime: an aim that ends in a long picture fades in two steps", first > 0.45f * held && first < 0.55f * held && turned < 0.01f,
+           Fmt("%.2f -> %.2f -> %.2f deg", held, first, turned));
+    for (int i = 0; i < 90; ++i)
+        picture(16, Before);
+    for (int i = 0; i < 20; ++i)
+        picture(16, Before, true, false);
+    picture(16, Before);
+    Expect("runtime: the correction starts from 0 when the layer was left out for 0.3 s", turned < 0.01f, Fmt("%.2f of %.2f deg", turned, held));
+    for (int i = 0; i < 90; ++i)
+        picture(16, Before);
+    for (int i = 0; i < 20; ++i)
+        picture(16, None);
+    Expect("runtime: without a feed and a target for 0.3 s there is no correction", turned == 0.0f, Fmt("%.3f deg", turned));
+    for (int i = 0; i < 90; ++i)
+        picture(16, Before);
+    utpp::aimofs::OnDisarmed();
+    utpp::aimofs::OnArmed(&rig, hashes, std::vector<int16_t>(kTestParents, kTestParents + kTestBones));
+    picture(16, None);
+    Expect("runtime: a target sent before the rig went away does not count for the next one", turned == 0.0f, Fmt("%.3f deg", turned));
+    utpp::aimofs::OnDisarmed();
+}
+
 int main()
 {
     TestFk();
@@ -604,6 +685,7 @@ int main()
     TestNoOpAndFailClosed();
     TestGuards();
     TestRuntimeAimEnd();
+    TestRuntimeLongPicture();
     std::printf("utpp_aimoffset_test: %d passed, %d failed\n", g_pass, g_fail);
     return g_fail == 0 ? 0 : 1;
 }

@@ -1892,6 +1892,105 @@ static void ObstacleContactAtBodyHeights()
         }
 }
 
+// The hands of the obstacle contact (contact::Apply) on a made-up body that stands before a ledge with the root raised by 8 cm: the weight
+// stays on a hand that is already where it is held, a hand that a weapon takes away in the middle leaves the ledge without a jump, a hand
+// that a weapon has starts no contact, and a hand that is given back in the middle comes in without a jump.
+static void ObstacleContactHands()
+{
+    namespace tc = utpp::mm::traversal::contact;
+    namespace um = utpp::mm::math;
+    const int32_t parents[] = {-1, 0, 1, 2, 3, 4, 2, 6, 7, 8, 8, 2, 11, 12, 13, 13, 4, 16, 17, 18, 4, 20, 21, 22};
+    constexpr int kBones = static_cast<int>(std::size(parents));
+    const tc::Rig rig = tc::FindRig(kBones, parents, 2, [](int b) { return std::string_view(b < 2 ? "" : tc::kBoneNames[b - 2]); });
+    um::Vec3 at[kBones] = {{0, 0, 0}, {0, 0, 0}, {0, 0, 0.95f}, {0, 0, 1.1f}, {0, 0, 1.4f}, {0, 0, 1.65f}};
+    for (int side = 0; side < 2; ++side)
+    {
+        const float x = side ? 1.0f : -1.0f;
+        const int leg = side ? 11 : 6, arm = side ? 20 : 16;
+        at[leg] = {0.1f * x, 0, 0.9f};
+        at[leg + 1] = {0.1f * x, 0.04f, 0.5f};
+        at[leg + 2] = {0.1f * x, 0, 0.1f};
+        at[leg + 3] = {0.1f * x, 0.15f, 0.03f};
+        at[leg + 4] = {0.1f * x, -0.05f, 0.03f};
+        at[arm] = {0.18f * x, 0, 1.4f};
+        at[arm + 1] = {0.24f * x, 0.05f, 1.13f};
+        at[arm + 2] = {0.22f * x, 0.28f, 1.05f};
+        at[arm + 3] = {0.22f * x, 0.37f, 1.05f};
+    }
+    std::vector<utpp::mm::BoneTransform> clip(kBones), pose;
+    for (int b = 0; b < kBones; ++b)
+        clip[static_cast<size_t>(b)] = {b < 3 ? at[b] : at[b] - at[parents[b]], um::Quat{0, 0, 0, 1}};
+    constexpr int kFrames = 60;
+    const double lift = 0.08;
+    tc::Track track;
+    track.valid = true;
+    track.box.valid = true;
+    track.box.top = {0, 0.3, 1.0};
+    track.box.facing = {0, 1, 0};
+    track.fps = 30;
+    track.last = kFrames;
+    track.root.assign(kFrames + 1, V3{0, 0, lift});
+    for (auto& leg : track.leg)
+        leg.assign(kFrames + 1, V3{});
+    const tc::Space space;
+    const um::Vec3 wrist0 = at[18]; // of the left hand before the root is raised
+    const auto play = [&](const um::Vec3& aFromClip, auto aAllowed, auto aEach) {
+        track.hand[0] = tc::HandPlant{true, 10, 50, 30, V3{wrist0.x + aFromClip.x, wrist0.y + aFromClip.y, wrist0.z + lift + aFromClip.z}, true, 0};
+        tc::HandState hands;
+        for (int i = 0; i <= 2 * kFrames; ++i)
+        {
+            pose = clip;
+            const bool allow[2] = {aAllowed(i), false};
+            const tc::Applied a = tc::Apply(track, rig, pose.data(), space, i / 60.0, allow, hands, 1.0 / 60.0);
+            const um::Vec3 w = tc::ModelOf(rig, pose.data(), 18).p;
+            aEach(i, a.arm[0].weight, 100.0 * utpp::mm::legik::Len(w - (wrist0 + um::Vec3{0, 0, static_cast<float>(lift)})), w);
+        }
+    };
+    const auto always = [](int) { return true; };
+    double least = 1.0, moved = 0.0;
+    play({0, 0, 0}, always, [&](int i, double w, double away, const um::Vec3&) {
+        if (i >= 30 && i <= 90)
+            least = std::min(least, w), moved = std::max(moved, away);
+    });
+    std::printf("contact hand that rests where the clip has it: weight at least %.3f, moved %.2f mm\n", least, 10 * moved);
+    Check(rig.ok && least > 0.999 && moved < 0.05, "contact hands: the weight stays on a hand that is already where it is held");
+    // 12 cm further onto the ledge than the clip has it
+    const um::Vec3 onto{0, 0.12f, 0};
+    for (const int taken : {24, 40, 60, 200}) // picture in which a weapon takes the hand; 200 = never
+    {
+        double step = 0, rise = 0, at0 = -1, free = 0, before = 0;
+        um::Vec3 last{};
+        play(onto, [&](int i) { return i < taken; }, [&](int i, double w, double away, const um::Vec3& p) {
+            if (i > 0)
+                step = std::max(step, 100.0 * utpp::mm::legik::Len(p - last));
+            if (i >= taken)
+                rise = std::max(rise, w - before);
+            if (i == taken - 1)
+                at0 = away;
+            if (i == taken + 9)
+                free = away;
+            before = w;
+            last = p;
+        });
+        std::printf("contact hand taken at picture %d: %.1f cm from the clip there, %.2f cm 0.15 s later, largest step %.2f cm a picture\n", taken, at0, free, step);
+        Check(step < 2.6 && rise <= 0 && (taken > 120 || (at0 > 5 && free < 0.05)),
+              "contact hands: a hand that a weapon takes leaves the ledge in 0.13 s, without a jump");
+    }
+    double most = 0, away0 = 0;
+    for (const int taken : {0, 5, 12}) // the hand comes onto the ledge from picture 12 on
+        play(onto, [&](int i) { return i < taken; }, [&](int, double w, double away, const um::Vec3&) { most = std::max(most, w), away0 = std::max(away0, away); });
+    Check(most == 0 && away0 < 1e-3, "contact hands: a hand that a weapon has starts no contact");
+    double step = 0, end = 0;
+    um::Vec3 last{};
+    play({0, 0, 0}, [](int i) { return i >= 40; }, [&](int i, double w, double, const um::Vec3& p) {
+        step = i > 0 ? std::max(step, 100.0 * utpp::mm::legik::Len(p - last)) : step;
+        end = i == 60 ? w : end;
+        last = p;
+    });
+    std::printf("contact hand given back: largest step %.2f cm a picture\n", step);
+    Check(step < 1.5 && end > 0.999, "contact hands: a hand that is given back comes onto the ledge without a jump");
+}
+
 // Hood slide (Config::vehicleHoodSlide, menu option traversal.hoodSlide): a vault over a parked car. Synthetic car: its forward axis
 // carYaw, V crossing it along facingYaw (capsule at the origin, front edge aDist ahead, top aHeight above the feet, 1.8 m across);
 // hood profile flat unless a case raises one lane. The expected leg side is computed here from the cross product of V's facing and the
@@ -2286,6 +2385,7 @@ int main(int argc, char** argv)
     }
     ObstacleContactRules();
     ObstacleContactAtBodyHeights();
+    ObstacleContactHands();
     Mutations(table, files[0]);
     // M6: gate off -> the criteria above must catch the plans the gate rejects (the gate is load-bearing)
     {

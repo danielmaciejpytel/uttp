@@ -7,8 +7,10 @@
 // While `own` rises the older narrowing and the figure pass go down by the same share, so nothing is ever done twice.
 //
 //   own    1 = the repaired figure; needs the setting, a known body and for the female body the skin helper program of her own lengths
-//   arm    forearm and hand lengths (female): everywhere in third person except while the engine or the get-up owns the body
-//   trunk  spine, neck, clavicle root and length, shoulder slider: as `arm`, and off in vehicles, where the seated head must not move
+//   arm    forearm and hand lengths (female), in vehicles the clavicle length too: everywhere in third person except while the engine or
+//          the get-up owns the body
+//   trunk  spine, neck, clavicle root (female), on foot the clavicle length and the shoulder slider: as `arm`, and off in vehicles, where
+//          the seated head must not move
 //
 // The base figure of the body shape (mm/BodyShape.hpp kBaseFigure) belongs to the same setting, g_own, but not to these shares.
 //

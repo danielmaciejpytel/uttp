@@ -484,7 +484,7 @@ add_custom_target(utpp_package_probe ALL
   VERBATIM)
 
 # ---- 0.6.3 aim offset (self-contained block appended for a trivial merge) ----
-target_sources(UTPP PRIVATE src/mm/AimOffset.cpp src/mm/AimOffset.hpp src/mm/AimOffsetRuntime.hpp)
+target_sources(UTPP PRIVATE src/mm/AimOffset.cpp src/mm/AimOffset.hpp src/mm/AimOffsetRuntime.hpp src/mm/HookClock.hpp)
 utpp_test_exe(utpp_aimoffset_test tests/AimOffsetTest.cpp src/mm/AimOffset.cpp src/mm/AimOffset.hpp src/mm/GameIntegration.hpp src/mm/MMMath.hpp
   DEFS WIN32_LEAN_AND_MEAN NOMINMAX)
 add_test(NAME utpp_aimoffset_test COMMAND utpp_aimoffset_test)
@@ -944,7 +944,7 @@ set_tests_properties(utpp_ragdoll_getup_mut8 PROPERTIES PASS_REGULAR_EXPRESSION 
 target_sources(UTPP PRIVATE src/mm/MeleeAim.cpp src/mm/MeleeAim.hpp src/mm/MeleeAimRuntime.hpp src/mm/MeleeFullBody.hpp)
 utpp_test_exe(utpp_melee_fullbody_test tests/MeleeFullBodyTest.cpp src/mm/MeleeFullBody.hpp src/mm/GameIntegration.hpp)
 add_test(NAME utpp_melee_fullbody_test COMMAND utpp_melee_fullbody_test)
-utpp_test_exe(utpp_melee_aim_test tests/MeleeAimTest.cpp src/mm/MeleeAim.hpp src/mm/AimOffset.hpp src/mm/GameIntegration.hpp
+utpp_test_exe(utpp_melee_aim_test tests/MeleeAimTest.cpp src/mm/MeleeAim.cpp src/mm/MeleeAimRuntime.hpp src/mm/HookClock.hpp src/mm/MeleeAim.hpp src/mm/AimOffset.hpp src/mm/GameIntegration.hpp
                src/mm/MMMath.hpp)
 add_test(NAME utpp_melee_aim_test COMMAND utpp_melee_aim_test)
 
@@ -960,14 +960,14 @@ utpp_test_exe(utpp_melee_base_test tests/MeleeBaseTest.cpp src/mm/MeleeBaseData.
                src/mm/MeleeAim.hpp src/mm/AimOffset.hpp src/mm/GameIntegration.hpp src/mm/MMMath.hpp)
 add_test(NAME utpp_melee_base_test COMMAND utpp_melee_base_test)
 utpp_test_exe(utpp_melee_base_glue_test tests/MeleeBaseGlueTest.cpp tests/MeleeBaseReplay.hpp src/mm/MeleeBase.cpp src/mm/MeleeBaseData.cpp
-               src/mm/MeleePose.cpp src/mm/MeleePose.hpp src/mm/MeleePoseRuntime.hpp
+               src/mm/MeleePose.cpp src/mm/MeleePose.hpp src/mm/MeleePoseGuard.hpp src/mm/MeleePoseRuntime.hpp src/mm/HookClock.hpp
                src/mm/MeleeBase.hpp src/mm/MeleeBaseData.hpp src/mm/MeleeBodyId.hpp src/mm/MeleeBaseRuntime.hpp src/mm/MeleeAim.hpp
                src/mm/AimOffset.hpp src/mm/GameIntegration.hpp src/mm/MMMath.hpp DEFS UTPP_REPLAY_FULL_POSE)
 add_test(NAME utpp_melee_base_glue_test COMMAND utpp_melee_base_glue_test "${CMAKE_CURRENT_SOURCE_DIR}/tests/data"
          "${CMAKE_CURRENT_SOURCE_DIR}/../../../Build/test-data/melee_pose")
 utpp_test_exe(utpp_melee_base_offline EXCLUDE_FROM_ALL tests/MeleeBaseOffline.cpp tests/MeleeBaseReplay.hpp src/mm/MeleeBase.cpp
                src/mm/MeleeBaseData.cpp src/mm/MeleeBase.hpp src/mm/MeleeBaseData.hpp src/mm/MeleeBodyId.hpp src/mm/MeleeBaseRuntime.hpp
-               src/mm/MeleeAim.hpp src/mm/AimOffset.hpp src/mm/GameIntegration.hpp src/mm/MMMath.hpp)
+               src/mm/HookClock.hpp src/mm/MeleeAim.hpp src/mm/AimOffset.hpp src/mm/GameIntegration.hpp src/mm/MMMath.hpp)
 # ---- melee full pose: the clip's lower body while standing strikes run (self-contained block) ----
 # MeleePose.hpp: data file (tools/melee/melee_pose_table.py), clip clock, seam hold, lower body write (header-only core).
 target_sources(UTPP PRIVATE src/mm/MeleePose.cpp src/mm/MeleePose.hpp src/mm/MeleePoseRuntime.hpp src/mm/RigLengthGuard.hpp)
@@ -983,7 +983,7 @@ add_test(NAME utpp_melee_pose_test COMMAND utpp_melee_pose_test "${CMAKE_CURRENT
          "${CMAKE_CURRENT_SOURCE_DIR}/../../../Build/test-data/melee_pose/melee_pose_knee_return_female_plain.bin")
 # recorded fists sequences through the production glue (MeleeBaseReplay.hpp with the full pose step)
 utpp_test_exe(utpp_melee_pose_replay_test tests/MeleePoseReplayTest.cpp tests/MeleeBaseReplay.hpp src/mm/MeleePose.cpp src/mm/MeleeBase.cpp
-               src/mm/MeleeBaseData.cpp src/mm/MeleePose.hpp src/mm/MeleePoseRuntime.hpp src/mm/MeleeBase.hpp src/mm/MeleeBaseData.hpp
+               src/mm/MeleeBaseData.cpp src/mm/MeleePose.hpp src/mm/MeleePoseRuntime.hpp src/mm/HookClock.hpp src/mm/MeleeBase.hpp src/mm/MeleeBaseData.hpp
                src/mm/MeleeBodyId.hpp src/mm/MeleeBaseRuntime.hpp src/mm/MeleeAim.hpp src/mm/AimOffset.hpp src/mm/GameIntegration.hpp src/mm/MMMath.hpp
     DEFS UTPP_REPLAY_FULL_POSE)
 add_test(NAME utpp_melee_pose_replay_test COMMAND utpp_melee_pose_replay_test "${CMAKE_CURRENT_SOURCE_DIR}/../../../Build/test-data/melee_pose"

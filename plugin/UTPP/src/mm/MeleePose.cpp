@@ -16,6 +16,7 @@
 #include <span>
 
 #include "GameIntegration.hpp"
+#include "HookClock.hpp"
 #include "MeleeBaseRuntime.hpp"
 #include "MeleeBodyId.hpp"
 #include "MeleePose.hpp"
@@ -47,6 +48,10 @@ std::atomic<bool> g_switchBlend{false}; // developer setting melee.switchBlend (
 std::atomic<bool> g_guardLegs{false};   // the full-body gate holds the legs for the standing guard (feed, see SetGuardLegs)
 const uint64_t kFistsHash = integ::CNameHash("w_melee_fists");
 
+// Every "too old" of this layer is measured on the hook clock (HookClock.hpp): one long picture keeps the clip clock, the planted feet and
+// the last good engine pose. The steps run on real time, at most kMaxDt a call.
+static_assert(hookclock::kMaxStepSeconds <= core::kGuardMaxHoldSeconds); // the pose of the previous picture is never too old for the guard
+
 // detour-side state (single entrant via g_busy)
 std::atomic_flag g_busy = ATOMIC_FLAG_INIT;
 core::State g_state;
@@ -56,13 +61,14 @@ std::atomic<uint64_t> g_clipSteps{0}, g_corrSteps{0};
 core::SwitchBlendState g_upper; // switch blend of the arms and the spine above the layer (detour side, owned through g_busy)
 int32_t g_stateBody = -1;
 int64_t g_lastTicks = 0;
+int64_t g_lastHook = 0; // hook clock of that call
 
 // the last write, for a concurrent animation job of the same frame
 struct LastWrite
 {
     core::LowerPose pose;
     float weight = 0.0f;
-    int64_t ticks = 0;
+    int64_t hookTicks = 0; // hook clock of that write, 0 = none
     float clipShare = 1.0f; // StepInfo::clipShare of that write
 };
 integ::SeqlockBuffer<LastWrite> g_last;
@@ -75,6 +81,7 @@ std::atomic<float> g_capsuleSpeed{0.0f}; // planar capsule speed of the last fee
 // borders (feet plant, Hips height in the fades): detour side, owned through g_busy like g_state
 core::BorderState g_border;
 int64_t g_borderTicks = 0;
+int64_t g_borderHook = 0; // hook clock of that call
 std::atomic<bool> g_borderActive{false};
 std::atomic<uint64_t> g_borderCalls{0}, g_planted{0}, g_steps{0}, g_hipsLimited{0}, g_tailCalls{0};
 std::atomic<uint64_t> g_kneeHinge{0};
@@ -208,7 +215,7 @@ void OnDisarmed()
     GuardReset();
 }
 
-void GuardEngine(uint8_t* aBones, uint32_t aCount, void* aRig, float aMeleeWeight, int64_t aNowTicks)
+void GuardEngine(uint8_t* aBones, uint32_t aCount, void* aRig, float aMeleeWeight)
 {
     const bool active = std::isfinite(aMeleeWeight) && aMeleeWeight > 0.0f && aBones && g_guardRigOk.load(std::memory_order_acquire);
     if (!active)
@@ -232,8 +239,9 @@ void GuardEngine(uint8_t* aBones, uint32_t aCount, void* aRig, float aMeleeWeigh
         return;
     }
     g_guardCalls.fetch_add(1, std::memory_order_relaxed);
-    const float age = g_guard.have ? Age(aNowTicks, g_guard.ticks) : 1e9f;
-    const core::GuardResult r = core::GuardStep(g_guard, gm.rig, aBones, aCount, true, aNowTicks, age);
+    const int64_t hookNow = hookclock::Read();
+    const float age = g_guard.have ? hookclock::Age(hookNow, g_guard.ticks) : 1e9f;
+    const core::GuardResult r = core::GuardStep(g_guard, gm.rig, aBones, aCount, true, hookNow, age);
     if (r == core::GuardResult::Held)
         g_guardHeld.fetch_add(1, std::memory_order_relaxed);
     else if (r == core::GuardResult::Passed)
@@ -245,8 +253,8 @@ void GuardEngine(uint8_t* aBones, uint32_t aCount, void* aRig, float aMeleeWeigh
         const bool covered = body >= 0 && body <= 1 && g_loaded[body].load(std::memory_order_acquire) && wh != 0 &&
                              g_tables[body].Find(wh) != nullptr;
         const bool allowed = covered && core::GirdleStateAllowed(g_meleeState.load(std::memory_order_relaxed));
-        const float girdleAge = g_girdle.have ? Age(aNowTicks, g_girdle.ticks) : 1e9f;
-        const core::GuardResult gr = core::GirdleStep(g_girdle, gm.rig, aBones, aCount, true, allowed, aNowTicks, girdleAge);
+        const float girdleAge = g_girdle.have ? hookclock::Age(hookNow, g_girdle.ticks) : 1e9f;
+        const core::GuardResult gr = core::GirdleStep(g_girdle, gm.rig, aBones, aCount, true, allowed, hookNow, girdleAge);
         if (gr == core::GuardResult::Held)
             g_girdleHeld.fetch_add(1, std::memory_order_relaxed);
         else if (gr == core::GuardResult::Passed)
@@ -290,7 +298,9 @@ void BorderTail(uint8_t* aBones, uint32_t aCount, void* aRig, float aMMWeight, i
     if (g_busy.test_and_set(std::memory_order_acquire))
         return;
     RigMsg rm;
-    if (!g_rig.Read(rm) || rm.rigPtr != reinterpret_cast<uint64_t>(aRig) || !(Age(aNowTicks, g_borderTicks) <= mm::meleebase::kMaxGapSeconds))
+    const int64_t hookNow = hookclock::Read();
+    if (!g_rig.Read(rm) || rm.rigPtr != reinterpret_cast<uint64_t>(aRig) ||
+        !(hookclock::Age(hookNow, g_borderHook) <= mm::meleebase::kMaxGapSeconds))
     {
         g_border = core::BorderState{};
         g_borderKnee = core::BorderKneeGuardState{};
@@ -300,6 +310,7 @@ void BorderTail(uint8_t* aBones, uint32_t aCount, void* aRig, float aMMWeight, i
     }
     const float dt = g_borderTicks != 0 ? Age(aNowTicks, g_borderTicks) : 0.0f;
     g_borderTicks = aNowTicks;
+    g_borderHook = hookNow;
     core::BorderInfo bi;
     core::LowerModel ref;
     const bool haveRef = core::ComputeLowerModel(aBones, aCount, rm.lower, ref);
@@ -363,12 +374,13 @@ void Apply(uint8_t* aBones, uint32_t aCount, void* aRig, float aLowerScale, floa
         if (uint32_t(rm.lower.bone[k]) >= aCount)
             return;
     const core::PoseTables& t = g_tables[body];
+    const int64_t hookNow = hookclock::Read();
     if (g_busy.test_and_set(std::memory_order_acquire))
     {
         // another animation job owns the state: the same pose as its last call (when fresh), no step
         g_busySkips.fetch_add(1, std::memory_order_relaxed);
         LastWrite lw;
-        if (g_last.Read(lw) && lw.ticks != 0 && Age(aNowTicks, lw.ticks) <= 0.05f && lw.weight > 0.0f)
+        if (g_last.Read(lw) && lw.hookTicks != 0 && hookclock::Age(hookNow, lw.hookTicks) <= float(hookclock::kMaxStepSeconds) && lw.weight > 0.0f)
         {
             const float w = lw.weight * fade;
             if (core::WriteLower(aBones, aCount, rm.lower, lw.pose, aMMWeight < 1.0f ? w * aMMWeight : w))
@@ -376,7 +388,8 @@ void Apply(uint8_t* aBones, uint32_t aCount, void* aRig, float aLowerScale, floa
         }
         return;
     }
-    if (g_stateBody != body || (g_lastTicks != 0 && !(Age(aNowTicks, g_lastTicks) <= mm::meleebase::kMaxGapSeconds)))
+    // the detour left this layer out for longer while the pictures went on: the clip clock and the plants are stale
+    if (g_stateBody != body || (g_lastTicks != 0 && !(hookclock::Age(hookNow, g_lastHook) <= mm::meleebase::kMaxGapSeconds)))
     {
         g_state = core::State{};
         g_guardIdle = core::GuardIdleState{};
@@ -384,14 +397,15 @@ void Apply(uint8_t* aBones, uint32_t aCount, void* aRig, float aLowerScale, floa
         g_stateBody = body;
         g_lastTicks = 0;
     }
-    if (g_borderTicks != 0 && !(Age(aNowTicks, g_borderTicks) <= mm::meleebase::kMaxGapSeconds))
+    if (g_borderTicks != 0 && !(hookclock::Age(hookNow, g_borderHook) <= mm::meleebase::kMaxGapSeconds))
     {
-        g_border = core::BorderState{}; // a gap (no FK calls): the plants are stale
+        g_border = core::BorderState{};
         g_borderKnee = core::BorderKneeGuardState{};
         g_borderTicks = 0;
     }
     const float dt = g_lastTicks != 0 ? Age(aNowTicks, g_lastTicks) : 0.0f;
     g_lastTicks = aNowTicks;
+    g_lastHook = hookNow;
     uint64_t wh = g_weapon.load(std::memory_order_relaxed);
     const core::Weapon* weapon = t.Find(wh != 0 ? wh : kFistsHash);
     if (!weapon)
@@ -429,6 +443,7 @@ void Apply(uint8_t* aBones, uint32_t aCount, void* aRig, float aLowerScale, floa
     {
         const float bdt = g_borderTicks != 0 ? Age(aNowTicks, g_borderTicks) : 0.0f;
         g_borderTicks = aNowTicks;
+        g_borderHook = hookNow;
         // in the standing guard the whole lower body is shown at the fade (the game's stance with what the layer wrote of the clip's
         // guard ends over it): the borders take the fade as the weight
         const bool hold = guardHold;
@@ -480,7 +495,7 @@ void Apply(uint8_t* aBones, uint32_t aCount, void* aRig, float aLowerScale, floa
     g_lastBody.store(body, std::memory_order_relaxed);
     g_lastMatched.store(si.matched, std::memory_order_relaxed);
     g_lastHeld.store(si.held, std::memory_order_relaxed);
-    g_last.Publish(LastWrite{pose, w, aNowTicks, si.clipShare});
+    g_last.Publish(LastWrite{pose, w, hookNow, si.clipShare});
     g_busy.clear(std::memory_order_release);
     Track(start.QuadPart);
 }

@@ -128,7 +128,7 @@ struct GuardState
 {
     bool have = false;   // rec holds the last good engine pose of the subtree
     int held = 0;        // consecutive replaced calls
-    int64_t ticks = 0;   // time stamp of rec
+    int64_t ticks = 0;   // time stamp of rec, on the clock of the caller
     uint8_t rec[size_t(kGuardMaxBones) * integ::kGameBoneStride] = {};
 };
 

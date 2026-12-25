@@ -1,5 +1,6 @@
 #pragma once
 // Melee full pose runtime (mm/MeleePose.cpp): the clip's lower body while standing melee strikes run. Core: mm/MeleePose.hpp.
+// The age of everything the layer keeps from call to call runs on the hook clock (HookClock.hpp), which the FK detour drives.
 
 #include <cstddef>
 #include <cstdint>
@@ -47,7 +48,7 @@ void Apply(uint8_t* aBones, uint32_t aCount, void* aRig, float aLowerScale, floa
 // calls). Then the first-person girdle hold (GirdleStep): in an attack state of a weapon with a section in the pose tables, a frame whose
 // clavicles carry a first-person clip's translation gets the last frame without it back (at most kGirdleHoldSeconds old).
 // No allocation, no locks, no logging.
-void GuardEngine(uint8_t* aBones, uint32_t aCount, void* aRig, float aMeleeWeight, int64_t aNowTicks);
+void GuardEngine(uint8_t* aBones, uint32_t aCount, void* aRig, float aMeleeWeight);
 
 struct Counters
 {

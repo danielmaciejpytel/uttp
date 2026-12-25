@@ -8,6 +8,7 @@
 //   converts P to model space -> SetTarget() (seqlock);
 //   UTPPFeedLocomotion -> OnFeed(tpp, psmBlockMask) (PSM.UpperBody, melee and vehicle bits, feed time);
 //   FK detour -> ApplyMotionMatching -> BlendIntoRecords -> Apply() -> guards -> Controller::Apply on the local records.
+// The ages of the target, of the feed and of the last correction run on the hook clock (HookClock.hpp), which the FK detour drives.
 
 #include <cstdint>
 #include <string>

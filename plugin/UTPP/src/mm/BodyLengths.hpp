@@ -7,12 +7,17 @@
 //   lengths   l' = own + (l - clamp(l, 0.88 min, 1.12 max)) for spine, neck, clavicle, forearm and hand, along the present direction: a
 //             pose that has any length between the two bodies lands on `own`, a deliberate stretch beyond 12 % keeps its extra part.
 //             The clavicle root goes to the mesh's own place in the same way; a clip that moves it by more than 2 cm keeps the rest of
-//             that way. Joint rotations of spine, neck, head and clavicles stay.
+//             that way. Joint rotations of spine, neck, head and clavicles stay. Where the arms have their share and the trunk has none, on
+//             a vehicle, the clavicle length goes with the arms: seat clips have hers, the clips of the way in and out do not.
 //   hands     a free hand follows its arm (no rotation is written). A gun stays on the line of its barrel: a long gun moves along it with
 //             the right shoulder, a pistol with the right hand. The other hand of a two-handed grip keeps its place on it, a hand on an
 //             obstacle keeps its place in the world. The arm is solved in its present bend plane and the hand keeps its rotation; with the
 //             muzzle down, or both hands on a pistol close to the body, her left elbow goes outward as far as the shoulders came in, so that
 //             the upper arm stays beside the chest, and no further than the wrist can be twisted.
+//             In the game's own pose the hands hold the last weapon of the motion pose; it fades in and out and is gone in a vehicle. While
+//             a reload or a strike has the arms, a hand near the gun belongs to it, and a left arm that hangs beside the trunk keeps its
+//             place there; the more the arm is folded, the more its hand goes with the shoulder instead. The rule of the arms passes from
+//             the motion pose to the reload and back in a few pictures, also when the arms are taken in a single one.
 //   give-way  a held hand is never out of reach. In this order: the arm gets length back up to the skeleton's, more and more from 94 % of its
 //             reach on; the gun comes back until both hands reach it; the trunk goes back toward its old lengths. No arm uses the last
 //             hundredth of its length, where the elbow would snap straight, unless the pose had it so. The gun never comes back for an arm
@@ -152,6 +157,7 @@ inline Bones FindBones(std::span<const uint64_t> aNameHashes, std::span<const in
 struct Hands
 {
     float longGun = 0.0f, pistol = 0.0f, two = 0.0f, ledge[2] = {};
+    float elbow = 1.0f; // share of the way the left elbow goes outward for a gun
 };
 struct Memory
 {
@@ -223,6 +229,16 @@ inline Vec3 OwnRoot(Vec3 aRoot, Vec3 aRig, Vec3 aOwn)
     const Vec3 rest = from - way * Clamp01(math::Dot(from, way) / math::Dot(way, way));
     const float length = Len(rest);
     return length > kRootSlack ? aOwn + rest * (1.0f - kRootSlack / length) : aOwn;
+}
+
+// The share of the way aClosing that leaves two joints aAcross apart no closer than aFloor.
+inline float UpToWidth(Vec3 aAcross, Vec3 aClosing, float aFloor)
+{
+    const Vec3 at = aAcross + aClosing;
+    if (!(math::Dot(at, at) < aFloor * aFloor))
+        return 1.0f;
+    const float a = math::Dot(aClosing, aClosing), b = math::Dot(aAcross, aClosing), c = math::Dot(aAcross, aAcross) - aFloor * aFloor;
+    return a > 0.0f ? Clamp01((-b - std::sqrt(std::max(0.0f, b * b - a * c))) / a) : 0.0f;
 }
 
 inline bool Sound(const float* aRecord)
@@ -365,33 +381,57 @@ inline void Solve(const Arm& aArm, Vec3 aJoint, Vec3 aTarget, float aUpper, floa
 }
 } // namespace detail
 
-// The left hand of a pose in the frame of the right one, metres.
-inline Vec3 LeftHandInRight(const float* aRecords, uint32_t aCount, const Bones& aB)
+// Where the hands of a pose are.
+struct HandPlace
 {
+    Vec3 left{1.0f, 0.0f, 0.0f}; // m, the left hand in the frame of the right one
+    float hang = 0.0f;           // 0..1: the left arm hangs down along the trunk, bent
+    float open = 1.0f;           // 0..1: how far the left arm is unfolded
+};
+inline constexpr float kHangFrom = 0.50f, kHangFull = 0.85f;    // cosine between the line from the shoulder to the hand and the trunk
+inline constexpr float kHangBent = 0.93f, kHangStraight = 0.98f; // share of its length: a straight arm hangs clear of the waist
+// Share of its length from which on an arm counts as unfolded. A shoulder that comes in by a few centimetres turns the line to a hand
+// close to it by a large angle, and the elbow with it: below this share the hold is as much weaker as the hand is nearer, so that the
+// elbow is never turned further than at it.
+inline constexpr float kUnfolded = 0.40f;
+inline HandPlace PlaceOfHands(const float* aRecords, uint32_t aCount, const Bones& aB)
+{
+    HandPlace o;
     if (!aRecords || !aB.ok || aCount < aB.count)
-        return {1.0f, 0.0f, 0.0f};
+        return o;
     detail::Pose p;
     detail::Measure(aRecords, aB, p);
     const Vec3 left = math::QuatRotate(math::QuatInv(p.arm[1].handRot), p.arm[0].hand - p.arm[1].hand);
-    return std::isfinite(detail::Len(left)) ? left : Vec3{1.0f, 0.0f, 0.0f};
+    if (std::isfinite(detail::Len(left)))
+        o.left = left;
+    const Vec3 trunk = p.spine[0] + p.spine[1] + p.spine[2] + p.spine[3], arm = p.arm[0].hand - p.arm[0].joint;
+    const float down = -math::Dot(arm, trunk) / std::max(detail::Len(arm) * detail::Len(trunk), 1e-4f);
+    const float used = detail::Len(arm) / (p.arm[0].lengthFore + p.arm[0].lengthHand);
+    if (std::isfinite(used))
+        o.open = detail::Clamp01(used / kUnfolded);
+    if (std::isfinite(down) && std::isfinite(used))
+        o.hang = detail::Clamp01((down - kHangFrom) / (kHangFull - kHangFrom)) * detail::Clamp01((kHangStraight - used) / (kHangStraight - kHangBent));
+    return o;
 }
+inline Vec3 LeftHandInRight(const float* aRecords, uint32_t aCount, const Bones& aB) { return PlaceOfHands(aRecords, aCount, aB).left; }
 
 // Does the left hand of the game's own pose belong to what the right one holds? Only the pose can say: the hand is near, and it rests there.
 // The guard of a one-handed weapon swings the free hand past the right one; the weight rises only while the left hand is still against the
-// right one, and falls with the distance.
+// right one, and falls with the distance. In a reload the hand comes to the gun for its magazine: there it need not be still.
 class Grip
 {
 public:
     static constexpr float kNear = 0.25f, kFar = 0.35f; // m
     static constexpr float kStillSpeed = 0.5f;          // m/s
-    static constexpr float kRiseSeconds = 0.30f;
+    static constexpr float kRiseSeconds = 0.30f, kReloadRiseSeconds = 0.10f;
 
     // One call per pose; the first pose of a view is taken as it is.
-    float Step(Vec3 aLeftInRight, float aDt)
+    float Step(Vec3 aLeftInRight, float aDt, bool aReload = false)
     {
         const float reach = 1.0f - detail::Smooth((detail::Len(aLeftInRight) - kNear) / (kFar - kNear));
         const bool still = detail::Len(aLeftInRight - m_left) <= kStillSpeed * aDt;
-        m_weight = std::min(reach, m_known ? m_weight + (still ? aDt / kRiseSeconds : 0.0f) : 1.0f);
+        const float rise = aReload ? aDt / kReloadRiseSeconds : still ? aDt / kRiseSeconds : 0.0f;
+        m_weight = std::min(reach, m_known ? m_weight + rise : 1.0f);
         m_left = aLeftInRight;
         m_known = true;
         return m_weight;
@@ -403,30 +443,82 @@ private:
     bool m_known = false;
 };
 
-// ---- the weights of the hands: aMotion = share of the motion pose on the arms; the rest of the picture is the game's own pose
+// ---- the weights of the hands: motion = share of the motion pose on the arms; the rest of the picture is the game's own pose
 struct HandInputs
 {
     float motion = 0.0f;
+    float lent = 0.0f;                                              // of the rest: arms a running motion pose leaves to the game, in a reload or a strike
     float longGun = 0.0f, pistol = 0.0f, two = 0.0f, ledge[2] = {}; // of the motion pose
-    bool gameLongGun = false, gamePistol = false;                   // of the game's pose: the last weapon the motion pose held
-    float gameTwo = 0.0f;                                           // of the game's pose: Grip
+    float gameLongGun = 0.0f, gamePistol = 0.0f;                    // of the game's pose: the last weapon the motion pose held (GameHands)
+    float gameTwo = 0.0f, gameHang = 0.0f;                          // of the game's pose: Grip, the left arm hangs beside the trunk
+    float gameOpen = 1.0f;                                          // ... how far the left arm is unfolded
     float handDistance = 1.0f;                                      // of the pose as it is
 };
+
+// What the hands hold in the game's own pose, from pose to pose. Nothing there names the weapon: it is the last one of the motion pose. When
+// the motion pose comes back it may hold another one while its share is still 0, and a vehicle takes the gun out of the hands: the weapon
+// goes over in kFadeSeconds. A shot can take the arms from the motion pose in one picture: what the hands hold then goes over in kLendSeconds.
+// The fades of a reload and a strike take longer than that and pass as they are, but for the steepest part of the shortest one.
+class GameHands
+{
+public:
+    static constexpr float kFadeSeconds = 0.30f, kLendSeconds = 0.10f;
+
+    // One call per pose, with `motion` and `lent` set; the first pose of a view is taken as it is.
+    void Step(const HandPlace& aPlace, bool aLongGun, bool aPistol, bool aVehicle, bool aReload, float aDt, HandInputs& aIn)
+    {
+        const float step = m_known ? aDt / kFadeSeconds : 1.0f;
+        const auto go = [step](float& aNow, float aTo) { aNow += std::clamp(aTo - aNow, -step, step); };
+        go(m_longGun, aLongGun && !aVehicle ? 1.0f : 0.0f);
+        go(m_pistol, aPistol && !aVehicle ? 1.0f : 0.0f);
+        go(m_hang, aPlace.hang);
+        m_known = true;
+        // the two shares of a motion pose that is drawn; without one there is nothing to go over from
+        const float drawn = detail::Clamp01(aIn.motion) + detail::Clamp01(aIn.lent);
+        if (drawn > 0.0f)
+        {
+            const float lent = detail::Clamp01(aIn.lent) / drawn, most = aDt / kLendSeconds;
+            m_lent = m_drawn ? m_lent + std::clamp(lent - m_lent, -most, most) : lent;
+            aIn.lent = drawn * m_lent;
+            aIn.motion = drawn - aIn.lent;
+        }
+        m_drawn = drawn > 0.0f;
+        // smooth ends: the elbow of a nearly straight arm goes with the root of the weight
+        aIn.gameLongGun = detail::Smooth(m_longGun);
+        aIn.gamePistol = detail::Smooth(m_pistol);
+        aIn.gameHang = detail::Smooth(m_hang);
+        aIn.gameOpen = aPlace.open;
+        aIn.gameTwo = m_grip.Step(aPlace.left, aDt, aReload);
+        aIn.handDistance = detail::Len(aPlace.left);
+    }
+
+private:
+    Grip m_grip;
+    float m_longGun = 0.0f, m_pistol = 0.0f, m_hang = 0.0f, m_lent = 0.0f;
+    bool m_known = false, m_drawn = false;
+};
+
 inline Hands Combine(const HandInputs& aIn)
 {
     using detail::Clamp01;
     const float a = Clamp01(aIn.motion), rest = 1.0f - a;
     Hands h;
-    h.longGun = Clamp01(a * Clamp01(aIn.longGun) + (aIn.gameLongGun ? rest : 0.0f));
-    h.pistol = std::min(Clamp01(a * Clamp01(aIn.pistol) + (aIn.gamePistol ? rest : 0.0f)), 1.0f - h.longGun);
+    const float gameLongGun = Clamp01(aIn.gameLongGun), gamePistol = Clamp01(aIn.gamePistol), gameTwo = Clamp01(aIn.gameTwo);
+    h.longGun = Clamp01(a * Clamp01(aIn.longGun) + rest * gameLongGun);
+    h.pistol = std::min(Clamp01(a * Clamp01(aIn.pistol) + rest * gamePistol), 1.0f - h.longGun);
     // `two` says which pose the motion set plays, not where the hand is: it leaves the gun in climbs and while a weapon is drawn. No grip of
     // the set is wider than 0.35 m, on a pistol than 0.15 m; a hand on its way to or from the gun passes the band in several pictures. The
     // narrower band is for a pistol alone: in a change to or from a long gun the hand is faster than that.
     const float small = h.pistol > h.longGun && UTPP_HELD_GUN_MUTATION != 8 ? 2.0f * h.pistol / (h.pistol + h.longGun) - 1.0f : 0.0f;
     const float close = 1.0f - detail::Smooth((aIn.handDistance - (0.40f - 0.20f * small)) / (0.30f - 0.15f * small));
-    h.two = Clamp01(a * Clamp01(aIn.two) * close + rest * Clamp01(aIn.gameTwo));
-    h.ledge[0] = a * Clamp01(aIn.ledge[0]);
+    // The game's reloads and strikes with a long gun hold it as wide as the motion set does. A left arm that hangs there has the trunk beside
+    // it: it keeps the place of the clip, a shoulder that comes in would take it into the waist. The elbow is where the clip bends it: a wrist
+    // passes the end of its twist there in the middle of a move. A folded arm holds less (kUnfolded).
+    const float lent = std::min(Clamp01(aIn.lent), rest), firm = lent * Clamp01(aIn.gameOpen), onGun = std::max(gameTwo, gameLongGun * close);
+    h.two = Clamp01(a * Clamp01(aIn.two) * close + (rest - lent) * gameTwo + firm * onGun);
+    h.ledge[0] = Clamp01(a * Clamp01(aIn.ledge[0]) + firm * Clamp01(gameLongGun + gamePistol) * Clamp01(aIn.gameHang) * (1.0f - onGun));
     h.ledge[1] = a * Clamp01(aIn.ledge[1]);
+    h.elbow = 1.0f - lent;
     return h;
 }
 
@@ -564,13 +656,38 @@ inline void Apply(float* aRecords, uint32_t aCount, const Bones& aB, const bodyf
         aOut.refused = true;
         return;
     }
-    const Vec3 across = p.arm[0].joint - p.arm[1].joint;
+    Vec3 across = p.arm[0].joint - p.arm[1].joint;
     aOut.jointsBefore = aOut.jointsAfter = Len(across);
+    const float floorWidth = kMutation == 3 ? 0.0f : std::min(aOut.jointsBefore, kWidthFloor);
+
+    // ---- The trunk rests in a vehicle, and a seat clip has her clavicles; the clips of the way in and out have the skeleton's. There the
+    // clavicle length alone goes with the arms, first, so that everything below finds the joints where it leaves them; but only as far as a
+    // held hand has let go, whose reach is made up from the trunk.
+    float seated[2] = {}; // factor - 1
+    float change = 0.0f;
+    const float letGo = 1.0f - Clamp01(std::max({aHands.longGun + aHands.pistol, aHands.ledge[0], aHands.ledge[1]}));
+    if (const float alone = woman ? (arms - trunk) * letGo : 0.0f; alone > 0.0f)
+    {
+        Vec3 way[2];
+        for (int s = 0; s < 2; ++s)
+        {
+            seated[s] = alone * (Own(p.arm[s].lengthClavicle, kRig.arm[s], own.arm[s]) / p.arm[s].lengthClavicle - 1.0f);
+            way[s] = p.arm[s].shoulder * (p.arm[s].lengthClavicle * seated[s]);
+        }
+        const float share = UpToWidth(across, way[0] - way[1], floorWidth);
+        for (int s = 0; s < 2; ++s)
+        {
+            seated[s] *= share;
+            p.arm[s].joint = p.arm[s].joint + way[s] * share;
+            change = std::max(change, share * Len(way[s]));
+        }
+        across = p.arm[0].joint - p.arm[1].joint;
+    }
 
     // ---- the lengths at the full share. The way of a joint is linear in the share, for the trunk below the clavicles and for the girdle.
     float spine[4] = {1.0f, 1.0f, 1.0f, 1.0f}, neck = 1.0f; // factors
     Vec3 rise, girdle[2], root[2]; // way of both joints by the spine, of one joint by its root and clavicle, of the root in the chest
-    float clavicle[2], fore[2], hand[2], change = 0.0f;
+    float clavicle[2], fore[2], hand[2];
     if (woman)
     {
         for (int i = 0; i < 4; ++i)
@@ -611,7 +728,6 @@ inline void Apply(float* aRecords, uint32_t aCount, const Bones& aB, const bodyf
     const float ledge[2] = {Clamp01(aHands.ledge[0]), Clamp01(aHands.ledge[1])};
     const float hold[2] = {std::max(two, ledge[0]), std::max(gun, ledge[1])};
     const Vec3 closing = girdle[0] - girdle[1];
-    const float floorWidth = kMutation == 3 ? 0.0f : std::min(aOut.jointsBefore, kWidthFloor);
     struct Place
     {
         float trunk = 0.0f, girdle = 0.0f; // shares
@@ -718,7 +834,7 @@ inline void Apply(float* aRecords, uint32_t aCount, const Bones& aB, const bodyf
         const float pitch = math::Dot(p.barrel, trunkWay) / std::max(Len(trunkWay), 1e-3f);
         const float down = Smooth((kMuzzleLevel - pitch) / (kMuzzleLevel - kMuzzleDown));
         const float used = Len(now.target[0] - now.joint[0]) / (fore[0] + hand[0]), folded = UTPP_HELD_GUN_MUTATION == 7 ? 0.0f : (1.0f - longPart) * Smooth((kFoldedReach - used) / kFoldedBand);
-        elbow = between * (gun * two * std::max(down, folded) *
+        elbow = between * (Clamp01(aHands.elbow) * gun * two * std::max(down, folded) *
                            Clamp01((aOut.jointsBefore - aOut.jointsAfter) / kElbowWay) / std::max(aOut.jointsAfter, 1e-3f));
     }
 
@@ -736,7 +852,7 @@ inline void Apply(float* aRecords, uint32_t aCount, const Bones& aB, const bodyf
     for (int s = 0; s < 2; ++s)
     {
         const Arm& a = p.arm[s];
-        stretch(aB.arm[s], 1.0f + now.girdle * (clavicle[s] - 1.0f));
+        stretch(aB.arm[s], 1.0f + now.girdle * (clavicle[s] - 1.0f) + seated[s]);
         if (woman)
         {
             float* r = At(aRecords, aB.root[s]);

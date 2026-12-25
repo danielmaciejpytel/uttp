@@ -17,6 +17,7 @@
 #include "AimOffset.hpp"
 #include "AimOffsetRuntime.hpp"
 #include "GameIntegration.hpp"
+#include "HookClock.hpp"
 
 namespace utpp::aimofs
 {
@@ -30,7 +31,8 @@ struct TargetMsg
     uint32_t enabled = 0;
     uint32_t valid = 0;
     uint32_t pad = 0;
-    int64_t ticks = 0;
+    int64_t ticks = 0;     // real time, for the status line
+    int64_t hookTicks = 0; // hook clock when it was sent
     uint64_t seq = 0;
 };
 static_assert(sizeof(TargetMsg) % 4 == 0);
@@ -49,20 +51,26 @@ uint64_t g_targetSeq = 0; // game thread
 std::atomic<float> g_maxYaw{30.0f}, g_maxPitch{25.0f}, g_smoothHz{12.0f};
 std::atomic<int32_t> g_axis{aim::kDefaultBarrelAxis};
 std::atomic<int32_t> g_maskStates{int32_t(integ::kMaskStatesAll)};
-std::atomic<int64_t> g_feedTicks{0};
+std::atomic<int64_t> g_feedTicks{0}; // real time, for the status line
+std::atomic<int64_t> g_feedHook{0};  // hook clock of the last feed, 0 = never
 std::atomic<uint32_t> g_feedPsm{0};
 std::atomic<bool> g_feedTpp{false};
 std::atomic<int64_t> g_meleeTicks{0}; // last feed with melee bits (0 = never)
 std::atomic<bool> g_rigOk{false};
 std::atomic<uint32_t> g_rigFk{0};
 
+// The ages of the target, of the feed and of the last correction are measured on the hook clock (HookClock.hpp): one long picture keeps
+// the correction.
+
 // detour-side state (single entrant via g_busy)
 std::atomic_flag g_busy = ATOMIC_FLAG_INIT;
 aim::Controller g_ctrl;
 int64_t g_lastApply = 0;
+int64_t g_lastApplyHook = 0;       // hook clock of that call
 float g_lastTarget[3] = {0, 0, 0}; // target of the last live frame
 float g_endFade = 1.0f;            // weight of the correction after the end of an aim
 constexpr float kAimEndFadeSeconds = 0.2f; // below aim::kMaxTargetAge
+constexpr float kMaxFadeStep = 0.1f;       // s: one long picture moves the fade by at most this much, like the smoothing step
 
 // diagnostics
 std::atomic<uint64_t> g_calls{0}, g_applied{0}, g_skipped{0}, g_resets{0}, g_targetCalls{0}, g_targetInvalid{0}, g_busySkips{0};
@@ -114,6 +122,7 @@ void OnDisarmed()
     g_rig.Publish(m);
     g_rigOk.store(false, std::memory_order_release);
     g_rigFk.store(0, std::memory_order_relaxed);
+    hookclock::Interrupt();
 }
 
 void OnFeed(bool aTpp, uint32_t aPsmBlockMask)
@@ -123,7 +132,8 @@ void OnFeed(bool aTpp, uint32_t aPsmBlockMask)
     g_feedPsm.store(aPsmBlockMask, std::memory_order_relaxed);
     if (integ::PsmMeleeBits(aPsmBlockMask) != 0)
         g_meleeTicks.store(now, std::memory_order_relaxed);
-    g_feedTicks.store(now, std::memory_order_release);
+    g_feedTicks.store(now, std::memory_order_relaxed);
+    g_feedHook.store(hookclock::Read(), std::memory_order_release);
 }
 
 void SetMaskStates(int32_t aBits)
@@ -148,6 +158,7 @@ void SetTarget(bool aEnabled, bool aValid, const float aTargetModel[3])
     else if (aEnabled)
         g_targetInvalid.fetch_add(1, std::memory_order_relaxed);
     m.ticks = Now();
+    m.hookTicks = hookclock::Read();
     m.seq = ++g_targetSeq;
     g_target.Publish(m);
 }
@@ -189,11 +200,14 @@ void Apply(uint8_t* aBones, uint32_t aCount, void* aRig, float aMMWeight, float 
     RigMsg rm;
     const bool haveRig = g_rig.Read(rm);
 
+    const int64_t feedHook = g_feedHook.load(std::memory_order_acquire);
+    const int64_t hookNow = hookclock::Read(); // after the messages
+
     aim::GuardInput gi;
     gi.targetEnabled = haveTarget && t.enabled != 0;
     gi.targetValid = haveTarget && t.valid != 0;
-    gi.targetAge = haveTarget ? Age(aNowTicks, t.ticks) : 1e9f;
-    gi.feedAge = Age(aNowTicks, g_feedTicks.load(std::memory_order_acquire));
+    gi.targetAge = haveTarget ? hookclock::Age(hookNow, t.hookTicks) : 1e9f;
+    gi.feedAge = hookclock::Age(hookNow, feedHook);
     gi.tpp = g_feedTpp.load(std::memory_order_relaxed);
     gi.psm = g_feedPsm.load(std::memory_order_relaxed);
     gi.maskStates = g_maskStates.load(std::memory_order_relaxed);
@@ -211,11 +225,12 @@ void Apply(uint8_t* aBones, uint32_t aCount, void* aRig, float aMMWeight, float 
     if (p.maxYawDeg == 0.0f && p.maxPitchDeg == 0.0f)
         guard |= aim::kGuardDisabled;
 
-    const float dt = g_lastApply != 0 ? Age(aNowTicks, g_lastApply) : 0.0f;
+    float dt = g_lastApply != 0 ? Age(aNowTicks, g_lastApply) : 0.0f;
     // Only the aim itself ended (state and target feed): the last correction fades out with the game's upper body instead of ending in
     // one frame, and fades back in when the aim returns inside the fade. Every other guard ends it at once.
     const bool aimEnded = guard != 0 && (guard & ~uint32_t(aim::kGuardNotAim | aim::kGuardNoTarget)) == 0 && g_ctrl.Has();
-    g_endFade = g_ctrl.Has() ? aim::Clampf(g_endFade + (aimEnded ? -dt : dt) / kAimEndFadeSeconds, 0.0f, 1.0f) : 1.0f;
+    const float fadeStep = dt < kMaxFadeStep ? dt : kMaxFadeStep;
+    g_endFade = g_ctrl.Has() ? aim::Clampf(g_endFade + (aimEnded ? -fadeStep : fadeStep) / kAimEndFadeSeconds, 0.0f, 1.0f) : 1.0f;
     if (guard != 0 && !(aimEnded && g_endFade > 0.0f))
     {
         if (g_ctrl.Has())
@@ -227,9 +242,15 @@ void Apply(uint8_t* aBones, uint32_t aCount, void* aRig, float aMMWeight, float 
         g_busy.clear(std::memory_order_release);
         return;
     }
-    if (dt > aim::kMaxTargetAge)
-        g_ctrl.Reset(); // long gap (pause, loading): start again from 0
+    // the detour skipped this layer for longer than the target age while the pictures went on: start again from 0. One long picture is no
+    // such gap: the correction stays, with one capped smoothing step.
+    if (g_lastApply != 0 && hookclock::Age(hookNow, g_lastApplyHook) > aim::kMaxTargetAge)
+    {
+        g_ctrl.Reset();
+        dt = 0.0f;
+    }
     g_lastApply = aNowTicks;
+    g_lastApplyHook = hookNow;
     if (!aimEnded)
     {
         for (int k = 0; k < 3; ++k)

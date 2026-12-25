@@ -43,7 +43,7 @@ struct State
 {
     bl::Gate gate;
     bl::Memory memory;
-    bl::Grip grip;
+    bl::GameHands game;
     int64_t last = 0;    // last call with something to do
     int64_t mounted = 0; // last call on a vehicle
     int32_t body = -1;
@@ -54,6 +54,7 @@ State g_state;
 std::atomic_flag g_busy = ATOMIC_FLAG_INIT;
 constexpr double kNewViewSeconds = 0.25;  // without a call for this long the next one starts a view
 constexpr double kDismountSeconds = 0.10; // the camera's permission comes this much after the vehicle's at the latest
+constexpr int32_t kReloadAction = 2;      // of the published pose: the game's reload has the arms
 
 struct Status
 {
@@ -78,21 +79,24 @@ bl::Helpers HelpersOf(MeshLengths aAnswer)
 }
 
 // What the hands hold. The motion pose's own weights count for its share of the arms (0 when it is not the drawn pose), the last weapon
-// it held for the rest.
-bl::Hands HandsNow(const float* aRecords, uint32_t aCount, const bl::Bones& aBones, uint64_t aRig, int64_t aNow, bool aAllowed, float aDt,
-                   bl::Grip& aGrip)
+// it held for the rest. A motion pose that is drawn without its arms has lent them to a reload or a strike of the game.
+bl::Hands HandsNow(const float* aRecords, uint32_t aCount, const bl::Bones& aBones, uint64_t aRig, int64_t aNow, bool aAllowed,
+                   bool aVehicle, float aDt, bl::GameHands& aGame)
 {
     bl::HandInputs in;
+    bool longGun = false, pistol = false, reload = false;
     mm::integ::PoseSnapshot snap;
     if (g_mmPose.Read(snap) && snap.rig == aRig)
     {
         const auto overlay = static_cast<mm::ov::PoseOverlay>(snap.traceOverlay);
-        in.gameLongGun = overlay == mm::ov::PoseOverlay::Rifle;
-        in.gamePistol = overlay == mm::ov::PoseOverlay::Pistol1H || overlay == mm::ov::PoseOverlay::Pistol2H;
+        longGun = overlay == mm::ov::PoseOverlay::Rifle;
+        pistol = overlay == mm::ov::PoseOverlay::Pistol1H || overlay == mm::ov::PoseOverlay::Pistol2H;
         if (aAllowed && g_hot.mmActive.load(std::memory_order_acquire) &&
             mm::TicksNotStale(aNow, snap.publishTicks, g_hot.mmStaleTicks.load(std::memory_order_relaxed)))
         {
             in.motion = snap.weight * snap.upperScale;
+            in.lent = snap.weight * (1.0f - snap.upperScale);
+            reload = snap.traceAction == kReloadAction;
             in.longGun = snap.longGunWeight;
             in.pistol = snap.pistolWeight;
             in.two = snap.twoHandWeight;
@@ -100,9 +104,8 @@ bl::Hands HandsNow(const float* aRecords, uint32_t aCount, const bl::Bones& aBon
             in.ledge[1] = snap.ledgeHand[1];
         }
     }
-    const mm::math::Vec3 left = bl::LeftHandInRight(aRecords, aCount, aBones);
-    in.handDistance = bl::detail::Len(left);
-    in.gameTwo = aGrip.Step(left, aDt); // at every pose: its share can rise in the next one
+    // at every pose: its share can rise in the next one
+    aGame.Step(bl::PlaceOfHands(aRecords, aCount, aBones), longGun, pistol, aVehicle, reload, aDt, in);
     return bl::Combine(in);
 }
 
@@ -117,7 +120,7 @@ void StageLocked(uint8_t* aDesc, uint64_t aRig, int64_t aNow, const bf::Shares& 
     {
         s.gate.Restart();
         s.memory = {};
-        s.grip = {};
+        s.game = {};
     }
     if (s.body != aShares.body || s.armed != aTable.armed)
         s.fits = false, s.misfits = 0;
@@ -164,7 +167,7 @@ void StageLocked(uint8_t* aDesc, uint64_t aRig, int64_t aNow, const bf::Shares& 
     status.answer = static_cast<uint32_t>(answer);
     if (gate > 0.0f)
     {
-        status.hands = HandsNow(records, count, bones, aRig, aNow, allowed, dt, s.grip);
+        status.hands = HandsNow(records, count, bones, aRig, aNow, allowed, vehicle, dt, s.game);
         bl::Result r;
         bl::Apply(records, count, bones, aShares, gate, status.hands, dt, s.memory, r);
         aWritten = r.written;
@@ -176,7 +179,7 @@ void StageLocked(uint8_t* aDesc, uint64_t aRig, int64_t aNow, const bf::Shares& 
             status.armBack[i] = r.armBack[i], status.miss[i] = r.missM[i];
     }
     else
-        s.grip = {}; // no pose was looked at
+        s.game = {}; // no pose was looked at
     g_status.Publish(status);
 }
 

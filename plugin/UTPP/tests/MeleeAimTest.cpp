@@ -6,7 +6,9 @@
 // bitwise identity, distribution 25/30/30/15 %, composition = Q at the neck, 85 % below Spine3, joint positions and bone lengths
 // kept, untouched bones outside the chain, per-joint cap, fail closed), the smoothing (time constant, cap, invalid -> 0) and the
 // weight (melee fade x game share of the upper body). Round 3: the target sources (melee target, crosshair hit within reach,
-// camera ray with the neutral framing pitch removed).
+// camera ray with the neutral framing pitch removed). The runtime (src/mm/MeleeAim.cpp) on picture times given by the test.
+#include <Windows.h>
+
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -14,7 +16,14 @@
 #include <string>
 #include <vector>
 
+#include "../src/mm/HookClock.hpp"
 #include "../src/mm/MeleeAim.hpp"
+#include "../src/mm/MeleeAimRuntime.hpp"
+
+namespace utpp::meleebase
+{
+size_t AppendLog(char*, size_t, size_t) { return 0; } // the log line of the chest base, not part of this test
+} // namespace utpp::meleebase
 
 using namespace utpp::mm;
 using namespace utpp::mm::meleeaim;
@@ -638,6 +647,83 @@ static void TestHysteresisAndDeadZone()
                kCamYawDeadDeg == 5.0f);
 }
 
+// One long picture keeps the tilt of a strike (the ages run on the hook clock, see src/mm/HookClock.hpp); what really stops ends.
+static void TestRuntimeLongPicture()
+{
+    namespace glue = utpp::meleeaim;
+    std::vector<uint64_t> h;
+    for (const char* n : kNames)
+        h.push_back(integ::CNameHash(n));
+    static int rig = 0;
+    glue::OnArmed(&rig, h, std::vector<int16_t>(kParents, kParents + kN));
+    const Pose base = MakePose();
+    aim::Xf at[kN];
+    Model(base, at);
+    const Vec3 chest = at[kSpine3].p;
+    const float ahead[3] = {chest.x, chest.y + 40.0f, chest.z + 40.0f};
+    const float enemy[3] = {chest.x - 0.6f, chest.y + 1.6f, chest.z - 2.6f};
+    LARGE_INTEGER freq, now;
+    QueryPerformanceFrequency(&freq);
+    QueryPerformanceCounter(&now);
+    enum Scripts { None, Before, After }; // when the target of a picture comes: never, before or after the pose
+    bool lock = false;
+    float tilt = 0.0f; // of the chest (deg) in the last picture that went through the layer
+    const auto picture = [&](double aMs, Scripts aScripts, bool aLayer = true) {
+        const auto scripts = [&] {
+            glue::SetTarget(!lock, !lock, ahead);
+            glue::SetLockTarget(lock, enemy);
+        };
+        now.QuadPart += static_cast<int64_t>(aMs * 1e-3 * static_cast<double>(freq.QuadPart));
+        if (aScripts == Before)
+            scripts();
+        hookclock::NoteCall(now.QuadPart);
+        if (aLayer)
+        {
+            Pose p = base;
+            glue::Apply(p.bytes.data(), kN, &rig, 1.0f, 0.0f, 1.0f, now.QuadPart);
+            aim::Xf m[kN];
+            Model(p, m);
+            tilt = QuatAngleDeg(m[kSpine3].q, at[kSpine3].q);
+        }
+        if (aScripts == After)
+            scripts();
+    };
+    for (const bool source : {false, true})
+        for (const Scripts order : {Before, After})
+        {
+            lock = source;
+            for (int i = 0; i < 120; ++i)
+                picture(16, order);
+            const float held = tilt;
+            float worst = 0.0f;
+            for (const double ms : {240.0, 260.0, 400.0, 1200.0, 10000.0, 600.0, 600.0})
+                for (int i = 0; i < 3; ++i)
+                {
+                    picture(i == 0 ? ms : 16.0, order);
+                    worst = std::fmax(worst, std::fabs(tilt - held));
+                }
+            const std::string name = std::string("runtime: long pictures keep the tilt, ") + (source ? "enemy" : "camera") + (order == Before ? ", target before the pose" : ", target after the pose");
+            Expect(name.c_str(), held > 12.0f && worst < 0.1f, Fmt("%.2f deg, at most %.3f deg off", held, worst));
+        }
+    const float held = tilt;
+    for (int i = 0; i < 20; ++i)
+        picture(16, Before, false);
+    picture(16, Before);
+    Expect("runtime: the tilt starts from level when the layer was left out for 0.3 s", tilt < 0.05f, Fmt("%.2f of %.2f deg", tilt, held));
+    for (int i = 0; i < 90; ++i)
+        picture(16, Before);
+    for (int i = 0; i < 90; ++i)
+        picture(16, None);
+    Expect("runtime: a target that is no longer sent ends", tilt < 0.05f, Fmt("%.3f deg", tilt));
+    for (int i = 0; i < 90; ++i)
+        picture(16, Before);
+    glue::OnDisarmed();
+    glue::OnArmed(&rig, h, std::vector<int16_t>(kParents, kParents + kN));
+    picture(16, None);
+    Expect("runtime: a tilt held before the rig went away does not count for the next one", tilt < 0.05f, Fmt("%.3f deg", tilt));
+    glue::OnDisarmed();
+}
+
 int main()
 {
     TestRig();
@@ -647,6 +733,7 @@ int main()
     TestWeightAndParams();
     TestTargetSources();
     TestHysteresisAndDeadZone();
+    TestRuntimeLongPicture();
     std::printf("\n%d passed, %d failed\n", g_pass, g_fail);
     return g_fail == 0 ? 0 : 1;
 }

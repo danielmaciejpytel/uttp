@@ -1,6 +1,7 @@
 #pragma once
 // Melee chest base correction runtime (mm/MeleeBase.cpp): lock-free state for the FK detour. Core math and the clip table: mm/MeleeBase.hpp,
-// mm/MeleeBaseData.hpp. The body (clip table) comes from mm/MeleeBodyId.hpp.
+// mm/MeleeBaseData.hpp. The body (clip table) comes from mm/MeleeBodyId.hpp. The age of everything kept from call to call runs on the hook
+// clock (HookClock.hpp), which the FK detour drives.
 
 #include <atomic>
 #include <chrono>

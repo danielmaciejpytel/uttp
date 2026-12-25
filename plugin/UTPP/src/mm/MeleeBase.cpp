@@ -15,6 +15,7 @@
 #include <span>
 
 #include "GameIntegration.hpp"
+#include "HookClock.hpp"
 #include "MeleeAim.hpp"
 #include "MeleeBase.hpp"
 #include "MeleeBaseRuntime.hpp"
@@ -37,11 +38,15 @@ static_assert(sizeof(RigMsg) % 4 == 0);
 integ::SeqlockBuffer<RigMsg> g_rig;
 std::atomic<bool> g_rigOk{false};
 
+// Every "too old" of this layer is measured on the hook clock (HookClock.hpp): one long picture keeps the rotation of the chest. The steps
+// run on real time, at most kMaxDt a call.
+
 // detour-side state (single entrant via g_busy)
 std::atomic_flag g_busy = ATOMIC_FLAG_INIT;
 core::Gate g_gate;
 core::Hints g_hints;
 int64_t g_lastStep = 0;
+int64_t g_lastStepHook = 0; // hook clock of that step
 float g_enableW = 0.0f;       // eased fists / standing flag (0..1)
 bool g_enableFresh = true;    // the next call after a reset snaps g_enableW to the flag
 std::atomic<bool> g_dirty{false};
@@ -49,7 +54,7 @@ std::atomic<bool> g_dirty{false};
 // last applied rotation vector (radians) for a concurrent animation job, and diagnostics
 std::atomic<float> g_appX{0}, g_appY{0}, g_appZ{0}, g_weight{0}, g_gateValue{0}, g_rms{0};
 std::atomic<float> g_rawYaw{0}, g_rawPitch{0}, g_rawRoll{0}, g_limYaw{0}, g_limPitch{0}, g_limRoll{0};
-std::atomic<int64_t> g_appTicks{0};
+std::atomic<int64_t> g_appHook{0}; // hook clock of the last applied rotation, 0 = none
 std::atomic<int32_t> g_lastBody{-1}, g_lastClip{-1}, g_lastFrame{-1};
 std::atomic<uint32_t> g_flags{0};
 std::atomic<int32_t> g_lastNb{-1};
@@ -75,6 +80,7 @@ thread_local float t_fullPoseShare = 0.0f;
 std::atomic<bool> g_keepLatch{false};
 std::atomic<float> g_keepK{0.0f};
 std::atomic<int64_t> g_keepTicks{0};
+std::atomic<int64_t> g_keepHook{0}; // hook clock of that call
 
 double Freq()
 {
@@ -106,7 +112,7 @@ void ResetLocked()
     g_appZ.store(0.0f, std::memory_order_relaxed);
     g_weight.store(0.0f, std::memory_order_relaxed);
     g_gateValue.store(0.0f, std::memory_order_relaxed);
-    g_appTicks.store(0, std::memory_order_relaxed);
+    g_appHook.store(0, std::memory_order_relaxed);
     g_dirty.store(false, std::memory_order_relaxed);
 }
 
@@ -207,14 +213,16 @@ void Apply(uint8_t* aBones, uint32_t aCount, void* aRig, float aMMWeight, float 
     {
         // another animation job owns the state: the same (fresh) rotation as its last call, no step
         g_busySkips.fetch_add(1, std::memory_order_relaxed);
-        const int64_t at = g_appTicks.load(std::memory_order_relaxed);
+        const int64_t at = g_appHook.load(std::memory_order_relaxed);
         const Vec3 rot{g_appX.load(std::memory_order_relaxed), g_appY.load(std::memory_order_relaxed), g_appZ.load(std::memory_order_relaxed)};
-        if (at != 0 && Age(aNowTicks, at) <= core::kMaxGapSeconds && core::ApplyChestRotation(aBones, aCount, rm.rig, rot))
+        if (at != 0 && hookclock::Age(hookclock::Read(), at) <= core::kMaxGapSeconds && core::ApplyChestRotation(aBones, aCount, rm.rig, rot))
             g_busyReapplied.fetch_add(1, std::memory_order_relaxed);
         return;
     }
-    // a gap since the last step (this layer was skipped: early return of the snapshot apply, perspective denial, teleport ...) starts clean
-    if (g_lastStep != 0 && !(Age(aNowTicks, g_lastStep) <= core::kMaxGapSeconds))
+    // a gap since the last step (this layer was skipped: early return of the snapshot apply, perspective denial, teleport ...) starts clean.
+    // One long picture is no such gap: the rotation stays, with one step of kMaxDt.
+    const int64_t hookNow = hookclock::Read();
+    if (g_lastStep != 0 && !(hookclock::Age(hookNow, g_lastStepHook) <= core::kMaxGapSeconds))
     {
         g_gate.Reset();
         g_hints = core::Hints{};
@@ -222,6 +230,7 @@ void Apply(uint8_t* aBones, uint32_t aCount, void* aRig, float aMMWeight, float 
     }
     const float dt = g_lastStep != 0 ? Age(aNowTicks, g_lastStep) : 0.0f;
     g_lastStep = aNowTicks;
+    g_lastStepHook = hookNow;
     // the fists / standing flag is a TARGET weight: eased over kEnableSeconds both ways (a flip must not remove or add a 20-30 deg rotation in one frame)
     {
         const float target = aEnabled != 0 ? 1.0f : 0.0f;
@@ -281,7 +290,7 @@ void Apply(uint8_t* aBones, uint32_t aCount, void* aRig, float aMMWeight, float 
     g_appX.store(si.applied.x, std::memory_order_relaxed);
     g_appY.store(si.applied.y, std::memory_order_relaxed);
     g_appZ.store(si.applied.z, std::memory_order_relaxed);
-    g_appTicks.store(aNowTicks, std::memory_order_relaxed);
+    g_appHook.store(hookNow, std::memory_order_relaxed);
     g_weight.store(wEff, std::memory_order_relaxed);
     g_gateValue.store(si.gate, std::memory_order_relaxed);
     g_flags.store(si.flags, std::memory_order_relaxed);
@@ -311,15 +320,17 @@ float LowerBodyKeepWeight(const uint8_t* aBones, uint32_t aCount, void* aRig, co
         // the first call of an episode snaps (the melee full body's own fade is just starting)
         const int64_t last = g_keepTicks.load(std::memory_order_relaxed);
         float k = g_keepK.load(std::memory_order_relaxed);
-        const float age = Age(aNowTicks, last);
-        if (last == 0 || !(age <= core::kMaxGapSeconds))
+        const int64_t hookNow = hookclock::Read();
+        if (last == 0 || !(hookclock::Age(hookNow, g_keepHook.load(std::memory_order_relaxed)) <= core::kMaxGapSeconds))
             k = target;
         else
         {
+            const float age = Age(aNowTicks, last);
             const float step = (age > core::kMaxDt ? core::kMaxDt : age) / core::kEnableSeconds;
             k = target > k ? std::fmin(target, k + step) : std::fmax(target, k - step);
         }
         g_keepTicks.store(aNowTicks, std::memory_order_relaxed);
+        g_keepHook.store(hookNow, std::memory_order_relaxed);
         g_keepK.store(k, std::memory_order_relaxed);
         if (k > 0.0f)
             g_lowerKeptOnMM.fetch_add(1, std::memory_order_relaxed);

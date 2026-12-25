@@ -26,6 +26,7 @@
 #include <string>
 #include <vector>
 
+#include "../src/mm/HookClock.hpp"
 #include "../src/mm/MeleeBase.hpp"
 #include "../src/mm/MeleeBaseRuntime.hpp"
 #ifdef UTPP_REPLAY_FULL_POSE
@@ -194,6 +195,7 @@ public:
             ArmRig();
         else
             ticks += int64_t(double(fr.dt) * double(utpp::meleebase::TicksPerSecond()));
+        hookclock::NoteCall(ticks); // the clock of the layers runs with the calls of the hook
         for (int k = 0; k < nb; ++k)
         {
             float* r = reinterpret_cast<float*>(records.data() + size_t(k) * integ::kGameBoneStride);
@@ -267,6 +269,7 @@ public:
                 return k;
         return -1;
     }
+    void* Rig() { return &rigToken; } // the armed rig, for calls of the layers beside Step
     float lastKeep = 0.0f;
     float mmWeight = 1.0f; // PoseSnapshot::weight of the next Step (below 1: the game takes the body over)
     int64_t ticks = 0;

@@ -185,7 +185,8 @@ void TwoPistolChecks(const Rig& aRig, const Bones& aB)
 }
 
 // Onto a block: the hand on the ledge weighs as much as the obstacle contact holds it there; when the clip is left with the hand still on it,
-// the weight goes with the turn of the arms.
+// the weight goes with the turn of the arms. A hand that is held does not lose its weight in between, and a gun drawn in both hands takes it
+// off the ledge without a jump.
 void LedgeChecks(const Rig& aRig)
 {
     motiondriver::SetTraversalObstacleContact(true);
@@ -223,6 +224,81 @@ void LedgeChecks(const Rig& aRig)
         else
             Check(ok && on.last[3] > 0.99f && off.last[3] < 0.01f && off.step < 0.2f && off.between >= 6, "the climb is left with a hand on the ledge: the weight eases out", off.Text());
     }
+    // the hand reaches the point where the game holds it, so the contact has nothing left to move
+    int climbs = 0, held = 0, lost = 0;
+    for (const float top : {0.7f, 1.0f, 1.2f, 1.5f, 2.2f})
+        for (const float speed : {0.0f, 1.7f})
+        {
+            const bool stood = Stand(aRig, 0, 0, 1.0f, 0.0f);
+            motiondriver::TraversalEvent e;
+            e.action = 8;
+            e.topPoint[1] = 0.5f;
+            e.topPoint[2] = e.obstacleEnd[2] = e.behindPoint[2] = top;
+            e.collisionNormal[1] = -1.0f;
+            e.topExtent = 1.5f;
+            e.obstacleEnd[1] = 2.0f;
+            e.behindPoint[1] = 2.3f;
+            e.inputDirection[1] = e.ownerForward[1] = e.climbSpeedModifier = 1.0f;
+            e.speed = speed;
+            e.hasHands = true;
+            e.leftHand[0] = -0.2f;
+            e.rightHand[0] = 0.2f;
+            e.leftHand[1] = e.rightHand[1] = 0.5f;
+            e.leftHand[2] = e.rightHand[2] = top;
+            if (!stood || !motiondriver::FeedTraversal(e))
+                continue;
+            ++climbs;
+            motionhost::FeedInput f = Standing(false);
+            f.psmBlock |= mm::integ::kPsmDetailed | (uint32_t(8 + 1) << mm::integ::kPsmDetailShift);
+            float last[2] = {};
+            for (int i = 0; i < 150; ++i)
+            {
+                (void)Feed(f, 1.0f);
+                for (int side = 0; side < 2; ++side)
+                {
+                    const float now = g_read.ledgeHand[side];
+                    held += now > 0.99f;
+                    lost += last[side] > 0.9f && now < 0.01f;
+                    last[side] = now;
+                }
+            }
+        }
+    char d[160];
+    std::snprintf(d, sizeof d, "%d climbs, %d feeds with a held hand, %d falls from the full weight to nothing", climbs, held, lost);
+    Check(climbs == 10 && held > 100 && lost == 0, "climbs with the hand points of the game: a held hand keeps its weight", d);
+
+    bool ok = Stand(aRig, 0, 0, 1.0f, 0.0f);
+    motiondriver::TestForceTraversal("AM_M_Neutral_Traversal_Mantle_1_0_stand_F_Lfoot", false);
+    motiondriver::TraversalEvent e;
+    e.action = 8;
+    e.topPoint[1] = 0.6f;
+    e.topPoint[2] = e.obstacleEnd[2] = 1.0f;
+    e.collisionNormal[1] = -1.0f;
+    e.topExtent = 0.8f;
+    e.obstacleEnd[1] = 1.4f;
+    e.behindPoint[1] = 1.7f;
+    e.inputDirection[1] = e.ownerForward[1] = e.climbSpeedModifier = 1.0f;
+    ok = motiondriver::FeedTraversal(e) && ok;
+    Held before, drawn;
+    float rise = 0.0f;
+    for (int i = 0; i < 40; ++i)
+    {
+        const bool gun = i >= 14;
+        motionhost::FeedInput f = Standing(gun);
+        f.psmBlock |= mm::integ::kPsmDetailed | (uint32_t(8 + 1) << mm::integ::kPsmDetailShift);
+        motiondriver::SetOverlayInputs(gun ? 3 : 0, gun ? 1 : 0, false, false);
+        const float was = std::fmax(g_read.ledgeHand[0], g_read.ledgeHand[1]);
+        (void)Feed(f, 1.0f);
+        if (gun && i > 14)
+            rise = std::fmax(rise, std::fmax(g_read.ledgeHand[0], g_read.ledgeHand[1]) - was);
+        if (gun && !drawn.have)
+            drawn = before, drawn.step = 0.0f, drawn.between = 0; // the change at the draw counts
+        (gun ? drawn : before).Add();
+    }
+    motiondriver::TestForceTraversal("", false);
+    motiondriver::SetOverlayInputs(0, 0, false, false);
+    Check(ok && before.last[3] > 0.99f && drawn.last[3] < 0.01f && drawn.step < 0.3f && rise <= 0.0f && drawn.between >= 3,
+          "a gun in both hands is drawn with a hand on the ledge: the hand leaves it without a jump", drawn.Text());
 }
 
 // The pose goes over to the other driver, and a pose of the get-up over this one.

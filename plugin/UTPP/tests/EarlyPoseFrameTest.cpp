@@ -21,7 +21,9 @@
 #include "../src/mm/BodyHeightRuntime.hpp"
 #include "../src/mm/CoreWriteRecord.hpp"
 #include "../src/mm/GameIntegration.hpp"
+#include "../src/mm/AimOffsetRuntime.hpp"
 #include "../src/mm/HeadLookRuntime.hpp"
+#include "../src/mm/MeleeAimRuntime.hpp"
 #include "../src/mm/NativeReloadContactsRuntime.hpp"
 #include "../src/mm/RigLengthGuard.hpp"
 #include "../src/mm/VaultTorso.hpp"
@@ -283,6 +285,9 @@ struct FrameSpec
     bool endTransitionBeforeFk = false; // the game thread ends the vehicle transition between the mapping jobs and the FK call
     bool firstPerson = false;           // the camera withdraws the third-person write window
     float longGun = 0.f, pistol = 0.f, twoHand = 0.f; // what the motion pose holds
+    bool gameUpper = false;                           // the upper body is on the game pose
+    float strike = 0.f;                               // weight of the melee aim tilt
+    float upper = 1.f;                                // share of the motion pose on its arms
 };
 struct FrameOut
 {
@@ -310,6 +315,8 @@ FrameOut RunFrame(const FrameSpec& f)
     snap.traceOverlay = f.overlay; snap.reloadContactsEligible = f.reloadEligible; snap.reloadAuthoredClip = f.authored && f.reloadEligible;
     snap.reloadContactsWeight = f.reloadEligible ? 1.f : 0.f; snap.traceAction = 2;
     snap.longGunWeight = f.longGun; snap.pistolWeight = f.pistol; snap.twoHandWeight = f.twoHand;
+    snap.upperScale = f.gameUpper ? 0.f : f.upper;
+    snap.meleeAimWeight = f.strike;
     g_mmPose.Publish(snap);
     if (f.vault)
     {
@@ -823,6 +830,49 @@ int main(int argc, char** argv)
         g_hot.armed.store(false);
     }
 
+    // ---- the gun aim offset and the melee aim tilt through both hooks: their ages run with the kinematics calls too (mm/HookClock.hpp). A long
+    // picture keeps them; pictures without the motion pose end them.
+    for (const er::Owner owner : {er::Owner::Mapping, er::Owner::FK})
+        for (const bool strike : {false, true})
+        {
+            const std::string L = std::string(strike ? "melee aim tilt" : "gun aim offset") + (owner == er::Owner::Mapping ? " (Mapping): " : " (FK): ");
+            check(Arm(owner, work), L + "armed");
+            utpp::aimofs::OnArmed(g_metaRig, g_fx.names, g_fx.parents);
+            utpp::meleeaim::OnArmed(g_metaRig, g_fx.names, g_fx.parents);
+            FrameSpec f; f.gameUpper = true; f.strike = strike ? 1.f : 0.f;
+            utpp::aimofs::SetTarget(false, false, nullptr);
+            utpp::meleeaim::SetTarget(false, false, nullptr);
+            RunFrame(f);
+            const std::vector<float> plain = g_atFk;
+            const size_t bone = size_t(FindIn(g_fx, strike ? "Spine3" : "RightHand")) * 12 + 4; // the gun is held in both hands: it turns at the wrist
+            const auto picture = [&](double aMs, const FrameSpec& aFrame) { // -> turn of that bone in its parent, degrees
+                WaitMs(aMs);
+                const float target[3] = {-0.6f, 6.f, 3.2f};
+                if (strike)
+                    utpp::meleeaim::SetTarget(true, true, target);
+                else
+                {
+                    utpp::aimofs::OnFeed(true, uint32_t(mm::integ::kPsmUpperBodyAim + 1) << mm::integ::kPsmUpperShift);
+                    utpp::aimofs::SetTarget(true, true, target);
+                }
+                RunFrame(aFrame);
+                double way = 0;
+                for (size_t c = 0; c < 4; ++c) way += std::pow(double(g_atFk[bone + c]) - plain[bone + c], 2);
+                return 229.183118 * std::asin(std::fmin(1.0, std::sqrt(way) / 2));
+            };
+            double held = 0, off = 0;
+            for (int i = 0; i < 90; ++i) held = picture(16, f);
+            for (const double ms : {240., 300., 16., 1200., 600., 600., 16.}) off = std::fmax(off, std::fabs(picture(ms, f) - held));
+            check(held > 3 && off < 0.02 * held, L + "long pictures keep it (" + std::to_string(held) + " deg, at most " + std::to_string(off) + " off)");
+            FrameSpec none; none.weight = 0.f; none.mmActive = false;
+            for (int i = 0; i < 20; ++i) picture(16, none);
+            const double after = picture(16, f);
+            check(after < 0.05 * held, L + "0.3 s without the motion pose: it starts from nothing (" + std::to_string(after) + " deg)");
+            utpp::aimofs::OnDisarmed();
+            utpp::meleeaim::OnDisarmed();
+            g_hot.armed.store(false);
+        }
+
     // ---- bone lengths of the drawn body (BodyLengthsRuntime.hpp) through the real hooks: after every layer that writes core bones, before the
     // shadow copy, the helper recompute and the kinematics. The fixture of the woman only: the helper data of the lengths is hers.
     if (g_body == 0)
@@ -872,12 +922,14 @@ int main(int argc, char** argv)
             for (int s = 0; s < 2; ++s) ok = ok && near5(BoneLength(b, bones.fore[s]), l.fore[s]) && near5(BoneLength(b, bones.hand[s]), l.hand[s]);
             return ok;
         };
-        const auto trunkIs = [&](const std::vector<float>& b, const bl::Lengths& l) {
+        const auto claviclesAre = [&](const std::vector<float>& b, const bl::Lengths& l) { return near5(BoneLength(b, bones.arm[0]), l.arm[0]) && near5(BoneLength(b, bones.arm[1]), l.arm[1]); };
+        const auto chestIs = [&](const std::vector<float>& b, const bl::Lengths& l) {
             bool ok = near5(BoneLength(b, bones.neck), l.neck);
             for (int i = 0; i < 4; ++i) ok = ok && near5(BoneLength(b, bones.spine[i]), l.spine[i]);
-            for (int s = 0; s < 2; ++s) ok = ok && near5(BoneLength(b, bones.arm[s]), l.arm[s]) && near5(b[size_t(bones.root[s]) * 12], l.root[s].x);
+            for (int s = 0; s < 2; ++s) ok = ok && near5(b[size_t(bones.root[s]) * 12], l.root[s].x);
             return ok;
         };
+        const auto trunkIs = [&](const std::vector<float>& b, const bl::Lengths& l) { return chestIs(b, l) && claviclesAre(b, l); };
         const auto shadowEqual = [&](const std::vector<float>& b) {
             double d = 0;
             for (size_t j = 0; j < g_shadow.main.size(); ++j) d = std::fmax(d, RecordDiff(b, g_shadow.shadow[j], b, g_shadow.main[j]));
@@ -1014,7 +1066,7 @@ int main(int argc, char** argv)
                 check(rule, L + "weight 0: every call has her lengths");
                 std::printf("body lengths: weight 0 on foot, %d of 4 frames drawn, last call %s\n", draws, Row(last).c_str());
             }
-            // a seat: arms only, the vehicle camera is the permission; a clip that has her arm lengths is marked and not written
+            // a seat: clavicles and arms only, the vehicle camera is the permission; a clip that has their lengths is marked and not written
             {
                 vt::SetVehicleCapture(true, rig); vt::SetMountTpp(true);
                 FrameSpec f; f.weight = 0.f; f.mmActive = false; f.firstPerson = true;
@@ -1028,23 +1080,26 @@ int main(int argc, char** argv)
                     const FrameOut now = RunFrame(f);
                     draws += armsAre(g_atFk, bl::kWoman);
                     marked = marked && (now.record & kBit) && (now.record & cw::kZeroWindow) && (now.record & cw::kVehicleThirdPerson);
-                    rule = rule && armsAre(g_atFk, bl::kWoman) && trunkIs(g_atFk, bl::kRig);
+                    rule = rule && armsAre(g_atFk, bl::kWoman) && claviclesAre(g_atFk, bl::kWoman) && chestIs(g_atFk, bl::kRig);
                     last = now;
                 }
                 check(marked, L + "seat: every call is marked as a vehicle call");
-                check(rule, L + "seat: every call has her arms, the trunk keeps its lengths");
+                check(rule, L + "seat: every call has her clavicles and arms, the trunk keeps its lengths");
                 std::printf("body lengths: seat, %d of 4 frames drawn, last call %s\n", draws, Row(last).c_str());
+                const std::vector<float> skeleton = g_fx.bones;
+                for (int s = 0; s < 2; ++s) setLength(bones.arm[s], bl::kWoman.arm[s]);
                 armLengths(bl::kWoman);
                 const FrameOut clip = RunFrame(f), again = RunFrame(f);
                 bool core = true;
                 for (const char* n : kCore) core = core && RecordDiff(g_atFk, FindIn(g_fx, n), g_fx.bones, FindIn(g_fx, n)) == 0.0;
-                check((clip.record & kBit) && (again.record & kBit) && core, L + "seat: a clip with her arm lengths is marked, no core bone changes");
-                armLengths(bl::kRig);
+                check((clip.record & kBit) && (again.record & kBit) && core, L + "seat: a clip with her clavicles and arms is marked, no core bone changes");
+                g_fx.bones = skeleton;
+                refill();
                 // the motion pose does not say what the hands hold while the game's own seat pose is the picture; the vehicle flag is the stage's own
                 {
-                    FrameSpec g = f; g.mmActive = true; g.weight = g.longGun = g.twoHand = 1.f;
-                    RunFrame(g);
-                    check(status().find("hands=0.00/0.00/") != std::string::npos, L + "seat: the hands hold nothing of the motion pose (" + status() + ")");
+                    FrameSpec g = f; g.mmActive = true; g.weight = g.longGun = g.twoHand = 1.f; g.overlay = int32_t(mm::ov::PoseOverlay::Rifle);
+                    for (int i = 0; i < 12; ++i) { WaitMs(10); RunFrame(g); }
+                    check(status().find("hands=0.00/0.00/") != std::string::npos, L + "seat: the hands hold nothing of the motion pose and not its last weapon (" + status() + ")");
                     g_bones = g_fx.bones;
                     cw::Begin();
                     lr::Stage(g_desc, g_metaRig, Now());
@@ -1186,12 +1241,13 @@ int main(int argc, char** argv)
                 VirtualFree(page, 0, MEM_RELEASE);
             }
             // what counts as the motion pose for the hands
-            const auto with = [&](bool aActive, double aAgeMs, bool aOtherRig) {
+            const auto with = [&](bool aActive, double aAgeMs, bool aOtherRig, float aUpper = 1.f) {
                 g_bones = g_fx.bones;
                 const int64_t t = Now();
                 g_hot.perspectiveWrite.Publish(true, t); g_hot.mmActive.store(aActive); g_hot.mmStaleTicks.store(uint64_t(Hz()) / 5);
                 auto s = MotionPose(1.f, t - int64_t(aAgeMs * double(Hz()) / 1e3));
                 s.longGunWeight = s.twoHandWeight = 1.f;
+                s.upperScale = aUpper;
                 if (aOtherRig) s.rig += 8;
                 g_mmPose.Publish(s);
                 cw::Begin();
@@ -1206,13 +1262,36 @@ int main(int argc, char** argv)
             check(has(stale, "hands=0.00/0.00"), L + "an old motion pose holds nothing" + hands(stale));
             check(has(inactive, "hands=0.00/0.00"), L + "an inactive motion pose holds nothing" + hands(inactive));
             check(has(other, "hands=0.00/0.00"), L + "the pose of another rig holds nothing" + hands(other));
+            // arms the motion pose leaves to the game are drawn as the game's own pose
+            {
+                with(false, 0, false);
+                const std::vector<float> game = g_bones;
+                const auto left = with(true, 0, false, 0.f);
+                with(false, 0, false); // the share of the arms goes over from pose to pose: each one starts anew
+                const auto half = with(true, 0, false, 0.5f);
+                with(false, 0, false);
+                with(true, 0, false, 0.f);
+                double most = 0;
+                for (int s = 0; s < 2; ++s)
+                    for (const int32_t bone : {bones.arm[s], bones.fore[s], bones.hand[s]}) most = std::fmax(most, RecordDiff(g_bones, size_t(bone), game, size_t(bone)));
+                check(has(left, "hands=0.00/0.00") && has(half, "hands=0.50/0.00") && most < 1e-6,
+                      L + "a motion pose without its arms: the arms of the game's pose, " + std::to_string(most) + " apart" + hands(left) + hands(half));
+                with(false, 0, false);
+                with(true, 0, false);
+                const auto taken = with(true, 0, false, 0.f);
+                WaitMs(110);
+                const auto later = with(true, 0, false, 0.f);
+                with(false, 0, false);
+                check((has(taken, "hands=1.00/0.00") || has(taken, "hands=0.9")) && has(later, "hands=0.00/0.00"),
+                      L + "arms that are taken in one picture go over within 0.1 s" + hands(taken) + hands(later));
+            }
             // the left hand far from the gun, and its way past the weapon hand in the game's own pose: both arms of the pose decide
             const std::vector<float> pose = g_fx.bones;
             const auto handsApart = [&] { return 100 * Apart(Place(g_fx.bones, bones.hand[0]), Place(g_fx.bones, bones.hand[1])); };
-            // turns the left upper arm of the recorded pose until the hands are as near to each other, or as far apart, as it can bring them
-            const auto turnLeft = [&](bool aNear) {
+            // turns the left upper arm of the recorded pose until the hands are as near to the wanted distance (cm) as it can bring them
+            const auto turnLeft = [&](double aWanted) {
                 std::vector<float> best = pose;
-                double at = aNear ? 1e9 : -1;
+                double off = 1e9, at = 0;
                 for (int axis = 0; axis < 3; ++axis)
                     for (int deg = -90; deg <= 90; deg += 5)
                     {
@@ -1223,7 +1302,7 @@ int main(int argc, char** argv)
                         q[0] = float(p[3] * u[0] + p[0] * w + p[1] * u[2] - p[2] * u[1]), q[1] = float(p[3] * u[1] - p[0] * u[2] + p[1] * w + p[2] * u[0]);
                         q[2] = float(p[3] * u[2] + p[0] * u[1] - p[1] * u[0] + p[2] * w), q[3] = float(p[3] * w - p[0] * u[0] - p[1] * u[1] - p[2] * u[2]);
                         const double d = handsApart();
-                        if (aNear ? d < at : d > at) at = d, best = g_fx.bones;
+                        if (std::fabs(d - aWanted) < off) off = std::fabs(d - aWanted), at = d, best = g_fx.bones;
                     }
                 g_fx.bones = best;
                 refill();
@@ -1232,20 +1311,80 @@ int main(int argc, char** argv)
             FrameSpec gun; gun.longGun = gun.twoHand = 1.f; gun.overlay = int32_t(mm::ov::PoseOverlay::Rifle);
             RunFrame(gun);
             const auto on = status();
-            const double apart = turnLeft(false);
+            const double apart = turnLeft(1000);
             RunFrame(gun);
             const auto off = status();
             check(apart > 60 && has(on, "hands=1.00/0.00/1.00") && has(off, "hands=1.00/0.00/0.0"),
                   L + "a left hand " + std::to_string(int(apart)) + " cm from the gun does not hold it" + hands(on) + hands(off));
             FrameSpec own; own.weight = 0.f; own.mmActive = false; own.overlay = int32_t(mm::ov::PoseOverlay::Pistol1H);
+            const auto rest = [](const FrameSpec& f) { for (int i = 0; i < 35; ++i) { WaitMs(10); RunFrame(f); } };
+            rest(gun);
             RunFrame(own);
-            const double grip = turnLeft(true);
+            const auto changed = status();
+            rest(own);
+            const auto later = status();
+            check((has(changed, "hands=1.00/0.00") || has(changed, "hands=0.9")) && has(later, "hands=0.00/1.00/0.0"), L + "another weapon of the motion pose comes into the hands of the game's pose within 0.3 s" + hands(changed) + hands(later));
+            {
+                // on the way: the share the elapsed time gives
+                rest(gun);
+                const int64_t t = Now();
+                while (double(Now() - t) < 0.12 * double(Hz())) { WaitMs(10); RunFrame(own); }
+                const double x = std::fmax(0.0, 1 - double(Now() - t) / double(Hz()) / 0.30), want = x * x * (3 - 2 * x);
+                const auto half = status();
+                const double got = std::atof(half.c_str() + half.find("hands=") + 6);
+                check(want > 0.2 && std::fabs(got - want) < 0.12, L + "... at the pace of the clock (" + std::to_string(want) + ")" + hands(half));
+            }
+            // a pause starts a new view, and a stage that was let go of starts anew as well: the weapon of that moment is in the hands at once
+            rest(gun);
+            WaitMs(300);
+            RunFrame(own);
+            const auto view = status();
+            check(has(view, "hands=0.00/1.00"), L + "a new view has the weapon of its first pose" + hands(view));
+            {
+                rest(gun);
+                const auto pairs = g_helper.pairs;
+                g_helper.pairs.resize(2); g_helper.Wire(); // the helpers are not computed any more
+                for (int i = 0; i < 70; ++i) { WaitMs(10); RunFrame(gun); }
+                const auto shut = status();
+                g_helper.pairs = pairs; g_helper.Wire();
+                auto open = status();
+                for (int i = 0; i < 10 && has(open, "gate=0.00"); ++i) { WaitMs(10); RunFrame(own); open = status(); }
+                check(has(shut, "gate=0.00") && !has(open, "gate=0.00") && has(open, "hands=0.00/1.00"), L + "a stage that comes back has the weapon of its first pose" + hands(open));
+                for (int i = 0; i < 60; ++i) { WaitMs(10); RunFrame(own); }
+            }
+            const double grip = turnLeft(0);
             RunFrame(own);
             const auto past = status();
             for (int i = 0; i < 45; ++i) { WaitMs(10); RunFrame(own); }
             const auto rests = status();
             std::printf("body lengths: left hand of the game's pose %.0f cm from the right one: at once%s, after 0.45 s%s\n", grip, hands(past).c_str(), hands(rests).c_str());
             check(grip < 25 && has(past, "hands=0.00/1.00/0.0") && has(rests, "hands=0.00/1.00/1.00"), L + "a left hand holds the weapon of the game's pose only when it rests there");
+            // the motion pose lends its arms to a strike or a reload
+            FrameSpec strike = gun; strike.upper = 0.f;
+            const double wide = turnLeft(38);
+            rest(strike);
+            const auto struck = status();
+            strike.weight = 0.f; strike.mmActive = false;
+            rest(strike);
+            const auto yielded = status();
+            check(wide > 36 && wide < 40 && has(struck, "hands=1.00/0.00/1.00") && has(yielded, "hands=1.00/0.00/0.0"),
+                  L + "in a strike the left hand holds a long gun " + std::to_string(int(wide)) + " cm away, in the game's own pose it does not" + hands(struck) + hands(yielded));
+            // a motion pose without weight lends nothing, whatever its share of the arms is
+            FrameSpec faded = strike; faded.mmActive = true;
+            rest(faded);
+            const auto none = status();
+            faded.upper = 1.f;
+            rest(faded);
+            const auto whole = status();
+            check(has(none, "hands=1.00/0.00/0.0") && hands(none) == hands(whole), L + "a motion pose without weight lends nothing" + hands(none) + hands(whole));
+            FrameSpec reload = own; reload.weight = reload.pistol = 1.f; reload.mmActive = true; reload.upper = 0.f;
+            turnLeft(1000);
+            rest(reload);
+            const auto away = status();
+            turnLeft(0);
+            for (int i = 0; i < 15; ++i) { WaitMs(10); RunFrame(reload); }
+            const auto back = status();
+            check(has(away, "hands=0.00/1.00/0.0") && has(back, "hands=0.00/1.00/1.00"), L + "in a reload the left hand is on the gun within 0.15 s" + hands(away) + hands(back));
             g_fx.bones = pose; refill();
         }
         // the rig length guard works on the skeleton's lengths, the length stage behind it

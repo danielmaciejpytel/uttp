@@ -9,6 +9,7 @@
 #include "../src/mm/BodyHelperBlend.hpp"
 #include "../src/mm/BodyHelperCarry.hpp"
 #include "../src/mm/BodyHelperCommit.hpp"
+#include "../src/mm/BodyLengths.hpp"
 #include "../src/mm/GameIntegration.hpp"
 
 #ifndef WIN32_LEAN_AND_MEAN
@@ -246,6 +247,28 @@ void MeshLengthBundle(Check check,const std::string& dir,const Fixture& fx,const
     check(lengths.valid,"weight: rig and mesh lengths of forearms, hands and clavicles found");
     std::printf("mesh lengths: forearm %.2f -> %.2f cm, hand %.2f -> %.2f cm, clavicle %.2f -> %.2f cm\n",
                 100*lengths.rig[0],100*lengths.mesh[0],100*lengths.rig[2],100*lengths.mesh[2],100*lengths.rig[4],100*lengths.mesh[4]);
+    {
+        // the table of the length stage: skeleton in columns 0-2, mesh in 3-5; a clavicle root is a place with signs, the other bones lie along x
+        namespace bl=utpp::mm::bodylengths;const auto file=LoadLengths(dir);double off=0;size_t found=0;
+        const auto values=[&](const char* name){const auto it=file.find(hash(name));if(it==file.end())return std::array<double,6>{9,9,9,9,9,9};++found;
+            std::array<double,6> v{};for(size_t k=0;k<6;++k)v[k]=it->second[k];return v;};
+        const auto along=[&](const char* name,float onRig,float onMesh){const auto v=values(name);
+            for(const auto& [at,want]:{std::pair{0,onRig},{3,onMesh}})off=std::fmax(off,std::fmax(std::fabs(std::fabs(v[at])-want),std::hypot(v[at+1],v[at+2])));};
+        const auto place=[&](const char* name,utpp::mm::math::Vec3 onRig,utpp::mm::math::Vec3 onMesh){const auto v=values(name);
+            for(const auto& [at,want]:{std::pair{0,onRig},{3,onMesh}})off=std::fmax(off,std::fmax(std::fabs(v[at]-want.x),std::fmax(std::fabs(v[at+1]-want.y),std::fabs(v[at+2]-want.z))));};
+        constexpr const char* spine[4]={"Spine","Spine1","Spine2","Spine3"};
+        constexpr const char* arm[2][4]={{"LeftShoulder","LeftArm","LeftForeArm","LeftHand"},{"RightShoulder","RightArm","RightForeArm","RightHand"}};
+        const bl::Lengths &skeleton=bl::kRig,&woman=bl::kWoman;
+        for(int i=0;i<4;++i)along(spine[i],skeleton.spine[i],woman.spine[i]);
+        along("Neck",skeleton.neck,woman.neck);
+        for(int s=0;s<2;++s)
+        {
+            place(arm[s][0],skeleton.root[s],woman.root[s]);along(arm[s][1],skeleton.arm[s],woman.arm[s]);
+            along(arm[s][2],skeleton.fore[s],woman.fore[s]);along(arm[s][3],skeleton.hand[s],woman.hand[s]);
+        }
+        std::printf("mesh lengths: the table of the length stage is at most %.8f m off\n",off);
+        check(found==13&&off<1e-6,"the length stage has the lengths this bundle was made for");
+    }
     {
         std::array<uint32_t,hb::kLengthBones> unused{};
         check(!hb::ReadLengths(*rig.program,*rig.program,names,hash,unused).valid,"weight: two programs of the same lengths give no share");

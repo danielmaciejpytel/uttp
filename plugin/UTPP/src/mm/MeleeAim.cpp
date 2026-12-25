@@ -15,6 +15,7 @@
 #include <span>
 
 #include "GameIntegration.hpp"
+#include "HookClock.hpp"
 #include "MeleeAim.hpp"
 #include "MeleeAimRuntime.hpp"
 #include "MeleeBaseRuntime.hpp"
@@ -32,7 +33,8 @@ struct TargetMsg
     uint32_t enabled = 0;
     uint32_t valid = 0;
     uint32_t pad = 0;
-    int64_t ticks = 0;
+    int64_t ticks = 0;     // real time, for the status line
+    int64_t hookTicks = 0; // hook clock when it was sent
     uint64_t seq = 0;
 };
 static_assert(sizeof(TargetMsg) % 4 == 0);
@@ -54,18 +56,21 @@ std::atomic<float> g_maxUp{core::kDefaultMaxUpDeg}, g_maxDown{core::kDefaultMaxD
 std::atomic<bool> g_rigOk{false};
 std::atomic<uint32_t> g_rigFk{0};
 
+// Every "too old" of this layer is measured on the hook clock (HookClock.hpp): one long picture keeps the tilt.
+
 // detour-side state (single entrant via g_busy)
 std::atomic_flag g_busy = ATOMIC_FLAG_INIT;
 core::Controller g_ctrl;
 bool g_hitLatch = false; // hysteresis of the hit <-> cam source switch (core::SelectTarget), cleared with the controller
 int64_t g_lastStep = 0;
+int64_t g_lastStepHook = 0; // hook clock of that step
 std::atomic<bool> g_dirty{false}; // the controller ran since the last reset
 
 enum Source : int32_t
 {
     kSrcIdle = 0,    // no melee weight
     kSrcCam = 1,     // fresh camera / crosshair aim point
-    kSrcStale = 2,   // aim point older than kMaxTargetAge
+    kSrcStale = 2,   // aim point older than kMaxTargetAge (hook clock)
     kSrcNone = 3,    // no aim point (never sent / disabled)
     kSrcInvalid = 4, // player transform unavailable
     kSrcNear = 5,    // aim point too close to the chest / non-finite
@@ -98,7 +103,7 @@ const char* SourceName(int32_t aSrc)
 std::atomic<float> g_appPitch{0}, g_appYaw{0}, g_tgtPitch{0}, g_tgtYaw{0}, g_rawPitch{0}, g_rawYaw{0}, g_weight{0};
 std::atomic<uint32_t> g_flags{0};
 std::atomic<int32_t> g_src{kSrcIdle};
-std::atomic<int64_t> g_appTicks{0};
+std::atomic<int64_t> g_appHook{0}; // hook clock of the last applied angles, 0 = none
 std::atomic<uint64_t> g_calls{0}, g_applied{0}, g_busySkips{0}, g_busyReapplied{0}, g_solveFails{0}, g_targetCalls{0},
     g_targetInvalid{0}, g_lockCalls{0}, g_lockValid{0}, g_gapResets{0}, g_offFades{0};
 uint64_t g_loggedCalls = 0; // game thread (FormatLogLine)
@@ -138,7 +143,7 @@ void ResetLocked()
     g_appPitch.store(0.0f, std::memory_order_relaxed);
     g_appYaw.store(0.0f, std::memory_order_relaxed);
     g_weight.store(0.0f, std::memory_order_relaxed);
-    g_appTicks.store(0, std::memory_order_relaxed);
+    g_appHook.store(0, std::memory_order_relaxed);
     g_dirty.store(false, std::memory_order_relaxed);
 }
 
@@ -169,6 +174,7 @@ void OnDisarmed()
     g_rig.Publish(m);
     g_rigOk.store(false, std::memory_order_release);
     g_rigFk.store(0, std::memory_order_relaxed);
+    hookclock::Interrupt();
 }
 
 void SetTarget(bool aEnabled, bool aValid, const float aTargetModel[3])
@@ -187,6 +193,7 @@ void SetTarget(bool aEnabled, bool aValid, const float aTargetModel[3])
     else if (aEnabled)
         g_targetInvalid.fetch_add(1, std::memory_order_relaxed);
     m.ticks = Now();
+    m.hookTicks = hookclock::Read();
     m.seq = ++g_targetSeq;
     g_target.Publish(m);
 }
@@ -205,6 +212,7 @@ void SetLockTarget(bool aValid, const float aFeetModel[3])
         g_lockValid.fetch_add(1, std::memory_order_relaxed);
     }
     m.ticks = Now();
+    m.hookTicks = hookclock::Read();
     m.seq = ++g_lockSeq;
     g_lock.Publish(m);
 }
@@ -255,9 +263,9 @@ void Apply(uint8_t* aBones, uint32_t aCount, void* aRig, float aMMWeight, float 
     {
         // another animation job owns the smoothing state: the same (fresh) angles as its last call, no step
         g_busySkips.fetch_add(1, std::memory_order_relaxed);
-        const int64_t at = g_appTicks.load(std::memory_order_relaxed);
+        const int64_t at = g_appHook.load(std::memory_order_relaxed);
         const float ap = g_appPitch.load(std::memory_order_relaxed), ay = g_appYaw.load(std::memory_order_relaxed);
-        if (at != 0 && Age(aNowTicks, at) <= core::kMaxTargetAge && (ap != 0.0f || ay != 0.0f) &&
+        if (at != 0 && hookclock::Age(hookclock::Read(), at) <= core::kMaxTargetAge && (ap != 0.0f || ay != 0.0f) &&
             core::ApplyTilt(aBones, aCount, rm.rig, ap, ay))
             g_busyReapplied.fetch_add(1, std::memory_order_relaxed);
         return;
@@ -265,8 +273,10 @@ void Apply(uint8_t* aBones, uint32_t aCount, void* aRig, float aMMWeight, float 
     TargetMsg t, lk;
     const bool haveTarget = g_target.Read(t);
     const bool haveLock = g_lock.Read(lk);
-    const bool camFresh = haveTarget && t.enabled != 0 && t.valid != 0 && Age(aNowTicks, t.ticks) <= core::kMaxTargetAge;
-    const bool lockFresh = haveLock && lk.valid != 0 && Age(aNowTicks, lk.ticks) <= core::kMaxLockAge;
+    const int64_t hookNow = hookclock::Read(); // after the messages
+    const bool camFresh =
+        haveTarget && t.enabled != 0 && t.valid != 0 && hookclock::Age(hookNow, t.hookTicks) <= core::kMaxTargetAge;
+    const bool lockFresh = haveLock && lk.valid != 0 && hookclock::Age(hookNow, lk.hookTicks) <= core::kMaxLockAge;
     core::Target tg;
     int32_t src = kSrcCam;
     if (!enabled)
@@ -294,8 +304,9 @@ void Apply(uint8_t* aBones, uint32_t aCount, void* aRig, float aMMWeight, float 
     if (src != kSrcCam && src != kSrcNear && src != kSrcLock && src != kSrcHit)
         tg.flags |= core::kFlagNoTarget;
     // a gap longer than the target age since the last step (the FK detour skipped this layer: early return of the snapshot
-    // apply, perspective denial, MM weight 0 ...) starts from level instead of resuming old angles
-    if (g_lastStep != 0 && !(Age(aNowTicks, g_lastStep) <= core::kMaxTargetAge))
+    // apply, perspective denial, MM weight 0 ...) starts from level instead of resuming old angles. One long picture is no such gap:
+    // the angles stay, with one step of kMaxDt.
+    if (g_lastStep != 0 && !(hookclock::Age(hookNow, g_lastStepHook) <= core::kMaxTargetAge))
     {
         g_ctrl.Reset();
         g_hitLatch = false;
@@ -304,6 +315,7 @@ void Apply(uint8_t* aBones, uint32_t aCount, void* aRig, float aMMWeight, float 
     }
     const float dt = g_lastStep != 0 ? Age(aNowTicks, g_lastStep) : 0.0f;
     g_lastStep = aNowTicks;
+    g_lastStepHook = hookNow;
     g_ctrl.Step(tg.pitch, tg.yaw, tg.valid, dt, p.smoothHz);
     const float ap = g_ctrl.Pitch() * weight, ay = g_ctrl.Yaw() * weight;
     bool capped = false, ok = true;
@@ -315,7 +327,7 @@ void Apply(uint8_t* aBones, uint32_t aCount, void* aRig, float aMMWeight, float 
         g_applied.fetch_add(1, std::memory_order_relaxed);
     g_appPitch.store(ok ? ap : 0.0f, std::memory_order_relaxed);
     g_appYaw.store(ok ? ay : 0.0f, std::memory_order_relaxed);
-    g_appTicks.store(aNowTicks, std::memory_order_relaxed);
+    g_appHook.store(hookNow, std::memory_order_relaxed);
     g_tgtPitch.store(tg.pitch * kRadToDeg, std::memory_order_relaxed);
     g_tgtYaw.store(tg.yaw * kRadToDeg, std::memory_order_relaxed);
     g_rawPitch.store(tg.rawPitch * kRadToDeg, std::memory_order_relaxed);

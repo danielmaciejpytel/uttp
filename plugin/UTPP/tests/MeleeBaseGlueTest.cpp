@@ -10,18 +10,29 @@
 // Covers: ONLY the armed body's table is used (Male recording: no Female row, and the reverse), the punch direction against the clip's
 // reference at the matched time (p95), the jitter of the applied rotation (frame to frame, A-B-A clip alternations), the flag as an eased
 // target (a flip is no jump), body unknown = layer off, the lower body guard (Male: legs on MM, Female: engine legs untouched) and its ease
-// when the decision flips mid-episode.
+// when the decision flips mid-episode, one long picture in a strike (nothing jumps), the layers left out for a while (they start again), a second
+// animation job of the same picture.
 #define _CRT_SECURE_NO_WARNINGS
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <Windows.h>
+
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <string>
+#include <thread>
 #include <vector>
 
 #ifndef UTPP_REPLAY_FULL_POSE
 #error "build with UTPP_REPLAY_FULL_POSE: the test drives the shipped default (melee full pose layer + chest correction)"
 #endif
+#include "../src/mm/MeleePoseGuard.hpp"
 #include "MeleeBaseReplay.hpp"
 
 using namespace utpp;
@@ -531,6 +542,222 @@ static void TestTakeover(const std::string& aDir, int aBody)
                ran ? b.back() : -1.0f, over));
 }
 
+// One long picture in a strike (a hitch) draws what a picture of 0.1 s draws, the longest step of the layers: the planted feet, the clip clock, the
+// rotation of the chest and the weight of the kept legs stay. Pictures without the layers for longer than kMaxGapSeconds start them again.
+struct LongRun
+{
+    float seconds = -1.0f;  // length of the judged picture (< 0: as recorded)
+    int leftOut = 0;        // pictures of 16 ms before it in which the hook leaves the layers out
+    bool armed = false;     // the rig is armed right before it: nothing is kept from the pictures before
+    bool legsBack = false;  // the game has the legs again from four pictures before it on (the feet are still on their way)
+    bool keepFlips = false; // the engine Hips come up in it: the legs kept on MM go back to the engine
+};
+static std::vector<std::vector<aim::Xf>> DrawnFrom(replay::Replay& aR, size_t aFirst, size_t aAt, const LongRun& aC)
+{
+    std::vector<std::vector<aim::Xf>> out;
+    aR.Arm();
+    for (size_t i = aC.armed ? aAt : aFirst; i < aAt + 6; ++i)
+    {
+        replay::Frame& f = aR.frames[i];
+        const float dt = f.dt, lowerScale = f.lowerScale;
+        if (i == aAt && aC.seconds > 0.0f)
+            f.dt = aC.seconds;
+        if (aC.legsBack && i + 4 >= aAt)
+            f.lowerScale = 1.0f;
+        for (int k = 0; i == aAt && k < aC.leftOut; ++k)
+        {
+            aR.ticks += utpp::meleebase::TicksPerSecond() * 16 / 1000;
+            hookclock::NoteCall(aR.ticks);
+        }
+        if (i + 1 == aAt)
+            out.clear();
+        aR.Step(i, -1, NAN, aC.keepFlips ? (i < aAt ? 0.36f : 0.85f) : NAN);
+        out.push_back(aR.Model());
+        f.dt = dt;
+        f.lowerScale = lowerScale;
+    }
+    return out; // [0] = the picture before the judged one (not with armed)
+}
+static void TestLongPicture(const std::string& aDir, int aBody, bool aLegsBack, bool aKeepFlips)
+{
+    replay::Replay r;
+    const std::string label = std::string(aBody == 1 ? "male" : "female") + ": strike" + (aLegsBack ? ", the game has the legs again" : "") +
+                              (aKeepFlips ? ", the kept legs go back to the engine" : "");
+    if (!r.Load(aDir + (aBody == 1 ? "/melee_base_male.bin" : "/melee_base_female.bin")))
+        return Expect(label + ": fixture loads", false, aDir);
+    const int feet[2] = {r.Find("LeftFoot"), r.Find("RightFoot")};
+    // largest distance (cm) of a bone between two runs over the judged picture and the five after it
+    const auto apart = [](const std::vector<std::vector<aim::Xf>>& aA, const std::vector<std::vector<aim::Xf>>& aB) {
+        float d = 0.0f;
+        for (size_t k = 1; k <= 6; ++k)
+            for (size_t b = 0; b < aA.back().size(); ++b)
+                d = std::max(d, 100.0f * aim::Length(aA[aA.size() - k][b].p - aB[aB.size() - k][b].p));
+        return d;
+    };
+    LongRun usual;
+    usual.legsBack = aLegsBack;
+    usual.keepFlips = aKeepFlips;
+    LongRun most = usual, longer = usual, pause = usual, leftOut = usual, armed = usual;
+    most.seconds = 0.1f;
+    longer.seconds = 0.3f;
+    pause.seconds = 4.0f;
+    leftOut.leftOut = 20;
+    armed.armed = true;
+    int pictures = 0, still = 0;
+    float stillStep = 0.0f, keeps = 0.0f, restarts = 0.0f, kept = 0.0f;
+    size_t first = 0;
+    for (size_t at = 0; at + 6 < r.frames.size(); ++at)
+    {
+        if (r.frames[at].dt < 0.0f)
+            first = at;
+        bool whole = at >= first + 12 && r.frames[at - 5].lowerScale < 0.05f; // a standing strike is running
+        for (size_t k = at; k < at + 6; ++k)
+            whole = whole && r.frames[k].dt >= 0.0f;
+        if (!whole)
+            continue;
+        ++pictures;
+        const auto a = DrawnFrom(r, first, at, most), b = DrawnFrom(r, first, at, longer), c = DrawnFrom(r, first, at, pause);
+        keeps = std::max({keeps, apart(a, b), apart(a, c)});
+        for (const int foot : feet)
+            if (aim::Length(a[1][size_t(foot)].p - a[0][size_t(foot)].p) < 0.01f)
+            {
+                ++still;
+                stillStep = std::max(stillStep, 100.0f * aim::Length(b[1][size_t(foot)].p - b[0][size_t(foot)].p));
+            }
+        const auto d = DrawnFrom(r, first, at, leftOut), e = DrawnFrom(r, first, at, armed);
+        restarts = std::max(restarts, apart(d, e));
+        kept = std::max(kept, apart(DrawnFrom(r, first, at, usual), e));
+    }
+    const auto expect = g_verdict ? Expect : ExpectFallback;
+    // no foot stands still while the kept legs go back to the engine
+    expect(label + ": a picture of 0.3 s or 4 s draws what one of 0.1 s draws, a foot that stands still stays",
+           pictures >= 30 && (aKeepFlips || still >= 10) && stillStep < 1.1f && keeps < 0.1f,
+           Fmt("%g pictures, a still foot in %g: it moves %.2f cm at most; bones at most %.2f cm apart", pictures, still, stillStep, keeps));
+    expect(label + ": 0.3 s of pictures without the layers: they start again", restarts < 0.1f && kept > 3.0f,
+           Fmt("at most %.2f cm from a new start (%.1f cm without the pause)", restarts, kept));
+}
+
+// The guard of the engine pose over a long picture: a frame of the reference pose (both upper arms turned alike) or of a first-person girdle at the
+// end of it gets the pose of the picture before, as after a short one; a pose from before a while without the guard is not used.
+static void TestGuardLongPicture(const std::string& aDir)
+{
+    namespace core = utpp::mm::meleepose;
+    replay::Replay r;
+    if (!r.Load(aDir + "/melee_base_female.bin"))
+        return Expect("guard: fixture loads", false, aDir);
+    r.Arm();
+    std::vector<uint64_t> hashes;
+    for (const std::string& n : r.names)
+        hashes.push_back(integ::CNameHash(n));
+    const core::GuardRig rig = core::ResolveGuardRig(hashes, r.parents);
+    utpp::meleepose::SetWeapon(integ::CNameHash("w_melee_fists"));
+    utpp::meleepose::SetMeleeState(11, 0.0f); // a strike of a combo
+    r.Step(20);
+    std::vector<uint8_t> good = r.records;
+    const auto rec = [](std::vector<uint8_t>& aB, int32_t aBone) { return reinterpret_cast<float*>(aB.data() + size_t(aBone) * integ::kGameBoneStride); };
+    for (int c = 0; c < 3; ++c) // a third-person girdle: both clavicles on mirrored places
+        rec(good, rig.rightClav)[c] = rec(good, rig.leftClav)[c];
+    std::vector<uint8_t> reference = good, girdle = good;
+    for (const int32_t arm : {rig.leftArm, rig.rightArm})
+        for (int c = 0; c < 4; ++c)
+            rec(reference, arm)[4 + c] = c == 3 ? 1.0f : 0.0f;
+    rec(girdle, rig.leftClav)[0] += 0.03f;
+    const bool clean = !core::GuardSignature(good.data(), rig) && !core::GirdleSignature(good.data(), rig);
+    for (const bool ofGirdle : {false, true})
+    {
+        const std::vector<uint8_t>& bad = ofGirdle ? girdle : reference;
+        const auto drawn = [&](double aSeconds, int aLeftOut) { // the records of the bad frame after the guard
+            const auto picture = [&](double aLength, std::vector<uint8_t> aB, bool aGuard) {
+                r.ticks += int64_t(aLength * double(utpp::meleebase::TicksPerSecond()));
+                hookclock::NoteCall(r.ticks);
+                if (aGuard)
+                    utpp::meleepose::GuardEngine(aB.data(), uint32_t(r.nb), r.Rig(), 1.0f);
+                return aB;
+            };
+            for (int i = 0; i < 3; ++i)
+                picture(0.016, good, true);
+            for (int i = 0; i < aLeftOut; ++i)
+                picture(0.016, good, false);
+            return picture(aSeconds, bad, true);
+        };
+        const bool held = drawn(0.016, 0) == good && drawn(0.11, 0) == good && drawn(0.3, 0) == good && drawn(4.0, 0) == good;
+        const bool old = drawn(0.016, 20) == bad;
+        Expect(std::string("guard: ") + (ofGirdle ? "a first-person girdle" : "the reference pose") + " at the end of a long picture is not drawn, a pose older than the limit is not used",
+               rig.ok && rig.girdleOk && clean && held && old, Fmt("clean %g held %g old %g", clean, held, old));
+    }
+    utpp::meleepose::SetWeapon(0);
+    utpp::meleepose::SetMeleeState(-1, 0.0f);
+}
+
+// Two animation jobs of one picture: the first is inside a layer (it waits at its first read of the records, a guarded page) when the second comes.
+// The second draws the pose of the last call, after a long picture as after a short one.
+static HANDLE g_inside = nullptr, g_goOn = nullptr;
+static LONG CALLBACK WaitAtRecords(EXCEPTION_POINTERS* aInfo)
+{
+    if (aInfo->ExceptionRecord->ExceptionCode != STATUS_GUARD_PAGE_VIOLATION)
+        return EXCEPTION_CONTINUE_SEARCH;
+    SetEvent(g_inside);
+    WaitForSingleObject(g_goOn, 10000);
+    return EXCEPTION_CONTINUE_EXECUTION;
+}
+static void TestTwoJobs(const std::string& aDir)
+{
+    replay::Replay r;
+    if (!r.Load(aDir + "/melee_base_female.bin"))
+        return Expect("two jobs: fixture loads", false, aDir);
+    g_inside = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    g_goOn = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    void* handler = AddVectoredExceptionHandler(1, WaitAtRecords);
+    const size_t bytes = r.records.size();
+    uint8_t* page = static_cast<uint8_t*>(VirtualAlloc(nullptr, bytes, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
+    size_t at = 0; // a strike with the chest turned and the legs of the clip
+    for (size_t first = 0, i = 0; i < r.frames.size() && at == 0; ++i)
+    {
+        first = r.frames[i].dt < 0.0f ? i : first;
+        at = i >= first + 25 && r.frames[i].dt >= 0.0f && r.frames[i].lowerScale < 0.01f ? i : 0;
+    }
+    int met = 0;
+    const auto second = [&](float aSeconds) { // what the second job draws, the picture before took aSeconds
+        r.Arm();
+        for (size_t i = 0; i < at; ++i)
+            r.Step(i);
+        const float dt = r.frames[at].dt;
+        r.frames[at].dt = aSeconds;
+        ResetEvent(g_inside);
+        ResetEvent(g_goOn);
+        DWORD old = 0;
+        std::memcpy(page, r.records.data(), bytes);
+        VirtualProtect(page, bytes, PAGE_READWRITE | PAGE_GUARD, &old);
+        std::thread job([&, ticks = r.ticks] {
+            if (g_verdict)
+                utpp::meleepose::Apply(page, uint32_t(r.nb), r.Rig(), 0.0f, 1.0f, ticks);
+            else
+                utpp::meleebase::Apply(page, uint32_t(r.nb), r.Rig(), 1.0f, 0.0f, 1.0f, 1, ticks);
+        });
+        met += WaitForSingleObject(g_inside, 10000) == WAIT_OBJECT_0;
+        r.Step(at);
+        r.frames[at].dt = dt;
+        const std::vector<uint8_t> drawn = r.records;
+        SetEvent(g_goOn);
+        job.join();
+        return drawn;
+    };
+    const std::vector<uint8_t> brief = second(0.016f), after = second(0.3f);
+    utpp::meleepose::SetEnabled(false);
+    utpp::mm::meleebase::SetArmedBody(-1);
+    r.ArmRig();
+    r.Step(at);
+    const std::vector<uint8_t> bare = r.records; // the same picture without the layers
+    utpp::mm::meleebase::SetArmedBody(r.body);
+    utpp::meleepose::SetEnabled(g_verdict);
+    (g_verdict ? Expect : ExpectFallback)(std::string("two jobs of one picture: the second draws the ") + (g_verdict ? "legs" : "chest") + " of the last call, after a picture of 0.3 s too",
+                                          at > 0 && met == 2 && brief == after && brief != bare, Fmt("frame %g, met %g, same %g, layer seen %g", double(at), double(met), brief == after, brief != bare));
+    RemoveVectoredExceptionHandler(handler);
+    VirtualFree(page, 0, MEM_RELEASE);
+    CloseHandle(g_inside);
+    CloseHandle(g_goOn);
+}
+
 // A flag whose holder never gives it back (a call that faulted) is taken over after the limit instead of waiting for good.
 static void TestTakeForReset()
 {
@@ -566,8 +793,14 @@ int main(int argc, char** argv)
         TestBody(dir, 0);
         TestBlend(dir, 1);
         TestBlend(dir, 0);
+        TestLongPicture(dir, 1, false, !g_verdict);
+        TestLongPicture(dir, 0, false, false);
+        TestTwoJobs(dir);
         if (g_verdict)
         {
+            TestLongPicture(dir, 1, true, false);
+            TestLongPicture(dir, 0, true, false);
+            TestGuardLongPicture(dir);
             TestTakeover(dir, 1);
             TestTakeover(dir, 0);
         }

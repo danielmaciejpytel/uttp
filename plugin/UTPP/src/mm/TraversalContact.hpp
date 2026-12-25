@@ -802,6 +802,8 @@ inline double HandWeight(const Track& aT, int aSide, double aFrame)
 struct HandState
 {
     double w[2] = {0, 0};
+    double share[2] = {0, 0}; // 1 = the contact has this hand, 0 = something else does (a weapon); moves at the same rate in between
+    double carry[2] = {0, 0}; // share of the root displacement that did not carry the hand along
     double poseS = -1; // clip time of that frame: a montage played faster than real time moves its weights as fast
 };
 
@@ -812,7 +814,8 @@ struct Applied
 };
 
 // One published montage frame. aSpace = the frame the pose is shown in (origin = visual root of the frame, yaw = its yaw).
-// aHandAllowed[side] = false leaves that arm alone (a weapon is held). aState / aDt: the hand weights of this traversal.
+// aHandAllowed[side] = false leaves that arm alone (a weapon is held); a contact that is running when the hand is taken away fades out, a
+// new one does not start. aState / aDt: the hand weights of this traversal.
 inline Applied Apply(const Track& aT, const Rig& aRig, BoneTransform* aPose, const Space& aSpace, double aPoseTimeS,
                      const bool (&aHandAllowed)[2], HandState& aState, double aDt)
 {
@@ -826,15 +829,21 @@ inline Applied Apply(const Track& aT, const Rig& aRig, BoneTransform* aPose, con
         MoveRoot(aRig, aPose, ToModelDir(aSpace, a.root));
     for (int side = 0; side < 2; ++side)
         a.leg[side] = MoveAnkle(aRig, aPose, side, ToModelDir(aSpace, detail::Sample(aT.leg[side], index)));
+    const bool begins = !(aState.poseS >= 0);
     const double played = aState.poseS >= 0 ? std::max(0.0, aPoseTimeS - aState.poseS) : 0.0;
     aState.poseS = aPoseTimeS;
     const double step = kHandWeightRatePerS * std::clamp(std::max(std::isfinite(aDt) ? aDt : 0.0, played), 0.0, 0.1);
     const math::Vec3 rootModel = ToModelDir(aSpace, a.root);
     for (int side = 0; side < 2; ++side)
     {
-        const double prev = aState.w[side];
-        aState.w[side] = 0;
-        if (!aHandAllowed[side] || !aT.hand[side].valid)
+        const bool allowed = aHandAllowed[side];
+        const double prev = aState.w[side], carried = aState.carry[side];
+        aState.w[side] = aState.carry[side] = 0;
+        double& share = aState.share[side];
+        share = begins ? (allowed ? 1.0 : 0.0) : std::clamp(share + (allowed ? step : -step), 0.0, 1.0);
+        if (!allowed && !(prev > 1e-3) && !(carried > 1e-3))
+            share = 0; // nothing runs that could fade
+        if (!(share > 0) || !aT.hand[side].valid)
             continue;
         const double span = HandWeight(aT, side, frame);
         if (!(span > 1e-3) && !(prev > 1e-3))
@@ -856,12 +865,15 @@ inline Applied Apply(const Track& aT, const Rig& aRig, BoneTransform* aPose, con
         w *= 1.0 - Ease((legik::Len(want - wrist) - kMoveFadeFromM) / (kMoveFadeToM - kMoveFadeFromM));
         const double past = Along(aT.box, ToWorld(aSpace, shoulder)) - Along(aT.box, aT.hand[side].target);
         w *= 1.0 - Ease((past - kPastFadeFromM) / (kPastFadeToM - kPastFadeFromM)); // the body has gone by: the hand leaves the edge
-        w = std::clamp(w, prev - step, prev + step);
+        w = allowed ? std::clamp(w, prev - step, prev + step) : std::clamp(w * share, prev - step, prev);
         aState.w[side] = w;
+        const double carry = allowed ? span * share : std::min(span * share, carried);
+        aState.carry[side] = carry;
         // during the span the hand starts from where the plan has it (the body's root displacement does not carry it along),
         // and from there moves onto the held point by the applied weight
-        const math::Vec3 planned = held - rootModel * static_cast<float>(span * ending);
+        const math::Vec3 planned = held - rootModel * static_cast<float>(carry * ending);
         const math::Vec3 goal = planned + (target - planned) * static_cast<float>(w * ending);
+        a.arm[side].weight = w * ending; // the contact has the hand also where it already is
         if (legik::Len(goal - held) < 2e-3f)
             continue;
         a.arm[side] = SolveHand(aRig, aPose, side, goal, 1.0, atWrist);

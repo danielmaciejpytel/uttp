@@ -38,6 +38,7 @@
 #include "mm/MeleePoseGuard.hpp"
 #include "mm/MeleePoseRuntime.hpp"
 #include "mm/HeadLookRuntime.hpp"
+#include "mm/HookClock.hpp"
 #include "mm/GamePoseCapture.hpp"
 #include "mm/PoseTrace.hpp"
 #include "mm/BodyDeformerTrace.hpp"
@@ -335,7 +336,7 @@ uint32_t ApplyPoseSnapshot(void*, uint8_t* aDesc, uint8_t* bones, uint32_t aCoun
     // shown from the game pose, the fists guard stance included, not only while the melee aim tilt fades in (GuardEngineWeight).
     faultreport::Enter(faultreport::Layer::MeleeGuard);
     utpp::meleepose::GuardEngine(bones, aCount, reinterpret_cast<void*>(aMergedRig),
-                                 mm::meleepose::GuardEngineWeight(snap.meleeAimWeight, snap.meleeGuardMaskWeight), aNow);
+                                 mm::meleepose::GuardEngineWeight(snap.meleeAimWeight, snap.meleeGuardMaskWeight));
     // melee full body: when the engine pose of Hips is not where MM's Hips are (the kneeling engine base of Male V) the lower body stays on MM
     const float keepLowerOnMM = snap.lowerScale < 1.0f ? utpp::meleebase::LowerBodyKeepWeight(bones, aCount, reinterpret_cast<void*>(aMergedRig), snap, aNow)
                                                        : utpp::meleebase::LowerBodyReset();
@@ -727,6 +728,7 @@ void ApplyUnguarded(uint8_t* aDesc, void* aRig, int64_t aNow)
     g_hot.lastMatchedCount.store(count, std::memory_order_relaxed);
     mm::corewrite::MarkPlayerCall();
     utpp::headlook::NoteHookCall(aNow); // before every early return below: the head look counts skipped calls
+    mm::hookclock::NoteCall(aNow);      // the same for the gun aim offset and the melee layers
 
     // Motion matching first; the Test A rotation below (if enabled) applies on top of it.
     // Explicit helper capture also works with MM disabled; this is not pose ownership.

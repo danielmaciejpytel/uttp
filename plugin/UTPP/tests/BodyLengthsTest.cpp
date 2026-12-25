@@ -450,27 +450,56 @@ void TestShares(const Rig& w)
 {
     const bl::Bones& b = w.bones;
     const Pose p = Mix(w, w.Of("stand_unarmed.s1"), 0);
-    const auto isRig = [&](const Pose& o, bool aArms) {
+    const auto longArms = [&](const Pose& o) {
         bool ok = true;
         for (int s = 0; s < 2; ++s)
-            ok = ok && (aArms ? std::fabs(LengthOf(o, b.fore[s]) - 0.2904) < 1e-4 && std::fabs(LengthOf(o, b.hand[s]) - 0.2753) < 1e-4
-                              : std::memcmp(R(o, b.arm[s]), R(p, b.arm[s]), 48) == 0 && std::memcmp(R(o, b.root[s]), R(p, b.root[s]), 48) == 0);
-        for (int i = 0; !aArms && i < 4; ++i)
+            ok = ok && std::fabs(LengthOf(o, b.fore[s]) - 0.2904) < 1e-4 && std::fabs(LengthOf(o, b.hand[s]) - 0.2753) < 1e-4;
+        return ok;
+    };
+    const auto trunkSame = [&](const Pose& o) {
+        bool ok = std::memcmp(R(o, b.neck), R(p, b.neck), 48) == 0;
+        for (int i = 0; i < 4; ++i)
             ok = ok && std::memcmp(R(o, b.spine[i]), R(p, b.spine[i]), 48) == 0;
-        return ok && (aArms || std::memcmp(R(o, b.neck), R(p, b.neck), 48) == 0);
+        for (int s = 0; s < 2; ++s)
+            ok = ok && std::memcmp(R(o, b.root[s]), R(p, b.root[s]), 48) == 0;
+        return ok;
     };
     const Run cyber = Go(w, p, Shares(0, 1, 1, 0, 1)), half = Go(w, p, Shares(0, 1, 1, 0, 0.5f)), seat = Go(w, p, Shares(0, 1, 0));
-    Check(cyber.result.written && isRig(cyber.pose, true) && std::fabs(LengthOf(cyber.pose, b.neck) - bl::kWoman.neck) < 1e-5,
+    Check(cyber.result.written && longArms(cyber.pose) && std::fabs(LengthOf(cyber.pose, b.neck) - bl::kWoman.neck) < 1e-5,
           "arm cyberware keeps the long forearms and hands, the trunk is hers");
     Check(std::fabs(LengthOf(half.pose, b.fore[0]) - 0.5 * (bl::kRig.fore[0] + bl::kWoman.fore[0])) < 1e-5, "half way to the long arms");
-    Check(seat.result.written && isRig(seat.pose, false) && std::fabs(LengthOf(seat.pose, b.fore[1]) - bl::kWoman.fore[1]) < 1e-5 &&
-              Len(Place(seat.pose, b).neck - Place(p, b).neck) == 0,
-          "in a vehicle only forearms and hands change");
+    const auto hers = [&](const Pose& o) {
+        bool ok = true;
+        for (int s = 0; s < 2; ++s)
+            ok = ok && std::fabs(LengthOf(o, b.arm[s]) - bl::kWoman.arm[s]) < 1e-5 && std::fabs(LengthOf(o, b.fore[s]) - bl::kWoman.fore[s]) < 1e-5 &&
+                 std::fabs(LengthOf(o, b.hand[s]) - bl::kWoman.hand[s]) < 1e-5;
+        return ok;
+    };
+    Check(seat.result.written && trunkSame(seat.pose) && hers(seat.pose) && Len(Place(seat.pose, b).neck - Place(p, b).neck) == 0,
+          "in a vehicle clavicles, forearms and hands have her lengths, the trunk stays");
     Pose clip = p;
     for (int s = 0; s < 2; ++s)
-        SetLength(clip, b.fore[s], bl::kWoman.fore[s]), SetLength(clip, b.hand[s], bl::kWoman.hand[s]);
+        SetLength(clip, b.arm[s], bl::kWoman.arm[s]), SetLength(clip, b.fore[s], bl::kWoman.fore[s]), SetLength(clip, b.hand[s], bl::kWoman.hand[s]);
     const Run sat = Go(w, clip, Shares(0, 1, 0));
-    Check(!sat.result.written && Same(sat.pose, clip), "a seat clip with her arm lengths is left alone");
+    Check(!sat.result.written && Same(sat.pose, clip), "a seat clip with her clavicles and arms is left alone");
+    bool stays = true;
+    for (int i = 0; i <= 20; ++i) // the trunk goes at the start of a ride and comes back at its end
+        stays = stays && hers(Go(w, p, Shares(0, 1, i / 20.0f)).pose);
+    Check(stays, "her clavicles have their length while the trunk's share comes and goes");
+    const Pose exit = CarExit(w); // the clip pulls the shoulders together, the clavicles still have the skeleton's length
+    const Run out = Go(w, exit, Shares(0, 1, 0));
+    const double from = 100 * Place(exit, b).Joints(), to = 100 * Place(out.pose, b).Joints();
+    Check(out.result.written && !out.result.refused && to >= std::min(from, 24.0) - 0.01 && std::fabs(100 * out.result.jointsAfter - to) < 0.01,
+          "in a vehicle the width floor holds", Text("%.2f -> %.2f cm", from, to));
+
+    bool waits = true;
+    for (const bl::Hands& hands : {Hold(0, 0, 0, 1, 0), Hold(0, 0, 0, 0, 1)})
+    {
+        const Pose o = Go(w, p, Shares(0, 1, 0), hands).pose;
+        for (int s = 0; s < 2; ++s)
+            waits = waits && std::fabs(LengthOf(o, b.arm[s]) - LengthOf(p, b.arm[s])) < 1e-5;
+    }
+    Check(waits, "without the trunk's share the clavicles wait for a hand on an obstacle, as for a gun");
 
     Worst way, joints;
     Placed last = Place(p, b);
@@ -1033,22 +1062,259 @@ void TestCombine()
     h = bl::Combine(in);
     Check(grip == 1 && std::fabs(way - 0.5f) < 1e-5f && h.two == 0 && h.longGun == 1, "hands: a left hand far from the gun does not hold it, whatever the motion pose says");
     in = {};
-    in.gameTwo = 1, in.handDistance = 0.1f, in.gameLongGun = true;
+    in.gameTwo = 1, in.handDistance = 0.1f, in.gameLongGun = 1;
     h = bl::Combine(in);
     Check(h.longGun == 1 && h.pistol == 0 && h.two == 1 && h.ledge[0] == 0, "hands: the game's pose with a long gun and a left hand on it");
-    in.gameLongGun = false, in.gamePistol = true, in.gameTwo = 0;
+    in.gameLongGun = 0, in.gamePistol = 1, in.gameTwo = 0;
     h = bl::Combine(in);
     Check(h.longGun == 0 && h.pistol == 1 && h.two == 0, "hands: ... with a pistol and a free left hand");
     in = {};
-    in.motion = 0.25f, in.longGun = 1, in.two = 1, in.gamePistol = true, in.ledge[0] = 1, in.handDistance = 0.1f;
+    in.motion = 0.25f, in.longGun = 1, in.two = 1, in.gamePistol = 1, in.ledge[0] = 1, in.handDistance = 0.1f;
     h = bl::Combine(in);
     Check(h.longGun == 0.25f && h.pistol == 0.75f && h.two == 0.25f && h.ledge[0] == 0.25f, "hands: a mix of both poses");
     in.motion = std::numeric_limits<float>::quiet_NaN(), in.longGun = in.motion, in.gameTwo = in.motion, in.handDistance = 1;
     h = bl::Combine(in);
     Check(h.longGun == 0 && h.pistol == 1 && h.two == 0, "hands: broken weights count as none");
+
+    // arms the motion pose lends to a reload or a strike of the game
+    const auto lent = [](float aLent, float aLongGun, float aPistol, float aDistance, float aHang = 0) {
+        bl::HandInputs i;
+        i.lent = aLent, i.gameLongGun = aLongGun, i.gamePistol = aPistol, i.handDistance = aDistance, i.gameHang = aHang;
+        return bl::Combine(i);
+    };
+    Check(lent(1, 1, 0, 0.35f).two == 1 && lent(1, 1, 0, 0.39f).two == 1 && lent(1, 1, 0, 0.80f).two == 0,
+          "hands: in a strike the left hand belongs to a long gun as wide as the motion set holds it");
+    Check(lent(0, 1, 0, 0.35f).two == 0 && lent(1, 0, 1, 0.35f).two == 0 && lent(1, 0, 1, 0.25f).two == 0, "hands: ... not in the game's own pose, not on a pistol");
+    Check(lent(1, 0, 1, 0.80f, 1).ledge[0] == 1 && lent(1, 1, 0, 0.80f, 0.5f).ledge[0] == 0.5f, "hands: a hanging left arm keeps its place in a reload");
+    Check(lent(1, 0, 0, 0.80f, 1).ledge[0] == 0 && lent(0, 0, 1, 0.80f, 1).ledge[0] == 0 && lent(1, 1, 0, 0.35f, 1).ledge[0] == 0,
+          "hands: ... not without a gun, not in the game's own pose, not on the gun");
+    in = {};
+    in.lent = 1, in.gameLongGun = 1, in.handDistance = 0.30f, in.gameHang = 1, in.gameOpen = 0.5f;
+    h = bl::Combine(in);
+    Check(h.two == 0.5f && h.ledge[0] == 0 && h.longGun == 1, "hands: a folded arm holds less, and does not hang instead");
+    in.lent = 0, in.gameTwo = 1;
+    Check(bl::Combine(in).two == 1, "hands: ... only where a reload or a strike has the arms");
+    in = {};
+    in.motion = 0.75f, in.lent = 1, in.longGun = 1, in.two = 1, in.gameLongGun = 1, in.handDistance = 0.35f;
+    h = bl::Combine(in);
+    Check(h.longGun == 1 && h.two == 1 && h.elbow == 0.75f, "hands: the motion pose and the arms it lends are one whole, the elbow turn is for its own share");
+}
+
+// The game's own pose takes over and gives back: no weapon comes to the hands or leaves them in one picture.
+void TestGameHands(const Rig& w)
+{
+    constexpr float dt = 1 / 60.0f;
+    const bl::Bones& b = w.bones;
+    Pose p = Mix(w, w.Of("stand_unarmed.s1"), 0);
+    Reach(p, b, 0, 0.90), Reach(p, b, 1, 0.90);
+    enum Weapon { None, Long, Pistol };
+    struct Way
+    {
+        const char* name;
+        Weapon first, meanwhile, after;
+        int back; // picture in which the motion pose has the later weapon
+    };
+    // the motion pose comes back from picture 10 on, within 0.25 s; the later weapon is in its hand at once
+    for (const Way& way : {Way{"a long gun was put away", Long, None, None, 99}, Way{"a pistol was put away", Pistol, None, None, 99},
+                           Way{"a long gun was drawn", None, Long, Long, 10}, Way{"a pistol was drawn", None, Pistol, Pistol, 10},
+                           Way{"another gun was drawn", Long, Pistol, Pistol, 10}})
+    {
+        bl::GameHands game;
+        bl::Memory memory;
+        Worst hand, elbow;
+        Placed last;
+        for (int i = 0; i < 50; ++i)
+        {
+            const Weapon now = i < 10 ? way.first : i < way.back ? way.meanwhile : way.after;
+            bl::HandInputs in;
+            in.motion = bl::detail::Smooth((i - 9) / 15.0f);
+            in.longGun = i >= way.back && now == Long, in.pistol = i >= way.back && now == Pistol;
+            game.Step(bl::PlaceOfHands(p.data(), w.Count(), b), now == Long, now == Pistol, false, false, i ? dt : 0.0f, in);
+            const Run r = Go(w, p, Shares(0), bl::Combine(in), 1, &memory, i ? dt : 0.0f);
+            const Placed at = Place(r.pose, b);
+            for (int s = 0; i && s < 2; ++s)
+                hand.Take(100 * Len(at.hand[s] - last.hand[s]), Text("picture %.0f", i)), elbow.Take(100 * Len(at.elbow[s] - last.elbow[s]), Text("picture %.0f", i));
+            last = at;
+        }
+        hand.Limit(std::string("the motion pose comes back, ") + way.name + ": hands in one picture", 1.0, "cm");
+        elbow.Limit(std::string("the motion pose comes back, ") + way.name + ": elbows in one picture", 1.5, "cm");
+    }
+
+    // a shot takes the arms from the motion pose in one picture and gives them back in one
+    for (const Weapon gun : {Long, Pistol})
+    {
+        const std::string what = gun == Long ? "a long gun" : "a pistol";
+        bl::GameHands game;
+        bl::Memory memory;
+        Worst hand, elbow;
+        Placed last;
+        float two = 1;
+        int poses = 0;
+        for (int i = 0; i < 100; ++i)
+        {
+            const bool lent = i >= 30 && i < 60;
+            bl::HandInputs in;
+            in.motion = lent ? 0.0f : 1.0f, in.lent = 1 - in.motion, in.longGun = gun == Long, in.pistol = gun == Pistol, in.two = gun == Long;
+            bl::HandPlace place = bl::PlaceOfHands(p.data(), w.Count(), b);
+            if (gun == Long)
+                place.left = {0.30f, 0, 0};
+            game.Step(place, gun == Long, gun == Pistol, false, false, i ? dt : 0.0f, in);
+            const bl::Hands hands = bl::Combine(in);
+            two = std::min(two, hands.two), poses += lent && hands.ledge[0] < 1;
+            const Placed at = Place(Go(w, p, Shares(0), hands, 1, &memory, i ? dt : 0.0f).pose, b);
+            for (int s = 0; i && s < 2; ++s)
+                hand.Take(100 * Len(at.hand[s] - last.hand[s]), Text("picture %.0f", i)), elbow.Take(100 * Len(at.elbow[s] - last.elbow[s]), Text("picture %.0f", i));
+            last = at;
+        }
+        hand.Limit("the arms change hands in one picture, " + what + ": hands in one picture", 1.5, "cm");
+        elbow.Limit("the arms change hands in one picture, " + what + ": elbows in one picture", 1.8, "cm");
+        if (gun == Long)
+            Check(two > 0.999f, "... the left hand holds the long gun throughout", Text("least %.3f", two));
+        else
+            Check(poses >= 5 && poses <= 6, "... the hanging arm is held after 0.1 s", Text("%.0f pictures", poses));
+    }
+    {
+        // the usual fades of a reload and a strike are slower: they pass as they are, and so does the first pose
+        bl::GameHands game;
+        float off = 0;
+        for (int i = 0; i <= 20; ++i)
+        {
+            const float upper = 1 - bl::detail::Clamp01((i - 2) / 7.2f); // 0.12 s
+            bl::HandInputs in;
+            in.motion = 0.8f * upper, in.lent = 0.8f * (1 - upper);
+            const float want = in.lent;
+            game.Step({{0.6f, 0, 0}, 0}, true, false, false, true, i ? dt : 0.0f, in);
+            off = std::max({off, std::fabs(in.lent - want), std::fabs(in.motion + in.lent - 0.8f)});
+        }
+        bl::GameHands fresh;
+        bl::HandInputs in;
+        in.lent = 1;
+        fresh.Step({{0.6f, 0, 0}, 0}, true, false, false, true, 0, in);
+        Check(off < 1e-5f && in.lent == 1 && in.motion == 0, "the fade of a reload passes as it is, and the first pose too", Text("%.6f", off));
+    }
+
+    // a gun with the muzzle down: the left elbow goes out for the motion pose, in a reload or a strike it stays in the plane of the clip
+    Worst out, hand;
+    for (const Named& f : w.poses)
+    {
+        bl::Hands own = Hold(1, 0, 1), lent = own;
+        lent.elbow = 0;
+        const Placed a = Place(Go(w, Mix(w, f.pose, 0), Shares(0), own).pose, b), z = Place(Go(w, Mix(w, f.pose, 0), Shares(0), lent).pose, b);
+        out.Take(100 * Len(a.elbow[0] - z.elbow[0]), f.name), hand.Take(100 * Len(a.hand[0] - z.hand[0]), f.name);
+    }
+    Check(out.value > 1 && hand.value < 0.01, "the elbow turn is left out for lent arms, the hand stays", Text("elbow %.2f cm, hand %.4f cm", out.value, hand.value));
+
+    const auto step = [&](bl::GameHands& g, bool aVehicle, float aDt) {
+        bl::HandInputs in;
+        g.Step({{0.6f, 0, 0}, 0}, true, false, aVehicle, false, aDt, in);
+        return in.gameLongGun;
+    };
+    bl::GameHands g;
+    const float first = step(g, false, 0);
+    float seat = first, most = 0, begin = 0;
+    int poses = 0;
+    for (; poses < 60 && seat > 0; ++poses)
+    {
+        const float now = step(g, true, dt);
+        begin = poses ? begin : seat - now;
+        most = std::max(most, seat - now), seat = now;
+    }
+    Check(first == 1 && poses >= 17 && poses <= 19 && most < 0.1f, "a vehicle takes the gun out of the hands within 0.3 s", Text("%.0f poses, step %.3f", poses, most));
+    float pistol = 0, hangs = 0;
+    {
+        bl::GameHands h;
+        bl::HandInputs in;
+        h.Step({{0.6f, 0, 0}, 0}, false, false, false, false, 0, in), h.Step({{0.6f, 0, 0}, 1}, false, true, false, false, dt, in);
+        pistol = in.gamePistol, hangs = in.gameHang;
+    }
+    Check(begin > 0 && begin < 0.02f && pistol > 0 && pistol < 0.02f && hangs > 0 && hangs < 0.02f, "... and every change of the hands starts gently",
+          Text("long gun %.4f, pistol %.4f", begin, pistol) + Text(", hanging arm %.4f", hangs));
+    for (int i = 0; i < 20; ++i)
+        seat = step(g, false, dt);
+    bl::GameHands sat;
+    Check(seat == 1 && step(sat, true, 0) == 0, "... it is back on foot, and not there when the view opens in the seat");
+
+    // the left hand in a reload of the game: at a pocket, on its way to the gun, on the gun
+    const auto hang = [&](double aReach, double aSwing) {
+        Pose q = p;
+        Reach(q, b, 0, aReach);
+        const Q r = Place(q, b).chest;
+        TurnBone(q, b.root[0], Turn({-r.x, -r.y, -r.z, r.w}, {1, 0, 0}), aSwing);
+        return bl::PlaceOfHands(q.data(), w.Count(), b).hang;
+    };
+    Check(hang(0.90, 0) == 1 && hang(0.985, 0) == 0, "a bent arm beside the trunk hangs, a straight one is clear of the waist", Text("%.2f, %.2f", hang(0.90, 0), hang(0.985, 0)));
+    Check(hang(0.90, 90) == 0 && bl::PlaceOfHands(nullptr, 0, b).hang == 0, "an arm held out does not hang", Text("%.2f", hang(0.90, 90)));
+    {
+        bl::HandInputs in;
+        bl::GameHands h;
+        h.Step({{0.6f, 0, 0}, 0}, false, true, false, true, 0, in);
+        float rise = 0, was = 0;
+        for (int i = 0; i < 20; ++i)
+            h.Step({{0.6f, 0, 0}, 1}, false, true, false, true, dt, in), rise = std::max(rise, in.gameHang - was), was = in.gameHang;
+        Check(was == 1 && rise < 0.1f, "the place of a hanging arm is taken over within 0.3 s", Text("step %.3f", rise));
+        in.lent = 1;
+        const Run held = Go(w, p, Shares(0), bl::Combine(in)), loose = Go(w, p, Shares(0), Hold(0, 1, 0));
+        const double at = 100 * Len(Place(held.pose, b).hand[0] - Place(p, b).hand[0]), off = 100 * Len(Place(loose.pose, b).hand[0] - Place(p, b).hand[0]);
+        Check(at < 0.05 && off > 2, "the drawn hand of a hanging arm is where the reload has it", Text("%.2f cm, %.2f cm when it follows the arm", at, off));
+    }
+    {
+        bl::HandInputs in;
+        bl::GameHands moving, guard;
+        moving.Step({{0.5f, 0, 0}, 0}, false, true, false, true, 0, in), guard.Step({{0.5f, 0, 0}, 0}, false, true, false, false, 0, in);
+        float reload = 0, strike = 0, early = 0;
+        for (int i = 0; i < 12; ++i) // 2 m/s beside the gun, as a hand that brings a magazine
+        {
+            const utpp::mm::math::Vec3 at{i % 2 ? 0.15f : 0.183f, 0, 0};
+            moving.Step({at, 0}, false, true, false, true, dt, in), reload = in.gameTwo;
+            early = i ? early : reload;
+            guard.Step({at, 0}, false, true, false, false, dt, in), strike = in.gameTwo;
+        }
+        Check(reload == 1 && strike == 0, "in a reload a hand that moves beside the gun belongs to it, elsewhere it does not", Text("%.2f, %.2f", reload, strike));
+        Check(early > 0.1f && early < 0.2f, "... within a few pictures, not in one", Text("%.2f after the first", early));
+    }
 }
 
 // The left hand of the game's own pose: on the weapon, or on its way past it.
+// A reload folds the left arm in front of the chest and takes it out again in a few pictures. The shoulder joint that comes in turns the
+// short line to a hand that is held there by far more than a long one, and the elbow with it: the hold gives way while the arm is folded.
+void TestFold(const Rig& w)
+{
+    constexpr float dt = 1 / 60.0f;
+    constexpr double kLimit = 2.1; // cm an elbow may go further in one picture than in the clip
+    const bl::Bones& b = w.bones;
+    Worst rule, rigid, folded, unfolded;
+    for (const Named& f : w.poses)
+        for (const bool gives : {false, true})
+        {
+            bl::GameHands game;
+            bl::Memory memory;
+            Placed was, clip;
+            for (int i = 0; i <= 12; ++i)
+            {
+                const double share = 0.60 - 0.40 * bl::detail::Smooth((i <= 6 ? i : 12 - i) / 6.0f);
+                Pose p = Mix(w, f.pose, 0);
+                Reach(p, b, 0, share);
+                bl::HandPlace place = bl::PlaceOfHands(p.data(), w.Count(), b);
+                place.left = {0.30f, 0, 0}; // near the gun throughout
+                if (!gives)
+                    place.open = 1;
+                bl::HandInputs in;
+                in.lent = 1;
+                game.Step(place, true, false, false, true, i ? dt : 0.0f, in);
+                const Placed c = Place(p, b), o = Place(Go(w, p, Shares(0), bl::Combine(in), 1, &memory, i ? dt : 0.0f).pose, b);
+                const std::string at = f.name + Text(", picture %.0f", i);
+                if (i)
+                    (gives ? rule : rigid).Take(100 * (Len(o.elbow[0] - was.elbow[0]) - Len(c.elbow[0] - clip.elbow[0])), at);
+                if (gives)
+                    (share >= 0.40 ? unfolded : folded).Take(100 * Len((o.hand[0] - o.hand[1]) - (c.hand[0] - c.hand[1])), at);
+                was = o, clip = c;
+            }
+        }
+    rule.Limit("a reload folds the left arm: the elbow against the clip in one picture", kLimit, "cm");
+    Check(rigid.value > 1.3 * kLimit, "... where a rigid hold would swing it", Text("%.2f cm, limit %.2f", rigid.value, kLimit));
+    unfolded.Limit("... an unfolded arm keeps its hand on the gun", 0.01, "cm");
+    folded.Limit("... a folded one gives way by no more than its line to the shoulder needs", 4.0, "cm");
+}
 void TestGrip()
 {
     constexpr float dt = 1 / 60.0f;
@@ -1188,6 +1454,8 @@ int main(int argc, char** argv)
     TestGate();
     TestCombine();
     TestGrip();
+    TestGameHands(w);
+    TestFold(w);
     TestRandom(w, m);
     Cost(w, m);
     std::printf("%d passed, %d failed\n", g_pass, g_fail);
