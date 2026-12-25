@@ -811,7 +811,7 @@ class ChooserTransform(unittest.TestCase):
 
 
 class SkinHelperAudit(unittest.TestCase):
-    """Skin helper data: five files under skin_helpers, mode.txt, hashes = the DLL's approved table, DLL carries the hashes."""
+    """Skin helper data: seven files under skin_helpers, mode.txt, hashes = the DLL's approved table, DLL carries the hashes."""
 
     @staticmethod
     def h(seed):
@@ -819,8 +819,8 @@ class SkinHelperAudit(unittest.TestCase):
         return hashlib.sha256(seed.encode()).hexdigest()
 
     def setUp(self):
-        self.hash = {(b, f): self.h(b + f) for b in mr.SKIN_BODIES for f in mr.SKIN_BUNDLE_FILES}
-        self.table = {b: (self.hash[(b, "program.ir")], self.hash[(b, "binding.dat")]) for b in mr.SKIN_BODIES}
+        self.hash = {(b, f): self.h(b + f) for b in mr.SKIN_BUNDLES for f in mr.SKIN_BUNDLE_FILES}
+        self.table = {b: (self.hash[(b, "program.ir")], self.hash[(b, "binding.dat")]) for b in mr.SKIN_BUNDLES}
         self.shipped = {mr.P_SKIN + b + "/" + f: self.hash[(b, f)] for b, f in self.hash}
         self.shipped[mr.SKIN_MODE_REL] = self.h("mode")
         self.shipped[mr.DLL_REL] = self.h("dll")
@@ -844,7 +844,7 @@ class SkinHelperAudit(unittest.TestCase):
 
     def test_good_package_passes(self):
         self.assertEqual(self.fails(self.audit()), [])
-        self.assertEqual(len(mr.SKIN_RELS), 5)
+        self.assertEqual(len(mr.SKIN_RELS), 7)
         self.assertEqual(mr.SKIN_MODE_BYTES, b"APPLY\n")
 
     def test_missing_and_extra_files(self):
@@ -876,6 +876,12 @@ class SkinHelperAudit(unittest.TestCase):
         for f in mr.SKIN_BUNDLE_FILES:
             s[mr.P_SKIN + "man/" + f], s[mr.P_SKIN + "woman/" + f] = self.shipped[mr.P_SKIN + "woman/" + f], self.shipped[mr.P_SKIN + "man/" + f]
         self.assertEqual(len(self.fails(self.audit(s), "skin-helpers-hash")), 4)
+        # the woman's two bundles are of the same body, but each belongs to its own folder
+        s = dict(self.shipped)
+        for f in mr.SKIN_BUNDLE_FILES:
+            s[mr.P_SKIN + "woman_mesh/" + f] = self.shipped[mr.P_SKIN + "woman/" + f]
+        self.assertEqual(sorted(i["file"] for i in self.fails(self.audit(s), "skin-helpers-hash")),
+                         sorted(mr.P_SKIN + "woman_mesh/" + f for f in mr.SKIN_BUNDLE_FILES))
 
     def test_dll_must_contain_every_approved_hash(self):
         for key, hx in self.hash.items():
@@ -883,9 +889,9 @@ class SkinHelperAudit(unittest.TestCase):
             self.assertEqual(len(self.fails(F, "skin-helpers-dll")), 1, key)
             self.assertIn(hx, self.fails(F, "skin-helpers-dll")[0]["detail"])
         F = self.audit(dll=b"MZ old dll")
-        self.assertEqual(len(self.fails(F, "skin-helpers-dll")), 4)
+        self.assertEqual(len(self.fails(F, "skin-helpers-dll")), 6)
         # upper-case spelling is not the compiled literal
-        self.assertEqual(len(self.fails(self.audit(dll=self.dll.upper()), "skin-helpers-dll")), 4)
+        self.assertEqual(len(self.fails(self.audit(dll=self.dll.upper()), "skin-helpers-dll")), 6)
 
     def test_unreadable_table_fails_clearly(self):
         F = self.audit(table={}, err="table kApproved not found")
@@ -896,20 +902,27 @@ class SkinHelperAudit(unittest.TestCase):
 
     def test_header_parser(self):
         p, b = self.table["man"], self.table["woman"]
-        good = self.header(self.entry("Man", *p), self.entry("Woman", *b))
+        m = self.table["woman_mesh"]
+        mesh = "76, 0, 619, 149, 0xd6940ae390b64977ull, Variant::MeshLengths"
+        both = self.entry("Woman", *b) + self.entry("Woman", *m, trailer=mesh)
+        good = self.header(self.entry("Man", *p), both)
         self.assertEqual(mr.parse_approved_table(good), (self.table, None))
         # comments inside the block (even with hashes) and order do not matter
-        noisy = self.header("    // {kBodyMan, \"%s\", \"%s\"},\n" % (self.h("c1"), self.h("c2")), self.entry("Woman", *b), self.entry("Man", *p))
+        noisy = self.header("    // {kBodyMan, \"%s\", \"%s\"},\n" % (self.h("c1"), self.h("c2")), both, self.entry("Man", *p))
         self.assertEqual(mr.parse_approved_table(noisy), (self.table, None))
         bad = {
             "empty": "",
             "no table": "int x = 1;",
             "empty table": self.header(),
-            "missing woman": self.header(self.entry("Man", *p)),
-            "duplicate man": self.header(self.entry("Man", *p), self.entry("Man", *b), self.entry("Woman", *b)),
-            "unknown body": self.header(self.entry("Man", *p), self.entry("Woman", *b), self.entry("Child", *b)),
-            "short hash": self.header(self.entry("Man", p[0][:60], p[1]), self.entry("Woman", *b)),
-            "upper-case hash": self.header(self.entry("Man", p[0].upper(), p[1]), self.entry("Woman", *b)),
+            "missing woman": self.header(self.entry("Man", *p), self.entry("Woman", *m, trailer=mesh)),
+            "missing woman_mesh": self.header(self.entry("Man", *p), self.entry("Woman", *b)),
+            "duplicate man": self.header(self.entry("Man", *p), self.entry("Man", *b), both),
+            "two rig-length woman entries": self.header(self.entry("Man", *p), both, self.entry("Woman", *m)),
+            "mesh lengths for the man": self.header(self.entry("Man", *p), both, self.entry("Man", *m, trailer=mesh)),
+            "unknown variant": self.header(self.entry("Man", *p), both, self.entry("Woman", *m, trailer="Variant::Other")),
+            "unknown body": self.header(self.entry("Man", *p), both, self.entry("Child", *b)),
+            "short hash": self.header(self.entry("Man", p[0][:60], p[1]), both),
+            "upper-case hash": self.header(self.entry("Man", p[0].upper(), p[1]), both),
             "garbled": "constexpr x kApproved{{ {kBodyMan, 1, 2}, {kBodyWoman} }};",
         }
         for name, text in bad.items():
@@ -917,19 +930,20 @@ class SkinHelperAudit(unittest.TestCase):
             self.assertTrue(err, name)
             self.assertEqual(table, {}, name)
 
-    def test_real_header_parses_into_both_bodies(self):
-        hpp = mr.ROOT / "Source" / "plugin" / "UTPP" / mr.native(mr.SKIN_HEADER_SUB)
+    def test_real_header_parses_into_every_bundle(self):
+        tree = Path(mr.__file__).resolve().parents[2]   # the code tree this tool belongs to
+        hpp = tree / "plugin" / "UTPP" / mr.native(mr.SKIN_HEADER_SUB)
         if not hpp.is_file():
             self.skipTest("no code tree")
-        table, err = mr.load_approved_table(mr.ROOT / "Source")
+        table, err = mr.load_approved_table(tree)
         self.assertIsNone(err)
-        self.assertEqual(sorted(table), sorted(mr.SKIN_BODIES))
+        self.assertEqual(sorted(table), sorted(mr.SKIN_BUNDLES))
         for pair in table.values():
             self.assertTrue(all(len(x) == 64 for x in pair))
         table, err = mr.load_approved_table(mr.ROOT / "Source" / "nope")
         self.assertTrue(err)
 
-    def test_plan_ships_exactly_the_five_files(self):
+    def test_plan_ships_exactly_the_seven_files(self):
         import argparse
         a = argparse.Namespace(game=r"X:\nogame", code_tree=r"X:\notree", dll=r"X:\none.dll", dry_run=False, nue=True,
                                dayof={"melee": "skip", "car": "skip"}, data_roots=[r"X:\nodata"], skin_data_root=r"X:\noskin")
@@ -944,6 +958,7 @@ class SkinHelperAudit(unittest.TestCase):
                 self.assertIsNone(e.expect_sha)   # not pinned here: the DLL's table is the pin
         self.assertEqual(skin[mr.P_SKIN + "woman/program.ir"].src.parent.name, "body_helper_woman")
         self.assertEqual(skin[mr.P_SKIN + "man/binding.dat"].src.parent.name, "body_helper_man")
+        self.assertEqual(skin[mr.P_SKIN + "woman_mesh/binding.dat"].src.parent.name, "body_helper_woman_mesh")
         # the default source folder is the project's Build\test-data
         a.skin_data_root = None
         ents = mr.build_plan(a, [])

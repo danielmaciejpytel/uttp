@@ -690,7 +690,7 @@ endforeach()
 utpp_test_exe(utpp_body_helper_candidate_test tests/BodyHelperCandidateTest.cpp src/mm/BodyHelperCandidate.hpp)
 add_test(NAME utpp_body_helper_candidate_test COMMAND utpp_body_helper_candidate_test)
 
-target_sources(UTPP PRIVATE src/BodyHelperRuntime.cpp src/BodyHelperRuntime.hpp src/mm/BodyHelperAdmission.hpp)
+target_sources(UTPP PRIVATE src/BodyHelperRuntime.cpp src/BodyHelperRuntime.hpp src/mm/BodyHelperAdmission.hpp src/mm/BodyHelperBlend.hpp)
 
 utpp_test_exe(utpp_body_helper_commit_test tests/BodyHelperCommitTest.cpp src/mm/BodyHelperCommit.hpp)
 add_test(NAME utpp_body_helper_commit_test COMMAND utpp_body_helper_commit_test)
@@ -702,24 +702,25 @@ add_test(NAME utpp_body_helper_admission_test COMMAND utpp_body_helper_admission
 # Player helper bundles (one per body) on recorded frames (fixtures derived from local recordings: not shipped, live in Build/test-data; the tests exist only where they do).
 set(UTPP_HELPER_BUNDLE_FIXTURE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../../Build/test-data/body_helper_man" CACHE PATH "Man helper bundle + recorded-frame fixture")
 set(UTPP_HELPER_BUNDLE_FIXTURE_DIR_WOMAN "${CMAKE_CURRENT_SOURCE_DIR}/../../../Build/test-data/body_helper_woman" CACHE PATH "Woman helper bundle + recorded-frame fixture")
-if(EXISTS "${UTPP_HELPER_BUNDLE_FIXTURE_DIR}/frames.txt" AND EXISTS "${UTPP_HELPER_BUNDLE_FIXTURE_DIR_WOMAN}/frames.txt")
-  utpp_test_exe(utpp_body_helper_bundle_test tests/BodyHelperBundleTest.cpp src/mm/BodyHelperCandidate.hpp src/mm/BodyHelperBindingFile.hpp src/mm/BodyHelperCommit.hpp src/mm/BodyHelperAdmission.hpp
+set(UTPP_HELPER_BUNDLE_FIXTURE_DIR_WOMAN_MESH "${CMAKE_CURRENT_SOURCE_DIR}/../../../Build/test-data/body_helper_woman_mesh" CACHE PATH "Woman helper bundle for the bone lengths of her mesh + reference records")
+if(EXISTS "${UTPP_HELPER_BUNDLE_FIXTURE_DIR}/frames.txt" AND EXISTS "${UTPP_HELPER_BUNDLE_FIXTURE_DIR_WOMAN}/frames.txt" AND EXISTS "${UTPP_HELPER_BUNDLE_FIXTURE_DIR_WOMAN_MESH}/expected.txt")
+  utpp_test_exe(utpp_body_helper_bundle_test tests/BodyHelperBundleTest.cpp src/mm/BodyHelperBlend.hpp src/mm/BodyHelperCandidate.hpp src/mm/BodyHelperBindingFile.hpp src/mm/BodyHelperCommit.hpp src/mm/BodyHelperAdmission.hpp
       LIBS bcrypt)
   add_test(NAME utpp_body_helper_bundle_test COMMAND utpp_body_helper_bundle_test "${UTPP_HELPER_BUNDLE_FIXTURE_DIR}" man)
-  add_test(NAME utpp_body_helper_bundle_woman_test COMMAND utpp_body_helper_bundle_test "${UTPP_HELPER_BUNDLE_FIXTURE_DIR_WOMAN}" woman)
+  add_test(NAME utpp_body_helper_bundle_woman_test COMMAND utpp_body_helper_bundle_test "${UTPP_HELPER_BUNDLE_FIXTURE_DIR_WOMAN}" woman --mesh "${UTPP_HELPER_BUNDLE_FIXTURE_DIR_WOMAN_MESH}")
   # The real BodyHelperRuntime (Load admission per body folder, PrepareArm, hot gate, Evaluate + Commit) on both fixtures, with the negative controls.
   utpp_test_exe(utpp_body_helper_runtime_test tests/BodyHelperRuntimeTest.cpp src/BodyHelperRuntime.cpp src/BodyHelperRuntime.hpp src/EarlyPoseRuntime.cpp src/EarlyPoseRuntime.hpp
       LIBS bcrypt)
-  add_test(NAME utpp_body_helper_runtime_test COMMAND utpp_body_helper_runtime_test "${UTPP_HELPER_BUNDLE_FIXTURE_DIR}" "${UTPP_HELPER_BUNDLE_FIXTURE_DIR_WOMAN}")
+  add_test(NAME utpp_body_helper_runtime_test COMMAND utpp_body_helper_runtime_test "${UTPP_HELPER_BUNDLE_FIXTURE_DIR}" "${UTPP_HELPER_BUNDLE_FIXTURE_DIR_WOMAN}" "${UTPP_HELPER_BUNDLE_FIXTURE_DIR_WOMAN_MESH}")
   # Cost of Build+Commit for each plan (same thread_local scratch as the hook). Ceiling on the MEDIAN per call: 90 us = about 2x the
   # median measured on 2026-11-12 (44 us with 40 outputs / 281 ops), so a real slowdown of the hot path fails while a loaded machine does not.
   add_test(NAME utpp_body_helper_bundle_timing_test COMMAND utpp_body_helper_bundle_test "${UTPP_HELPER_BUNDLE_FIXTURE_DIR}" man --bench 20000 90)
   add_test(NAME utpp_body_helper_bundle_woman_timing_test COMMAND utpp_body_helper_bundle_test "${UTPP_HELPER_BUNDLE_FIXTURE_DIR_WOMAN}" woman --bench 20000 90)
   set_tests_properties(utpp_body_helper_bundle_timing_test utpp_body_helper_bundle_woman_timing_test PROPERTIES LABELS timing RUN_SERIAL TRUE)
 else()
-  message(WARNING "UTPP: helper bundle fixtures not found (${UTPP_HELPER_BUNDLE_FIXTURE_DIR}/frames.txt and ${UTPP_HELPER_BUNDLE_FIXTURE_DIR_WOMAN}/frames.txt): "
+  message(WARNING "UTPP: helper bundle fixtures not found (${UTPP_HELPER_BUNDLE_FIXTURE_DIR}/frames.txt, ${UTPP_HELPER_BUNDLE_FIXTURE_DIR_WOMAN}/frames.txt and ${UTPP_HELPER_BUNDLE_FIXTURE_DIR_WOMAN_MESH}/expected.txt): "
                   "utpp_body_helper_bundle_test, utpp_body_helper_bundle_woman_test, utpp_body_helper_runtime_test and the two timing tests are NOT built or run. "
-                  "Recreate them with tools/analysis/make_helper_bundle_fixture.py or set UTPP_HELPER_BUNDLE_FIXTURE_DIR[_WOMAN].")
+                  "Recreate them with tools/analysis/make_helper_bundle_fixture.py or set UTPP_HELPER_BUNDLE_FIXTURE_DIR[_WOMAN[_MESH]].")
 endif()
 
 # ---- opt-in head lead (mm/HeadLead.hpp): unit test (sign / symmetry / bias removal / fades / NaN) and the offline film replay tool

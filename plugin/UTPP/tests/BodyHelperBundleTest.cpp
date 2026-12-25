@@ -2,10 +2,11 @@
 // (bodyhelpercandidate::Prepare/Build + bodyhelpercommit::Commit) on recorded frames of a local run. Not shipped data:
 // the fixture directory is derived from a recording (tools/analysis/make_helper_bundle_fixture.py) and lives in Build/test-data.
 // One run per body (man, woman): the fixture directory holds that body's bundle and recorded frames.
-// usage: BodyHelperBundleTest <fixture dir> <man|woman> [--bench <iterations> <max Build+Commit microseconds>]
+// usage: BodyHelperBundleTest <fixture dir> <man|woman> [--bench <iterations> <max Build+Commit microseconds> | --mesh <mesh-length bundle dir>]
 #include "../src/mm/BodyDeformerProgramFile.hpp"
 #include "../src/mm/BodyHelperAdmission.hpp"
 #include "../src/mm/BodyHelperBindingFile.hpp"
+#include "../src/mm/BodyHelperBlend.hpp"
 #include "../src/mm/BodyHelperCarry.hpp"
 #include "../src/mm/BodyHelperCommit.hpp"
 #include "../src/mm/GameIntegration.hpp"
@@ -158,6 +159,156 @@ d::Vec3 Apply(const d::Transform& m,const std::array<double,3>& q)
     return d::detail::Add(m.t,d::detail::Rotate(m.q,d::detail::Had(m.s,d::Vec3{float(q[0]),float(q[1]),float(q[2])})));
 }
 bool Contains(const std::string& s,const char* part){ return s.find(part)!=std::string::npos; }
+
+// Bone chain of the mesh-length bundle's folder: name hash -> translation with the rig's lengths (0..2) and the mesh's (3..5).
+std::map<uint64_t,std::array<double,6>> LoadLengths(const std::string& dir)
+{
+    std::map<uint64_t,std::array<double,6>> out;std::ifstream in(dir+"/lengths.txt");std::string hash;
+    while(in>>hash){std::array<double,6> v{};for(auto& x:v)in>>x;out[std::strtoull(hash.c_str(),nullptr,16)]=v;}
+    return out;
+}
+
+// The woman's second bundle (bone lengths of her mesh) and everything between the two (mm/BodyHelperBlend.hpp), with the rig-length
+// bundle's plan. expected.txt of its folder: the same recorded frames with the chain at half and at all of the mesh lengths.
+template <class Check>
+void MeshLengthBundle(Check check,const std::string& dir,const Fixture& fx,const Bundle& rig,const c::Plan& plan)
+{
+    namespace hb=utpp::mm::helperblend;namespace ha=utpp::mm::helperadmission;
+    Bundle mesh;std::string programBytes,bindingBytes;
+    if(!LoadBundle(dir,mesh,programBytes,bindingBytes)){check(false,"mesh lengths: bundle parses with byte-hash identity");return;}
+    const auto* entry=ha::Find(ha::kApproved,mesh.programHash,Sha256(bindingBytes),uint32_t(mesh.binding.owned.size()),uint32_t(mesh.binding.children.size()));
+    check(entry&&entry->body==ha::kBodyWoman&&entry->variant==ha::Variant::MeshLengths,"mesh lengths: the files are the approved mesh-length woman bundle compiled into the DLL");
+    check(mesh.names==rig.names&&mesh.binding.owned==rig.binding.owned&&mesh.binding.programCore==rig.binding.programCore&&
+          mesh.binding.physicalCore==rig.binding.physicalCore,"mesh lengths: both woman bundles read and write the same bones");
+
+    // --- plan: same wiring only
+    const auto blend=std::make_unique<hb::Plan>(hb::MakePlan(*rig.program,*mesh.program));
+    std::printf("mesh lengths: %u nodes and %u operations have other constants\n",blend->nodeCount,blend->opCount);
+    check(blend->valid&&blend->nodeCount>0&&blend->opCount>0,"mesh lengths: the two programs have the same wiring and different constants");
+    {
+        const auto same=std::make_unique<hb::Plan>(hb::MakePlan(*rig.program,*rig.program));
+        check(same->valid&&same->nodeCount==0&&same->opCount==0,"blend plan: a program with itself differs nowhere");
+        auto other=std::make_unique<d::Program>();
+        auto refused=[&](const char* what,auto change)
+        {
+            *other=*mesh.program;change(*other);
+            check(!hb::MakePlan(*rig.program,*other).valid,(std::string("blend plan refuses another ")+what).c_str());
+        };
+        auto opOf=[&](auto want)->uint32_t{for(uint32_t i=0;i<mesh.program->opCount;++i)if(want(mesh.program->ops[i]))return i;return 0;};
+        const uint32_t withInput=opOf([](const d::Op& o){return o.inputCount>0;}),withChannel=opOf([](const d::Op& o){return o.channelCount>0;}),
+                       set=opOf([](const d::Op& o){return o.kind==d::OpKind::Set;});
+        check(mesh.program->ops[withInput].inputCount>0&&mesh.program->ops[withChannel].channelCount>0&&mesh.program->ops[set].kind==d::OpKind::Set,
+              "test setup: operations with inputs, channels and a selector");
+        refused("node count",[](d::Program& p){--p.nodeCount;});
+        refused("operation count",[](d::Program& p){--p.opCount;});
+        refused("node parent",[](d::Program& p){p.nodes[20].parent=2;});
+        refused("node kind",[](d::Program& p){p.nodes[20].kind=p.nodes[20].kind==d::NodeKind::Core?d::NodeKind::Logical:d::NodeKind::Core;});
+        refused("operation kind",[](d::Program& p){p.ops[5].kind=p.ops[5].kind==d::OpKind::Set?d::OpKind::Init:d::OpKind::Set;});
+        refused("operation target",[](d::Program& p){++p.ops[5].target;});
+        refused("operand",[](d::Program& p){++p.ops[5].a;});
+        refused("input node",[&](d::Program& p){++p.ops[withInput].inputs[0].node;});
+        refused("channel target",[&](d::Program& p){++p.ops[withChannel].channels[0].target;});
+        refused("selector",[&](d::Program& p){p.ops[set].p[0]=p.ops[set].p[0]==0.f?1.f:0.f;});
+    }
+
+    // --- weight from the bone lengths
+    std::array<uint32_t,hb::kWeightBones> nodes{};
+    const auto hash=[](std::string_view n){return utpp::mm::integ::CNameHash(n);};
+    const std::span<const uint64_t> names(rig.names.data(),rig.program->nodeCount);
+    const auto lengths=hb::ReadLengths(*rig.program,*mesh.program,names,hash,nodes);
+    check(lengths.valid,"weight: rig and mesh lengths of forearms and hands found");
+    std::printf("mesh lengths: forearm %.2f -> %.2f cm, hand %.2f -> %.2f cm\n",100*lengths.rig[0],100*lengths.mesh[0],100*lengths.rig[2],100*lengths.mesh[2]);
+    {
+        std::array<uint32_t,hb::kWeightBones> unused{};
+        check(!hb::ReadLengths(*rig.program,*rig.program,names,hash,unused).valid,"weight: two programs of the same lengths give no share");
+        auto at=[&](double share,double noise=0)
+        {
+            std::array<float,hb::kWeightBones> m{};
+            for(uint32_t i=0;i<hb::kWeightBones;++i)m[i]=float(lengths.rig[i]+share*(lengths.mesh[i]-lengths.rig[i])+(i%2?noise:-noise));
+            return m;
+        };
+        check(hb::WeightFromLengths(lengths,at(0))==0.f&&hb::WeightFromLengths(lengths,at(1))==1.f&&hb::WeightFromLengths(lengths,at(.5))==.5f,"weight: exactly 0, 1 and one half");
+        check(hb::WeightFromLengths(lengths,at(0,1e-4))==0.f&&hb::WeightFromLengths(lengths,at(1,1e-4))==1.f,"weight: 0.1 mm of noise at the ends still gives exactly 0 and 1");
+        check(hb::WeightFromLengths(lengths,at(-3))==0.f&&hb::WeightFromLengths(lengths,at(4))==1.f,"weight: clamped outside the two lengths");
+        auto one=at(0);one[1]=lengths.mesh[1];
+        auto most=at(1);most[2]=lengths.rig[2]*1.5f;
+        check(hb::WeightFromLengths(lengths,one)==0.f&&hb::WeightFromLengths(lengths,most)==1.f,"weight: one bone stretched or squashed on its own changes nothing");
+        auto bad=at(1);bad[3]=std::nanf("");
+        check(hb::WeightFromLengths(lengths,bad)==0.f&&hb::WeightFromLengths(hb::Lengths{},at(1))==0.f,"weight: a length that is not a number, or no lengths: 0");
+        float last=0,step=0;bool rising=true;
+        for(int i=0;i<=20000;++i){const float w=hb::WeightFromLengths(lengths,at(i/20000.0));rising=rising&&w>=last;step=std::fmax(step,w-last);last=w;}
+        check(rising&&last==1.f&&step<=1.0f/hb::kSteps+1e-6f,"weight: rises from 0 to 1 in steps of 1/256, also where the end bands begin");
+        std::array<int32_t,hb::kWeightBones> idx{0,1,2,3};std::vector<float> rec(4*12,0.f);
+        const auto m=at(1);for(int i=0;i<4;++i)rec[size_t(i)*12+1]=m[size_t(i)];
+        check(hb::WeightFromRecords(lengths,idx,rec,12)==1.f,"weight: read from the translations of local records");
+        idx[2]=4;check(hb::WeightFromRecords(lengths,idx,rec,12)==0.f,"weight: a bone index outside the records gives 0");
+        idx[2]=-1;check(hb::WeightFromRecords(lengths,idx,rec,12)==0.f,"weight: a missing bone gives 0");
+    }
+
+    // --- records at share 0, 0.5 and 1 on every recorded frame
+    const auto chain=LoadLengths(dir);
+    std::map<std::string,Expected> expected;
+    {
+        std::ifstream ex(dir+"/expected.txt");std::string tag,label,h16;
+        while(ex>>tag>>label>>h16){std::array<double,10> v{};for(auto& x:v)ex>>x;expected[label].byHash[std::strtoull(h16.c_str(),nullptr,16)]=v;}
+    }
+    check(chain.size()>=8&&!expected.empty(),"mesh lengths: reference data loads");
+    auto mixed=std::make_unique<d::Program>(*rig.program),again=std::make_unique<d::Program>(*rig.program);
+    check(hb::Blend(*blend,*rig.program,*mesh.program,.25f,*again)&&hb::Blend(*blend,*rig.program,*mesh.program,.5f,*again)&&
+          hb::Blend(*blend,*rig.program,*mesh.program,.5f,*mixed),"blend: succeeds");
+    check(!hb::Blend(*blend,*rig.program,*mesh.program,1.5f,*mixed)&&!hb::Blend(*blend,*rig.program,*mesh.program,std::nanf(""),*mixed)&&
+          !hb::Blend(hb::Plan{},*rig.program,*mesh.program,.5f,*mixed),"blend: a weight outside 0..1 or an invalid plan is refused");
+    auto patch=std::make_unique<h::Patch>(),patch2=std::make_unique<h::Patch>();auto scratch=std::make_unique<c::Scratch>();
+    double mt[3]{},mq[3]{},end[2]{};uint32_t compared=0;bool built=true,reused=true;
+    auto posed=[&](const Frame& fr,double share)
+    {
+        std::vector<Record> rec=fr.rec;
+        for(size_t i=0;i<rec.size();++i)
+            if(const auto it=chain.find(fx.hashes[i]);it!=chain.end())
+                for(int k3=0;k3<3;++k3)rec[i][size_t(k3)]=float(it->second[size_t(k3)]+share*(it->second[size_t(k3)+3]-it->second[size_t(k3)]));
+        return rec;
+    };
+    auto build=[&](const d::Program& program,const std::vector<Record>& rec,const Frame& fr,h::Patch& out)
+    { const bool ok=bool(c::Build(plan,program,{reinterpret_cast<const float*>(rec.data()),rec.size()*h::kRecordFloats},fr.avail,*scratch,out));built=built&&ok;return ok; };
+    auto apart=[&](const h::Patch& x,const h::Patch& y)
+    {
+        double t=0;for(uint32_t o=0;o<x.count;++o)for(size_t f4=0;f4<x.after[o].size();++f4)t=std::fmax(t,std::fabs(double(x.after[o][f4])-y.after[o][f4]));
+        return t;
+    };
+    for(const std::string& label:fx.order)
+    {
+        const Frame& fr=fx.frames.at(label);
+        for(int which=1;which<=2;++which)
+        {
+            const auto rec=posed(fr,which*.5);
+            if(!build(which==2?*mesh.program:*mixed,rec,fr,*patch))continue;
+            if(which==1&&build(*again,rec,fr,*patch2))reused=reused&&apart(*patch,*patch2)==0;
+            const auto& ex=expected[label+(which==2?"@1.00":"@0.50")];
+            for(uint32_t o=0;o<patch->count;++o)
+            {
+                const auto it=ex.byHash.find(fx.hashes[patch->indices[o]]);if(it==ex.byHash.end())continue;
+                const auto& e=it->second;const auto& r=patch->after[o];++compared;
+                mt[which]=std::fmax(mt[which],std::sqrt(std::pow(r[0]-e[0],2)+std::pow(r[1]-e[1],2)+std::pow(r[2]-e[2],2)));
+                mq[which]=std::fmax(mq[which],AngleDeg(d::Quat{r[4],r[5],r[6],r[7]},d::Quat{float(e[3]),float(e[4]),float(e[5]),float(e[6])}));
+            }
+        }
+        // the blend runs into the two programs at its ends
+        for(int e=0;e<2;++e)
+        {
+            const auto rec=posed(fr,e);
+            check(hb::Blend(*blend,*rig.program,*mesh.program,float(e),*again),"blend at an end succeeds");
+            if(build(*again,rec,fr,*patch)&&build(e?*mesh.program:*rig.program,rec,fr,*patch2))end[e]=std::fmax(end[e],apart(*patch,*patch2));
+        }
+        hb::Blend(*blend,*rig.program,*mesh.program,.5f,*again);
+    }
+    std::printf("mesh lengths vs reference: half %.2e m %.4f deg, all %.2e m %.4f deg (%u records); blend at the ends vs the programs: %.1e, %.1e\n",
+                mt[1],mq[1],mt[2],mq[2],compared,end[0],end[1]);
+    check(built,"mesh lengths: every frame builds");
+    check(compared==2*uint32_t(fx.order.size())*plan.helperPlan.outputCount,"mesh lengths: every record has a reference");
+    check(mt[1]<2e-5&&mt[2]<2e-5&&mq[1]<0.005&&mq[2]<0.005,"mesh lengths: records at half and at all of the mesh lengths equal the offline reference (< 0.002 cm, < 0.005 deg)");
+    check(end[0]<2e-5&&end[1]<2e-5,"blend: next to 0 and 1 the result runs into the two programs");
+    check(reused,"blend: a program blended again in place equals one blended from a fresh copy");
+}
 } // namespace
 
 // Merged rig of a recording: {"hashes": ["<hex>", ...], "parents": [int, ...]} (tools/analysis/helper_rig_signature.py).
@@ -214,7 +365,7 @@ int main(int argc,char** argv)
 {
     int checks=0,failures=0;
     auto check=[&](bool ok,const char* label){++checks;if(!ok){++failures;std::printf("FAIL %s\n",label);}};
-    if(argc<3||(std::string(argv[2])!="man"&&std::string(argv[2])!="woman")){std::printf("usage: BodyHelperBundleTest <fixture dir> <man|woman> [--bench <n> <us>]\n");return 2;}
+    if(argc<3||(std::string(argv[2])!="man"&&std::string(argv[2])!="woman")){std::printf("usage: BodyHelperBundleTest <fixture dir> <man|woman> [--bench <n> <us> | --mesh <dir>]\n");return 2;}
     const std::string dir=argv[1];
     const std::string bodyName=argv[2];
     const int expectedBody=bodyName=="man"?utpp::mm::helperadmission::kBodyMan:utpp::mm::helperadmission::kBodyWoman;
@@ -276,6 +427,7 @@ int main(int argc,char** argv)
               "the recorded merged rig has the base and the closure signature approved for this bundle");
     }
     if(!prepared){std::printf("Prepare code=%u index=%u\n",unsigned(prepared.error),prepared.index);return 1;}
+    if(argc>=5&&std::string(argv[3])=="--mesh")MeshLengthBundle([&](bool ok,const char* label){check(ok,label);},argv[4],fx,bundle,*plan);
     std::printf("bundle: nodes=%u ops=%u owned=%u children=%zu plan outputs=%u\n",bundle.program->nodeCount,bundle.program->opCount,
                 plan->outputCount,bd.children.size(),plan->helperPlan.outputCount);
 

@@ -198,8 +198,12 @@ inline float TranslationLength(const uint8_t* aBones, int32_t aIndex)
     return std::sqrt(t[0] * t[0] + t[1] * t[1] + t[2] * t[2]);
 }
 
+// Reference scale: a layer that gives the skeleton other bone lengths on purpose says so per bone (length now / length without that
+// layer). The learned references stay the lengths without it: a sample is divided by the scale, a reference multiplied with it. Null = all 1.
+inline float RefScale(const float* aScale, int aBone) { return aScale ? aScale[aBone] : 1.0f; }
+
 // Learns one call's lengths (the pose motion matching owns). Returns the number of bones that became ready.
-inline int Learn(Learner& aL, const uint8_t* aBones, uint32_t aCount, const Rig& aRig)
+inline int Learn(Learner& aL, const uint8_t* aBones, uint32_t aCount, const Rig& aRig, const float* aScale = nullptr)
 {
     if (!aRig.ok || !aBones || aL.readyCount >= uint32_t(kBones))
         return 0;
@@ -208,7 +212,7 @@ inline int Learn(Learner& aL, const uint8_t* aBones, uint32_t aCount, const Rig&
     {
         if (aRig.idx[k] < 0 || static_cast<uint32_t>(aRig.idx[k]) >= aCount)
             continue;
-        if (LearnSample(aL.bone[k], TranslationLength(aBones, aRig.idx[k])))
+        if (LearnSample(aL.bone[k], TranslationLength(aBones, aRig.idx[k]) / RefScale(aScale, k)))
         {
             ++became;
             ++aL.readyCount;
@@ -230,7 +234,7 @@ struct Result
 
 // Limits the lengths of the ready bones on the local records of one call. aWeight 0..1 = the faded share of the correction (0 = nothing
 // written). Bones inside the inner band are not written at all (bit for bit). No allocation.
-inline Result Apply(uint8_t* aBones, uint32_t aCount, const Rig& aRig, const Learner& aL, float aWeight)
+inline Result Apply(uint8_t* aBones, uint32_t aCount, const Rig& aRig, const Learner& aL, float aWeight, const float* aScale = nullptr)
 {
     Result res;
     if (!aRig.ok || !aBones || !std::isfinite(aWeight))
@@ -246,19 +250,20 @@ inline Result Apply(uint8_t* aBones, uint32_t aCount, const Rig& aRig, const Lea
         const float len = std::sqrt(t[0] * t[0] + t[1] * t[1] + t[2] * t[2]);
         if (!std::isfinite(len) || !(len > kMinLengthM))
             continue;
-        const float r = len / b.ref;
+        const float ref = b.ref * RefScale(aScale, k);
+        const float r = len / ref;
         const float lr = LimitRatio(r);
         if (!(lr != r) || !std::isfinite(lr))
             continue;
         ++res.outOfBand;
-        const float target = b.ref * lr;
+        const float target = ref * lr;
         const float newLen = len + w * (target - len);
         if (std::fabs(r - 1.0f) > worst)
         {
             worst = std::fabs(r - 1.0f);
             res.worstBone = k;
             res.worstRatio = r;
-            res.worstAfter = newLen / b.ref;
+            res.worstAfter = newLen / ref;
         }
         if (!(w > 0.0f))
             continue;
@@ -319,6 +324,15 @@ struct LearnedMsg
 };
 static_assert(sizeof(LearnedMsg) % 4 == 0);
 
+// Reference scale in force (SetReferenceScale).
+struct ScaleMsg
+{
+    float scale[kBones] = {};
+    int32_t body = -1;       // body the scale is for (0 woman / 1 man); ignored while another body is live
+    uint32_t generation = 0; // arm it was set in; an arm or disarm ends it
+};
+static_assert(sizeof(ScaleMsg) % 4 == 0);
+
 inline std::atomic<bool> g_enabled{true};       // setting body.rigLengthGuard (DLL default on)
 inline integ::SeqlockBuffer<RigMsg> g_rig;
 inline std::atomic<bool> g_rigOk{false};
@@ -328,6 +342,8 @@ inline std::atomic<bool> g_learned{false};      // every bone of the current gen
 inline std::atomic<int64_t> g_lastWriteTicks{0};
 inline integ::SeqlockBuffer<EpisodeMsg> g_episodeMsg;
 inline integ::SeqlockBuffer<LearnedMsg> g_learnedMsg;
+inline integ::SeqlockBuffer<ScaleMsg> g_scaleMsg;
+inline std::atomic<bool> g_scaled{false};       // a reference scale was set; false = nobody uses it, the guard works on the learned lengths
 // diagnostics (relaxed)
 inline std::atomic<uint64_t> g_calls{0}, g_writes{0}, g_busySkips{0}, g_episodes{0};
 
@@ -373,6 +389,30 @@ inline void OnDisarmed()
     g_learned.store(false, std::memory_order_relaxed);
     g_rig.Publish(m);
     g_rigOk.store(false, std::memory_order_release);
+}
+
+// Bone lengths changed on purpose (RefScale above): aScale in the order of kBoneNames, for aBody (0 woman / 1 man). Called on the pose
+// thread by the one layer that writes them, every time the lengths change and before the FkPass that sees these records; it stays in force
+// until the next call. Without it the guard would cut a bone that became longer. ClearReferenceScale when the records have V's own
+// lengths again. False (and cleared) when a value is not a positive number. No lock, no allocation.
+inline void ClearReferenceScale() { g_scaled.store(false, std::memory_order_release); }
+inline bool SetReferenceScale(std::span<const float, kBones> aScale, int32_t aBody)
+{
+    ScaleMsg m;
+    for (int k = 0; k < kBones; ++k)
+    {
+        if (!std::isfinite(aScale[k]) || !(aScale[k] > 0.0f))
+        {
+            ClearReferenceScale();
+            return false;
+        }
+        m.scale[k] = aScale[k];
+    }
+    m.body = aBody;
+    m.generation = g_generation.load(std::memory_order_relaxed);
+    g_scaleMsg.Publish(m);
+    g_scaled.store(true, std::memory_order_release);
+    return true;
 }
 
 // FK detour, cheap gate: relaxed loads while idle.
@@ -423,6 +463,15 @@ inline bool FkPass(uint8_t* aBones, uint32_t aCount, void* aRig, int64_t aNowTic
     RigMsg m;
     if (!g_rig.Read(m) || !m.rig.ok || m.rigPtr != reinterpret_cast<uint64_t>(aRig))
         return false;
+    ScaleMsg sm;
+    const float* scale = nullptr;
+    if (g_scaled.load(std::memory_order_acquire))
+    {
+        if (!g_scaleMsg.Read(sm))
+            return false; // the lengths to compare with are not known in this call: nothing is learned or cut
+        if (sm.generation == m.generation && sm.body == aLiveBody)
+            scale = sm.scale;
+    }
     if (g_busy.test_and_set(std::memory_order_acquire))
     {
         g_busySkips.fetch_add(1, std::memory_order_relaxed);
@@ -464,7 +513,7 @@ inline bool FkPass(uint8_t* aBones, uint32_t aCount, void* aRig, int64_t aNowTic
     const bool enabled = g_enabled.load(std::memory_order_relaxed);
     if (enabled && aFullMotionPose && s.learn.readyCount < uint32_t(kBones))
     {
-        Learn(s.learn, aBones, aCount, m.rig);
+        Learn(s.learn, aBones, aCount, m.rig, scale);
         if (s.learn.readyCount == uint32_t(kBones) && !s.learnedSent)
         {
             LearnedMsg lm;
@@ -489,7 +538,7 @@ inline bool FkPass(uint8_t* aBones, uint32_t aCount, void* aRig, int64_t aNowTic
         g_busy.clear(std::memory_order_release);
         return false;
     }
-    const Result r = Apply(aBones, aCount, m.rig, s.learn, s.fade);
+    const Result r = Apply(aBones, aCount, m.rig, s.learn, s.fade, scale);
     if (r.outOfBand > 0)
     {
         if (!s.inEpisode)

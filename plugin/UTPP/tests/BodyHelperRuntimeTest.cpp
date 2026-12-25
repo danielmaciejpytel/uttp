@@ -2,7 +2,8 @@
 // man and woman fixtures (Build/test-data/body_helper_man and body_helper_woman, derived from local recordings; not shipped).
 // Layout under test: skin_helpers/mode.txt + skin_helpers/man/{program.ir,binding.dat} + skin_helpers/woman/{...}.
 // Globals the runtime reads (g_hot, g_mmPose) are defined here, like in EarlyPoseRuntimeTest.
-// usage: BodyHelperRuntimeTest <man fixture dir> <woman fixture dir>
+// The woman's bundle for the bone lengths of her mesh (woman_mesh/) comes from a third folder, with its own reference records.
+// usage: BodyHelperRuntimeTest <man fixture dir> <woman fixture dir> <woman mesh-length bundle dir>
 #include "../src/BodyHelperRuntime.hpp"
 #include "../src/EarlyPoseRuntime.hpp"
 #include "../src/State.hpp"
@@ -148,12 +149,12 @@ bool Call(Body& b,std::vector<float>& bones,uint32_t count,const mm::mappingcycl
 
 // Install skin_helpers/mode.txt + the given bundle files for each body folder (null = folder absent).
 struct Files{const std::string* program;const std::string* binding;};
-void Install(const fs::path& work,const char* mode,Files man,Files woman)
+void Install(const fs::path& work,const char* mode,Files man,Files woman,Files mesh={nullptr,nullptr})
 {
     const fs::path root=work/"skin_helpers";
     std::error_code ec;fs::remove_all(root,ec);fs::create_directories(root);
     WriteText(root/"mode.txt",mode);
-    const std::pair<const char*,Files> folders[2]={{"man",man},{"woman",woman}};
+    const std::pair<const char*,Files> folders[3]={{"man",man},{"woman",woman},{"woman_mesh",mesh}};
     for(const auto& f:folders)
     {
         if(!f.second.program)continue;
@@ -859,11 +860,195 @@ void ZeroWeightWriters(Body& man,Body& woman,const fs::path& work)
         bones=R.original;g_hot.armed.store(false);
     }
 }
+
+// The woman's helper constants follow the bone lengths in the records (mm/BodyHelperBlend.hpp): the lengths of the player rig take the path
+// without the mesh-length bundle bit for bit, the lengths of her mesh the second bundle, and there is no step in between.
+void MeshLengths(Body& man,Body& R,const std::string& meshDir,const fs::path& work)
+{
+    namespace cw=mm::corewrite;
+    const std::string L="mesh lengths: ";
+    const std::string program=ReadAll(fs::path(meshDir)/"program.ir"),binding=ReadAll(fs::path(meshDir)/"binding.dat");
+    std::map<uint64_t,std::array<double,6>> chain;
+    {std::ifstream in(meshDir+"/lengths.txt");std::string h;while(in>>h){std::array<double,6> v{};for(auto& x:v)in>>x;chain[std::strtoull(h.c_str(),nullptr,16)]=v;}}
+    check(!program.empty()&&!binding.empty()&&chain.size()>=8,L+"bundle and bone chain load");
+    if(program.empty()||binding.empty()||chain.empty())return;
+    const Files mesh{&program,&binding};
+    std::vector<float>& bones=R.fx.bones;
+    // `in` with the chain bones at a share of the way from the rig's lengths to the mesh's
+    auto posed=[&](std::vector<float> in,double share)
+    {
+        for(uint32_t i=0;i<R.count;++i)if(const auto it=chain.find(R.names[i]);it!=chain.end())
+            for(size_t k=0;k<3;++k)in[size_t(i)*12+k]=float(it->second[k]+share*(it->second[k+3]-it->second[k]));
+        return in;
+    };
+    std::string loadStatus;
+    auto arm=[&](Files m,Files w,Files x,const char* mode="APPLY\n")
+    {
+        g_hot.armed.store(false);Install(work,mode,m,w,x);
+        const bool ok=br::Load(work.wstring());loadStatus=br::Status();
+        bones=R.original;Bind(R,bones.data(),R.count);
+        const auto catalog=br::RequiredCatalog();g_required=uint32_t(catalog.size());
+        const bool armed=ok&&br::PrepareArm(R.rig,R.fx.parents,R.names,catalog);
+        g_hot.armed.store(true);g_hot.mmActive.store(true);
+        return armed;
+    };
+    auto published=[&](const std::vector<float>& in)
+    {
+        bones=in;cw::Begin();cw::MarkPlayerCall();cw::Mark(cw::kDriver);
+        const int64_t now=Publish(R,true,R.bodyType,1.f,-1);
+        return Call(R,bones,R.count,ReceiptAt(now,true),now);
+    };
+    mm::integ::PoseSnapshot snap;
+    auto query=[&](int64_t* at=nullptr)
+    {
+        const int64_t now=Publish(R,true,R.bodyType,1.f,-1);g_mmPose.Read(snap);if(at)*at=now;
+        return br::QueryMeshLengths(snap,now);
+    };
+    const std::vector<float> rigPose=posed(R.original,0),halfPose=posed(R.original,.5),meshPose=posed(R.original,1);
+    auto worst=[&](const std::vector<float>& a,const std::vector<float>& b)
+    { double m=0;for(uint32_t i=0;i<R.count;++i)m=std::fmax(m,Dist(&a[size_t(i)*12],&b[size_t(i)*12]));return m; };
+
+    // --- without the bundle: today's records, whatever the lengths are
+    check(arm(kNone,Of(R),kNone)&&!br::MeshLengthsArmed()&&Has(loadStatus,"not available"),L+"no folder: the woman bundle loads and arms, the mesh lengths are not available");
+    const auto catalog=br::RequiredCatalog();
+    check(published(R.original),L+"no folder: writes");const std::vector<float> plainRecorded=bones;
+    check(published(rigPose),L+"no folder: writes");const std::vector<float> plainRig=bones;
+    check(published(meshPose),L+"no folder: writes");const std::vector<float> plainMesh=bones;
+    check(query()==br::MeshLengths::NoBundle,L+"no folder: the query says so");
+    // every unusable folder behaves the same
+    {
+        const std::string badProgram=Tampered(program),badBinding=TamperedBinding(binding);
+        const std::pair<const char*,Files> bad[]={{"modified program",{&badProgram,&binding}},{"modified binding",{&program,&badBinding}},
+            {"the rig-length bundle in its place",Of(R)},{"the man bundle in its place",Of(man)}};
+        for(const auto& b:bad)
+        {
+            check(arm(kNone,Of(R),b.second)&&!br::MeshLengthsArmed()&&Has(loadStatus,"not available"),L+b.first+": refused, the woman bundle works alone");
+            check(published(meshPose)&&bones==plainMesh&&published(rigPose)&&bones==plainRig&&query()==br::MeshLengths::NoBundle,L+b.first+": the records without the folder, bit for bit");
+        }
+        check(!arm(kNone,mesh,kNone)&&Has(loadStatus,"other bone lengths"),L+"the mesh-length bundle in the woman folder: refused");
+        check(!arm(kNone,kNone,mesh)&&!br::Enabled(),L+"the mesh-length bundle alone: nothing loads");
+        check(arm(Of(man),kNone,mesh)&&!br::MeshLengthsArmed()&&query()==br::MeshLengths::NoBundle,L+"with the man bundle only: not used");
+    }
+    // --- with the bundle
+    check(arm(kNone,Of(R),mesh)&&br::MeshLengthsArmed()&&Has(loadStatus,"mesh bone lengths of woman: loaded"),L+"the bundle loads and arms with the woman bundle");
+    check(br::RequiredCatalog()==catalog,L+"the required-helper catalog does not change");
+    check(published(R.original)&&bones==plainRecorded&&published(rigPose)&&bones==plainRig,L+"the rig's lengths: the records without the bundle, bit for bit");
+    // against the independent offline reference
+    for(const auto& c:{std::pair<const std::vector<float>*,const char*>{&halfPose,"stand_armed.s1@0.50"},{&meshPose,"stand_armed.s1@1.00"}})
+    {
+        const auto expected=LoadExpected(meshDir,c.second);double mt=0,mq=0;uint32_t n=0;
+        check(published(*c.first),L+c.second+": writes");
+        for(uint32_t i=0;i<R.count;++i)
+        {
+            const auto it=expected.find(R.names[i]);if(it==expected.end())continue;
+            const float* r=&bones[size_t(i)*12];const auto& e=it->second;++n;
+            mt=std::fmax(mt,std::sqrt(std::pow(r[0]-e[0],2)+std::pow(r[1]-e[1],2)+std::pow(r[2]-e[2],2)));mq=std::fmax(mq,AngleDeg(r+4,e.data()+3));
+        }
+        std::printf("%s%s: %u records, max translation %.2e m, rotation %.4f deg\n",L.c_str(),c.second,n,mt,mq);
+        check(n==R.owned&&mt<2e-5&&mq<0.005,L+c.second+": the records equal the offline reference (< 0.002 cm, < 0.005 deg)");
+    }
+    check(published(meshPose),L+"writes");const std::vector<float> graphMesh=bones;
+    std::printf("%shelper records at the mesh's lengths, second bundle vs first: up to %.2f cm apart\n",L.c_str(),100*worst(graphMesh,plainMesh));
+    check(worst(graphMesh,plainMesh)>0.005,L+"test setup: the two bundles place the helpers clearly apart on the mesh's lengths");
+    // --- no step while the lengths change: 512 poses from the rig's lengths to the mesh's and back
+    {
+        double step=0;bool wrote=true;std::vector<float> last=plainRig;
+        for(int i=1;i<=1024;++i){wrote=wrote&&published(posed(R.original,(i<=512?i:1024-i)/512.0));step=std::fmax(step,worst(bones,last));last=bones;}
+        std::printf("%slargest step of a helper over 512 poses: %.4f cm\n",L.c_str(),100*step);
+        check(wrote&&step<0.0005,L+"no helper moves by 0.05 cm or more between two poses");
+        check(last==plainRig,L+"back at the rig's lengths: the first records again, bit for bit");
+    }
+    // --- a second arm uses the same data; PROBE writes nothing
+    check(arm(Of(man),Of(R),mesh)&&br::MeshLengthsArmed()&&published(meshPose)&&bones==graphMesh&&published(rigPose)&&bones==plainRig,L+"both bodies loaded, armed again: the same records");
+    {
+        const int64_t now=Publish(R,true,man.bodyType,1.f,-1);bones=meshPose;
+        cw::Begin();check(Call(R,bones,R.count,ReceiptAt(now,true),now),L+"man body on the same records: writes");const auto withMesh=bones;
+        arm(Of(man),Of(R),kNone);const int64_t later=Publish(R,true,man.bodyType,1.f,-1);bones=meshPose;
+        cw::Begin();check(Call(R,bones,R.count,ReceiptAt(later,true),later)&&bones==withMesh,L+"the man bundle never uses the woman's lengths");
+    }
+    check(arm(kNone,Of(R),mesh,"PROBE\n")&&!br::MeshLengthsArmed()&&query()==br::MeshLengths::Off,L+"PROBE: not offered");
+    published(meshPose);check(bones==meshPose,L+"PROBE: writes nothing");
+
+    // --- the query: ready only after a committed published call, and every reason
+    {
+        using Q=br::MeshLengths;
+        check(arm(kNone,Of(R),mesh)&&query()==Q::HelpersNotWritten,L+"query: no call since the arm");
+        check(published(rigPose)&&query()==Q::Ready,L+"query: ready after a committed call");
+        auto with=[&](auto change,Q want,const char* what)
+        {
+            int64_t now=0;query(&now);change(snap,now);
+            const auto got=br::QueryMeshLengths(snap,now);check(got==want,L+"query: "+what+" (got "+br::kMeshLengthsNames[size_t(got)]+")");
+        };
+        using S=mm::integ::PoseSnapshot;
+        with([&](S& s,int64_t&){s.bodyType=kBodyMan;},Q::Body,"the man's body");
+        with([&](S& s,int64_t&){s.bodyType=-1;},Q::Body,"unknown body");
+        with([&](S& s,int64_t&){s.weight=0;},Q::Motion,"weight 0");
+        with([&](S& s,int64_t& now){s.publishTicks=now-2*g_maxAge;},Q::Motion,"stale pose");
+        with([&](S& s,int64_t&){++s.rig;},Q::NotArmed,"another rig");
+        with([&](S&,int64_t& now){g_hot.perspectiveWrite.Publish(false,now);},Q::Perspective,"first person");
+        with([&](S&,int64_t&){g_hot.mmActive.store(false);},Q::Motion,"motion inactive");g_hot.mmActive.store(true);
+        with([&](S&,int64_t&){g_hot.fault.store(true);},Q::Off,"fault");g_hot.fault.store(false);
+        with([&](S&,int64_t&){g_hot.armed.store(false);},Q::NotArmed,"disarmed");g_hot.armed.store(true);
+        ragdoll::g_episode.Begin(0.0);ragdoll::g_episode.Tick(true,0.1);
+        with([&](S&,int64_t&){},Q::Ragdoll,"ragdoll");
+        ragdoll::g_episode.Abort(5.0);
+        check(query()==Q::Ready,L+"query: ready again");
+        // the helpers of a call are not written: refused until a call writes them again
+        int64_t now=Publish(R,true,R.bodyType,1.f,-1);bones=rigPose;
+        Call(R,bones,R.count,ReceiptAt(now,false),now);
+        check(query()==Q::HelpersNotWritten,L+"query: the previous call was refused");
+        published(rigPose);br::NoteNotEvaluated(cw::kPlayerCall);
+        check(query()==Q::HelpersNotWritten,L+"query: the previous call never reached the recompute");
+        published(rigPose);now=Publish(R,true,R.bodyType,1.f,-1);
+        br::Evaluate(R.desc,reinterpret_cast<uint8_t*>(bones.data()),R.count,R.rig+1,ReceiptAt(now,true),now);
+        check(query()==Q::Ready,L+"query: a call for another rig changes nothing");
+    }
+
+    // --- weight-0 routes: the lengths should be the rig's there. When they are not, the engine's helpers (always for the rig's lengths) are
+    // neither measured nor left in place
+    {
+        size_t hk=R.count;for(size_t i=0;i<R.count;++i)if(R.names[i]==catalog[0])hk=i;
+        int64_t t=0;{LARGE_INTEGER q{};QueryPerformanceCounter(&q);t=q.QuadPart-10*g_hz;}
+        const uint32_t vt=cw::Bit(cw::kVehicleTransition);
+        auto zcall=[&](const std::vector<float>& in,uint32_t writers,double seconds)
+        {
+            t+=int64_t(seconds*double(g_hz));bones=in;cw::Begin();cw::MarkPlayerCall();
+            if(writers)cw::Mark(cw::kVehicleTransition);
+            cw::MarkZeroWindow(true);g_hot.mmActive.store(false);PublishAt(R,false,R.bodyType,0.f,t-1,t);
+            auto receipt=ReceiptAt(t,true);receipt.status=mm::mappingcycle::ConsumeStatus::Denied;
+            const bool ok=Call(R,bones,R.count,receipt,t);g_hot.mmActive.store(true);return ok;
+        };
+        // what the engine hands over: helpers for the rig's lengths, one of them 1 cm off the graph, under core bones of either length
+        std::vector<float> rest=plainRig;rest[hk*12]+=0.01f;const std::vector<float> longRest=posed(rest,1);
+        const double engineError=worst(longRest,graphMesh);
+        auto fresh=[&]{arm(kNone,Of(R),mesh);};
+        fresh();check(zcall(longRest,0,.1)&&bones==graphMesh,L+"weight 0, no writer, no reference: the graph of the lengths is written");
+        fresh();check(zcall(longRest,vt,.1)&&bones==graphMesh,L+"weight-0 writer, no reference: the graph of the lengths is written");
+        check(zcall(rest,0,.1),L+"back at the rig's lengths: fades from the graph");
+        {
+            const double dev=Dist(&bones[hk*12],&plainRig[hk*12]);
+            check(std::fabs(dev-0.01*0.1/double(mm::helpercarry::kFadeSeconds))<3e-4,L+"the fade starts at the graph that was shown");
+        }
+        check(zcall(rest,0,.5)&&bones==rest,L+"after the fade: the engine's records stay");
+        for(const uint32_t writers:{vt,0u})
+        {
+            check(zcall(rest,0,.5)&&bones==rest,L+"reference call at the rig's lengths: measured only");
+            check(zcall(longRest,writers,.1),L+"mesh lengths at weight 0 with a reference: writes");
+            std::vector<float> other=bones;std::memcpy(&other[hk*12],&graphMesh[hk*12],48);
+            const double kept=Dist(&bones[hk*12],&graphMesh[hk*12]),rest0=worst(other,graphMesh);
+            std::printf("%sweight 0 with the mesh's lengths: engine %.2f cm off, written %.4f cm off, the measured 1 cm kept as %.3f cm\n",L.c_str(),100*engineError,100*rest0,100*kept);
+            check(engineError>0.005&&rest0<1e-4&&std::fabs(kept-0.01)<2e-4,L+"the graph of the lengths with the deviation shown before, not the engine's error");
+            check(zcall(rest,0,.1)&&std::fabs(Dist(&bones[hk*12],&plainRig[hk*12])-0.01)<2e-4,L+"back at the rig's lengths: no jump");
+        }
+        check(query()==br::MeshLengths::HelpersNotWritten,L+"query: a weight-0 call is no published commit");
+    }
+    bones=R.original;g_hot.armed.store(false);
+}
 } // namespace
 
 int main(int argc,char** argv)
 {
-    if(argc<3){std::printf("usage: BodyHelperRuntimeTest <man fixture dir> <woman fixture dir>\n");return 2;}
+    if(argc<4){std::printf("usage: BodyHelperRuntimeTest <man fixture dir> <woman fixture dir> <woman mesh-length bundle dir>\n");return 2;}
     LARGE_INTEGER hz{};QueryPerformanceFrequency(&hz);g_hz=hz.QuadPart;g_maxAge=hz.QuadPart*30;
     Body man,woman;
     check(Init(man,"man","man",kBodyMan,argv[1]),"man fixture loads");
@@ -877,6 +1062,7 @@ int main(int argc,char** argv)
     Cross(man,woman,root/"both");
     HostPublished(man,woman,root/"both");
     ZeroWeightWriters(man,woman,root/"both");
+    MeshLengths(man,woman,argv[3],root/"both");
     std::error_code ec;fs::remove_all(root,ec);
     std::printf("%d checks, %d failures\n",g_checks,g_failures);
     return g_failures?1:0;

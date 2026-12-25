@@ -7,6 +7,8 @@
 #include <string>
 #include <vector>
 
+namespace utpp::mm::integ { struct PoseSnapshot; }
+
 namespace utpp::bodyhelperruntime
 {
 struct Counters
@@ -45,6 +47,8 @@ struct Coverage
 // never disables the other (Load returns false only when no bundle is usable). PROBE only computes. APPLY is admitted only for
 // a bundle whose exact file hashes are compiled into the DLL (mm/BodyHelperAdmission.hpp); mode.txt never authorises a bundle
 // and structural validation alone never promotes an offline-only one.
+// woman_mesh/ holds the woman's bundle for the bone lengths of her mesh. It belongs to the bundle in woman/ and never runs alone: when
+// it is missing or refused, or when it does not fit the bundle in woman/, everything works as if the folder were not there.
 bool Enabled() noexcept;
 bool ApplyEnabled() noexcept;
 bool Load(const std::wstring& directoryDll);
@@ -64,6 +68,29 @@ bool Evaluate(uint8_t* desc,uint8_t* bones,uint32_t count,uint64_t rig,
               const mm::mappingcycle::Receipt& receipt,int64_t now) noexcept;
 // A player FK call that did not reach Evaluate (aRecord = its core write record). No-op while the helpers are disabled.
 void NoteNotEvaluated(uint32_t aRecord) noexcept;
+// Bone lengths of the drawn female body. Evaluate reads the share of her mesh lengths from the records themselves (forearms and hands,
+// mm/BodyHelperBlend.hpp) and uses the helper constants of exactly that share: 0 = the lengths of the player rig, the unchanged path.
+// A layer that writes the mesh lengths asks here first, on the pose thread, before it writes and with the pose snapshot it applies. On
+// any answer other than Ready it must leave (or lead) the lengths at the rig's: the engine then places the helpers itself, always for
+// the rig's lengths, and other lengths would move the skin by up to 2.5 cm.
+enum class MeshLengths : uint32_t
+{
+    Ready,             // may be drawn in this frame
+    Off,               // helpers disabled, not in APPLY mode, or a fault was latched
+    NotArmed,          // no plan for the rig of the pose
+    NoBundle,          // the mesh-length bundle is missing, was refused, or does not fit
+    Ragdoll,           // the engine owns the pose
+    Body,              // the live body has no mesh-length bundle (Male V, or not reported yet)
+    Motion,            // motion inactive, or the pose has weight 0 or is stale: the frame shows the game's own pose
+    Perspective,       // no permission to write the third-person pose
+    HelpersNotWritten, // the previous player FK call did not commit the helpers for a published pose; a call with the rig's lengths comes first
+    Count
+};
+inline constexpr const char* kMeshLengthsNames[size_t(MeshLengths::Count)] = {
+    "ready", "off", "not armed", "no bundle", "ragdoll", "body", "motion", "perspective", "helpers not written"};
+MeshLengths QueryMeshLengths(const mm::integ::PoseSnapshot& pose,int64_t now) noexcept; // no lock, no allocation; now = QPC ticks
+bool MeshLengthsArmed() noexcept; // the armed plan has the mesh-length bundle attached (says nothing about the current frame)
+
 // Recompute on the frames of the weight-0 core writers (mm/BodyHelperAdmission.hpp Route, mm/BodyHelperCarry.hpp). On by default; off =
 // the FK detour opens no window and Evaluate takes the published-pose path only (the behaviour without this feature).
 void SetZeroWriterRecompute(bool aOn) noexcept;
