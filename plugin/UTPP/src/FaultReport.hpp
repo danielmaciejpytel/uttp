@@ -54,13 +54,15 @@ enum class Layer : uint32_t
     ShadowCopy,
     TestRotation,
     BodyShape,
+    BodyLengths,
     Count
 };
 inline constexpr const char* kLayerNames[] = {
     "entry", "identify", "body trace", "zero-weight window", "neck guard", "slide mirror", "rig length", "vault torso",
     "vault shoulder", "vehicle transition", "pose gate (FK)", "body height", "early evaluate", "pose gate", "reload prepare",
     "melee guard", "blend", "melee pose", "aim offset", "melee base", "melee aim", "head look", "gun bash", "reload contacts",
-    "reload trace", "shadow copy", "test rotation", "body shape"};
+    "reload trace", "shadow copy", "test rotation", "body shape",
+    "body lengths"};
 static_assert(sizeof(kLayerNames) / sizeof(kLayerNames[0]) == static_cast<size_t>(Layer::Count));
 
 struct Snapshot
@@ -87,7 +89,8 @@ struct Slot
 };
 
 inline Slot g_slot;
-inline Slot g_bodyShapeSlot; // the body shape stage fails on its own: everything else goes on
+// The late stages of the body fail on their own: everything else goes on.
+inline Slot g_bodyShapeSlot, g_bodyLengthsSlot;
 inline thread_local Layer t_layer = Layer::Entry;
 inline thread_local uint32_t t_code = 0;
 inline thread_local Slot* t_claimed = nullptr;
