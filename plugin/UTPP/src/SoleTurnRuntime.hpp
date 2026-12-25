@@ -8,7 +8,7 @@
 // the ground feet stage has traced under the feet, while it is fresh, by its age alone; without it the level of the capsule stands in.
 // In a vehicle seat, on the way in and on the way out that stage is closed: there this one names the drawn feet and has the ground traced
 // under them.
-// The body is the one the motion pose reports; while nothing reports one, the body of the last angle.
+// The body is the one the motion pose reports; while nothing reports one, the body of the last shoes.
 // With nothing to do the pose thread does one relaxed load. An exception switches only this stage off, for the session.
 
 #include "mm/SoleTurn.hpp"
