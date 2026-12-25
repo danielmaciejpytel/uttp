@@ -680,6 +680,8 @@ void TestReferenceScale()
     Check(!rt::SetReferenceScale(bad, kLiveBody) && !rt::g_scaled.load(), "scale: a zero is refused");
     bad[7] = std::nanf("");
     Check(!rt::SetReferenceScale(bad, kLiveBody) && !rt::g_scaled.load(), "scale: a value that is not a number is refused");
+    bad[7] = INFINITY;
+    Check(!rt::SetReferenceScale(bad, kLiveBody) && !rt::g_scaled.load(), "scale: an infinite value is refused");
     rt::OnDisarmed();
     rt::SetEnabled(false);
 }

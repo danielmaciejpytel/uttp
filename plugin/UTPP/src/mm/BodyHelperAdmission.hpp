@@ -12,6 +12,7 @@
 // offline reference on recorded frames (tests/BodyHelperBundleTest.cpp). The numeric body id is the one used by the
 // motion driver pose snapshot (0 = woman, 1 = man).
 #include "CoreWriteRecord.hpp"
+#include "MappingCycleReceipt.hpp"
 
 #include <algorithm>
 #include <array>
@@ -373,6 +374,27 @@ inline void ZeroRouteInputs(GateInputs& g, bool aPerspectiveWriteAllows, uint32_
 inline bool ReceiptStatusOk(bool aComplete, bool aDenied, Route aRoute, uint32_t aRecord)
 {
     return aComplete || (aDenied && aRoute != Route::Published && (aRecord & corewrite::kVehicleThirdPerson) != 0);
+}
+// Calls whose bone lengths belong to the body itself (corewrite::kBodyLengths: the length stage marks every call of a body whose figure it
+// keeps, also one in which no bone had to change). Four rules differ from every other call:
+//   - the helper constants follow the lengths in the records (mm/BodyHelperBlend.hpp);
+//   - the receipt may leave out the helpers below the hands (ReceiptServes);
+//   - on a zero route the body is the reported one, and no pose snapshot is needed;
+//   - the helpers always show the graph, reached from what was shown before within mm::helpercarry::kFadeSeconds.
+inline bool OwnLengths(uint32_t aRecord) { return (aRecord & corewrite::Bit(corewrite::kBodyLengths)) != 0; }
+// The game animates the body at a lower level of detail for a second or two after a mount, an exit or a jump of the camera. The mapping
+// table of that level has no helpers below the hands: they keep their last records and the cycle never covers the whole catalog. A receipt
+// serves a body when every helper the body writes is a fresh native copy; one below a hand may instead have been left out, but not
+// written with something else.
+inline bool ReceiptServes(const mappingcycle::Receipt& aReceipt, const mappingcycle::HelperBits& aOwned, const mappingcycle::HelperBits& aBelowHands)
+{
+    for (size_t i = 0; i < aOwned.size(); ++i)
+    {
+        const uint64_t missing = aOwned[i] & ~aReceipt.copied[i];
+        if ((missing & ~aBelowHands[i]) || (missing & aReceipt.written[i]))
+            return false;
+    }
+    return true;
 }
 // The published pose snapshot identifies the body. The published path also needs a positive weight; a zero route only a fresh snapshot
 // of the same rig (the weight is 0 there by definition).

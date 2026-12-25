@@ -7,6 +7,7 @@
 #include "../src/BodyHelperRuntime.hpp"
 #include "../src/EarlyPoseRuntime.hpp"
 #include "../src/State.hpp"
+#include "../src/mm/BodyFigure.hpp"
 #include "../src/mm/BodyHelperAdmission.hpp"
 #include "../src/mm/BodyHelperCarry.hpp"
 #include "../src/mm/CoreWriteRecord.hpp"
@@ -193,6 +194,23 @@ void CheckReference(const Body& b,const std::vector<float>& written,const std::s
     check(mt<2e-5&&mq<0.005&&ms<2e-5,what+": records written by Evaluate equal the offline reference (< 0.002 cm, < 0.005 deg)");
 }
 
+// Arm cyberware on the rig: `kids` hang below a group bone under `groupParent` (the group is added when the rig does not have it).
+bool Regroup(std::vector<uint64_t>& n,std::vector<int16_t>& p,const char* group,const char* groupParent,std::initializer_list<const char*> kids)
+{
+    namespace ha=utpp::mm::helperadmission;
+    auto find=[&](uint64_t h)->int32_t{for(size_t i=0;i<n.size();++i)if(n[i]==h)return int32_t(i);return -1;};
+    int32_t g=find(ha::NameHash(group));
+    if(g<0){const int32_t gp=find(ha::NameHash(groupParent));if(gp<0)return false;n.push_back(ha::NameHash(group));p.push_back(int16_t(gp));g=int32_t(n.size()-1);}
+    for(const char* k:kids){const int32_t c=find(ha::NameHash(k));if(c<0)return false;p[size_t(c)]=int16_t(g);}
+    return true;
+}
+bool LauncherRig(std::vector<uint64_t>& n,std::vector<int16_t>& p)
+{
+    return Regroup(n,p,"l_wrist_A_mscl_Offset_GRP","l_Wrist_2_JNT",{"l_wrist_A_mscl_JNT"})&&Regroup(n,p,"l_wrist_B_mscl_Offset_GRP","l_Wrist_2_JNT",{"l_wrist_B_mscl_JNT"})&&
+        Regroup(n,p,"l_wrist_C_mscl_Offset_GRP","l_Wrist_2_JNT",{"l_wrist_C_mscl_JNT"})&&
+        Regroup(n,p,"launcher_base","l_Wrist_0_JNT",{})&&Regroup(n,p,"up_wrist_left_plate","l_Wrist_2_JNT",{});
+}
+
 // Everything one body's bundle must do on its own: admission through Load, the rig guard, the hot gate with its negative controls.
 void Suite(Body& S,const Body& O,const fs::path& work)
 {
@@ -283,32 +301,21 @@ void Suite(Body& S,const Body& O,const fs::path& work)
         // arm cyberware layouts (mm/BodyHelperAdmission.hpp kRigLayouts): extra group bones above some owned helpers
         {
             namespace ha=utpp::mm::helperadmission;
-            auto regroup=[](std::vector<uint64_t>& n,std::vector<int16_t>& p,const char* group,const char* groupParent,std::initializer_list<const char*> kids)
-            {
-                auto find=[&](uint64_t h)->int32_t{for(size_t i=0;i<n.size();++i)if(n[i]==h)return int32_t(i);return -1;};
-                int32_t g=find(ha::NameHash(group));
-                if(g<0){const int32_t gp=find(ha::NameHash(groupParent));if(gp<0)return false;n.push_back(ha::NameHash(group));p.push_back(int16_t(gp));g=int32_t(n.size()-1);}
-                for(const char* k:kids){const int32_t c=find(ha::NameHash(k));if(c<0)return false;p[size_t(c)]=int16_t(g);}
-                return true;
-            };
             std::vector<uint64_t> strong(names);std::vector<int16_t> strongParents(S.fx.parents);
-            const bool built=regroup(strong,strongParents,"l_elbow_bend_A_mscl_Offset_GRP","LeftForeArm",{"l_elbow_bend_A_mscl_JNT","l_elbow_bend_B_mscl_JNT"})&&
-                regroup(strong,strongParents,"l_elbow_back_mscl_Offset_GRP","LeftForeArm",{"l_elbow_back_mscl_JNT"})&&
-                regroup(strong,strongParents,"r_elbow_bend_A_mscl_Offset_GRP","RightForeArm",{"r_elbow_bend_A_mscl_JNT","r_elbow_bend_B_mscl_JNT"})&&
-                regroup(strong,strongParents,"r_elbow_back_mscl_Offset_GRP","RightForeArm",{"r_elbow_back_mscl_JNT"});
+            const bool built=Regroup(strong,strongParents,"l_elbow_bend_A_mscl_Offset_GRP","LeftForeArm",{"l_elbow_bend_A_mscl_JNT","l_elbow_bend_B_mscl_JNT"})&&
+                Regroup(strong,strongParents,"l_elbow_back_mscl_Offset_GRP","LeftForeArm",{"l_elbow_back_mscl_JNT"})&&
+                Regroup(strong,strongParents,"r_elbow_bend_A_mscl_Offset_GRP","RightForeArm",{"r_elbow_bend_A_mscl_JNT","r_elbow_bend_B_mscl_JNT"})&&
+                Regroup(strong,strongParents,"r_elbow_back_mscl_Offset_GRP","RightForeArm",{"r_elbow_back_mscl_JNT"});
             check(built,L+"test setup: strong-arms regrouping of the rig");
             accepted(strongParents,strong,"strong-arms rig (six elbow helpers under group bones): arm accepted");
             check(Has(br::Status(),"rig layout strong arms"),L+"status names the rig layout in force (strong arms)");
             std::vector<uint64_t> launcher(names);std::vector<int16_t> launcherParents(S.fx.parents);
-            check(regroup(launcher,launcherParents,"l_wrist_A_mscl_Offset_GRP","l_Wrist_2_JNT",{"l_wrist_A_mscl_JNT"})&&
-                  regroup(launcher,launcherParents,"l_wrist_B_mscl_Offset_GRP","l_Wrist_2_JNT",{"l_wrist_B_mscl_JNT"})&&
-                  regroup(launcher,launcherParents,"l_wrist_C_mscl_Offset_GRP","l_Wrist_2_JNT",{"l_wrist_C_mscl_JNT"})&&
-                  regroup(launcher,launcherParents,"launcher_base","l_Wrist_0_JNT",{})&&regroup(launcher,launcherParents,"up_wrist_left_plate","l_Wrist_2_JNT",{}),
+            check(LauncherRig(launcher,launcherParents),
                   L+"test setup: launcher regrouping of the rig (with two plate bones under the forearm twist helpers)");
             accepted(launcherParents,launcher,"launcher rig (three left wrist helpers under group bones): arm accepted");
             check(Has(br::Status(),"rig layout projectile launcher"),L+"status names the rig layout in force (projectile launcher)");
             std::vector<uint64_t> extra(strong);std::vector<int16_t> extraParents(strongParents);
-            check(regroup(extra,extraParents,"r_wrist_A_mscl_Offset_GRP","r_Wrist_2_JNT",{"r_wrist_A_mscl_JNT"}),L+"test setup: one more regrouped helper");
+            check(Regroup(extra,extraParents,"r_wrist_A_mscl_Offset_GRP","r_Wrist_2_JNT",{"r_wrist_A_mscl_JNT"}),L+"test setup: one more regrouped helper");
             refused(extraParents,extra,"strong-arms rig with one more regrouped helper: arm refused","differ from the approved layouts");
             check(Has(br::Status(),"strong arms")&&Has(br::Status(),"projectile launcher"),L+"refusal status lists the approved layouts of the body");
             accepted(S.fx.parents,names,"base rig after a cyberware rig: arm accepted");
@@ -861,8 +868,9 @@ void ZeroWeightWriters(Body& man,Body& woman,const fs::path& work)
     }
 }
 
-// The woman's helper constants follow the bone lengths in the records (mm/BodyHelperBlend.hpp): the lengths of the player rig take the path
-// without the mesh-length bundle bit for bit, the lengths of her mesh the second bundle, and there is no step in between.
+// Calls with the mark of the body's own lengths (mm/BodyHelperAdmission.hpp OwnLengths): the woman's helper constants follow the bone lengths
+// in the records (mm/BodyHelperBlend.hpp): the lengths of the player rig take the path without the mesh-length bundle bit for bit, the lengths
+// of her mesh the second bundle, and there is no step in between, nor at a pose the mod does not own or a call that can not be served.
 void MeshLengths(Body& man,Body& R,const std::string& meshDir,const fs::path& work)
 {
     namespace cw=mm::corewrite;
@@ -882,7 +890,7 @@ void MeshLengths(Body& man,Body& R,const std::string& meshDir,const fs::path& wo
         return in;
     };
     std::string loadStatus;
-    auto arm=[&](Files m,Files w,Files x,const char* mode="APPLY\n")
+    auto armOnly=[&](Files m,Files w,Files x,const char* mode="APPLY\n")
     {
         g_hot.armed.store(false);Install(work,mode,m,w,x);
         const bool ok=br::Load(work.wstring());loadStatus=br::Status();
@@ -892,9 +900,16 @@ void MeshLengths(Body& man,Body& R,const std::string& meshDir,const fs::path& wo
         g_hot.armed.store(true);g_hot.mmActive.store(true);
         return armed;
     };
-    auto published=[&](const std::vector<float>& in)
+    // ... and one call in first person: nothing of the body is on screen
+    auto arm=[&](Files m,Files w,Files x,const char* mode="APPLY\n")
     {
-        bones=in;cw::Begin();cw::MarkPlayerCall();cw::Mark(cw::kDriver);
+        const bool armed=armOnly(m,w,x,mode);
+        const int64_t now=Publish(R,false,R.bodyType,1.f,-1);cw::Begin();Call(R,bones,R.count,ReceiptAt(now,true),now);
+        return armed;
+    };
+    auto published=[&](const std::vector<float>& in,bool ownLengths=true)
+    {
+        bones=in;cw::Begin();cw::MarkPlayerCall();cw::Mark(cw::kDriver);if(ownLengths)cw::Mark(cw::kBodyLengths);
         const int64_t now=Publish(R,true,R.bodyType,1.f,-1);
         return Call(R,bones,R.count,ReceiptAt(now,true),now);
     };
@@ -928,6 +943,10 @@ void MeshLengths(Body& man,Body& R,const std::string& meshDir,const fs::path& wo
         check(!arm(kNone,mesh,kNone)&&Has(loadStatus,"other bone lengths"),L+"the mesh-length bundle in the woman folder: refused");
         check(!arm(kNone,kNone,mesh)&&!br::Enabled(),L+"the mesh-length bundle alone: nothing loads");
         check(arm(Of(man),kNone,mesh)&&!br::MeshLengthsArmed()&&query()==br::MeshLengths::NoBundle,L+"with the man bundle only: not used");
+        // PROBE loads bundles that are not approved, but never for the mesh's lengths
+        const std::string otherRig=R.binding+"\n",otherMesh=binding+"\n"; // read alike, other bytes
+        arm(kNone,Of(R),{&program,&otherMesh},"PROBE\n");check(Has(loadStatus,"mesh bone lengths is not approved"),L+"PROBE: a mesh-length bundle that is not approved is refused");
+        arm(kNone,{&R.program,&otherRig},mesh,"PROBE\n");check(Has(loadStatus,"woman (not approved)")&&Has(loadStatus,"not the approved one of this body"),L+"PROBE: it does not join a rig-length bundle that is not approved");
     }
     // --- with the bundle
     check(arm(kNone,Of(R),mesh)&&br::MeshLengthsArmed()&&Has(loadStatus,"mesh bone lengths of woman: loaded"),L+"the bundle loads and arms with the woman bundle");
@@ -962,9 +981,9 @@ void MeshLengths(Body& man,Body& R,const std::string& meshDir,const fs::path& wo
     check(arm(Of(man),Of(R),mesh)&&br::MeshLengthsArmed()&&published(meshPose)&&bones==graphMesh&&published(rigPose)&&bones==plainRig,L+"both bodies loaded, armed again: the same records");
     {
         const int64_t now=Publish(R,true,man.bodyType,1.f,-1);bones=meshPose;
-        cw::Begin();check(Call(R,bones,R.count,ReceiptAt(now,true),now),L+"man body on the same records: writes");const auto withMesh=bones;
+        cw::Begin();cw::Mark(cw::kBodyLengths);check(Call(R,bones,R.count,ReceiptAt(now,true),now),L+"man body on the same records: writes");const auto withMesh=bones;
         arm(Of(man),Of(R),kNone);const int64_t later=Publish(R,true,man.bodyType,1.f,-1);bones=meshPose;
-        cw::Begin();check(Call(R,bones,R.count,ReceiptAt(later,true),later)&&bones==withMesh,L+"the man bundle never uses the woman's lengths");
+        cw::Begin();cw::Mark(cw::kBodyLengths);check(Call(R,bones,R.count,ReceiptAt(later,true),later)&&bones==withMesh,L+"the man bundle never uses the woman's lengths");
     }
     check(arm(kNone,Of(R),mesh,"PROBE\n")&&!br::MeshLengthsArmed()&&query()==br::MeshLengths::Off,L+"PROBE: not offered");
     published(meshPose);check(bones==meshPose,L+"PROBE: writes nothing");
@@ -972,6 +991,7 @@ void MeshLengths(Body& man,Body& R,const std::string& meshDir,const fs::path& wo
     // --- the query: ready only after a committed published call, and every reason
     {
         using Q=br::MeshLengths;
+        g_hot.mmActive.store(true);
         check(arm(kNone,Of(R),mesh)&&query()==Q::HelpersNotWritten,L+"query: no call since the arm");
         check(published(rigPose)&&query()==Q::Ready,L+"query: ready after a committed call");
         auto with=[&](auto change,Q want,const char* what)
@@ -1002,46 +1022,358 @@ void MeshLengths(Body& man,Body& R,const std::string& meshDir,const fs::path& wo
         published(rigPose);now=Publish(R,true,R.bodyType,1.f,-1);
         br::Evaluate(R.desc,reinterpret_cast<uint8_t*>(bones.data()),R.count,R.rig+1,ReceiptAt(now,true),now);
         check(query()==Q::Ready,L+"query: a call for another rig changes nothing");
+        // the commit counts only while it is fresh, for this body, and until the next call of the armed rig
+        with([&](S& s,int64_t& now){now+=2*g_maxAge;g_hot.perspectiveWrite.Publish(true,now);s.publishTicks=now;},Q::HelpersNotWritten,"the last commit is too old");
+        const auto after=[&](bool tpp,int bodyType,const std::vector<float>& in)
+        {
+            published(rigPose);const int64_t at=Publish(R,tpp,bodyType,1.f,-1);bones=in;cw::Begin();
+            return Call(R,bones,R.count,ReceiptAt(at,true),at);
+        };
+        check(!after(false,R.bodyType,rigPose)&&query()==Q::HelpersNotWritten,L+"query: the previous call was in first person");
+        check(!after(true,-1,rigPose)&&query()==Q::HelpersNotWritten,L+"query: the previous call had no known body");
+        std::vector<float> jump=rigPose,broken=rigPose;
+        for(uint32_t i=0;i<R.count;++i)
+        {
+            if(R.names[i]==catalog[0])jump[size_t(i)*12]+=2.f;                       // the commit refuses a helper that would move by 2 m
+            if(R.names[i]==mm::integ::CNameHash("LeftForeArm"))broken[size_t(i)*12+4]=std::nanf(""); // the graph can not be built
+        }
+        check(!after(true,R.bodyType,jump)&&bones==jump&&query()==Q::HelpersNotWritten,L+"query: the previous commit was refused");
+        check(!after(true,R.bodyType,broken)&&query()==Q::HelpersNotWritten,L+"query: the previous graph could not be built");
+        check(arm(Of(man),Of(R),mesh),L+"both bodies armed");
+        check(after(true,man.bodyType,rigPose)&&query()==Q::HelpersNotWritten,L+"query: the previous commit was the man's");
+        arm(kNone,Of(R),mesh);
     }
 
-    // --- weight-0 routes: the lengths should be the rig's there. When they are not, the engine's helpers (always for the rig's lengths) are
-    // neither measured nor left in place
+    // --- without the mark the constants are the rig's whatever the records hold: the same records as without the folder, bit for bit
+    size_t hk=R.count;for(size_t i=0;i<R.count;++i)if(R.names[i]==catalog[0])hk=i;
+    // what the engine hands over: helpers for the rig's lengths, one of them 1 cm off the graph, under core bones of either length
+    std::vector<float> rest=plainRig;rest[hk*12]+=0.01f;const std::vector<float> longRest=posed(rest,1);
+    const double engineError=worst(longRest,graphMesh);
+    const uint32_t vt=cw::Bit(cw::kVehicleTransition),own=cw::Bit(cw::kBodyLengths);
+    int64_t t=0;const auto rewind=[&]{LARGE_INTEGER q{};QueryPerformanceCounter(&q);t=q.QuadPart-20*g_hz;};rewind();
+    // one call on a running clock. By default as in the game's own mounted pose: weight 0, motion inactive, the vehicle camera shows the body.
+    struct Opt{bool published=false,vehicle=true,camera=false,snapshot=true;const mm::mappingcycle::Receipt* receipt=nullptr;int body=-2;uint64_t rig=0;int64_t age=0;bool moved=false;};
+    auto zcall=[&](const std::vector<float>& in,uint32_t writers,double seconds,Opt o={})
     {
-        size_t hk=R.count;for(size_t i=0;i<R.count;++i)if(R.names[i]==catalog[0])hk=i;
-        int64_t t=0;{LARGE_INTEGER q{};QueryPerformanceCounter(&q);t=q.QuadPart-10*g_hz;}
-        const uint32_t vt=cw::Bit(cw::kVehicleTransition);
-        auto zcall=[&](const std::vector<float>& in,uint32_t writers,double seconds)
+        t+=int64_t(seconds*double(g_hz));bones=in;cw::Begin();cw::MarkPlayerCall();
+        for(uint32_t w=0;w<cw::kWriterCount;++w)if(writers&(1u<<w))cw::Mark(cw::Writer(w));
+        if(o.published)cw::Mark(cw::kDriver);
+        cw::MarkZeroWindow(o.vehicle&&!o.published);g_hot.mmActive.store(o.published);
+        const bool allows=o.published||o.camera;
+        PublishAt(R,allows,o.body==-2?R.bodyType:o.body,o.published?1.f:0.f,o.snapshot?t-1:t-2*g_maxAge,t);
+        auto receipt=o.receipt?*o.receipt:ReceiptAt(t,true);receipt.startedTicks=receipt.lastTicks?t-20-o.age:0;receipt.lastTicks=receipt.lastTicks?t-10-o.age:0;
+        if(!allows&&receipt.status==mm::mappingcycle::ConsumeStatus::Complete)receipt.status=mm::mappingcycle::ConsumeStatus::Denied;
+        const uint64_t descriptor=g_hot.playerDesc.load();if(o.moved)g_hot.playerDesc.store(descriptor+0x100);
+        const bool ok=br::Evaluate(R.desc,reinterpret_cast<uint8_t*>(bones.data()),R.count,o.rig?o.rig:R.rig,receipt,t);
+        g_hot.playerDesc.store(descriptor);g_hot.mmActive.store(true);return ok;
+    };
+    auto drawn=[&](bool shown=true){return br::QueryDrawnLengths(R.rig,R.bodyType,shown,true,t);};
+    mm::integ::SetKnownBody(R.bodyType);
+    {
+        const std::pair<const std::vector<float>*,uint32_t> calls[]={{&longRest,0u},{&longRest,vt},{&rest,0u},{&longRest,vt},{&longRest,0u},{&longRest,0u},{&rest,vt},{&rest,0u},{&longRest,0u}};
+        std::vector<std::vector<float>> before;std::vector<bool> wrote;
+        for(int with=0;with<2;++with)
         {
-            t+=int64_t(seconds*double(g_hz));bones=in;cw::Begin();cw::MarkPlayerCall();
-            if(writers)cw::Mark(cw::kVehicleTransition);
-            cw::MarkZeroWindow(true);g_hot.mmActive.store(false);PublishAt(R,false,R.bodyType,0.f,t-1,t);
-            auto receipt=ReceiptAt(t,true);receipt.status=mm::mappingcycle::ConsumeStatus::Denied;
-            const bool ok=Call(R,bones,R.count,receipt,t);g_hot.mmActive.store(true);return ok;
-        };
-        // what the engine hands over: helpers for the rig's lengths, one of them 1 cm off the graph, under core bones of either length
-        std::vector<float> rest=plainRig;rest[hk*12]+=0.01f;const std::vector<float> longRest=posed(rest,1);
-        const double engineError=worst(longRest,graphMesh);
-        auto fresh=[&]{arm(kNone,Of(R),mesh);};
-        fresh();check(zcall(longRest,0,.1)&&bones==graphMesh,L+"weight 0, no writer, no reference: the graph of the lengths is written");
-        fresh();check(zcall(longRest,vt,.1)&&bones==graphMesh,L+"weight-0 writer, no reference: the graph of the lengths is written");
-        check(zcall(rest,0,.1),L+"back at the rig's lengths: fades from the graph");
-        {
-            const double dev=Dist(&bones[hk*12],&plainRig[hk*12]);
-            check(std::fabs(dev-0.01*0.1/double(mm::helpercarry::kFadeSeconds))<3e-4,L+"the fade starts at the graph that was shown");
+            rewind();check(arm(kNone,Of(R),with?mesh:kNone),L+"arm");
+            check(published(meshPose,false)&&bones==plainMesh,L+"a published call without the mark: the constants of the rig's lengths");
+            check(published(halfPose,false),L+"writes");size_t n=0;bool same=true;
+            const auto next=[&](bool ok){if(!with){before.push_back(bones);wrote.push_back(ok);}else{same=same&&bones==before[n]&&ok==wrote[n];}++n;};
+            next(true);for(const auto& c:calls)next(zcall(*c.first,c.second,.1));next(zcall(longRest,0,.5));
+            check(same,L+"weight-0 calls without the mark on either length: the records without the folder, bit for bit");
         }
-        check(zcall(rest,0,.5)&&bones==rest,L+"after the fade: the engine's records stay");
-        for(const uint32_t writers:{vt,0u})
-        {
-            check(zcall(rest,0,.5)&&bones==rest,L+"reference call at the rig's lengths: measured only");
-            check(zcall(longRest,writers,.1),L+"mesh lengths at weight 0 with a reference: writes");
-            std::vector<float> other=bones;std::memcpy(&other[hk*12],&graphMesh[hk*12],48);
-            const double kept=Dist(&bones[hk*12],&graphMesh[hk*12]),rest0=worst(other,graphMesh);
-            std::printf("%sweight 0 with the mesh's lengths: engine %.2f cm off, written %.4f cm off, the measured 1 cm kept as %.3f cm\n",L.c_str(),100*engineError,100*rest0,100*kept);
-            check(engineError>0.005&&rest0<1e-4&&std::fabs(kept-0.01)<2e-4,L+"the graph of the lengths with the deviation shown before, not the engine's error");
-            check(zcall(rest,0,.1)&&std::fabs(Dist(&bones[hk*12],&plainRig[hk*12])-0.01)<2e-4,L+"back at the rig's lengths: no jump");
-        }
-        check(query()==br::MeshLengths::HelpersNotWritten,L+"query: a weight-0 call is no published commit");
+        check(before.back()==longRest&&before[1]!=graphMesh,L+"test setup: the last of these calls leaves the engine's records");
     }
+    // --- with the mark, on poses the mod does not own
+    check(engineError>0.02,L+"test setup: the engine's helpers are more than 2 cm off on the mesh's lengths");
+    const double frame=1./60,fade=double(mm::helpercarry::kFadeSeconds);
+    const double limit=0.003; // m, a helper relative to its parent between two calls
+    using Q=br::MeshLengths;
+    static_assert(br::kWriterRows==9&&std::string_view(cw::kWriterNames[cw::kBodyLengths])=="lengths","the mark has a coverage row of its own");
+    auto fresh=[&]{rewind();arm(kNone,Of(R),mesh);};
+    {
+        fresh();check(drawn()==Q::HelpersNotWritten,L+"drawn lengths: no call since the arm");
+        check(!zcall(longRest,vt,.1)&&drawn()==Q::HelpersNotWritten&&!zcall(longRest,vt,.1),L+"a weight-0 call without the mark does not open the answer");
+        fresh();check(zcall(longRest,own,.1)&&bones==graphMesh,L+"nothing was on screen before: the graph of the lengths at once");
+        fresh();check(zcall(rest,own,.1)&&bones==plainRig&&drawn()==Q::Ready,L+"one asking call at the rig's lengths: ready");
+        check(query()==Q::Ready,L+"the call with the mark also counts for a published pose");
+        fresh();check(zcall(rest,own,.1,{.snapshot=false})&&drawn()==Q::Ready,L+"a stale pose snapshot of the known body: written, ready");
+        check(zcall(rest,own,.1,{.vehicle=false,.camera=true})&&drawn(false)==Q::Ready,L+"on foot by the camera's permission");
+        check(zcall(rest,own,.1,{.published=true})&&drawn()==Q::Ready,L+"a published pose");
+        fresh();check(zcall(rest,own,.1),L+"writes");
+        check(!zcall(rest,own,.1,{.vehicle=false})&&bones==rest&&drawn()==Q::HelpersNotWritten,L+"no permission to write the third-person pose: nothing written");
+        check(drawn(false)==Q::Perspective,L+"drawn lengths: first person");
+        check(zcall(longRest,own,.1)&&bones==graphMesh,L+"back in third person: the graph at once");
+    }
+    for(const int body:{int(kBodyMan),-1})
+    {
+        mm::integ::SetKnownBody(R.bodyType);fresh();check(zcall(rest,own,.1),L+"writes");mm::integ::SetKnownBody(body);
+        check(!zcall(rest,own,.1)&&bones==rest&&drawn()==Q::HelpersNotWritten,L+"the known body is not hers: nothing written, whatever the snapshot says");
+        check(br::QueryDrawnLengths(R.rig,body,true,true,t)==Q::Body,L+"drawn lengths: a body without the bundle");
+    }
+    mm::integ::SetKnownBody(R.bodyType);
+    {
+        fresh();check(zcall(rest,own,.1),L+"writes");
+        check(!zcall(rest,own,.1,{.rig=R.rig+1})&&bones==rest&&drawn()==Q::Ready,L+"a call for another rig: nothing written, nothing changed");
+        check(br::QueryDrawnLengths(R.rig+1,R.bodyType,true,true,t)==Q::NotArmed,L+"drawn lengths: another rig");
+        t+=2*g_maxAge;check(drawn()==Q::HelpersNotWritten,L+"drawn lengths: the last commit is too old");t-=2*g_maxAge;
+        ragdoll::g_episode.Begin(0.0);ragdoll::g_episode.Tick(true,0.1);check(drawn()==Q::Ragdoll,L+"drawn lengths: ragdoll");
+        check(!zcall(rest,own,.1)&&bones==rest,L+"ragdoll: nothing written");ragdoll::g_episode.Abort(5.0);
+        g_hot.fault.store(true);check(drawn()==Q::Off,L+"drawn lengths: fault");g_hot.fault.store(false);
+        br::SetZeroWriterRecompute(false);
+        check(!zcall(rest,own,.1)&&bones==rest&&drawn()==Q::HelpersNotWritten,L+"weight-0 recompute switched off: refused with the mark too");
+        br::SetZeroWriterRecompute(true);
+        arm(Of(man),Of(R),kNone);check(drawn()==Q::NoBundle&&br::QueryDrawnLengths(R.rig,R.bodyType,true,false,t)==Q::HelpersNotWritten,L+"drawn lengths: the second bundle only where it is needed");
+        mm::integ::SetKnownBody(kBodyMan);
+        check(zcall(rest,own,.1,{.body=kBodyMan})&&br::QueryDrawnLengths(R.rig,kBodyMan,true,false,t)==Q::Ready&&br::QueryDrawnLengths(R.rig,R.bodyType,true,false,t)==Q::HelpersNotWritten,
+              L+"drawn lengths: the man with his only bundle, and not the woman after his call");
+        mm::integ::SetKnownBody(R.bodyType);
+    }
+    // --- coming from the engine's helpers, and giving a deviation up
+    auto step=[&](std::vector<float>& last,double& most){most=std::fmax(most,worst(bones,last));last=bones;};
+    for(const bool foot:{false,true})
+    {
+        const Opt o{.published=foot};
+        fresh();check(zcall(longRest,0,.1)&&bones==longRest,L+"a call without the mark leaves the engine's records");
+        std::vector<float> last=bones;double most=0;bool wrote=true;int calls=0;
+        while(bones!=graphMesh&&calls<60){wrote=zcall(longRest,own,frame,o)&&wrote;step(last,most);++calls;}
+        std::printf("%sfrom the engine's helpers (%.2f cm off) to the graph: %d calls at 60 per second, largest step %.3f cm\n",L.c_str(),100*engineError,calls,100*most);
+        check(wrote&&most<limit&&std::abs(calls-int(fade/frame))<=2,L+"from the engine's helpers to the graph of the lengths in the fade time, no step");
+        check(zcall(longRest,own,frame,o)&&bones==graphMesh,L+"and it stays there");
+        // back to calls without the mark at weight 0: the engine's records again, no step
+        most=0;calls=0;last=plainRig;check(zcall(rest,own,.1,o),L+"writes");last=bones;
+        do{zcall(rest,0,frame);step(last,most);++calls;}while(bones!=rest&&calls<60);
+        check(bones==rest&&most<limit,L+"the mark goes away at the rig's lengths: fades to the engine's records");
+    }
+    // --- the lower level of detail: a cycle without the helpers below the hands (both bundles: the catalog has them)
+    {
+        const auto armBoth=[&]{rewind();arm(Of(man),Of(R),mesh);};armBoth();
+        const auto names=br::RequiredCatalog();
+        std::vector<bool> hand(names.size());size_t hands=0;
+        for(size_t i=0;i<names.size();++i)
+        {
+            const auto at=std::find(R.names.begin(),R.names.end(),names[i])-R.names.begin();
+            for(int p=R.fx.parents[size_t(at)];p>=0;p=R.fx.parents[size_t(p)])
+                if(R.names[size_t(p)]==mm::integ::CNameHash("LeftHand")||R.names[size_t(p)]==mm::integ::CNameHash("RightHand")){hand[i]=true;++hands;break;}
+        }
+        check(hands==28&&names.size()==106,L+"test setup: 28 of the 106 helpers are below a hand");
+        // written / still native, one by one
+        const auto cycle=[&](auto written,auto copied)
+        {
+            mm::mappingcycle::Receipt r=ReceiptAt(t,true);r.covered=r.equal=0;
+            for(size_t i=0;i<names.size();++i)
+            {
+                if(written(i)){r.written[i/64]|=uint64_t{1}<<(i%64);++r.covered;}
+                if(written(i)&&copied(i)){r.copied[i/64]|=uint64_t{1}<<(i%64);++r.equal;}
+            }
+            r.complete=r.covered==r.required&&r.equal==r.required;
+            if(!r.complete)r.status=mm::mappingcycle::ConsumeStatus::Incomplete;
+            return r;
+        };
+        const auto yes=[](size_t){return true;};
+        const auto low=cycle([&](size_t i){return !hand[i];},yes);
+        const auto denied=[&]{auto r=low;r.status=mm::mappingcycle::ConsumeStatus::Denied;return r;}();
+        const size_t arm0=size_t(std::find(hand.begin(),hand.end(),false)-hand.begin()),hand0=size_t(std::find(hand.begin(),hand.end(),true)-hand.begin());
+        const auto lacksOne=cycle([&](size_t i){return !hand[i]&&i!=arm0;},yes);
+        const auto otherArm=cycle(yes,[&](size_t i){return i!=arm0;}),otherHand=cycle(yes,[&](size_t i){return i!=hand0;});
+        for(const auto* r:{&low,&denied,&otherHand})
+            for(const bool foot:{false,true})
+            {
+                if(foot&&r==&denied)continue;
+                armBoth();check(zcall(longRest,own,.1,{.published=foot,.receipt=r})&&bones==graphMesh&&drawn()==Q::Ready,L+"a cycle that serves her helpers: written with the mark");
+                armBoth();check(!zcall(longRest,vt,.1,{.published=foot,.receipt=r})&&bones==longRest,L+"the same cycle without the mark: refused as before");
+            }
+        for(const auto* r:{&lacksOne,&otherArm})
+        {
+            armBoth();check(!zcall(longRest,own,.1,{.receipt=r})&&bones==longRest&&drawn()==Q::HelpersNotWritten,L+"a helper above the hands is missing or changed: not served");
+        }
+        armBoth();check(!zcall(longRest,own,.1,{.vehicle=false,.camera=true,.receipt=&denied})&&bones==longRest,L+"a denied receipt away from the vehicle camera: refused");
+        mm::integ::SetKnownBody(kBodyMan);
+        armBoth();check(zcall(rest,own,.1,{.receipt=&low,.body=kBodyMan}),L+"the man's helpers: the cycle without the hands serves him");
+        armBoth();check(!zcall(rest,own,.1,{.receipt=&otherHand,.body=kBodyMan})&&bones==rest,L+"the man's helpers: one below a hand was written with something else: refused");
+        mm::integ::SetKnownBody(R.bodyType);
+    }
+    // --- calls whose receipt does not serve her: led to the engine's records, back from them, no step
+    for(const bool foot:{false,true})
+    {
+        mm::mappingcycle::Receipt none;none.required=g_required;
+        fresh();check(zcall(longRest,own,frame,{.published=foot})&&bones==graphMesh,L+"writes");
+        std::vector<float> last=bones;double most=0;int until=0;bool answers=true;
+        for(int i=1;i<=40;++i)
+        {
+            const bool ok=zcall(longRest,own,frame,{.published=foot,.receipt=&none});step(last,most);
+            if(ok)until=i;else check(bones==longRest,L+"refused: the engine's records stay");
+            if(i<=5)check(bones==graphMesh,L+"the first 0.1 s without a receipt change nothing");
+            answers=answers&&drawn()==Q::HelpersNotWritten;
+        }
+        std::printf("%sno receipt for 40 calls: written %d calls, largest step %.3f cm\n",L.c_str(),until,100*most);
+        check(std::abs(until-int((.1+fade)/frame))<=2&&most<limit,L+"no receipt: led to the engine's records in the fade time, no step");
+        // the engine's own helper jumps while hers is refused: the way back starts where the helper was shown, not where it is now
+        std::vector<float> other=longRest;other[hk*12]+=.015f;zcall(other,own,frame,{.published=foot});
+        std::vector<float> back=bones;check(std::fabs(back[hk*12]-last[hk*12])<limit,L+"back from the engine's records: from the place shown before, no step");
+        for(int i=0;i<12;++i)zcall(longRest,own,frame,{.published=foot,.receipt=&none});
+        last=bones;
+        check(answers,L+"no receipt: the answer is not ready from the first call on");
+        int calls=0;while(bones!=graphMesh&&calls<60){zcall(longRest,own,frame,{.published=foot});step(last,most);answers=answers&&drawn()==Q::Ready;++calls;}
+        check(answers&&most<limit&&std::abs(calls-int(fade/frame))<=2,L+"the receipt is back: ready at once, back to the graph in the fade time, no step");
+        // one call without a receipt between served ones
+        check(zcall(longRest,own,frame,{.published=foot,.receipt=&none})&&bones==graphMesh&&drawn()==Q::HelpersNotWritten,L+"a single call without a receipt: the graph is shown, the answer is not ready");
+        check(zcall(longRest,own,frame,{.published=foot})&&bones==graphMesh&&drawn()==Q::Ready,L+"and the next served call: ready");
+    }
+    // --- a refused commit shows the engine's record for that call only
+    {
+        fresh();check(zcall(longRest,own,.1)&&bones==graphMesh,L+"writes");
+        std::vector<float> jump=longRest;jump[hk*12]+=2.f;
+        check(!zcall(jump,own,frame)&&bones==jump&&drawn()==Q::HelpersNotWritten,L+"with the mark: a helper that would move by 2 m is refused");
+        std::vector<float> last=longRest;double most=0;int calls=0;
+        while(bones!=graphMesh&&calls<60){zcall(longRest,own,frame);step(last,most);++calls;}
+        check(most<limit&&std::abs(calls-int(fade/frame))<=2,L+"the way back starts at the engine's helpers of the refused call: the graph after the fade time, no step");
+    }
+    // --- what is on screen decides where the next call with the mark starts
+    {
+        namespace mc=mm::mappingcycle;
+        const auto stepFrom=[&](const std::vector<float>& shown,const std::vector<float>& in,double seconds,Opt o={}){std::vector<float> last=shown;double most=0;const bool ok=zcall(in,own,seconds,o);step(last,most);return ok?most:1.0;};
+        const auto startsThere=[&](double m,const char* what){char text[200];std::snprintf(text,sizeof text,"%sthe next call with the mark starts at the engine's helpers after %s (step %.2f cm)",L.c_str(),what,100*m);check(m<limit,text);};
+        mc::Receipt none;none.required=g_required;
+        std::vector<float> broken=longRest,jump=rest;jump[hk*12]+=2.f;
+        for(uint32_t i=0;i<R.count;++i)if(R.names[i]==mm::integ::CNameHash("LeftForeArm"))broken[size_t(i)*12+4]=std::nanf("");
+        // arming: the calls before it were the engine's
+        const auto armUnseen=[&]{armOnly(kNone,Of(R),mesh);}; // nobody has seen a call since
+        rewind();armUnseen();startsThere(stepFrom(longRest,longRest,1),"an arm");
+        const auto graph=[&]{for(int i=0;i<30;++i)zcall(longRest,own,frame);check(bones==graphMesh,L+"test setup: the graph is shown");};
+        graph();armUnseen();startsThere(stepFrom(longRest,longRest,.2),"an arm a while after the last call");
+        zcall(rest,0,frame,{.vehicle=false});armUnseen();startsThere(stepFrom(longRest,longRest,.2),"an arm a while after a first-person call");
+        graph();armUnseen();check(zcall(longRest,own,frame)&&bones==graphMesh,L+"armed again between two calls: the graph stays");
+        // the player's own call from a new descriptor, before the next arm
+        for(const int n:{1,12})
+        {
+            fresh();zcall(longRest,own,.1);check(bones==graphMesh&&drawn()==Q::Ready,L+"writes, ready");bool refused=true;
+            for(int i=0;i<n;++i)refused=refused&&!zcall(longRest,own,frame,{.moved=true})&&bones==longRest&&drawn()==Q::HelpersNotWritten;
+            check(refused,L+"the player's descriptor has moved: nothing written, and the answer says so from the first call on");
+            startsThere(stepFrom(longRest,longRest,frame),"calls from a moved descriptor");
+        }
+        fresh();zcall(longRest,own,.1);br::NoteNotEvaluated(cw::kPlayerCall);startsThere(stepFrom(longRest,longRest,frame),"a call that did not reach the recompute");
+        fresh();zcall(longRest,vt,frame);startsThere(stepFrom(longRest,longRest,frame),"a weight-0 writer's call without a reference");
+        fresh();zcall(longRest,own,.1);zcall(broken,own,frame);startsThere(stepFrom(longRest,longRest,frame),"a graph that could not be built");
+        fresh();zcall(longRest,own,.1);zcall(longRest,0,frame,{.published=true,.receipt=&none});startsThere(stepFrom(longRest,longRest,frame),"a refused call without the mark");
+        fresh();zcall(rest,own,.1);zcall(jump,0,frame);startsThere(stepFrom(rest,rest,frame),"a refused call of the fade back");
+        fresh();zcall(rest,own,.1);zcall(jump,0,frame,{.published=true});startsThere(stepFrom(rest,rest,frame),"a refused commit without the mark");
+        fresh();zcall(longRest,own,.1);zcall(rest,own,frame,{.rig=R.rig+1});check(zcall(longRest,own,frame)&&bones==graphMesh,L+"a call for another rig does not change what is on screen");
+        // the mark goes away, or comes back, while a fade is on its way
+        const auto engine=[&]{fresh();zcall(rest,0,.1);};
+        engine();for(int i=0;i<6;++i)zcall(rest,own,frame);
+        {std::vector<float> last=bones;double most=0;zcall(rest,0,frame);step(last,most);check(most<limit,L+"the mark goes away on the way to the graph: no step");}
+        fresh();for(int i=0;i<30;++i)zcall(rest,own,frame);zcall(rest,0,.2);
+        {const std::vector<float> last=bones;check(stepFrom(last,rest,frame)<limit,L+"the mark comes back during the fade to the engine's helpers: no step");}
+        for(int i=0;i<30;++i)zcall(rest,own,frame);zcall(rest,0,.5);zcall(rest,vt,frame);
+        {const std::vector<float> last=bones;check(stepFrom(last,rest,frame)<limit,L+"the mark comes after a weight-0 writer's call: no step");}
+        engine();zcall(rest,own,frame);for(int i=0;i<28;++i)zcall(rest,own,frame,{.receipt=&none});zcall(rest,0,frame,{.published=true});
+        {const std::vector<float> last=bones;check(stepFrom(last,rest,frame,{.receipt=&none})<limit,L+"no receipt after a published call: a whole fade, no step");}
+        // the same with the weight-0 recompute switched off: a published call shows the graph there too
+        engine();br::SetZeroWriterRecompute(false);
+        for(int i=0;i<3;++i)zcall(rest,own,frame,{.published=true});
+        for(int i=0;i<3;++i)zcall(rest,0,frame,{.published=true});
+        {const std::vector<float> last=bones;check(last==plainRig&&stepFrom(last,rest,frame,{.published=true})<limit,L+"the mark comes back with the weight-0 recompute switched off: no step");}
+        br::SetZeroWriterRecompute(true);
+        fresh();zcall(rest,own,.1);zcall(jump,own,frame);zcall(rest,own,frame,{.receipt=&none});
+        check(zcall(rest,0,frame)&&bones==rest,L+"the mark goes away while the engine's helpers are on screen: they stay");
+        // counted: commit when served, fade while kept or led away, receipt after that
+        const auto row=[](br::Outcome o){return br::ReadCoverage().byWriter[cw::kBodyLengths][size_t(o)];};
+        fresh();const auto commits=row(br::Outcome::Committed),fading=row(br::Outcome::Fade),refusals=row(br::Outcome::Receipt);
+        zcall(longRest,own,frame);for(int i=0;i<40;++i)zcall(longRest,own,frame,{.receipt=&none});
+        const auto fades=row(br::Outcome::Fade)-fading,refused=row(br::Outcome::Receipt)-refusals;
+        check(row(br::Outcome::Committed)==commits+1&&fades>=28&&fades<=32&&fades+refused==40,L+"coverage: one commit, the unserved calls as fade, then as receipt");
+        // a receipt of another moment or another catalog does not serve
+        auto otherCatalog=ReceiptAt(t,true);--otherCatalog.required;
+        fresh();check(!zcall(longRest,own,frame,{.age=2*g_maxAge})&&bones==longRest,L+"an old receipt does not serve");
+        fresh();zcall(longRest,own,.1);check(zcall(longRest,own,frame,{.age=2*g_maxAge})&&bones==graphMesh&&drawn()==Q::HelpersNotWritten,L+"an old receipt after a served call: kept for a moment like no receipt");
+        fresh();check(!zcall(longRest,own,frame,{.receipt=&otherCatalog})&&bones==longRest,L+"a receipt for another catalog does not serve");
+        fresh();t+=10*g_hz;check(!zcall(longRest,own,frame,{.age=g_maxAge-5*g_hz})&&bones==longRest,L+"a receipt that is too old at the commit: refused");
+        // a deviation measured too long ago, or for the other body, is not used
+        fresh();{LARGE_INTEGER q{};QueryPerformanceCounter(&q);t=q.QuadPart-g_maxAge-5*g_hz;zcall(rest,0,0);t=q.QuadPart-g_hz;check(!zcall(rest,vt,0)&&bones==rest,L+"an old deviation is not carried");}
+        check(man.owned!=R.owned,L+"the bundles of the two bodies differ in the number of helpers: a deviation of one never fits the other");
+        rewind();arm(Of(man),Of(R),mesh);zcall(rest,0,.1);zcall(rest,own,frame);
+        mm::integ::SetKnownBody(kBodyMan);check(zcall(rest,own,frame,{.body=kBodyMan}),L+"writes");const std::vector<float> afterHer=bones;
+        rewind();arm(Of(man),Of(R),mesh);zcall(rest,own,frame);
+        check(zcall(rest,own,frame,{.body=kBodyMan})&&bones==afterHer,L+"her deviation is not used for him");mm::integ::SetKnownBody(R.bodyType);
+        // the answers
+        fresh();zcall(rest,own,.1);g_hot.armed.store(false);check(drawn()==Q::NotArmed,L+"drawn lengths: disarmed");g_hot.armed.store(true);
+        arm(kNone,Of(R),mesh,"PROBE\n");check(drawn()==Q::Off,L+"drawn lengths: PROBE");zcall(rest,0,.1);
+        check(!zcall(rest,own,.1,{.receipt=&none})&&bones==rest,L+"PROBE with the mark and no receipt: refused");
+        // a catalog longer than the list of a receipt: only a complete cycle serves
+        {
+            g_hot.armed.store(false);Install(work,"APPLY\n",kNone,Of(R),mesh);br::Load(work.wstring());
+            std::vector<uint64_t> longer;for(const uint64_t h:R.names)if(longer.size()<200&&std::find(catalog.begin(),catalog.end(),h)==catalog.end())longer.push_back(h);
+            longer.insert(longer.end(),catalog.begin(),catalog.end());bones=R.original;rewind();
+            check(br::PrepareArm(R.rig,R.fx.parents,R.names,longer),L+"test setup: a catalog of more than 256 bones");g_required=uint32_t(longer.size());g_hot.armed.store(true);
+            auto part=ReceiptAt(t,true);part.complete=false;part.status=mc::ConsumeStatus::Incomplete;part.written.fill(~uint64_t{0});part.copied=part.written;part.equal=part.covered=g_required-1;
+            check(!zcall(rest,own,.1,{.receipt=&part})&&bones==rest,L+"a helper the receipt can not name: not served");
+        }
+    }
+    // --- the arms and the trunk have a share each: the game's exit clip has the rig's clavicles under arms of the mesh's lengths
+    {
+        namespace bf=mm::bodyfigure;
+        const auto with=[&](std::vector<float> in,const std::vector<float>& from,std::initializer_list<const char*> names)
+        { for(const char* n:names)for(uint32_t i=0;i<R.count;++i)if(R.names[i]==mm::integ::CNameHash(n))std::copy_n(&from[size_t(i)*12],3,&in[size_t(i)*12]);return in; };
+        const auto clavicles=[&](std::vector<float> in,double longerBy)
+        {
+            for(const char* n:{"LeftArm","RightArm"})for(uint32_t i=0;i<R.count;++i)if(R.names[i]==mm::integ::CNameHash(n))
+            {float* a=&in[size_t(i)*12];const double l=std::sqrt(double(a[0])*a[0]+double(a[1])*a[1]+double(a[2])*a[2]);for(int k=0;k<3;++k)a[k]=float(a[k]*(1+longerBy/l));}
+            return in;
+        };
+        const auto marked=[&](const std::vector<float>& in){check(published(in),L+"writes");return bones;};
+        const auto unmarked=[&](const std::vector<float>& in){check(published(in,false),L+"writes");return bones;};
+        // largest distance of the helpers of a group, by the bone they hang on
+        const auto apart=[&](const std::vector<float>& a,const std::vector<float>& b,std::initializer_list<const char*> parents)
+        {
+            double m=0;for(uint32_t i=0;i<R.count;++i)for(const char* p:parents)
+                if(R.fx.parents[i]>=0&&R.names[size_t(R.fx.parents[i])]==mm::integ::CNameHash(p))m=std::fmax(m,Dist(&a[size_t(i)*12],&b[size_t(i)*12]));
+            return m;
+        };
+        const auto chest={"Spine3","LeftShoulder","RightShoulder"},below={"LeftForeArm","RightForeArm"};
+        arm(kNone,Of(R),mesh);
+        const std::vector<float> exitClip=with(rigPose,meshPose,{"LeftForeArm","RightForeArm","LeftHand","RightHand"});
+        const auto shown=marked(exitClip),byRig=unmarked(exitClip);
+        std::printf("%sarms at the mesh's lengths under a trunk of the rig: trunk helpers %.1e m from the first bundle, forearm helpers %.1e m from the second (the bundles there: %.2f and %.2f cm apart)\n",L.c_str(),
+                    apart(shown,byRig,chest),apart(shown,graphMesh,below),100*apart(graphMesh,plainMesh,chest),100*apart(byRig,graphMesh,below));
+        check(apart(shown,byRig,chest)<2e-5&&apart(graphMesh,plainMesh,chest)>.005,L+"the trunk's helpers follow the clavicles");
+        check(apart(shown,graphMesh,below)<2e-5&&apart(byRig,graphMesh,below)>.005,L+"the forearm's helpers follow the arms");
+        const std::vector<float> narrow=clavicles(rigPose,-.015);
+        check(marked(narrow)==unmarked(narrow),L+"clavicles that are only narrower: the constants of the rig's lengths, bit for bit");
+        // the shoulder slider lengthens her clavicles without a step back to the rig's constants
+        const auto stage=[&](float trunk,float cm,int body){bf::Shares s;s.arm=1;s.trunk=trunk;s.shoulderCm=cm;s.body=body;bf::g_shares.Publish(s);bf::g_active.store(true);};
+        const std::vector<float> wide=clavicles(meshPose,.04/2/.91);
+        const auto plain=marked(wide);
+        stage(1,5,0);const auto whole=marked(wide); // further than the clavicles are: the whole of the mesh's constants
+        stage(1,4,0);const auto four=marked(wide);
+        std::printf("%sclavicles 2.2 cm longer by the slider: helpers up to %.2f cm apart with and without its part\n",L.c_str(),100*worst(four,plain));
+        check(four==whole&&worst(four,plain)>.003,L+"the shoulder slider at +4 cm: her own constants");
+        check(unmarked(wide)!=four&&marked(meshPose)==graphMesh,L+"and nothing else changes with it");
+        stage(1,4,1);check(marked(wide)==plain,L+"the slider of the other body is not taken off");
+        stage(1,4,0);bf::g_active.store(false);check(marked(wide)==plain,L+"nor one that is not at work");
+        // the trunk alone (arms that need the rig's lengths)
+        const std::vector<float> trunkOnly=with(meshPose,rigPose,{"LeftForeArm","RightForeArm","LeftHand","RightHand"});
+        check(marked(trunkOnly)==unmarked(trunkOnly),L+"the clavicles alone say nothing without the stage that sets the lengths");
+        stage(1,0,0);const auto alone=marked(trunkOnly);check(apart(alone,unmarked(trunkOnly),chest)>.005&&apart(alone,unmarked(trunkOnly),below)<2e-5,L+"with it the trunk has her constants and the arms the rig's");
+        bf::g_active.store(false);bf::g_shares.Publish({});
+    }
+    // --- a rig that leaves helpers to the engine keeps the rig's lengths; the flag for the other stages
+    {
+        auto& flag=mm::bodyfigure::g_meshReady;
+        check(arm(kNone,Of(R),mesh)&&flag.load(),L+"flag: set by the arm");
+        g_hot.armed.store(false);br::OnDisarmed();check(!flag.load(),L+"flag: cleared when the rig is given up");
+        std::vector<uint64_t> launcher(R.names);std::vector<int16_t> parents(R.fx.parents);
+        check(LauncherRig(launcher,parents),L+"test setup: launcher rig");
+        check(br::PrepareArm(R.rig,R.fx.parents,R.names,catalog)&&flag.load(),L+"flag: set again");
+        check(br::PrepareArm(R.rig,parents,launcher,catalog)&&!br::MeshLengthsArmed()&&!flag.load(),L+"launcher rig: armed, her own lengths are not offered");
+        g_hot.armed.store(true);check(drawn()==Q::NoBundle&&query()==Q::NoBundle,L+"launcher rig: the answers say so");
+        check(arm(kNone,Of(R),mesh)&&flag.load(),L+"flag: set by the base rig");
+        g_hot.armed.store(false);check(!br::PrepareArm(R.rig,{R.fx.parents.data(),294},{R.names.data(),294},catalog)&&!flag.load(),L+"flag: cleared by a refused arm");
+        check(arm(kNone,Of(R),kNone)&&!flag.load(),L+"flag: not set without the bundle");
+        check(arm(kNone,Of(R),mesh)&&flag.load(),L+"flag: set");br::Disable();check(!flag.load(),L+"flag: cleared by Disable");
+        check(arm(kNone,Of(R),mesh)&&flag.load(),L+"flag: set");g_hot.armed.store(false);
+        Install(work,"OFF\n",kNone,Of(R),mesh);check(br::Load(work.wstring())&&!flag.load(),L+"flag: cleared by a new load");
+    }
+    mm::integ::SetKnownBody(-1);
     bones=R.original;g_hot.armed.store(false);
 }
 } // namespace

@@ -260,6 +260,23 @@ int main()
         g=a::GateInputs{};g.mmActive=false;
         check(a::Gate(g)==a::Reject::Gate,"published path with motion inactive: gate (unchanged)");
         // the snapshot: weight 0 is fine only on a zero route
+        // calls with the mark of the body's own lengths: their receipt is judged helper by helper for the body
+        namespace mc=utpp::mm::mappingcycle;
+        check(a::OwnLengths(cw::Bit(cw::kBodyLengths)|cw::Bit(cw::kDriver))&&!a::OwnLengths(cw::Bit(cw::kDriver)|cw::Bit(cw::kRigLength)|cw::kZeroWindow),"only the length stage's bit is the mark");
+        mc::HelperBits owned{},below{};owned[0]=0b0111;owned[3]=uint64_t{1}<<63;below[0]=0b0100;below[3]=0; // helper 2 hangs below a hand, helper 3 belongs to nobody
+        mc::Receipt all;all.written=owned;all.copied=owned;
+        check(a::ReceiptServes(all,owned,below),"receipt: every helper of the body is a native copy");
+        auto low=all;low.written[0]=low.copied[0]=0b0011;
+        check(a::ReceiptServes(low,owned,below),"receipt: one below a hand was left out");
+        auto changed=all;changed.copied[0]=0b0011;
+        check(!a::ReceiptServes(changed,owned,below),"receipt: one below a hand was written with something else");
+        auto missing=all;missing.written[0]=missing.copied[0]=0b0101;
+        check(!a::ReceiptServes(missing,owned,below),"receipt: one above the hands was left out");
+        auto other=all;other.copied[3]=0;
+        check(!a::ReceiptServes(other,owned,below),"receipt: the last listed helper was written with something else");
+        auto foreign=all;foreign.written[0]|=0b1000;
+        check(a::ReceiptServes(foreign,owned,below),"receipt: helpers of the other body do not count");
+        check(!a::ReceiptServes(mc::Receipt{},owned,below),"receipt: an empty cycle");
         check(!a::SnapshotUsable(a::Route::Published,true,true,0.0f,true)&&a::SnapshotUsable(a::Route::Published,true,true,1.0f,true),
               "published path needs a positive weight");
         check(a::SnapshotUsable(a::Route::ZeroWritten,true,true,0.0f,true)&&a::SnapshotUsable(a::Route::ZeroReference,true,true,0.0f,true),

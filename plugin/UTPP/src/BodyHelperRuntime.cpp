@@ -12,6 +12,7 @@
 #include "EarlyPoseRuntime.hpp"
 #include "State.hpp"
 #include "ragdoll/RagdollEpisode.hpp"
+#include "mm/BodyFigure.hpp"
 #include "mm/BodyDeformerProgramFile.hpp"
 #include "mm/BodyHelperBindingFile.hpp"
 #include "mm/BodyHelperAdmission.hpp"
@@ -47,9 +48,9 @@ struct LengthPair
     std::shared_ptr<const Bundle> mesh;
     mm::helperblend::Plan plan;
     mm::helperblend::Lengths lengths;
-    std::array<uint32_t,mm::helperblend::kWeightBones> nodes{}; // program node of each weight bone
+    std::array<uint32_t,mm::helperblend::kLengthBones> nodes{}; // program node of each length bone
     std::unique_ptr<mm::deformoffline::Program> mixed;
-    float mixedShare=-1.0f;                                     // share `mixed` was made for (-1 = none)
+    mm::helperblend::Share mixedShare{-1.0f,-1.0f};             // shares `mixed` was made for (-1 = none)
     std::atomic_flag busy=ATOMIC_FLAG_INIT;
 };
 struct Bundle
@@ -72,8 +73,11 @@ struct Slot
     std::shared_ptr<const Bundle> bundle;
     mm::bodyhelpercandidate::Plan plan;
     const mm::helperadmission::Layout* layout=nullptr; // rig layout in force (null = the approved base layout)
-    std::array<int32_t,mm::helperblend::kWeightBones> lengthBones{}; // merged-rig index of each weight bone
+    std::array<int32_t,mm::helperblend::kLengthBones> lengthBones{}; // merged-rig index of each length bone
     bool lengthsReady=false;                           // bundle->lengths may be used on this rig
+    // Entries of the required-helper catalog this body writes, and those of them below a hand (mm/BodyHelperAdmission.hpp ReceiptServes).
+    mm::mappingcycle::HelperBits written{},belowHands{};
+    bool writtenListed=false;                          // every written helper has its bit
 };
 struct Active
 {
@@ -113,13 +117,34 @@ void Tally(uint32_t record,Outcome outcome) noexcept
     for(uint32_t w=0;writers;++w,writers>>=1)
         if(writers&1u)g_cov[w][size_t(outcome)].fetch_add(1,std::memory_order_relaxed);
 }
-// The previous player FK call for a published pose committed the helpers: its slot and time (QueryMeshLengths). Cleared by every other outcome.
+// The previous player FK call committed the helpers for a published pose or for a call with the mark of the body's own lengths: its slot
+// and time (QueryMeshLengths, QueryDrawnLengths). Cleared by every other outcome.
 std::atomic<const Slot*> g_committedSlot{nullptr};
 std::atomic<int64_t> g_committedAt{0};
 void NoteCommitted(const Slot* slot,int64_t now) noexcept
 {
     g_committedAt.store(now,std::memory_order_relaxed);g_committedSlot.store(slot,std::memory_order_release);
 }
+// What the last player FK call left on screen: the engine's helpers (Measured: with their distance from the graph in g_carry.offset), ours,
+// or nothing (first person).
+enum class Shown : uint32_t { Engine, Measured, Ours, Nothing };
+std::atomic<Shown> g_shown{Shown::Engine};
+std::atomic<const Active*> g_shownArm{nullptr}; // the arm and the time of that call
+std::atomic<int64_t> g_shownAt{0};
+void Show(Shown shown,const Active* arm,int64_t now) noexcept
+{
+    g_shownArm.store(arm,std::memory_order_relaxed);g_shownAt.store(now,std::memory_order_relaxed);g_shown.store(shown,std::memory_order_relaxed);
+}
+constexpr double kHoldSeconds=0.1;
+// The same for a call of this arm. Nobody sees the calls between two arms, and they show the engine's helpers: what an earlier arm has left
+// counts for a moment only.
+Shown ShownBefore(const Active* arm,int64_t now) noexcept
+{
+    const bool counts=g_shownArm.load(std::memory_order_relaxed)==arm||
+        mm::TicksFresh(now,g_shownAt.load(std::memory_order_relaxed),static_cast<int64_t>(kHoldSeconds*double(util::QpcFrequency())));
+    return counts?g_shown.load(std::memory_order_relaxed):Shown::Engine;
+}
+void StoreMeshReady(bool ready) noexcept { mm::bodyfigure::g_meshReady.store(ready,std::memory_order_release); }
 thread_local mm::bodyhelpercandidate::Scratch g_scratch;
 thread_local mm::helperpatch::Patch g_patch;
 // Receipt of the last recorded recompute of this thread, for the row after the body shape stage (NoteAfterShape).
@@ -136,7 +161,13 @@ struct Carry
     int64_t updated=0;          // last call that set `offset` (any route)
     int64_t lastWritten=0;      // last weight-0 writer's commit (start of the fade back)
     bool valid=false,offsetIdentity=true,carriedIdentity=true;
+    // Calls with the mark of the body's own lengths: `offset` is on its way to the graph, or to the engine's values while a receipt does
+    // not serve the body, and arrives after fadeLeft seconds. Every other write starts a new way.
+    bool towardEngine=false;
+    float fadeLeft=mm::helpercarry::kFadeSeconds;
+    int64_t served=0; // ticks of the last such call whose receipt served the body
     mm::helpercarry::Offsets offset{},carried{},live{};
+    void Restart(bool engine) noexcept { towardEngine=engine;fadeLeft=mm::helpercarry::kFadeSeconds; }
 };
 Carry g_carry;
 std::atomic_flag g_carryBusy=ATOMIC_FLAG_INIT;
@@ -152,33 +183,78 @@ void CarryNoteGraphShown(const Active* active,const Slot* slot,uint32_t count,in
 {
     CarryLock lock;if(!lock.held)return;
     g_carry.active=active;g_carry.slot=slot;g_carry.count=count;g_carry.updated=now;g_carry.lastWritten=0;
-    g_carry.valid=true;g_carry.offsetIdentity=true;g_carry.carriedIdentity=true;
+    g_carry.valid=true;g_carry.offsetIdentity=true;g_carry.carriedIdentity=true;g_carry.Restart(false);
+}
+// One call with the mark of the body's own lengths. The helpers always show the graph of those lengths, as they do in the poses of the
+// mod: the engine's own values are for the rig's lengths, so their distance from the graph is no reference worth keeping. It is only the
+// place to come from: `kept` = the last call showed the graph with g_carry.offset, else it showed the engine's helpers or nothing.
+// serve = false: the receipt does not serve the body. For kHoldSeconds nothing changes (the length stage keeps its lengths as long); then
+// the helpers are led to the engine's values, and Arrived = they stay with them.
+enum class OwnStep : uint32_t { Write, Arrived, Failed };
+OwnStep StepOwnLengths(bool kept,Shown shown,bool serve,int64_t now) noexcept
+{
+    namespace hc=mm::helpercarry;
+    const double hz=double(util::QpcFrequency());
+    float seconds=0.0f;
+    if(kept)seconds=static_cast<float>(double(now-g_carry.updated)/hz);
+    else
+    {
+        g_carry.offsetIdentity=shown==Shown::Nothing||shown==Shown::Ours; // ours of another arm or too long ago: the graph at once
+        g_carry.Restart(!serve);
+        if(!g_carry.offsetIdentity&&!hc::Measure(g_patch,g_carry.offset))return OwnStep::Failed;
+    }
+    if(serve)g_carry.served=now;
+    else if(shown==Shown::Ours&&double(now-g_carry.served)<kHoldSeconds*hz)
+        return hc::Apply(g_patch,g_carry.offset,g_carry.offsetIdentity)?OwnStep::Write:OwnStep::Failed;
+    if(g_carry.towardEngine==serve)g_carry.Restart(!serve);
+    const float alpha=seconds<g_carry.fadeLeft?seconds/g_carry.fadeLeft:1.0f;
+    g_carry.fadeLeft-=seconds;
+    if(!serve)
+    {
+        if(!(alpha<1.0f))return OwnStep::Arrived;
+        if(!hc::Measure(g_patch,g_carry.live)||!hc::Blend(g_carry.offset,g_carry.offsetIdentity,g_carry.live,g_patch.count,alpha,g_carry.offset))
+            return OwnStep::Failed;
+        g_carry.offsetIdentity=false;
+    }
+    else if(!g_carry.offsetIdentity)
+    {
+        g_carry.live.fill({});
+        if(!(alpha<1.0f))g_carry.offsetIdentity=true;
+        else if(!hc::Blend(g_carry.offset,false,g_carry.live,g_patch.count,alpha,g_carry.offset))return OwnStep::Failed;
+    }
+    return hc::Apply(g_patch,g_carry.offset,g_carry.offsetIdentity)?OwnStep::Write:OwnStep::Failed;
 }
 
-// Share of the mesh lengths in the records of this call (0 without a mesh-length bundle).
-float MeshShare(const Slot& slot,std::span<const float> records) noexcept
+// Shares of the mesh lengths in the records of this call (0 without a mesh-length bundle).
+mm::helperblend::Share MeshShare(const Slot& slot,std::span<const float> records) noexcept
 {
-    return slot.lengthsReady?mm::helperblend::WeightFromRecords(slot.bundle->lengths->lengths,slot.lengthBones,records,mm::helperpatch::kRecordFloats):0.0f;
+    namespace hb=mm::helperblend;namespace bf=mm::bodyfigure;
+    if(!slot.lengthsReady)return {};
+    hb::TrunkStage stage;bf::Shares shares;
+    if(bf::g_active.load(std::memory_order_acquire)&&bf::g_shares.Read(shares)&&shares.body==slot.bundle->body)
+        stage={shares.trunk,hb::ClavicleSlider(shares.shoulderCm)};
+    return hb::ShareFromRecords(slot.bundle->lengths->lengths,slot.lengthBones,records,mm::helperpatch::kRecordFloats,stage);
 }
-// The helper program for one call. At share 0 and 1 the loaded programs themselves; in between the pair's mixed program, made again only
-// when the share changed and held until this object is gone (Build reads it). When another call holds it, the nearer loaded program is used.
+// The helper program for one call. With both shares 0 or both 1 the loaded programs themselves; else the pair's mixed program, made again
+// only when a share changed and held until this object is gone (Build reads it). When another call holds it, the loaded program that is
+// nearer for the arms is used.
 struct ProgramChoice
 {
     const mm::deformoffline::Program* program;
     LengthPair* held=nullptr;
-    ProgramChoice(const Slot& slot,float share) noexcept:program(slot.bundle->program.get())
+    ProgramChoice(const Slot& slot,const mm::helperblend::Share& share) noexcept:program(slot.bundle->program.get())
     {
-        if(!(share>0.0f))return;
+        if(!(share.arms>0.0f||share.trunk>0.0f))return;
         LengthPair& pair=*slot.bundle->lengths;
         const auto& mesh=*pair.mesh->program;
-        if(share<1.0f&&!pair.busy.test_and_set(std::memory_order_acquire))
+        if((share.arms<1.0f||share.trunk<1.0f)&&!pair.busy.test_and_set(std::memory_order_acquire))
         {
             held=&pair;
             if(pair.mixedShare!=share)
-                pair.mixedShare=mm::helperblend::Blend(pair.plan,*slot.bundle->program,mesh,share,*pair.mixed)?share:-1.0f;
+                pair.mixedShare=mm::helperblend::Blend(pair.plan,*slot.bundle->program,mesh,share,*pair.mixed)?share:mm::helperblend::Share{-1.0f,-1.0f};
             if(pair.mixedShare==share){program=pair.mixed.get();return;}
         }
-        if(share>=0.5f)program=&mesh;
+        if(share.arms>=0.5f)program=&mesh;
     }
     ~ProgramChoice(){if(held)held->busy.clear(std::memory_order_release);}
     ProgramChoice(const ProgramChoice&)=delete;ProgramChoice& operator=(const ProgramChoice&)=delete;
@@ -294,11 +370,11 @@ std::shared_ptr<LengthPair> MakePair(const Bundle& rig,std::shared_ptr<const Bun
     if(rig.programNames!=mesh->programNames||!SameBinding(rig.binding,mesh->binding))
     { why="bones differ from the rig-length bundle";return nullptr; }
     auto pair=std::make_shared<LengthPair>();
-    pair->plan=mm::helperblend::MakePlan(*rig.program,*mesh->program);
+    pair->plan=mm::helperblend::MakePlan(*rig.program,*mesh->program,static_cast<int32_t>(rig.binding.anchorNode));
     if(!pair->plan.valid){why="wiring differs from the rig-length bundle";return nullptr;}
     pair->lengths=mm::helperblend::ReadLengths(*rig.program,*mesh->program,{rig.programNames.data(),rig.program->nodeCount},
         [](std::string_view name){return mm::integ::CNameHash(name);},pair->nodes);
-    if(!pair->lengths.valid){why="forearm and hand lengths do not tell the two bundles apart";return nullptr;}
+    if(!pair->lengths.valid){why="clavicle, forearm and hand lengths do not tell the two bundles apart";return nullptr;}
     pair->mixed=std::make_unique<mm::deformoffline::Program>(*rig.program);
     pair->mesh=std::move(mesh);
     return pair;
@@ -310,7 +386,7 @@ bool Load(const std::wstring& directoryDll)
     std::lock_guard<std::mutex> lock(g_coldMutex);
     if(directoryDll.empty()||g_hot.armed.load(std::memory_order_acquire))
     { g_status="load requires a nonempty DLL directory while disarmed";return false; }
-    g_active.store(nullptr,std::memory_order_release);
+    g_active.store(nullptr,std::memory_order_release);StoreMeshReady(false);
     g_mode.store(Mode::Off,std::memory_order_release);
     g_loaded.store(false,std::memory_order_release);
     g_bundles.clear();
@@ -360,7 +436,7 @@ bool Load(const std::wstring& directoryDll)
 bool PrepareArm(uint64_t rig,std::span<const int16_t> parents,
                 std::span<const uint64_t> names,std::span<const uint64_t> requiredHelpers)
 {
-    g_active.store(nullptr,std::memory_order_release);
+    g_active.store(nullptr,std::memory_order_release);StoreMeshReady(false);
     if(g_hot.armed.load(std::memory_order_acquire)||!Enabled()||!rig||parents.empty()||
        parents.size()!=names.size()||parents.size()>mm::bodyhelpercandidate::kMaxMergedBones||
        requiredHelpers.empty()||requiredHelpers.size()>mm::mappingcycle::kMaxBones)
@@ -384,6 +460,7 @@ bool PrepareArm(uint64_t rig,std::span<const int16_t> parents,
         active->requiredCount=static_cast<uint32_t>(requiredHelpers.size());
         const std::array<uint64_t,3> protectedTranslations{
             mm::integ::CNameHash("Root"),mm::integ::CNameHash("Hips"),mm::integ::CNameHash("Trajectory")};
+        const std::array<uint64_t,2> hands{mm::integ::CNameHash("LeftHand"),mm::integ::CNameHash("RightHand")};
         // One plan per loaded bundle that fits the armed rig. A bundle fits when the rig has at least the approved base and the bones
         // the bundle reads and writes have the approved layout (mm/BodyHelperAdmission.hpp CheckRig); other bones (hair, accessories,
         // garment dangles) do not matter. The 294-bone loading rig and a changed game layout publish no plan; the previous plan was
@@ -447,10 +524,23 @@ bool PrepareArm(uint64_t rig,std::span<const int16_t> parents,
             for(uint32_t k=0;k<slot.plan.helperPlan.outputCount;++k)
                 if(!Contains(requiredHelpers,names[slot.plan.helperPlan.outputs[k]]))catalogOk=false;
             if(!catalogOk){skip("skin helper output is absent from mapping-cycle required helper catalog");continue;}
-            if(bundle->lengths)
+            slot.written={};slot.belowHands={};slot.writtenListed=true;
+            for(uint32_t k=0;k<slot.plan.helperPlan.outputCount;++k)
+            {
+                const uint32_t i=slot.plan.helperPlan.outputs[k];
+                const auto at=static_cast<size_t>(std::find(requiredHelpers.begin(),requiredHelpers.end(),names[i])-requiredHelpers.begin());
+                if(at>=mm::mappingcycle::kListedHelpers){slot.writtenListed=false;break;}
+                const uint64_t bit=uint64_t{1}<<(at%64);
+                slot.written[at/64]|=bit;
+                int32_t above=converted[i];
+                for(uint32_t steps=0;above>=0&&steps<active->count;++steps,above=converted[above])
+                    if(Contains(hands,names[above])){slot.belowHands[at/64]|=bit;break;}
+            }
+            // Helpers left to the engine always stand where the rig's lengths put them: such a rig keeps the rig's lengths.
+            if(bundle->lengths&&!leftCount)
             {
                 slot.lengthsReady=true;
-                for(uint32_t k=0;k<mm::helperblend::kWeightBones;++k)
+                for(uint32_t k=0;k<mm::helperblend::kLengthBones;++k)
                 {
                     const auto at=std::find(names.begin(),names.end(),bundle->programNames[bundle->lengths->nodes[k]]);
                     if(at==names.end()){slot.lengthsReady=false;break;}
@@ -467,7 +557,7 @@ bool PrepareArm(uint64_t rig,std::span<const int16_t> parents,
                 (active->slots[i].layout?std::string(active->slots[i].layout->label):std::string("base"))+
                 (active->slots[i].lengthsReady?", mesh bone lengths":"")+")";
         auto* published=active.get();g_retained.push_back(std::move(active));
-        g_active.store(published,std::memory_order_release);
+        g_active.store(published,std::memory_order_release);StoreMeshReady(MeshLengthsArmed());
         g_status="arm plan prepared: "+armed+(notes.empty()?"":"; skipped - "+notes);return true;
     }
     catch(...)
@@ -481,13 +571,18 @@ bool Evaluate(uint8_t* desc,uint8_t* bones,uint32_t count,uint64_t rig,
     const uint32_t record=mm::corewrite::Current(); // which layers wrote core bones in this FK call
     mm::corewrite::MarkEvaluated();
     namespace ha=mm::helperadmission;
-    // Only a commit for a published pose sets this again. A call for another descriptor says nothing about the player's helpers.
+    const bool ownLengths=ha::OwnLengths(record);
+    // Only a commit for a published pose or with the mark sets this again. A call for another rig says nothing about the player's helpers;
+    // the player's own call may come from a new descriptor before the next arm, and then nothing is written.
     const Slot* const committedBefore=g_committedSlot.exchange(nullptr,std::memory_order_relaxed);
-    auto reject=[record,committedBefore](ha::Reject why){
-        if(why==ha::Reject::Identity)g_committedSlot.store(committedBefore,std::memory_order_release);
+    Active* active=g_active.load(std::memory_order_acquire);
+    const bool otherRig=rig!=g_hot.playerRig.load(std::memory_order_relaxed);
+    bool visible=true;
+    auto reject=[=,&visible](ha::Reject why){
+        if(why==ha::Reject::Identity&&otherRig)g_committedSlot.store(committedBefore,std::memory_order_release);
+        else Show(visible?Shown::Engine:Shown::Nothing,active,now);
         g_rejected.fetch_add(1,std::memory_order_relaxed);g_rejectReason[size_t(why)].fetch_add(1,std::memory_order_relaxed);
         Tally(record,Outcome(uint32_t(why)));return false;};
-    Active* active=g_active.load(std::memory_order_acquire);
     const bool approved=active&&active->anyApproved;
     // The hot gate (mm/BodyHelperAdmission.hpp Gate): ragdoll episode = the engine owns V's pose; session owner Mapping (default) or,
     // for an approved bundle only, FK (off switch / rig fallback); armed + MM active; descriptor/rig/count identity; TPP perspective
@@ -510,17 +605,23 @@ bool Evaluate(uint8_t* desc,uint8_t* bones,uint32_t count,uint64_t rig,
     const bool zeroRoute=route!=ha::Route::Published;
     if(zeroRoute)ha::ZeroRouteInputs(gi,gi.perspectiveOk,record);
     gi.perspectiveOk=gi.perspectiveOk&&maxAge>0;
+    visible=gi.perspectiveOk;
     // A receipt the mounted vehicle camera's write veto marked Denied counts on a zero route with the vehicle third-person flag (ReceiptStatusOk).
-    gi.receiptComplete=active&&ha::ReceiptStatusOk(receipt.status==mm::mappingcycle::ConsumeStatus::Complete,
-        receipt.status==mm::mappingcycle::ConsumeStatus::Denied,route,record)&&receipt.complete&&
-        receipt.required==active->requiredCount&&receipt.covered==active->requiredCount&&
-        receipt.equal==active->requiredCount&&receipt.startedTicks>0&&
+    using Status=mm::mappingcycle::ConsumeStatus;
+    const bool receiptOfCall=active&&ha::ReceiptStatusOk(receipt.status==Status::Complete||(ownLengths&&receipt.status==Status::Incomplete),
+        receipt.status==Status::Denied,route,record)&&receipt.required==active->requiredCount&&receipt.startedTicks>0&&
         receipt.lastTicks>=receipt.startedTicks&&mm::TicksFresh(now,receipt.lastTicks,maxAge);
+    const bool receiptComplete=receiptOfCall&&receipt.complete&&receipt.covered==active->requiredCount&&receipt.equal==active->requiredCount;
+    gi.receiptComplete=receiptComplete||ownLengths; // with the mark the receipt is judged for the body, below
     if(const auto why=ha::Gate(gi);why!=ha::Reject::None)return reject(why);
     mm::integ::PoseSnapshot body;
-    const bool bodyRead=g_mmPose.Read(body);
-    if(!ha::SnapshotUsable(route,bodyRead,bodyRead&&body.rig==rig,bodyRead?body.weight:0.0f,
-        bodyRead&&mm::TicksFresh(now,body.publishTicks,maxAge)))return reject(ha::Reject::Body);
+    if(ownLengths&&zeroRoute)body.bodyType=mm::integ::KnownBody(); // the game's own pose, or one the mod holds at weight 0
+    else
+    {
+        const bool bodyRead=g_mmPose.Read(body);
+        if(!ha::SnapshotUsable(route,bodyRead,bodyRead&&body.rig==rig,bodyRead?body.weight:0.0f,
+            bodyRead&&mm::TicksFresh(now,body.publishTicks,maxAge)))return reject(ha::Reject::Body);
+    }
     // The bundle of the live body: the man and the woman bundle fit the same rig, so the pose snapshot decides which plan may run.
     // A body without a loaded bundle (missing / unapproved / refused at arm) writes nothing; the other body is not affected.
     Slot* slot=nullptr;
@@ -528,50 +629,66 @@ bool Evaluate(uint8_t* desc,uint8_t* bones,uint32_t count,uint64_t rig,
         if(ha::BodyMatches(active->slots[i].bundle->approved,active->slots[i].bundle->body,body.bodyType)){slot=&active->slots[i];break;}
     if(!slot)return reject(ha::Reject::Body);
     if(!ha::OwnerAllows(owner==earlyruntime::Owner::Mapping,owner==earlyruntime::Owner::FK,slot->bundle->approved))return reject(ha::Reject::Gate);
+    const bool served=receiptComplete||(receiptOfCall&&slot->writtenListed&&ha::ReceiptServes(receipt,slot->written,slot->belowHands));
     const std::span<const float> records(reinterpret_cast<const float*>(bones),
         size_t(count)*mm::helperpatch::kRecordFloats);
-    // The constants follow the bone lengths of the records. With the rig's lengths this is the bundle's own program.
-    const float meshShare=MeshShare(*slot,records);
-    const ProgramChoice choice(*slot,meshShare);
+    // With the mark the constants follow the bone lengths of the records; at the rig's lengths this is the bundle's own program. Without it
+    // they are the rig's: the game's outside-view vehicle clips and its vault slide have the mesh's lengths too, and the engine's helpers
+    // there are for the rig's.
+    const ProgramChoice choice(*slot,ownLengths?MeshShare(*slot,records):mm::helperblend::Share{});
     const auto result=mm::bodyhelpercandidate::Build(slot->plan,*choice.program,records,
         {active->available.data(),count},g_scratch,g_patch);
-    if(!result){g_buildFailed.fetch_add(1,std::memory_order_relaxed);Tally(record,Outcome::Build);return false;}
+    const auto failed=[=]{Show(Shown::Engine,active,now);
+        g_buildFailed.fetch_add(1,std::memory_order_relaxed);Tally(record,Outcome::Build);return false;};
+    if(!result)return failed();
     g_proposed.fetch_add(1,std::memory_order_relaxed);
     g_proposedRecords.fetch_add(g_patch.count,std::memory_order_relaxed);
     const bool apply=g_mode.load(std::memory_order_acquire)==Mode::Apply;
     // Weight-0 writer routes (mm/BodyHelperCarry.hpp): the graph records of the patch get the engine's deviation before the commit.
     // Written call: the offset shown on the previous call is carried. Reference call: the engine's live deviation is measured; while it
     // fades back after a written run the call is written with the blend, otherwise the engine's values stay and the live offset is kept.
-    // Neither route expects mesh lengths (QueryMeshLengths refuses them there). When a record has them all the same, the engine's helpers
-    // are wrong by up to 2.5 cm, because its constants are always the rig's: they are neither measured nor left in place. Both routes
-    // then write the graph for the lengths of the record with the last offset that was shown, or the plain graph when there is none, and
-    // the first reference call with the rig's lengths fades back from there.
-    CarryLock carry(zeroRoute);
+    // A call with the mark of the body's own lengths, on any route, takes StepOwnLengths instead.
+    const bool ownStep=ownLengths&&apply;
+    CarryLock carry(zeroRoute||ownStep);
     Outcome zeroOutcome=Outcome::Committed;
-    const bool zeroMesh=zeroRoute&&meshShare>0.0f;
-    bool zeroCarried=false;
-    if(zeroMesh)
+    const bool usable=carry.held&&ha::ReferenceUsable(g_carry.valid,g_carry.active==active&&g_carry.slot==slot&&g_carry.count==g_patch.count,
+        g_carry.updated,now,maxAge);
+    if(ownStep)
     {
-        zeroCarried=carry.held&&ha::ReferenceUsable(g_carry.valid,g_carry.active==active&&g_carry.slot==slot&&g_carry.count==g_patch.count,
-            g_carry.updated,now,maxAge);
-        if(zeroCarried&&!mm::helpercarry::Apply(g_patch,g_carry.offset,g_carry.offsetIdentity))
-        { g_buildFailed.fetch_add(1,std::memory_order_relaxed);Tally(record,Outcome::Build);return false; }
+        const auto shown=ShownBefore(active,now);
+        const auto stay=[&] // with the engine's helpers; the next served call starts where they are now
+        {
+            const bool measured=carry.held&&mm::helpercarry::Measure(g_patch,g_carry.offset);
+            if(measured)
+            {
+                g_carry.active=active;g_carry.slot=slot;g_carry.count=g_patch.count;g_carry.updated=now;g_carry.lastWritten=0;
+                g_carry.valid=true;g_carry.offsetIdentity=false;g_carry.Restart(false);
+            }
+            reject(ha::Reject::Receipt);
+            if(measured)Show(Shown::Measured,active,now);
+            return false;
+        };
+        if(!served&&!(usable&&shown==Shown::Ours))return stay();
+        if(carry.held)
+        {
+            const auto step=StepOwnLengths(usable&&(shown==Shown::Ours||shown==Shown::Measured),shown,served,now);
+            if(step==OwnStep::Failed)return failed();
+            if(step==OwnStep::Arrived)return stay();
+        }
+        if(!served)zeroOutcome=Outcome::Fade;
     }
+    else if(!served)return reject(ha::Reject::Receipt); // PROBE only: without the mark the gate has asked for a complete receipt
     else if(zeroRoute)
     {
         if(!carry.held){Tally(record,route==ha::Route::ZeroWritten?Outcome::NoReference:Outcome::Reference);return route!=ha::Route::ZeroWritten;}
-        const bool samePlan=g_carry.active==active&&g_carry.slot==slot&&g_carry.count==g_patch.count;
-        const bool usable=ha::ReferenceUsable(g_carry.valid,samePlan,g_carry.updated,now,maxAge);
         if(route==ha::Route::ZeroWritten)
         {
-            if(!usable){Tally(record,Outcome::NoReference);return false;}
-            if(!mm::helpercarry::Apply(g_patch,g_carry.offset,g_carry.offsetIdentity))
-            { g_buildFailed.fetch_add(1,std::memory_order_relaxed);Tally(record,Outcome::Build);return false; }
+            if(!usable){Show(Shown::Engine,active,now);Tally(record,Outcome::NoReference);return false;}
+            if(!mm::helpercarry::Apply(g_patch,g_carry.offset,g_carry.offsetIdentity))return failed();
         }
         else
         {
-            if(!mm::helpercarry::Measure(g_patch,g_carry.live))
-            { g_buildFailed.fetch_add(1,std::memory_order_relaxed);Tally(record,Outcome::Build);return false; }
+            if(!mm::helpercarry::Measure(g_patch,g_carry.live))return failed();
             const float alpha=usable&&apply?mm::helpercarry::FadeAlpha(now,g_carry.lastWritten,util::QpcFrequency()):1.0f;
             if(!(alpha<1.0f)||!mm::helpercarry::Blend(g_carry.carried,g_carry.carriedIdentity,g_carry.live,g_patch.count,alpha,g_carry.offset)||
                !mm::helpercarry::Apply(g_patch,g_carry.offset,false))
@@ -579,6 +696,7 @@ bool Evaluate(uint8_t* desc,uint8_t* bones,uint32_t count,uint64_t rig,
                 std::copy_n(g_carry.live.begin(),g_patch.count,g_carry.offset.begin());
                 g_carry.active=active;g_carry.slot=slot;g_carry.count=g_patch.count;g_carry.updated=now;g_carry.lastWritten=0;
                 g_carry.valid=true;g_carry.offsetIdentity=false;
+                Show(Shown::Engine,active,now);
                 Tally(record,Outcome::Reference);
                 return true;
             }
@@ -588,9 +706,9 @@ bool Evaluate(uint8_t* desc,uint8_t* bones,uint32_t count,uint64_t rig,
     if(apply)
     {
         struct CommitContext { Active* active;const Slot* slot;uint8_t* desc;uint8_t* bones;uint64_t rig,tag;uint32_t count;int64_t receiptTicks;
-                               bool zero,vehicleThirdPerson; };
-        CommitContext context{active,slot,desc,bones,rig,*reinterpret_cast<const uint64_t*>(desc+kDescTagOff),count,receipt.lastTicks,
-                              zeroRoute,(record&mm::corewrite::kVehicleThirdPerson)!=0};
+                               bool zero,vehicleThirdPerson,ownLengths; };
+        CommitContext context{active,slot,desc,bones,rig,*reinterpret_cast<const uint64_t*>(desc+kDescTagOff),count,served?receipt.lastTicks:now,
+                              zeroRoute,(record&mm::corewrite::kVehicleThirdPerson)!=0,ownLengths};
         const auto permission=[](void* opaque) noexcept
         {
             const auto& c=*static_cast<const CommitContext*>(opaque);
@@ -610,6 +728,8 @@ bool Evaluate(uint8_t* desc,uint8_t* bones,uint32_t count,uint64_t rig,
                *reinterpret_cast<uint8_t* const*>(c.desc+kDescBonesOff)!=c.bones||
                *reinterpret_cast<const uint32_t*>(c.desc+kDescCountOff)!=c.count||
                *reinterpret_cast<const uint64_t*>(c.desc+kDescTagOff)!=c.tag)return false;
+            if(c.ownLengths&&c.zero)
+                return mm::helperadmission::BodyMatches(c.slot->bundle->approved,c.slot->bundle->body,mm::integ::KnownBody());
             mm::integ::PoseSnapshot current;
             return g_mmPose.Read(current)&&mm::helperadmission::BodyMatches(c.slot->bundle->approved,c.slot->bundle->body,current.bodyType)&&current.rig==c.rig&&
                 (c.zero||current.weight>0)&&mm::TicksFresh(clock.QuadPart,current.publishTicks,age);
@@ -618,9 +738,10 @@ bool Evaluate(uint8_t* desc,uint8_t* bones,uint32_t count,uint64_t rig,
             {reinterpret_cast<float*>(bones),size_t(count)*mm::helperpatch::kRecordFloats},g_patch,permission,&context);
         if(!committed)
         {
+            Show(Shown::Engine,active,now); // the engine's helpers of this call are on screen: the next call with the mark starts there
             g_commitRejected.fetch_add(1,std::memory_order_relaxed);
             if(committed.error==mm::bodyhelpercommit::Error::TranslationJump)g_jumpRejected.fetch_add(1,std::memory_order_relaxed);
-            if(zeroRoute&&!zeroMesh&&route==ha::Route::ZeroReference)
+            if(zeroRoute&&!ownStep&&route==ha::Route::ZeroReference)
             {
                 // the fade frame shows the engine's values: its live deviation is the shown offset, the fade ends
                 std::copy_n(g_carry.live.begin(),g_patch.count,g_carry.offset.begin());
@@ -630,26 +751,29 @@ bool Evaluate(uint8_t* desc,uint8_t* bones,uint32_t count,uint64_t rig,
             return false;
         }
         g_applied.fetch_add(1,std::memory_order_relaxed);g_appliedRecords.fetch_add(g_patch.count,std::memory_order_relaxed);
-        Tally(record,zeroRoute?zeroOutcome:Outcome::Committed);
-        if(!zeroRoute)
+        Tally(record,zeroOutcome);
+        Show(Shown::Ours,active,now);
+        if(ownStep)
         {
-            NoteCommitted(slot,now);
-            if(g_zeroOn.load(std::memory_order_relaxed))CarryNoteGraphShown(active,slot,g_patch.count,now);
-        }
-        else if(zeroMesh&&!zeroCarried)
-        {
-            if(carry.held) // the plain graph is shown: the next call carries, or fades from, the identity
+            if(served)NoteCommitted(slot,now);
+            if(carry.held) // a call without the mark carries, or fades from, what is shown now
             {
-                g_carry.active=active;g_carry.slot=slot;g_carry.count=g_patch.count;g_carry.updated=now;g_carry.lastWritten=now;
-                g_carry.valid=true;g_carry.offsetIdentity=true;g_carry.carriedIdentity=true;
+                g_carry.active=active;g_carry.slot=slot;g_carry.count=g_patch.count;g_carry.valid=true;
+                if(!g_carry.offsetIdentity)std::copy_n(g_carry.offset.begin(),g_patch.count,g_carry.carried.begin());
+                g_carry.carriedIdentity=g_carry.offsetIdentity;g_carry.lastWritten=now;g_carry.updated=now;
             }
         }
-        else if(zeroMesh||route==ha::Route::ZeroWritten)
+        else if(!zeroRoute)
+        {
+            NoteCommitted(slot,now);
+            CarryNoteGraphShown(active,slot,g_patch.count,now);
+        }
+        else if(route==ha::Route::ZeroWritten)
         {
             if(!g_carry.offsetIdentity)std::copy_n(g_carry.offset.begin(),g_patch.count,g_carry.carried.begin());
-            g_carry.carriedIdentity=g_carry.offsetIdentity;g_carry.lastWritten=now;g_carry.updated=now;
+            g_carry.carriedIdentity=g_carry.offsetIdentity;g_carry.lastWritten=now;g_carry.updated=now;g_carry.Restart(false);
         }
-        else { g_carry.offsetIdentity=false;g_carry.updated=now; }
+        else { g_carry.offsetIdentity=false;g_carry.updated=now;g_carry.Restart(false); }
         // This is the first point where the local records include the applied
         // helper correction. Keep it separate from FkHook's earlier MM/Aim pair.
         if(mm::bodytrace::g_postHelperCapture.Active())
@@ -691,6 +815,32 @@ MeshLengths QueryMeshLengths(const mm::integ::PoseSnapshot& pose,int64_t now) no
     return MeshLengths::Ready;
 }
 
+MeshLengths QueryDrawnLengths(uint64_t aRig,int32_t aBody,bool aShownTpp,bool aNeedMesh,int64_t aNow) noexcept
+{
+    namespace ha=mm::helperadmission;
+    if(!ApplyEnabled()||g_hot.fault.load(std::memory_order_acquire))return MeshLengths::Off;
+    const Active* active=g_active.load(std::memory_order_acquire);
+    if(!active||!g_hot.armed.load(std::memory_order_acquire)||aRig!=active->rig)return MeshLengths::NotArmed;
+    const Slot* slot=nullptr;bool any=false;
+    for(uint32_t i=0;i<active->slotCount;++i)
+    {
+        const Slot& s=active->slots[i];
+        if(aNeedMesh&&!s.lengthsReady)continue;
+        any=true;
+        if(!slot&&ha::BodyMatches(s.bundle->approved,s.bundle->body,aBody))slot=&s;
+    }
+    if(!any)return MeshLengths::NoBundle;
+    if(ragdoll::GameOwned())return MeshLengths::Ragdoll;
+    if(!slot)return MeshLengths::Body;
+    const int64_t maxAge=g_hot.perspectiveWriteMaxAge.load(std::memory_order_relaxed);
+    if(!aShownTpp&&!g_hot.perspectiveWrite.Allows(aNow,maxAge))return MeshLengths::Perspective;
+    if(g_committedSlot.load(std::memory_order_acquire)!=slot||!mm::TicksFresh(aNow,g_committedAt.load(std::memory_order_relaxed),maxAge))
+        return MeshLengths::HelpersNotWritten;
+    return MeshLengths::Ready;
+}
+
+void OnDisarmed() noexcept { StoreMeshReady(false); }
+
 bool MeshLengthsArmed() noexcept
 {
     const Active* active=ApplyEnabled()?g_active.load(std::memory_order_acquire):nullptr;
@@ -701,6 +851,7 @@ bool MeshLengthsArmed() noexcept
 void NoteNotEvaluated(uint32_t aRecord) noexcept
 {
     g_committedSlot.store(nullptr,std::memory_order_relaxed);
+    Show(Shown::Engine,nullptr,0);
     if(Enabled())Tally(aRecord,Outcome::NotEvaluated);
 }
 
@@ -727,6 +878,7 @@ void Disable() noexcept
     g_loaded.store(false,std::memory_order_release);
     g_mode.store(Mode::Off,std::memory_order_release);
     g_active.store(nullptr,std::memory_order_release);
+    StoreMeshReady(false);
 }
 
 Counters ReadCounters() noexcept

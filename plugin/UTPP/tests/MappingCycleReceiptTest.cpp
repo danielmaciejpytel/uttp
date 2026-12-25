@@ -70,7 +70,46 @@ int main()
     const uint64_t completedCycle = receipt.cycle;
     check(receipt.status == r::ConsumeStatus::Complete && receipt.complete && completedCycle != 0 &&
           receipt.required == 2 && receipt.covered == 2 && receipt.equal == 2);
-    check(r::ConsumeBeforeFK(state, FK(), 126, 50, true).status == r::ConsumeStatus::MissingMain);
+    check(receipt.written == r::HelperBits{3} && receipt.copied == r::HelperBits{3});
+    receipt = r::ConsumeBeforeFK(state, FK(), 126, 50, true);
+    check(receipt.status == r::ConsumeStatus::MissingMain && receipt.written == r::HelperBits{} && receipt.copied == r::HelperBits{});
+
+    // The bits name the helpers in the order given to Prepare, also when the cycle is not complete or the camera refuses the write.
+    for (const bool allowed : {true, false})
+    {
+        check(Main(plan, state));
+        check(r::Observe(plan, state, MapIdentity(), 110, 50, helper2, pair2, Evidence(1, 1)) ==
+              r::ObserveResult::HelpersUpdated);
+        receipt = r::ConsumeBeforeFK(state, FK(), 115, 50, allowed);
+        check(receipt.status == (allowed ? r::ConsumeStatus::Incomplete : r::ConsumeStatus::Denied) &&
+              receipt.written == r::HelperBits{2} && receipt.copied == r::HelperBits{2});
+    }
+    check(Main(plan, state));
+    check(r::Observe(plan, state, MapIdentity(), 110, 50, helper1, pair1, Evidence(1, 0)) ==
+          r::ObserveResult::HelpersUpdated);
+    receipt = r::ConsumeBeforeFK(state, FK(), 115, 50, true);
+    check(receipt.written == r::HelperBits{1} && receipt.copied == r::HelperBits{});
+
+    // Every helper of a long catalog has its own bit, not only the first 64.
+    {
+        std::array<uint64_t, 121> names{};
+        for (size_t i = 0; i < names.size(); ++i)
+            names[i] = i < kAnchors.size() ? kAnchors[i] : 1000 + i;
+        const auto helpers = std::span<const uint64_t>(names).subspan(kAnchors.size());
+        r::Plan big;
+        r::State cycle;
+        check(r::Prepare(7, names, kAnchors, helpers, big) == r::Error::None);
+        auto map = MapIdentity();
+        auto fk = FK();
+        map.count = fk.count = static_cast<uint32_t>(names.size());
+        const std::array<uint32_t, 10> anchorPairs{0,0,1,1,2,2,3,3,4,4};
+        check(r::Observe(big, cycle, map, 100, 50, kAnchors, anchorPairs, Evidence(5, 0x1f)) == r::ObserveResult::MainStarted);
+        const std::array<uint64_t, 1> last{names.back()};
+        const std::array<uint32_t, 2> pair{0, static_cast<uint32_t>(names.size() - 1)};
+        check(r::Observe(big, cycle, map, 110, 50, last, pair, Evidence(1, 1)) == r::ObserveResult::HelpersUpdated);
+        receipt = r::ConsumeBeforeFK(cycle, fk, 115, 50, true);
+        check(receipt.required == 116 && receipt.written == r::HelperBits{0, uint64_t{1} << 51} && receipt.copied == receipt.written);
+    }
 
     check(Main(plan, state));
     check(r::Observe(plan, state, MapIdentity(), 110, 50, helper1, pair1, Evidence(1, 1)) ==

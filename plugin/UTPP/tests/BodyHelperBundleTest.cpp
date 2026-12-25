@@ -182,7 +182,7 @@ void MeshLengthBundle(Check check,const std::string& dir,const Fixture& fx,const
           mesh.binding.physicalCore==rig.binding.physicalCore,"mesh lengths: both woman bundles read and write the same bones");
 
     // --- plan: same wiring only
-    const auto blend=std::make_unique<hb::Plan>(hb::MakePlan(*rig.program,*mesh.program));
+    const auto blend=std::make_unique<hb::Plan>(hb::MakePlan(*rig.program,*mesh.program,int32_t(rig.binding.anchorNode)));
     std::printf("mesh lengths: %u nodes and %u operations have other constants\n",blend->nodeCount,blend->opCount);
     check(blend->valid&&blend->nodeCount>0&&blend->opCount>0,"mesh lengths: the two programs have the same wiring and different constants");
     {
@@ -209,17 +209,45 @@ void MeshLengthBundle(Check check,const std::string& dir,const Fixture& fx,const
         refused("input node",[&](d::Program& p){++p.ops[withInput].inputs[0].node;});
         refused("channel target",[&](d::Program& p){++p.ops[withChannel].channels[0].target;});
         refused("selector",[&](d::Program& p){p.ops[set].p[0]=p.ops[set].p[0]==0.f?1.f:0.f;});
+        const uint32_t limit=opOf([](const d::Op& o){return o.kind==d::OpKind::Limit;}),track=opOf([](const d::Op& o){return o.kind==d::OpKind::SplineTrack;});
+        check(mesh.program->ops[limit].kind==d::OpKind::Limit&&mesh.program->ops[track].kind==d::OpKind::SplineTrack,"test setup: a limit and a track operation");
+        refused("second operand",[](d::Program& p){++p.ops[5].b;});
+        refused("third operand",[](d::Program& p){++p.ops[5].c;});
+        refused("input count",[&](d::Program& p){--p.ops[withInput].inputCount;});
+        refused("channel count",[&](d::Program& p){--p.ops[withChannel].channelCount;});
+        refused("channel parent",[&](d::Program& p){++p.ops[withChannel].channels[0].parent;});
+        refused("channel kind",[&](d::Program& p){++p.ops[withChannel].channels[0].kind;});
+        refused("lower limit mask",[&](d::Program& p){p.ops[limit].p[0]+=1.f;});
+        refused("upper limit mask",[&](d::Program& p){p.ops[limit].p[1]+=1.f;});
+        refused("track register",[&](d::Program& p){p.ops[track].p[1]+=1.f;});
+        // every kind of constant alone: the plan names it and the blend is half way (the shipped pair does not differ in all of them)
+        const auto half=std::make_unique<d::Program>();
+        auto halfway=[&](const char* what,auto change)
+        {
+            *other=*rig.program;change(*other);*half=*rig.program;
+            const auto one=std::make_unique<hb::Plan>(hb::MakePlan(*rig.program,*other));
+            check(one->valid&&one->nodeCount+one->opCount==1&&hb::Blend(*one,*rig.program,*other,.5f,*half),(std::string("blend plan: names a changed ")+what).c_str());
+        };
+        halfway("input weight",[&](d::Program& p){p.ops[withInput].inputs[0].weight+=.5f;});
+        check(std::fabs(half->ops[withInput].inputs[0].weight-rig.program->ops[withInput].inputs[0].weight-.25f)<1e-6f,"blend: input weight half way");
+        halfway("channel multiplier",[&](d::Program& p){p.ops[withChannel].channels[0].multiplier+=.5f;});
+        check(std::fabs(half->ops[withChannel].channels[0].multiplier-rig.program->ops[withChannel].channels[0].multiplier-.25f)<1e-6f,"blend: channel multiplier half way");
+        halfway("reference scale",[](d::Program& p){p.nodes[20].refLocal.s.y+=.5f;});
+        check(std::fabs(half->nodes[20].refLocal.s.y-rig.program->nodes[20].refLocal.s.y-.25f)<1e-6f,"blend: scale half way");
+        halfway("sign of a rotation",[](d::Program& p){auto& q=p.nodes[20].refLocal.q;q={-q.x,-q.y,-q.z,-q.w};});
+        check(AngleDeg(half->nodes[20].refLocal.q,rig.program->nodes[20].refLocal.q)<.01,"blend: a rotation with the other sign is the same rotation");
     }
 
     // --- weight from the bone lengths
-    std::array<uint32_t,hb::kWeightBones> nodes{};
+    std::array<uint32_t,hb::kLengthBones> nodes{};
     const auto hash=[](std::string_view n){return utpp::mm::integ::CNameHash(n);};
     const std::span<const uint64_t> names(rig.names.data(),rig.program->nodeCount);
     const auto lengths=hb::ReadLengths(*rig.program,*mesh.program,names,hash,nodes);
-    check(lengths.valid,"weight: rig and mesh lengths of forearms and hands found");
-    std::printf("mesh lengths: forearm %.2f -> %.2f cm, hand %.2f -> %.2f cm\n",100*lengths.rig[0],100*lengths.mesh[0],100*lengths.rig[2],100*lengths.mesh[2]);
+    check(lengths.valid,"weight: rig and mesh lengths of forearms, hands and clavicles found");
+    std::printf("mesh lengths: forearm %.2f -> %.2f cm, hand %.2f -> %.2f cm, clavicle %.2f -> %.2f cm\n",
+                100*lengths.rig[0],100*lengths.mesh[0],100*lengths.rig[2],100*lengths.mesh[2],100*lengths.rig[4],100*lengths.mesh[4]);
     {
-        std::array<uint32_t,hb::kWeightBones> unused{};
+        std::array<uint32_t,hb::kLengthBones> unused{};
         check(!hb::ReadLengths(*rig.program,*rig.program,names,hash,unused).valid,"weight: two programs of the same lengths give no share");
         auto at=[&](double share,double noise=0)
         {
@@ -233,16 +261,77 @@ void MeshLengthBundle(Check check,const std::string& dir,const Fixture& fx,const
         auto one=at(0);one[1]=lengths.mesh[1];
         auto most=at(1);most[2]=lengths.rig[2]*1.5f;
         check(hb::WeightFromLengths(lengths,one)==0.f&&hb::WeightFromLengths(lengths,most)==1.f,"weight: one bone stretched or squashed on its own changes nothing");
+        std::array<float,hb::kWeightBones> spread{};
+        {const float s[4]={1.f,.6f,0.f,.2f};for(uint32_t i=0;i<4;++i)spread[i]=lengths.rig[i]+s[i]*(lengths.mesh[i]-lengths.rig[i]);}
+        check(std::fabs(hb::WeightFromLengths(lengths,spread)-.4f)<=1.f/hb::kSteps,"weight: the mean of the two middle bones");
+        for(const double s:{.1,.25,.75,.9})check(std::fabs(hb::WeightFromLengths(lengths,at(s))-s)<=2.5/hb::kSteps,"weight: proportional to the lengths");
+        {
+            const auto changed=std::make_unique<d::Program>(*mesh.program);std::array<uint32_t,hb::kLengthBones> n{};
+            for(const uint32_t bone:{nodes[3],nodes[5]})
+            {
+                *changed=*mesh.program;
+                const d::Vec3 from=rig.program->nodes[bone].refLocal.t;const float k=1.f-.002f/hb::Length(from);
+                changed->nodes[bone].refLocal.t={from.x*k,from.y*k,from.z*k};
+                check(!hb::ReadLengths(*rig.program,*changed,names,hash,n).valid,"weight: a bone whose two lengths are 2 mm apart gives no share");
+            }
+            *changed=*rig.program;changed->nodes[nodes[0]].kind=d::NodeKind::Reference;
+            check(!hb::ReadLengths(*changed,*mesh.program,names,hash,n).valid,"weight: a bone the program does not read gives no share");
+        }
         auto bad=at(1);bad[3]=std::nanf("");
         check(hb::WeightFromLengths(lengths,bad)==0.f&&hb::WeightFromLengths(hb::Lengths{},at(1))==0.f,"weight: a length that is not a number, or no lengths: 0");
         float last=0,step=0;bool rising=true;
         for(int i=0;i<=20000;++i){const float w=hb::WeightFromLengths(lengths,at(i/20000.0));rising=rising&&w>=last;step=std::fmax(step,w-last);last=w;}
         check(rising&&last==1.f&&step<=1.0f/hb::kSteps+1e-6f,"weight: rises from 0 to 1 in steps of 1/256, also where the end bands begin");
-        std::array<int32_t,hb::kWeightBones> idx{0,1,2,3};std::vector<float> rec(4*12,0.f);
-        const auto m=at(1);for(int i=0;i<4;++i)rec[size_t(i)*12+1]=m[size_t(i)];
-        check(hb::WeightFromRecords(lengths,idx,rec,12)==1.f,"weight: read from the translations of local records");
-        idx[2]=4;check(hb::WeightFromRecords(lengths,idx,rec,12)==0.f,"weight: a bone index outside the records gives 0");
-        idx[2]=-1;check(hb::WeightFromRecords(lengths,idx,rec,12)==0.f,"weight: a missing bone gives 0");
+        // the arms and the clavicles have a share each
+        std::array<int32_t,hb::kLengthBones> idx{0,1,2,3,4,5};std::vector<float> rec(6*12,0.f);
+        auto pose=[&](double arms,double trunk,double slider=0)
+        {
+            const auto m=at(arms);for(int i=0;i<4;++i)rec[size_t(i)*12+1]=m[size_t(i)];
+            for(int i=4;i<6;++i)rec[size_t(i)*12+1]=float(lengths.rig[size_t(i)]+trunk*(lengths.mesh[size_t(i)]+slider-lengths.rig[size_t(i)]));
+        };
+        auto shares=[&](const hb::TrunkStage& stage={}){return hb::ShareFromRecords(lengths,idx,rec,12,stage);};
+        pose(1,1);check(shares()==hb::Share{1.f,1.f},"shares: read from the translations of local records");
+        for(const int missing:{6,-1})
+            for(const size_t bone:{size_t(2),size_t(5)}){const int32_t was=idx[bone];idx[bone]=missing;check(shares()==hb::Share{},"shares: a bone that is missing or outside the records gives 0");idx[bone]=was;}
+        pose(0,0);check(shares()==hb::Share{},"shares: exactly 0 at the rig's lengths");
+        pose(1,0);check(shares()==hb::Share{1.f,0.f},"shares: arms at the mesh's lengths under clavicles of the rig");
+        pose(1,1);rec[4*12+1]=lengths.rig[4];check(shares()==hb::Share{1.f,0.f},"shares: the longer clavicle counts");
+        rec[4*12+1]=std::nanf("");check(shares()==hb::Share{1.f,0.f},"shares: a clavicle length that is not a number gives 0");
+        pose(0,.4);check(shares()==hb::Share{},"shares: clavicles that are only narrower than the rig's, without her arms: 0");
+        pose(0,1);check(shares({1.f,0.f})==hb::Share{0.f,1.f},"shares: the trunk alone, when the stage that sets the lengths says so");
+        // the shoulder slider moves the end of the way: the share is the same for every setting, also when the stage goes only a part of it
+        bool same=true,without=false;
+        for(const double cm:{-3.,-1.,0.,2.,4.,5.})
+            for(const double part:{0.,.25,.5,.75,1.})
+            {
+                const double slider=cm*.01/2/.91;pose(1,part,slider);
+                const float trunk=shares({1.f,hb::ClavicleSlider(float(cm))}).trunk;
+                same=same&&(part==0.||part==1.?trunk==float(part):std::fabs(trunk-part)<=4./hb::kSteps);
+                without=without||std::fabs(shares({1.f,0.f}).trunk-part)>.3;
+            }
+        check(same,"shares: the shoulder slider does not change the share of the trunk");
+        check(without,"test setup: without the slider's part the share would be wrong");
+        pose(1,1);check(shares({0.f,hb::ClavicleSlider(-3.f)})==hb::Share{1.f,1.f},"shares: a slider that is not at work is not taken off");
+    }
+    // --- which constants belong to the trunk
+    {
+        const auto trunk=std::make_unique<hb::TrunkParts>(hb::FindTrunkParts(*rig.program,int32_t(rig.binding.anchorNode)));
+        uint32_t nodeCount=0,opCount=0,known=0;
+        for(uint32_t i=0;i<blend->nodeCount;++i)nodeCount+=blend->nodeOfTrunk[i];
+        for(uint32_t i=0;i<blend->opCount;++i)opCount+=blend->opOfTrunk[i];
+        std::printf("mesh lengths: %u of these nodes and %u of these operations belong to the trunk\n",nodeCount,opCount);
+        bool right=true;
+        auto nodeOf=[&](const char* name){const uint64_t n=hash(name);for(uint32_t i=0;i<rig.program->nodeCount;++i)if(rig.names[i]==n)return i;return rig.program->nodeCount;};
+        for(const auto& [name,of]:{std::pair<const char*,bool>{"l_scapula_A_top_out_JNT",true},{"r_chest_front_B_bot_out_JNT",true},{"l_butterfly_top_CRV_bot_out_JNT",true},
+                                   {"r_deltoid_front_top_out_JNT",true},{"l_wrist_C_mscl_JNT",false},{"r_elbow_back_mscl_JNT",false},{"l_Wrist_1_JNT",false}})
+        {
+            const uint32_t i=nodeOf(name);if(i>=rig.program->nodeCount)continue;
+            ++known;right=right&&trunk->nodes[i]==of;
+        }
+        check(known==7&&right,"trunk: helpers of chest, shoulder blade, back and deltoid belong to it, those of elbow and wrist do not");
+        check(nodeCount+opCount>100&&nodeCount+opCount<blend->nodeCount+blend->opCount-50,"trunk: both parts have constants of their own");
+        const auto none=std::make_unique<hb::TrunkParts>(hb::FindTrunkParts(*rig.program,-1));
+        check(std::none_of(none->nodes.begin(),none->nodes.end(),[](bool x){return x;})&&std::none_of(none->ops.begin(),none->ops.end(),[](bool x){return x;}),"trunk: without its bone nothing belongs to it");
     }
 
     // --- records at share 0, 0.5 and 1 on every recorded frame
@@ -257,9 +346,13 @@ void MeshLengthBundle(Check check,const std::string& dir,const Fixture& fx,const
     check(hb::Blend(*blend,*rig.program,*mesh.program,.25f,*again)&&hb::Blend(*blend,*rig.program,*mesh.program,.5f,*again)&&
           hb::Blend(*blend,*rig.program,*mesh.program,.5f,*mixed),"blend: succeeds");
     check(!hb::Blend(*blend,*rig.program,*mesh.program,1.5f,*mixed)&&!hb::Blend(*blend,*rig.program,*mesh.program,std::nanf(""),*mixed)&&
-          !hb::Blend(hb::Plan{},*rig.program,*mesh.program,.5f,*mixed),"blend: a weight outside 0..1 or an invalid plan is refused");
+          !hb::Blend(*blend,*rig.program,*mesh.program,hb::Share{.5f,-.1f},*mixed)&&!hb::Blend(hb::Plan{},*rig.program,*mesh.program,.5f,*mixed),
+          "blend: a weight outside 0..1 or an invalid plan is refused");
     auto patch=std::make_unique<h::Patch>(),patch2=std::make_unique<h::Patch>();auto scratch=std::make_unique<c::Scratch>();
-    double mt[3]{},mq[3]{},end[2]{};uint32_t compared=0;bool built=true,reused=true;
+    double mt[3]{},mq[3]{},end[2]{},part[2]{},apartFrom=0;uint32_t compared=0,partRecords[2]{};bool built=true,reused=true;
+    const auto split=std::make_unique<d::Program>(*rig.program);auto patch3=std::make_unique<h::Patch>();
+    const auto reads=std::make_unique<hb::TrunkParts>(hb::FindTrunkParts(*rig.program,int32_t(rig.binding.anchorNode)));
+    check(hb::Blend(*blend,*rig.program,*mesh.program,hb::Share{1.f,0.f},*split),"blend: a share for each part succeeds");
     auto posed=[&](const Frame& fr,double share)
     {
         std::vector<Record> rec=fr.rec;
@@ -300,7 +393,25 @@ void MeshLengthBundle(Check check,const std::string& dir,const Fixture& fx,const
             if(build(*again,rec,fr,*patch)&&build(e?*mesh.program:*rig.program,rec,fr,*patch2))end[e]=std::fmax(end[e],apart(*patch,*patch2));
         }
         hb::Blend(*blend,*rig.program,*mesh.program,.5f,*again);
+        // arms at the mesh's lengths, the trunk at the rig's: each helper as by the program of its own part
+        {
+            auto rec=posed(fr,0);const auto arms=posed(fr,1);
+            for(size_t i=0;i<rec.size();++i)for(uint32_t bone=0;bone<hb::kWeightBones;++bone)if(fx.hashes[i]==hash(hb::kLengthBoneNames[bone]))rec[i]=arms[i];
+            if(build(*split,rec,fr,*patch)&&build(*rig.program,rec,fr,*patch2)&&build(*mesh.program,rec,fr,*patch3))
+                for(uint32_t o=0;o<patch->count;++o)
+                {
+                    uint32_t k=0;while(plan.outputNames[k]!=fx.hashes[patch->indices[o]])++k; // the patch has an order of its own
+                    const bool trunk=reads->nodes[plan.outputProgram[k]];
+                    const auto& own=(trunk?*patch2:*patch3).after[o];const auto& other=(trunk?*patch3:*patch2).after[o];
+                    double m=0;for(size_t f4=0;f4<3;++f4){m=std::fmax(m,std::fabs(double(patch->after[o][f4])-own[f4]));apartFrom=std::fmax(apartFrom,std::fabs(double(other[f4])-own[f4]));}
+                    part[trunk]=std::fmax(part[trunk],m);++partRecords[trunk];
+                }
+        }
     }
+    std::printf("mesh lengths: arms at the mesh's lengths and the trunk at the rig's: trunk helpers %.1e m from the rig-length program, the others %.1e m from the mesh-length one (the programs: %.2f cm apart)\n",
+                part[1],part[0],100*apartFrom);
+    check(part[1]<2e-5&&partRecords[1]>=20*fx.order.size(),"blend: the trunk's helpers follow the share of the trunk");
+    check(part[0]<0.002&&partRecords[0]>=20*fx.order.size()&&apartFrom>0.02,"blend: the other helpers follow the share of the arms (< 2 mm: a few start at the shoulder)");
     std::printf("mesh lengths vs reference: half %.2e m %.4f deg, all %.2e m %.4f deg (%u records); blend at the ends vs the programs: %.1e, %.1e\n",
                 mt[1],mq[1],mt[2],mq[2],compared,end[0],end[1]);
     check(built,"mesh lengths: every frame builds");

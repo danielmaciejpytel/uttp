@@ -28,7 +28,9 @@ struct Counters
 // reached Evaluate: no mapping-cycle policy for the rig, ragdoll, helpers disabled) and proposed only (PROBE). Weight-0 writer recompute
 // (SetZeroWriterRecompute): ref = a call no layer wrote inside the window, the engine's deviation from the graph was measured and nothing
 // written; fade = such a call written while the deviation fades back after a written run; noref = a weight-0 writer's call refused for
-// lack of a recent measured deviation (nothing written).
+// lack of a recent measured deviation (nothing written). A call with the mark of the body's own lengths (mm/BodyHelperAdmission.hpp
+// OwnLengths) is counted as commit when its receipt serves the body, as fade while it does not and the helpers are still written (kept for
+// 0.1 s, then led to the engine's values), and as receipt after that.
 enum class Outcome : uint32_t { Committed, Ragdoll, Gate, Identity, Perspective, Receipt, Body, Build, Commit, NotEvaluated, ProposedOnly,
                                 Reference, Fade, NoReference, Count };
 inline constexpr const char* kOutcomeNames[size_t(Outcome::Count)] = {
@@ -73,11 +75,13 @@ bool Evaluate(uint8_t* desc,uint8_t* bones,uint32_t count,uint64_t rig,
 void NoteAfterShape(const uint8_t* desc,const uint8_t* bones,uint32_t count,uint64_t rig,int64_t now) noexcept;
 // A player FK call that did not reach Evaluate (aRecord = its core write record). No-op while the helpers are disabled.
 void NoteNotEvaluated(uint32_t aRecord) noexcept;
-// Bone lengths of the drawn female body. Evaluate reads the share of her mesh lengths from the records themselves (forearms and hands,
-// mm/BodyHelperBlend.hpp) and uses the helper constants of exactly that share: 0 = the lengths of the player rig, the unchanged path.
-// A layer that writes the mesh lengths asks here first, on the pose thread, before it writes and with the pose snapshot it applies. On
-// any answer other than Ready it must leave (or lead) the lengths at the rig's: the engine then places the helpers itself, always for
-// the rig's lengths, and other lengths would move the skin by up to 2.5 cm.
+// Bone lengths of the drawn female body. In a call with the mark mm::corewrite::kBodyLengths, Evaluate reads the share of her mesh lengths
+// from the records themselves (forearms and hands, mm/BodyHelperBlend.hpp) and uses the helper constants of exactly that share: 0 = the
+// lengths of the player rig. Without the mark the constants are the rig's, whatever the records hold.
+// The layer that writes the lengths asks QueryDrawnLengths first, on the pose thread, before it writes. On any answer other than Ready it
+// must leave (or lead) the lengths at the rig's: the engine then places the helpers itself, always for the rig's lengths, and other
+// lengths would move the skin by up to 2.5 cm. On a pose the mod does not own HelpersNotWritten ends only after a call with the mark, so the
+// layer marks such a call without writing a length.
 enum class MeshLengths : uint32_t
 {
     Ready,             // may be drawn in this frame
@@ -86,15 +90,23 @@ enum class MeshLengths : uint32_t
     NoBundle,          // the mesh-length bundle is missing, was refused, or does not fit
     Ragdoll,           // the engine owns the pose
     Body,              // the live body has no mesh-length bundle (Male V, or not reported yet)
-    Motion,            // motion inactive, or the pose has weight 0 or is stale: the frame shows the game's own pose
+    Motion,            // QueryMeshLengths only: motion inactive, or the pose has weight 0 or is stale: the frame shows the game's own pose
     Perspective,       // no permission to write the third-person pose
-    HelpersNotWritten, // the previous player FK call did not commit the helpers for a published pose; a call with the rig's lengths comes first
+    HelpersNotWritten, // the previous player FK call did not commit the helpers for a published pose or with the mark
     Count
 };
 inline constexpr const char* kMeshLengthsNames[size_t(MeshLengths::Count)] = {
     "ready", "off", "not armed", "no bundle", "ragdoll", "body", "motion", "perspective", "helpers not written"};
 MeshLengths QueryMeshLengths(const mm::integ::PoseSnapshot& pose,int64_t now) noexcept; // no lock, no allocation; now = QPC ticks
-bool MeshLengthsArmed() noexcept; // the armed plan has the mesh-length bundle attached (says nothing about the current frame)
+// The same for every drawn pose, also the game's own and one the mod holds at weight 0 (never answers Motion).
+//   aBody       the reported body (mm::integ::KnownBody)
+//   aShownTpp   the vehicle camera shows the third-person body; false = the camera's permission to write the pose decides
+//   aNeedMesh   the woman's lengths need her second bundle (NoBundle without it); false for a body that keeps the lengths of the rig
+MeshLengths QueryDrawnLengths(uint64_t aRig,int32_t aBody,bool aShownTpp,bool aNeedMesh,int64_t aNow) noexcept;
+// The armed plan can draw her own lengths: the second bundle is attached and the rig leaves no helper to the engine. The same value is
+// stored in mm::bodyfigure::g_meshReady at every arm and Disable; OnDisarmed clears it (call it when the player rig is given up).
+bool MeshLengthsArmed() noexcept;
+void OnDisarmed() noexcept;
 
 // Recompute on the frames of the weight-0 core writers (mm/BodyHelperAdmission.hpp Route, mm/BodyHelperCarry.hpp). On by default; off =
 // the FK detour opens no window and Evaluate takes the published-pose path only (the behaviour without this feature).

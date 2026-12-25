@@ -146,6 +146,32 @@ class BaseGraphTest(unittest.TestCase):
             self.assertIn('Bundle refused', r.stderr)
             self.assertFalse(out.exists())
 
+    def test_wiring_sees_every_operand_and_no_constant(self):
+        lines = (WOMAN / 'program.ir').read_text().splitlines()
+        rows = [(i, t) for i, t in enumerate(line.split() for line in lines) if t[:1] == ['OP']]
+
+        def differs(want, token):
+            i, t = next((i, t) for i, t in rows if want(t))
+            t = list(t)
+            at = token(t) if callable(token) else token
+            t[at] = str(int(float(t[at])) + 1)
+            return X.wiring('\n'.join(lines[:i] + [' '.join(t)] + lines[i + 1:])) != X.wiring('\n'.join(lines))
+        kind = lambda k: lambda t: int(t[1]) == k  # noqa: E731
+        with_input, with_channel = (lambda t: int(t[34]) > 0), (lambda t: int(t[35 + 2 * int(t[34])]) > 0)
+        channel = lambda k: lambda t: 36 + 2 * int(t[34]) + k  # noqa: E731
+        for name, want, token in (('target', kind(X.OP_LIMIT), 3), ('a', kind(X.OP_LIMIT), 4), ('b', kind(X.OP_LIMIT), 5), ('c', kind(X.OP_LIMIT), 6),
+                                  ('set method', kind(X.OP_SET), 7), ('lower limit mask', kind(X.OP_LIMIT), 7), ('upper limit mask', kind(X.OP_LIMIT), 8),
+                                  ('track register', kind(X.OP_SPLINETRACK), 8), ('input node', with_input, 35), ('channel target', with_channel, channel(0)),
+                                  ('channel parent', with_channel, channel(1)), ('channel kind', with_channel, channel(2))):
+            self.assertTrue(differs(want, token), name)
+        for name, want, token in (('vector', kind(X.OP_LIMIT), 15), ('transform', kind(X.OP_LIMIT), 24), ('input weight', with_input, 36),
+                                  ('channel multiplier', with_channel, channel(3))):
+            self.assertFalse(differs(want, token), name)
+        node = next(i for i, line in enumerate(lines) if line.startswith('NODE'))
+        t = lines[node].split()
+        t[3] = str(int(t[3]) + 1)
+        self.assertNotEqual(X.wiring('\n'.join(lines[:node] + [' '.join(t)] + lines[node + 1:])), X.wiring('\n'.join(lines)))
+
 
 if __name__ == '__main__':
     unittest.main()

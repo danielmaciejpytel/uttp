@@ -15,6 +15,8 @@ namespace utpp::mm::mappingcycle
 {
 inline constexpr uint32_t kMaxBones = 1024;
 inline constexpr uint32_t kMaxAnchors = 5;
+inline constexpr uint32_t kListedHelpers = 256; // required helpers a receipt names one by one
+using HelperBits = std::array<uint64_t, kListedHelpers / 64>; // bit i = required helper i, in the order given to Prepare
 
 enum class Error : uint32_t { None, Bounds, Catalog, Duplicate, MissingAnchor };
 struct Plan
@@ -98,6 +100,7 @@ struct Receipt
     uint64_t generation = 0, cycle = 0;
     int64_t startedTicks = 0, lastTicks = 0;
     uint32_t required = 0, covered = 0, equal = 0;
+    HelperBits written{}, copied{}; // written by a mapping of this cycle; of these: still the unmodified native copy
     bool complete = false;
 };
 struct State
@@ -244,6 +247,11 @@ inline Receipt ConsumeBeforeFK(State& state, const FKIdentity& identity,
         {
             result.covered += state.observed[i] ? 1u : 0u;
             result.equal += state.equal[i] ? 1u : 0u;
+            if (i < kListedHelpers)
+            {
+                result.written[i / 64] |= uint64_t{state.observed[i]} << (i % 64);
+                result.copied[i / 64] |= uint64_t{state.equal[i]} << (i % 64);
+            }
         }
         result.required = state.requiredCount;
     }
