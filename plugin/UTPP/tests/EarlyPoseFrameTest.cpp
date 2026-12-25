@@ -166,12 +166,13 @@ void RotateZ(float* q, float deg)
     const float s = std::sin(h), c = std::cos(h);
     q[0] = c * x + s * y; q[1] = c * y - s * x; q[2] = c * z + s * w; q[3] = c * w - s * z;
 }
+int32_t g_body = 0; // the fixture's: 0 woman, 1 man
 mm::integ::PoseSnapshot MotionPose(float aWeight, int64_t aTicks)
 {
     mm::integ::PoseSnapshot s;
     s.weight = aWeight; s.numBones = uint32_t(g_coreDst.size()); s.firstBone = 0;
     s.source = mm::integ::kPoseSourceDriver; s.rig = reinterpret_cast<uint64_t>(g_metaRig); s.publishTicks = aTicks; s.sequence = 1;
-    s.bodyType = 0; // woman
+    s.bodyType = g_body;
     for (uint32_t b = 0; b < mm::integ::kMaxMMBones; ++b) s.gameIndex[b] = -1;
     for (uint32_t b = 0; b < s.numBones; ++b)
     {
@@ -507,16 +508,18 @@ double ToeDiff(const std::vector<float>& b, int32_t aHeel, int32_t aToe, int32_t
 
 int main(int argc, char** argv)
 {
-    if (argc < 2) { std::printf("usage: EarlyPoseFrameTest <woman helper fixture dir>\n"); return 2; }
-    check(LoadFixture(argv[1], g_fx), "woman fixture and bundle load");
+    if (argc < 2) { std::printf("usage: EarlyPoseFrameTest <helper fixture dir> [woman|man]\n"); return 2; }
+    const std::string bodyName = argc > 2 ? argv[2] : "woman";
+    g_body = bodyName == "man" ? 1 : 0;
+    check(LoadFixture(argv[1], g_fx), bodyName + " fixture and bundle load");
     if (g_failures) return 1;
     const fs::path work = fs::temp_directory_path() / ("utpp_early_pose_frame_test_" + std::to_string(GetCurrentProcessId()));
     {
         std::error_code ec; fs::remove_all(work, ec);
-        fs::create_directories(work / "skin_helpers" / "woman");
+        fs::create_directories(work / "skin_helpers" / bodyName);
         std::ofstream(work / "skin_helpers" / "mode.txt", std::ios::binary) << "APPLY\n";
-        std::ofstream(work / "skin_helpers" / "woman" / "program.ir", std::ios::binary) << g_fx.program;
-        std::ofstream(work / "skin_helpers" / "woman" / "binding.dat", std::ios::binary) << g_fx.binding;
+        std::ofstream(work / "skin_helpers" / bodyName / "program.ir", std::ios::binary) << g_fx.program;
+        std::ofstream(work / "skin_helpers" / bodyName / "binding.dat", std::ios::binary) << g_fx.binding;
     }
     check(br::Load(work.wstring()) && br::ApplyEnabled(), "APPLY bundle loads");
     // The plugin's default: the built-in early stage catalog is the receipt catalog and the early policy; it holds every helper the
@@ -739,16 +742,23 @@ int main(int argc, char** argv)
                       buttock = FindIn(g_fx, "l_leg_buttock_mscl_JNT");
         bs::Driver height;
         sh::Stepper shape;
-        // one step of the game thread: a height factor and the woman's sliders
-        const auto step = [&](float aSize, const mm::bodyshape::Sliders& aSliders, bool aShown = true) {
-            sh::SetSliders(aSliders, {});
+        // one step of the game thread: a height factor and this body's sliders, on the game's body or on the base figure
+        const auto step = [&](float aSize, const mm::bodyshape::Sliders& aSliders, bool aShown = true, bool aBase = false) {
+            mm::bodyfigure::g_own.store(aBase);
+            sh::SetSliders(g_body == 0 ? aSliders : mm::bodyshape::Sliders{}, g_body == 1 ? aSliders : mm::bodyshape::Sliders{});
             height.Reset(); shape.Reset();
             height.Step({aShown, false, false, aSize}, 0.016f);
-            const float length = shape.Step(height, true, 0, true, 0.016f);
+            const float length = shape.Step(height, true, g_body, true, 0.016f);
             bs::g_heightOnly.store(height.Factor()); bs::g_applied.store(bs::WithLength(height.Factor(), length)); bs::g_stepTicks.store(Now());
         };
         const auto scale = [](const std::vector<float>& b, int32_t aBone, int aAxis) { return b[size_t(aBone) * 12 + 8 + size_t(aAxis)]; };
         const auto close = [](float a, float b) { return std::fabs(a - b) < 1e-6f; };
+        const auto shadows = [&](const std::vector<float>& at) { // the shadow skeleton against the body, and its toes
+            double pair = 0, toe = 0;
+            for (size_t j = 0; j < g_shadow.main.size(); ++j) pair = std::fmax(pair, RecordDiff(at, g_shadow.shadow[j], at, g_shadow.main[j]));
+            for (int side = 0; side < 2; ++side) toe = std::fmax(toe, ToeDiff(at, g_shadow.heel[side], g_shadow.toe[side], g_shadow.shadowToe[side]));
+            return std::pair{pair, toe};
+        };
         for (const er::Owner owner : {er::Owner::Mapping, er::Owner::FK})
         {
             const std::string L = owner == er::Owner::Mapping ? "body shape (Mapping): " : "body shape (FK): ";
@@ -760,17 +770,15 @@ int main(int argc, char** argv)
             const FrameOut plain = RunFrame({});
             const std::vector<float> before = g_atFk;
             check(!sh::Active() && sh::g_written.load() == writes, L + "sliders at 0: the stage never runs");
-            step(1.f, {-5, -4, -6, 0});
+            step(1.f, {-4, -3, -4, 0});
             const FrameOut slim = RunFrame({});
             const std::vector<float> at = g_atFk;
             check(sh::g_written.load() == writes + 1 && close(scale(at, chest, 2) * scale(at, FindIn(g_fx, "Hips"), 2) * scale(at, FindIn(g_fx, "Spine"), 2) *
-                      scale(at, FindIn(g_fx, "Spine1"), 2) * scale(at, FindIn(g_fx, "Spine2"), 2), 0.95f), L + "the kinematics receive the width");
+                      scale(at, FindIn(g_fx, "Spine1"), 2) * scale(at, FindIn(g_fx, "Spine2"), 2), 0.96f), L + "the kinematics receive the width");
             check(slim.record == plain.record && slim.outcome == plain.outcome, L + "the helper recompute runs before it, with the same writers and outcome");
             check(scale(at, buttock, 0) != 1.f && std::memcmp(&at[size_t(rootBone) * 12], &before[size_t(rootBone) * 12], 48) == 0,
                   L + "skin helpers are scaled, Root is not (height 0, length 0)");
-            double pair = 0, toe = 0;
-            for (size_t j = 0; j < g_shadow.main.size(); ++j) pair = std::fmax(pair, RecordDiff(at, g_shadow.shadow[j], at, g_shadow.main[j]));
-            for (int side = 0; side < 2; ++side) toe = std::fmax(toe, ToeDiff(at, g_shadow.heel[side], g_shadow.toe[side], g_shadow.shadowToe[side]));
+            const auto [pair, toe] = shadows(at);
             check(pair == 0.0 && toe < 1e-5 && scale(at, FindIn(g_fx, "shadow_Hips"), 2) == scale(at, FindIn(g_fx, "Hips"), 2),
                   L + "the shadow skeleton has the same body (" + std::to_string(pair) + ", toes " + std::to_string(toe) + ")");
             // height and length
@@ -796,21 +804,53 @@ int main(int argc, char** argv)
             step(1.f, {});
             RunFrame({});
             check(std::memcmp(g_atFk.data(), before.data(), before.size() * 4) == 0, L + "back at 0 every byte is the same");
+            // the base figure: sliders at 0 are the slimmer body, the opposite of the base is the game's
+            const auto spine = [&](const std::vector<float>& b, int aAxis) {
+                float s = 1.f;
+                for (const char* n : {"Hips", "Spine", "Spine1"}) s *= scale(b, FindIn(g_fx, n), aAxis);
+                return s;
+            };
+            for (const auto& [sliders, width, depth, waist] : {std::tuple{mm::bodyshape::Sliders{}, 0.94f, 0.94f, 0.92f}, {mm::bodyshape::Sliders{-4, 6, 0, 0}, 0.90f, 1.f, 0.92f}})
+            {
+                const uint64_t from = sh::g_written.load();
+                step(1.f, sliders, true, true);
+                const FrameOut on = RunFrame({});
+                const auto [bodies, toes] = shadows(g_atFk);
+                const std::string B = L + "base figure, width slider " + std::to_string(int(sliders.width)) + ": ";
+                check(sh::g_written.load() == from + 1 && close(scale(g_atFk, FindIn(g_fx, "Hips"), 2), width) && close(scale(g_atFk, FindIn(g_fx, "Hips"), 1), depth) &&
+                          close(spine(g_atFk, 2), width * waist), B + "the kinematics receive it");
+                check(on.record == plain.record && on.outcome == plain.outcome && std::memcmp(&g_atFk[size_t(rootBone) * 12], &before[size_t(rootBone) * 12], 48) == 0,
+                      B + "the same writers and outcome, Root as it was");
+                check(bodies == 0.0 && toes < 1e-5, B + "the shadow skeleton has the same body (" + std::to_string(bodies) + ", toes " + std::to_string(toes) + ")");
+            }
+            const uint64_t slept = sh::g_written.load();
+            step(1.f, {6, 6, 8, 0}, true, true);
+            RunFrame({});
+            check(!sh::Active() && sh::g_written.load() == slept && std::memcmp(g_atFk.data(), before.data(), before.size() * 4) == 0,
+                  L + "base figure with sliders at +6, +6, +8: the stage never runs, every byte is the game's");
+            step(1.f, {}, false, true);
+            { FrameSpec f; f.firstPerson = true; f.weight = 0.f; RunFrame(f); }
+            check(!sh::Active() && scale(g_atFk, chest, 2) == 1.f && scale(g_atFk, FindIn(g_fx, "Hips"), 2) == 1.f, L + "base figure in first person: the game's body");
+            step(1.f, {});
         }
-        // cost of the whole stage (state and table read, the shape, the second shadow copy); printed only
+        // cost of the whole stage (state and table read, the shape, the second shadow copy), asleep, at the base figure and with every slider
+        // moved; printed only
+        for (const auto& [what, base, sliders] : {std::tuple{"asleep", false, mm::bodyshape::Sliders{}}, {"base figure", true, mm::bodyshape::Sliders{}},
+                                                  {"every slider", true, mm::bodyshape::Sliders{-4, 4, -4, 2}}})
         {
-            step(1.f, {-5, 4, -6, 2});
+            step(1.f, sliders, true, base);
             std::vector<double> us;
             for (int i = 0; i < 20000; ++i)
             {
                 std::copy(g_fx.bones.begin(), g_fx.bones.end(), g_bones.begin());
                 float root = 1.f;
                 const int64_t t0 = Now();
-                sh::Draw(g_desc, g_metaRig, t0, root);
+                if (sh::Active()) // as the kinematics hook asks
+                    sh::Draw(g_desc, g_metaRig, t0, root);
                 us.push_back(double(Now() - t0) * 1e6 / double(Hz()));
             }
             std::sort(us.begin(), us.end());
-            std::printf("body shape: whole stage p50 %.2f us, p99 %.2f us, max %.2f us\n", us[us.size() / 2], us[us.size() * 99 / 100], us.back());
+            std::printf("body shape, %s: whole stage p50 %.2f us, p99 %.2f us, max %.2f us\n", what, us[us.size() / 2], us[us.size() * 99 / 100], us.back());
         }
         // a running recording gets one more row: the records after the stage
         {
@@ -826,10 +866,10 @@ int main(int argc, char** argv)
             RunFrame({});
             mm::bodytrace::PostHelperFrame a, b;
             check(capture.Pop(a) && !capture.Pop(b), "recording: one row per frame while the sliders are at 0");
-            step(1.f, {-5, 0, 0, 0});
+            step(1.f, {-4, 0, 0, 0});
             RunFrame({});
             const bool two = capture.Pop(a) && capture.Pop(b);
-            check(two && a.local[0][10] == 1.f && close(b.local[0][10], 0.95f) && b.ticks > a.ticks && b.receiptCycle == a.receiptCycle &&
+            check(two && a.local[0][10] == 1.f && close(b.local[0][10], 0.96f) && b.ticks > a.ticks && b.receiptCycle == a.receiptCycle &&
                       b.receiptGeneration == a.receiptGeneration, "recording: the second row holds the scale the kinematics receive");
             capture.Cancel();
         }

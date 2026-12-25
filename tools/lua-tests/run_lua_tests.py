@@ -75,6 +75,7 @@ try:
                           (Path(__file__).with_name("test_utpp_ragdoll_getup.lua"), True),
                           (utpp_motion_mod, False),
                           (utpp_motion_test_file, True),
+                          (Path(__file__).with_name("test_utpp_body_settings.lua"), True),
                           (utpp_perspective_mod, False),
                           (Path(__file__).with_name("test_utpp_perspective.lua"), True),
                           (Path(__file__).with_name("test_utpp_perspective_cet_load.lua"), True),

@@ -25,14 +25,6 @@
 --                  pack motion\utpp_lean_<body>.bin next to the database (status: lean=<on>/<pack 1 = loaded>/...); without it nothing happens.
 --   mm.leanHead bool, default true - the head layer replaces the head lead while the lean is on (native UTPPSetMotionLeanHead;
 --                  DLL default on, sent like mm.lean).
---   mm.shoulderWidth float -5 .. 5, step 0.5, default 0 ("Shoulder width (female V)" in Mod Settings > Camera) - female V
---                  shoulder width in cm against the current look (both shoulders together; - = narrower, + = wider). It drives the female
---                  shoulder narrowing of the DLL, in cm per side: narrow = 2.5 - width / 2 (0 -> 2.5 = the DLL default, so no call is made
---                  until it changes; -5 -> 5 cm per side, +5 -> 0 = no narrowing). Each upper-arm socket moves toward the spine; hands
---                  and weapon stay exactly where the animation put them, and the amount is lowered smoothly where an arm is nearly
---                  straight (native UTPPSetMotionShoulderNarrow). Male V: no effect (the narrowing is female only).
---                  Replaces mm.shoulderNarrow (cm per side 0 .. 4): utpp_core converts a stored value on load
---                  (width = 5 - 2 * narrow) and drops the old key. Console (per side, 0 .. 5): GetMod("utpp_motion").SetShoulderNarrow(cm).
 --   mm.pelvisYawTrim float -10 .. 10, default 2 (against the ~5 deg right hip bias of the run clips; DLL default 2) - run pelvis yaw trim in degrees (+ = left): turns the
 --                  pelvis while V walks / runs / sprints forward (the forward loops carry it ~5 deg to the right; +5 squares it),
 --                  chest, head and feet keep their direction; not while aiming / weapon drawn (native UTPPSetMotionPelvisYawTrim).
@@ -117,10 +109,27 @@
 --   mm.keepStanceOnDraw bool, default true ("Keep leg stance when drawing a gun"; DLL default off, sent with the other M.OPTIONS) -
 --                  while standing still with a handgun or a long gun (drawn, raised to the hip, aimed, lowered, holstered) the legs
 --                  and pelvis keep the unarmed stance (native UTPPSetMMKeepStanceOnDraw).
---   body.heightMale / body.heightFemale float -10 .. 10, step 0.5, default 0 ("Height of male V (cm)" / "Height of female V (cm)" in Mod
---                  Settings > Camera) - the height of V in the third-person view against the game's height, in centimetres. The whole body
---                  is drawn larger or smaller about the floor point; in vehicles and during a ragdoll V has the game's height (native
---                  UTPPSetBodyHeight, DLL default 0 / 0: nothing is called while both are 0). Motion off: the game's height.
+--   body.ownProportions bool, default true ("Natural body proportions" in Mod Settings > General; DLL default off) - the shoulders of both
+--                  bodies sit where V's own body has them and the female V's bones get the lengths of her body; off = the longer arms and
+--                  wider shoulders of earlier versions (native UTPPSetOwnProportions).
+--   The rows of "Body: female V" and "Body: male V" (Mod Settings): float, step 0.5, default 0, per body (...Female / ...Male). Motion off:
+--                  0 is sent, V has the game's body.
+--     body.height       -10 .. 10 cm against the game's height, the whole body larger or smaller about the floor point; in vehicles and
+--                       during a ragdoll the game's height (native UTPPSetBodyHeight)
+--     body.length       -3 .. 3 % taller or shorter without getting wider  (body.length, width, depth and waist: native UTPPSetBodyGirth)
+--     body.width        -4 .. 12 % seen from the front; 0 = the slimmer base figure of the DLL, 6 = the game's width
+--     body.depth        -6 .. 12 % seen from the side; 6 = the game's depth
+--     body.waist        -4 .. 14 % only the waist; 8 = the game's waist
+--     body.shoulderWidth female -3 .. 5, male -4 .. 2 cm, both shoulders together (body.shoulderWidth, armDistance: native
+--                       UTPPSetBodyFigure). For the female V it also drives the older shoulder narrowing, which acts only while the
+--                       natural proportions are off, in cm per side: narrow = 2.5 - width / 2 (0 -> 2.5 = the DLL default, so no call is
+--                       made; 5 -> 0 = no narrowing; hands and weapon stay where the animation put them, native
+--                       UTPPSetMotionShoulderNarrow). Replaces mm.shoulderWidth and mm.shoulderNarrow (utpp_core converts a stored
+--                       value on load). Console (per side, 0 .. 5): GetMod("utpp_motion").SetShoulderNarrow(cm).
+--     body.armDistance  female -1 .. 7, male -2 .. 5 degrees, the free arms hang further away
+--     body.reset        bool, default false: switched on it puts the rows of its body back to 0 and turns itself off
+--   mm.feminineFigure bool, default true ("Female V: feminine figure"; DLL default on) - female V, only while the natural proportions are
+--                  off: sloping shoulders, arms close to the body (native UTPPSetMotionFeminineFigure).
 --   mm.uprightPosture bool, default true ("Straighter posture with a gun"; DLL default off, sent with the other M.OPTIONS) - with a
 --                  two-handed pistol or a long gun ready or aimed, standing or moving, V's back and neck are straighter (native
 --                  UTPPSetMMUprightPosture). Moving with any gun, the hips and legs are those of the locomotion clip (with
@@ -202,7 +211,7 @@ M.STATUS_PERIOD = 0.5  -- s between status reads while the debug window is shown
 -- wanted state (settings) and what the glue reported last; slide / orientWarp / lean / leanHead / stickSpeed / strideWarp start at the DLL defaults
 M.want = { enabled = false, pistol1h = false, pistolAuto = true, debug = false, aimGameUpper = false, slide = true, orientWarp = true,
   lean = true, leanHead = true, leanScale = 0.2, leanHeadScale = 0.2, pelvisYawTrim = 2, shoulderNarrow = 2.5, heightFemale = 0, heightMale = 0,
-  feminineFigure = true, barrelLoop = true, walkSpeed = 1.9, minAnalogWalk = 0.82, stickSpeed = "fixed", walkByDefault = true, selectionGuards = true,
+  ownProportions = true, body = {}, feminineFigure = true, barrelLoop = true, walkSpeed = 1.9, minAnalogWalk = 0.82, stickSpeed = "fixed", walkByDefault = true, selectionGuards = true,
   aimWorldSmooth = true, neutralAim = true, pelvisPlacement = false, bodyHeightSmooth = true, groundFeet = true, stairSteps = false, handBackBlend = false, stepDownReach = false, farJumpGravity = false, capsuleForecast = false, aimRotation = true, leanCoverage = "standard", idleBreaks = "neutral", idleBreaksWeapon = "always",
   strideWarp = true, overlayInertialSwitch = true, firmFeet = true, footYawLock = true, turnFootPin = true,
   aimRootAccumulate = true, fastTurnExit = true, travJumpStartGround = true, travRejectedFallback = true,
@@ -214,7 +223,7 @@ M.want = { enabled = false, pistol1h = false, pistolAuto = true, debug = false, 
 M.rt = { sinceSync = 0, sinceStatus = 0, overlayOpen = false, status = "not read yet", applied = nil,
   nativeOnly = false, aimApplied = nil, slideApplied = nil, orientWarpApplied = nil,
   leanApplied = nil, leanHeadApplied = nil, leanScaleApplied = nil, leanHeadScaleApplied = nil, pelvisYawTrimApplied = nil, shoulderNarrowApplied = 2.5, heightFemaleApplied = 0, heightMaleApplied = 0,
-  feminineFigureApplied = true, barrelLoopApplied = nil, walkSpeedApplied = nil, minAnalogWalkApplied = nil, stickSpeedApplied = nil, walkByDefaultApplied = nil, aimPointApplied = nil,
+  ownProportionsApplied = nil, bodyApplied = {}, feminineFigureApplied = true, barrelLoopApplied = nil, walkSpeedApplied = nil, minAnalogWalkApplied = nil, stickSpeedApplied = nil, walkByDefaultApplied = nil, aimPointApplied = nil,
   pistolAutoApplied = nil, selectionGuardsApplied = true, optionsApplied = {}, errors = 0 }
 
 -- no file system paths in the log: a Lua error text names the script file with its full path (user name included); a path in
@@ -313,7 +322,7 @@ function M.Sync(api)
     if M.rt.aimPointApplied == true then M.ApplyAimPoint(api, false) end -- the crosshair point never without the motion barrel loop
     M.StopScriptOptions(api)
     M.StopWalkByDefault(api)
-    M.ApplyBodyHeight(api) -- the game's height
+    M.ApplyBodySettings(api) -- the game's height and body
     if M.rt.applied ~= true then return "off" end
     -- switch off: through the glue when it exists, else the script global (which falls back to the native)
     local ok = callGlue(api, "SetEnabled", false)
@@ -360,7 +369,7 @@ function M.Sync(api)
     M.ApplyPelvisYawTrim(api)
     M.ApplyShoulderNarrow(api)
     M.ApplyFeminineFigure(api)
-    M.ApplyBodyHeight(api)
+    M.ApplyBodySettings(api)
     M.ApplyWalkSpeed(api)
     M.ApplyMinAnalogWalk(api)
     M.rt.stickSpeedApplied = nil -- a fresh session: the script system starts in its own mode, the mode is sent to it and to the DLL
@@ -410,6 +419,7 @@ function M.Sync(api)
   M.ApplyPelvisYawTrim(api)
   M.ApplyShoulderNarrow(api)
   M.ApplyFeminineFigure(api)
+  M.ApplyBodySettings(api)
   M.ApplyWalkSpeed(api)
   M.ApplyMinAnalogWalk(api)
   M.ApplyStickSpeed(api)
@@ -661,7 +671,7 @@ end
 
 -- Female shoulder narrowing (cm per side): a process-lifetime DLL value (default 2.5 = MotionPose.hpp kFeminineShoulderAmount), same contract
 -- as the pelvis trim: nothing is called while the wanted value equals what the DLL holds. nil / non-numeric / NaN -> 2.5; otherwise
--- clamped to 0 .. 5 (the setting mm.shoulderWidth -5 .. 5 maps onto it; the native rejects more).
+-- clamped to 0 .. 5 (the setting body.shoulderWidthFemale maps onto it; the native rejects more).
 M.SHOULDER_DEFAULT_CM = 2.5 -- cm per side at shoulderWidth 0 (= MotionPose.hpp kFeminineShoulderAmount, the DLL default)
 M.SHOULDER_MAX_CM = 5       -- cm per side at shoulderWidth -5
 local function shoulderCm(v)
@@ -698,11 +708,11 @@ function M.ApplyShoulderNarrow(api)
   end
   if not ok or accepted == false then
     M.rt.errors = M.rt.errors + 1
-    if M.rt.errors <= 3 then log("mm.shoulderWidth: shoulder narrowing native call failed") end
+    if M.rt.errors <= 3 then log("body.shoulderWidthFemale: shoulder narrowing native call failed") end
     return false
   end
   M.rt.shoulderNarrowApplied = v
-  log("mm.shoulderWidth: shoulder narrowing -> " .. tostring(v) .. " cm per side (native call accepted)")
+  log("body.shoulderWidthFemale: shoulder narrowing -> " .. tostring(v) .. " cm per side (native call accepted)")
   return true
 end
 function M.SetShoulderNarrow(v, api)
@@ -774,9 +784,99 @@ function M.SetFeminineFigure(v, api)
   M.ApplyFeminineFigure(api)
   return M.want.feminineFigure
 end
--- the Mod Settings option (mm.shoulderWidth); returns the narrowing in cm per side that is now wanted
-function M.SetShoulderWidth(v, api)
-  return M.SetShoulderNarrow(M.ShoulderNarrowFromWidth(v), api)
+-- Body shape and body figure (the other rows of the body pages): one native call per group with all its values, female and male. The same
+-- contract as the height: process-lifetime DLL values, nothing is called while the DLL holds the wanted ones, 0 with motion off, a refused
+-- call is not recorded and is sent again at the next sync. What the DLL holds is not known until the first accepted call (the scripts may
+-- have been loaded again), so with motion on every group is sent once, also at 0; motion that was never on makes no call.
+-- nil / non-numeric / NaN / beyond any range -> 0; the DLL limits the range.
+M.BODY_GROUPS = {
+  { name = "body shape", api = "setBodyGirth", fields = { "widthFemale", "depthFemale", "waistFemale", "lengthFemale", "widthMale", "depthMale", "waistMale", "lengthMale" },
+    send = function(wf, df, sf, lf, wm, dm, sm, lm) return Game.UTPPSetBodyGirth(wf, df, sf, lf, wm, dm, sm, lm) end },
+  { name = "body figure", api = "setBodyFigure", fields = { "shoulderWidthFemale", "shoulderWidthMale", "armDistanceFemale", "armDistanceMale" },
+    send = function(sf, sm, af, am) return Game.UTPPSetBodyFigure(sf, sm, af, am) end },
+}
+for _, g in ipairs(M.BODY_GROUPS) do
+  for _, field in ipairs(g.fields) do M.want.body[field] = 0 end
+end
+function M.ApplyBodyGroup(g, api)
+  if M.want.enabled ~= true and M.rt.bodyApplied[g.fields[1]] == nil then return true end
+  local values, same = {}, true
+  for i, field in ipairs(g.fields) do
+    values[i] = M.want.enabled == true and M.want.body[field] or 0
+    same = same and values[i] == M.rt.bodyApplied[field]
+  end
+  if same then return true end
+  api = api or M.api
+  local ok, accepted = pcall(api and api[g.api] or g.send, (table.unpack or unpack)(values))
+  if not ok or accepted == false then
+    M.rt.errors = M.rt.errors + 1
+    if M.rt.errors <= 3 then log(g.name .. ": native call failed") end
+    return false
+  end
+  local text = {}
+  for i, field in ipairs(g.fields) do
+    M.rt.bodyApplied[field] = values[i]
+    if values[i] ~= 0 then text[#text + 1] = field .. " " .. tostring(values[i]) end
+  end
+  log(g.name .. " -> " .. (#text > 0 and table.concat(text, ", ") or "default") .. " (native call accepted)")
+  return true
+end
+-- Natural body proportions (body.ownProportions, default on; the DLL starts with off): off with motion off, sent once like the groups.
+function M.ApplyOwnProportions(api)
+  if M.want.enabled ~= true and M.rt.ownProportionsApplied == nil then return true end
+  local v = M.want.enabled == true and M.want.ownProportions
+  if M.rt.ownProportionsApplied == v then return true end
+  api = api or M.api
+  local ok, accepted
+  if api and api.setOwnProportions then
+    ok, accepted = pcall(api.setOwnProportions, v)
+  else
+    ok, accepted = pcall(function() return Game.UTPPSetOwnProportions(v) end)
+  end
+  if not ok or accepted == false then
+    M.rt.errors = M.rt.errors + 1
+    if M.rt.errors <= 3 then log("body.ownProportions: native call failed") end
+    return false
+  end
+  M.rt.ownProportionsApplied = v
+  log("body.ownProportions -> " .. tostring(v) .. " (native call accepted)")
+  return true
+end
+function M.SetOwnProportions(v, api)
+  M.want.ownProportions = v ~= false
+  M.ApplyOwnProportions(api)
+  return M.want.ownProportions
+end
+-- Everything of the body pages that also acts with motion off (0 / off then): every branch of Sync calls this one.
+function M.ApplyBodySettings(api)
+  M.ApplyBodyHeight(api)
+  M.ApplyOwnProportions(api)
+  for _, g in ipairs(M.BODY_GROUPS) do M.ApplyBodyGroup(g, api) end
+end
+-- One slider of the body shape or the body figure (field = "widthFemale", "armDistanceMale", ...); returns the wanted value.
+function M.SetBodyValue(field, v, api)
+  for _, g in ipairs(M.BODY_GROUPS) do
+    for _, f in ipairs(g.fields) do
+      if f == field then
+        local x = tonumber(v)
+        if x == nil or x ~= x or math.abs(x) > 1000 then x = 0 end
+        x = math.floor(x * 1000 + 0.5) / 1000
+        if x == 0 then x = 0 end -- -0 -> 0
+        M.want.body[field] = x
+        M.ApplyBodyGroup(g, api)
+        if field == "shoulderWidthFemale" then M.SetShoulderNarrow(M.ShoulderNarrowFromWidth(x), api) end
+        return x
+      end
+    end
+  end
+  return nil
+end
+-- "Reset body" of one body ("Female" / "Male"): its sliders go back to 0 and the switch turns itself off. The call that switched it on
+-- writes the settings file once, afterwards.
+M.BODY_SLIDERS = { "height", "length", "shoulderWidth", "width", "depth", "waist", "armDistance" }
+function M.ResetBody(core, body)
+  for _, name in ipairs(M.BODY_SLIDERS) do core.Set("body." .. name .. body, 0, { noSave = true }) end
+  core.Set("body.reset" .. body, false, { noSave = true })
 end
 
 -- Walk toggle speed (mm.walkToggleSpeed): the same contract as the trims (process-lifetime DLL value, default 1.9, 0 = off, nothing called while
@@ -1194,29 +1294,101 @@ function M.RegisterSettings(core)
     label = "motion: orientation warp (run circles, experimental)",
     desc = "While V runs a circle, turns the pelvis and torso onto the path of motion instead of the outside of the turn (orientation warping). Only running loops on the ground; aiming, weapons, air, crouch, slide and straight running are untouched.",
     apply = function(v) M.SetOrientWarp(v == true) end })
-  -- replaces mm.shoulderNarrow (utpp_core converts a stored value on load); placed in the Camera
-  -- category after the other body options (utpp_core LAYOUT)
-  core.Register({ key = "mm.shoulderWidth", section = "animation", type = "float", default = 0, min = -5, max = 5, step = 0.5,
-    label = "Shoulder width (female V, cm)",
-    desc = "Female V's total shoulder width. 0 (default) = the default look; down to -5 narrower, up to +5 wider (the "
-      .. "body's own width). Hands and weapon stay put; narrower bends the elbows more. No effect on male V.",
-    apply = function(v) M.SetShoulderWidth(v) end })
-  core.Register({ key = "mm.feminineFigure", section = "animation", type = "bool", default = true,
-    label = "Feminine figure (female V)",
-    desc = "Female V has sloping, set-back shoulders, arms closer to the body and her head a little lower; her hands "
-      .. "stay on the weapon. Off = the figure of earlier versions. No effect on male V.",
-    apply = function(v) M.SetFeminineFigure(v) end })
-  core.Register({ key = "body.heightMale", section = "animation", type = "float", default = 0, min = -10, max = 10, step = 0.5,
-    label = "Height of male V (cm)",
-    desc = "Male V's height in third person, in centimetres; 0 (default) = the game's. Steps, aim, camera follow. "
-      .. "Vehicles use the game's, under the roof. Doors, cover, hits unchanged. No effect on female V or first "
-      .. "person.",
-    apply = function(v) M.SetBodyHeight("male", v) end })
+  -- the body pages (utpp_core LAYOUT): the sliders of a body are registered before its reset switch, so a slider that was changed
+  -- together with the switch goes back to 0 as well
+  core.Register({ key = "body.ownProportions", section = "animation", type = "bool", default = true,
+    label = "Natural body proportions",
+    desc = "Female V gets the bone lengths of her own body, both bodies get their shoulders in the right place and a "
+      .. "slimmer figure. On (default); off = earlier versions: longer arms, wider shoulders and the game's body "
+      .. "width.",
+    apply = function(v) M.SetOwnProportions(v) end })
   core.Register({ key = "body.heightFemale", section = "animation", type = "float", default = 0, min = -10, max = 10, step = 0.5,
-    label = "Height of female V (cm)",
-    desc = "Female V's height in third person, in centimetres; 0 (default) = the game's. Steps, aim, camera follow. "
-      .. "Vehicles use the game's, under the roof. Doors, cover, hits unchanged. No effect on male V or first person.",
+    label = "Female V: height (cm)",
+    desc = "Makes female V taller or shorter in third person; the width grows with it. 0 = the game's height, also used "
+      .. "in vehicles. For taller but not wider use body length. Shows when you are back in the game.",
     apply = function(v) M.SetBodyHeight("female", v) end })
+  core.Register({ key = "body.lengthFemale", section = "animation", type = "float", default = 0, min = -3, max = 3, step = 0.5,
+    label = "Female V: body length (%)",
+    desc = "Makes female V taller or shorter without getting wider or slimmer. 1 % is about 1.8 cm. 0 = default, also "
+      .. "used in vehicles.",
+    apply = function(v) M.SetBodyValue("lengthFemale", v) end })
+  core.Register({ key = "body.shoulderWidthFemale", section = "animation", type = "float", default = 0, min = -3, max = 5, step = 0.5,
+    label = "Female V: shoulder width (cm)",
+    desc = "Moves both shoulders in or out. Below 0 = narrower, 0 = her own shoulders, above 0 = wider. The bones "
+      .. "change, not the pose, so clothes follow. The hands stay on the weapon. Not in vehicles.",
+    apply = function(v) M.SetBodyValue("shoulderWidthFemale", v) end })
+  core.Register({ key = "body.widthFemale", section = "animation", type = "float", default = 0, min = -4, max = 12, step = 0.5,
+    label = "Female V: body width (%)",
+    desc = "Slimmer or wider, seen from the front: chest, hips, arms and legs. 0 = the slimmer figure of this mod "
+      .. "(default), 6 = the game's width, below 0 = slimmer still. Head, hands and feet do not change. Not in "
+      .. "vehicles.",
+    apply = function(v) M.SetBodyValue("widthFemale", v) end })
+  core.Register({ key = "body.depthFemale", section = "animation", type = "float", default = 0, min = -6, max = 12, step = 0.5,
+    label = "Female V: body depth (%)",
+    desc = "Thinner or thicker, seen from the side. 0 = the slimmer figure of this mod (default), 6 = the game's depth, "
+      .. "below 0 = thinner still. Head, hands and feet do not change. Not in vehicles.",
+    apply = function(v) M.SetBodyValue("depthFemale", v) end })
+  core.Register({ key = "body.waistFemale", section = "animation", type = "float", default = 0, min = -4, max = 14, step = 0.5,
+    label = "Female V: waist (%)",
+    desc = "Only the waist, narrower or wider. 0 = the slimmer figure of this mod (default), 8 = the game's waist, below "
+      .. "0 = narrower still. Shoulders, hips, arms and legs stay as they are. Not in vehicles.",
+    apply = function(v) M.SetBodyValue("waistFemale", v) end })
+  core.Register({ key = "body.armDistanceFemale", section = "animation", type = "float", default = 0, min = -1, max = 7, step = 0.5,
+    label = "Female V: arm distance (degrees)",
+    desc = "How far the arms hang away from the body while the hands are free. Below 0 = closer, 0 = default, above 0 = "
+      .. "further away. 1 degree moves each hand by about 1 cm. Works only with Natural body proportions on.",
+    apply = function(v) M.SetBodyValue("armDistanceFemale", v) end })
+  core.Register({ key = "mm.feminineFigure", section = "animation", type = "bool", default = true,
+    label = "Female V: feminine figure",
+    desc = "Used only while Natural body proportions is off: sloping shoulders and arms close to the body for the wider "
+      .. "figure of earlier versions. On (default); off = level shoulders and arms a little further out.",
+    apply = function(v) M.SetFeminineFigure(v) end })
+  core.Register({ key = "body.resetFemale", section = "animation", type = "bool", default = false,
+    label = "Female V: reset body",
+    desc = "Switch this on and go back to the game: all female V sliders above return to 0 and this switch turns itself "
+      .. "off. The other V and all other settings stay as they are.",
+    apply = function(v) if v == true then M.ResetBody(core, "Female") end end })
+  core.Register({ key = "body.heightMale", section = "animation", type = "float", default = 0, min = -10, max = 10, step = 0.5,
+    label = "Male V: height (cm)",
+    desc = "Makes male V taller or shorter in third person; the width grows with it. 0 = the game's height, also used in "
+      .. "vehicles. For taller but not wider use body length. Shows when you are back in the game.",
+    apply = function(v) M.SetBodyHeight("male", v) end })
+  core.Register({ key = "body.lengthMale", section = "animation", type = "float", default = 0, min = -3, max = 3, step = 0.5,
+    label = "Male V: body length (%)",
+    desc = "Makes male V taller or shorter without getting wider or slimmer. 1 % is about 1.8 cm. 0 = default, also used "
+      .. "in vehicles.",
+    apply = function(v) M.SetBodyValue("lengthMale", v) end })
+  core.Register({ key = "body.shoulderWidthMale", section = "animation", type = "float", default = 0, min = -4, max = 2, step = 0.5,
+    label = "Male V: shoulder width (cm)",
+    desc = "Moves both shoulders in or out. Below 0 = narrower, 0 = his own shoulders, above 0 = wider. The bones "
+      .. "change, not the pose, so clothes follow. The hands stay on the weapon. Not in vehicles.",
+    apply = function(v) M.SetBodyValue("shoulderWidthMale", v) end })
+  core.Register({ key = "body.widthMale", section = "animation", type = "float", default = 0, min = -4, max = 12, step = 0.5,
+    label = "Male V: body width (%)",
+    desc = "Slimmer or wider, seen from the front: chest, hips, arms and legs. 0 = the slimmer figure of this mod "
+      .. "(default), 6 = the game's width, below 0 = slimmer still. Head, hands and feet do not change. Not in "
+      .. "vehicles.",
+    apply = function(v) M.SetBodyValue("widthMale", v) end })
+  core.Register({ key = "body.depthMale", section = "animation", type = "float", default = 0, min = -6, max = 12, step = 0.5,
+    label = "Male V: body depth (%)",
+    desc = "Thinner or thicker, seen from the side. 0 = the slimmer figure of this mod (default), 6 = the game's depth, "
+      .. "below 0 = thinner still. Head, hands and feet do not change. Not in vehicles.",
+    apply = function(v) M.SetBodyValue("depthMale", v) end })
+  core.Register({ key = "body.waistMale", section = "animation", type = "float", default = 0, min = -4, max = 14, step = 0.5,
+    label = "Male V: waist (%)",
+    desc = "Only the waist, narrower or wider. 0 = the slimmer figure of this mod (default), 8 = the game's waist, below "
+      .. "0 = narrower still. Shoulders, hips, arms and legs stay as they are. Not in vehicles.",
+    apply = function(v) M.SetBodyValue("waistMale", v) end })
+  core.Register({ key = "body.armDistanceMale", section = "animation", type = "float", default = 0, min = -2, max = 5, step = 0.5,
+    label = "Male V: arm distance (degrees)",
+    desc = "How far the arms hang away from the body while the hands are free. Below 0 = closer, 0 = default, above 0 = "
+      .. "further away. 1 degree moves each hand by about 1 cm. Works only with Natural body proportions on.",
+    apply = function(v) M.SetBodyValue("armDistanceMale", v) end })
+  core.Register({ key = "body.resetMale", section = "animation", type = "bool", default = false,
+    label = "Male V: reset body",
+    desc = "Switch this on and go back to the game: all male V sliders above return to 0 and this switch turns itself "
+      .. "off. The other V and all other settings stay as they are.",
+    apply = function(v) if v == true then M.ResetBody(core, "Male") end end })
   core.Register({ key = "body.rigLengthGuard", section = "animation", type = "bool", default = true,
     label = "Keep V's body proportions",
     desc = "If a game animation, such as its own slide or vault, pulls V's joints apart, her waist, neck, legs and arms "

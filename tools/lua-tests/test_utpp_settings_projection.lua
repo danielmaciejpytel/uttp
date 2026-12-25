@@ -598,12 +598,13 @@ if not WRITE then
     local core = fullBoot()
     local ids = {}
     for _, g in ipairs(core.MENU_GROUPS) do ids[#ids + 1] = g.id end
-    check("layout: groups in order start, frame, combat, world, vehicles, advanced, debug, menu",
-      table.concat(ids, ",") == "start,frame,combat,world,vehicles,advanced,debug,menu", table.concat(ids, ","))
+    check("layout: groups in order start, bodyf, bodym, frame, combat, world, vehicles, advanced, debug, menu",
+      table.concat(ids, ",") == "start,bodyf,bodym,frame,combat,world,vehicles,advanced,debug,menu", table.concat(ids, ","))
     local labels = {}
     for _, g in ipairs(core.MENU_GROUPS) do labels[#labels + 1] = g.label end
-    check("layout: group labels General, Camera, Combat, Interactions, Vehicles, Advanced, Debug, Menu",
-      table.concat(labels, ",") == "General,Camera,Combat,Interactions,Vehicles,Advanced,Debug,Menu", table.concat(labels, ","))
+    check("layout: group labels General, Body: female V, Body: male V, Camera, Combat, Interactions, Vehicles, Advanced, Debug, Menu",
+      table.concat(labels, ",") == "General,Body: female V,Body: male V,Camera,Combat,Interactions,Vehicles,Advanced,Debug,Menu",
+      table.concat(labels, ","))
     local bad, stale = {}, {}
     for key, l in pairs(core.MENU_LAYOUT) do
       local okG = false
@@ -651,28 +652,41 @@ if not WRITE then
       and select(2, core.MenuPlacement("perspective.toggleOverrides")) == "debug")
     local function placeOf(k) local lv, g, r = core.MenuPlacement(k); return lv .. "/" .. g .. "/" .. tostring(r) end
     -- General: Use Ultimate Third Person, Animation pack, automatic perspective, (motion matching: developer level), Shooter mode,
-    -- Head follows the camera, (hidden: Start in the last used view), Diagnostic logs
-    check("layout: General = Use Ultimate Third Person, Animation pack, Use automatic perspective, Shooter mode, Head follows the camera, (hidden: Start in the last used view), Diagnostic logs (no Start in third person; motion matching is developer level)",
+    -- Head follows the camera, (hidden: Start in the last used view), Diagnostic logs, Natural body proportions
+    check("layout: General = Use Ultimate Third Person, Animation pack, Use automatic perspective, Shooter mode, Head follows the camera, (hidden: Start in the last used view), Diagnostic logs, Natural body proportions (no Start in third person; motion matching is developer level)",
       placeOf("camera.impl") == "player/start/10" and placeOf("animation.pack") == "player/start/20"
       and placeOf("perspective.impl") == "advanced/start/30"
       and placeOf("mm.enabled") == "developer/start/40" and placeOf("bodyturn.shooterMode") == "player/start/50"
       and placeOf("mm.neutralAim") == "player/start/60"
       and placeOf("perspective.startInLastView") == "hidden/start/70" and placeOf("core.diagnosticLogs") == "player/start/80"
+      and placeOf("body.ownProportions") == "player/start/90"
       and core.MenuPlacement("perspective.defaultTpp") == "developer" and core.MenuPlacement("camera.startTpp") == "developer"
       and core.settings.defs["camera.impl"].label == "Use Ultimate Third Person",
       placeOf("camera.impl") .. " " .. placeOf("bodyturn.shooterMode"))
+    -- the body pages: the same rows for both bodies, female V also her feminine figure, the reset switch last
+    for _, page in ipairs({ { "Female", "bodyf" }, { "Male", "bodym" } }) do
+      local want, got = {}, {}
+      for i, row in ipairs({ "height", "length", "shoulderWidth", "width", "depth", "waist", "armDistance" }) do
+        want[i] = "body." .. row .. page[1] .. "=player/" .. page[2] .. "/" .. (i * 10)
+      end
+      if page[1] == "Female" then want[#want + 1] = "mm.feminineFigure=player/bodyf/" .. (#want + 1) * 10 end
+      want[#want + 1] = "body.reset" .. page[1] .. "=player/" .. page[2] .. "/" .. (#want + 1) * 10
+      for i, w in ipairs(want) do local key = string.match(w, "^[^=]+"); got[i] = key .. "=" .. placeOf(key) end
+      check("layout: Body: " .. string.lower(page[1]) .. " V = height, body length, shoulder width, body width, body depth, waist, arm distance, "
+        .. (page[1] == "Female" and "feminine figure, " or "") .. "reset", table.concat(got, ",") == table.concat(want, ","), table.concat(got, ","))
+    end
     check("layout: Camera = Orbit sensitivity, Invert horizontal / vertical orbit, empty-hands zoom (after the framing views)",
       placeOf("camera.sens") == "player/frame/10" and placeOf("camera.invertX") == "player/frame/20"
       and placeOf("camera.invertY") == "player/frame/30" and placeOf("camera.zoomUnarmed.enabled") == "player/frame/40")
     -- 2026-10-30 user: Run pelvis yaw trim (registered by utpp_motion); 2026-10-31: Walk speed,
-    -- then Minimum walk speed; 2026-11-09 (user K5): Shoulder width (female V) last
+    -- then Minimum walk speed
     -- 2026-11-13: Run pelvis yaw trim and Minimum walk speed are hidden in 0.1.0 (level "hidden", layout place kept)
     -- Stride matching (player level) after
     -- Minimum walk speed; 2026-11-21: Firm feet in turns and stops (player level) after Stride matching; 2026-11-23: Body lean and
     -- Head lean (player level) after Firm feet; 2026-11-24: Feet on uneven ground (player level) between Firm feet and Body lean; Planted feet keep their direction (player level) after it; Fit steps to stairs (player level) between them
     -- 2026-12-03: Knees over planted feet and Keep V's knees natural (player level) after Keep V posed while loading; Idle animations and
     -- Idle animations with a weapon (player level) after them
-    check("layout: Camera = (hidden: Run pelvis yaw trim, Head follows turns), Walk by default, Walk speed, (hidden: Minimum walk speed), Stride matching, Firm feet in turns and stops, Feet on uneven ground, Fit steps to stairs, Planted feet keep their direction, Firm pivot foot in turns on the spot, Natural body turn while aiming on the move, Body lean, Head lean, Quick straighten after turns, Steadier jump and landing animations, Keep leg stance when drawing a gun, Shoulder width, Feminine figure, Keep V's body proportions, Keep V posed while loading, Knees over planted feet, Keep V's knees natural, Idle animations, Idle animations with a weapon, then the advanced camera options",
+    check("layout: Camera = (hidden: Run pelvis yaw trim, Head follows turns), Walk by default, Walk speed, (hidden: Minimum walk speed), Stride matching, Firm feet in turns and stops, Feet on uneven ground, Fit steps to stairs, Planted feet keep their direction, Firm pivot foot in turns on the spot, Natural body turn while aiming on the move, Body lean, Head lean, Quick straighten after turns, Steadier jump and landing animations, Keep leg stance when drawing a gun, Straighter posture with a gun, Natural standing posture, Keep V's body proportions, Keep V posed while loading, Knees over planted feet, Keep V's knees natural, Idle animations, Idle animations with a weapon, then the advanced camera options",
       placeOf("mm.pelvisYawTrim") == "hidden/frame/50" and placeOf("mm.headLead") == "hidden/frame/60"
       and placeOf("mm.walkByDefault") == "player/frame/70"
       and placeOf("mm.walkToggleSpeed") == "player/frame/80" and placeOf("mm.minAnalogWalkSpeed") == "hidden/frame/90"
@@ -684,14 +698,12 @@ if not WRITE then
       and placeOf("mm.fastTurnExit") == "player/frame/190"
       and placeOf("mm.steadyAirPicks") == "player/frame/200" and placeOf("mm.keepStanceOnDraw") == "player/frame/210"
       and placeOf("mm.uprightPosture") == "player/frame/220" and placeOf("mm.naturalStance") == "player/frame/230"
-      and placeOf("body.heightMale") == "player/frame/240" and placeOf("body.heightFemale") == "player/frame/250"
-      and placeOf("mm.shoulderWidth") == "player/frame/260" and placeOf("mm.feminineFigure") == "player/frame/270"
-      and placeOf("body.rigLengthGuard") == "player/frame/280" and placeOf("mm.loadPose") == "player/frame/290"
-      and placeOf("mm.kneeOverFoot") == "player/frame/300" and placeOf("body.kneeGuard") == "player/frame/310"
-      and placeOf("mm.idleBreaks") == "player/frame/320" and placeOf("mm.idleBreaksWeapon") == "player/frame/330"
-      and placeOf("camera.idleOrbit") == "advanced/frame/340",
+      and placeOf("body.rigLengthGuard") == "player/frame/240" and placeOf("mm.loadPose") == "player/frame/250"
+      and placeOf("mm.kneeOverFoot") == "player/frame/260" and placeOf("body.kneeGuard") == "player/frame/270"
+      and placeOf("mm.idleBreaks") == "player/frame/280" and placeOf("mm.idleBreaksWeapon") == "player/frame/290"
+      and placeOf("camera.idleOrbit") == "advanced/frame/300",
       placeOf("mm.pelvisYawTrim") .. " " .. placeOf("mm.walkToggleSpeed") .. " " .. placeOf("mm.minAnalogWalkSpeed") .. " " .. placeOf("mm.strideWarp") .. " " .. placeOf("mm.firmFeet") .. " "
-        .. placeOf("mm.groundFeet") .. " " .. placeOf("mm.footYawLock") .. " " .. placeOf("mm.turnFootPin") .. " " .. placeOf("mm.aimRootAccumulate") .. " " .. placeOf("mm.shoulderWidth") .. " " .. placeOf("camera.idleOrbit"))
+        .. placeOf("mm.groundFeet") .. " " .. placeOf("mm.footYawLock") .. " " .. placeOf("mm.turnFootPin") .. " " .. placeOf("mm.aimRootAccumulate") .. " " .. placeOf("body.rigLengthGuard") .. " " .. placeOf("camera.idleOrbit"))
     -- 2026-10-30 aim pitch plan: "Weapon aims at crosshair point" (mm.aimAtCrosshair, utpp_motion) after the crosshair colour, player level
     -- 2026-11-09: Melee full body / Melee aim tilt (player level) after Weapon aims at crosshair point
     check("layout: Combat = crosshair colour, then Weapon aims at crosshair point, Melee full body, Melee guard stance, Melee aim tilt, Fists in their own direction, then the advanced combat options",
@@ -740,7 +752,7 @@ if not WRITE then
     check("standard: default view is standard", core.MenuView() == "standard")
     check("standard: built", core.BuildNativeSettings(ns) == true)
     check("standard: Native Settings calls valid (indexes, paths, no stale setOption)", #ns.errors == 0, table.concat(ns.errors, "; "))
-    check("standard: subcategories in group order", table.concat(ns.subs(), ",") == "g_start,g_frame,g_combat,g_world,g_vehicles,g_advanced,g_menu",
+    check("standard: subcategories in group order", table.concat(ns.subs(), ",") == "g_start,g_bodyf,g_bodym,g_frame,g_combat,g_world,g_vehicles,g_advanced,g_menu",
       table.concat(ns.subs(), ","))
     local list = shown(core, ns)
     local okOrder, why = sameList(withoutButtons(list), expectedStandard(core))
@@ -1097,7 +1109,7 @@ if not WRITE then
     -- the other modules register after the build
     LOG = {}
     local mods = bootModules(core, { skip = { vehiclecam = true } })
-    check("late: groups created at their place", table.concat(ns.subs(), ",") == "g_start,g_frame,g_combat,g_world,g_vehicles,g_advanced,g_menu",
+    check("late: groups created at their place", table.concat(ns.subs(), ",") == "g_start,g_bodyf,g_bodym,g_frame,g_combat,g_world,g_vehicles,g_advanced,g_menu",
       table.concat(ns.subs(), ","))
     mods.loadVehiclecam()
     restoreGlobals()
@@ -1269,12 +1281,10 @@ if not WRITE then
     local w = core.settings.widgets["core.diagnosticLogs"]
     check("diagnostic logs: standard view shows it in General as a selector, off", w ~= nil and w.path == "/utpp/g_start" and w.kind == "selector"
       and w.value == 1 and w.label == "Diagnostic logs", w and (tostring(w.path) .. "/" .. tostring(w.kind) .. "/" .. tostring(w.value)))
-    local lastStart
-    for _, s in ipairs(withoutButtons(shown(core, ns))) do
-      local key = string.match(s, "^g_start|(.*)$")
-      if key then lastStart = key end
-    end
-    check("diagnostic logs: last option of General", lastStart == "core.diagnosticLogs", tostring(lastStart))
+    local start = {}
+    for _, s in ipairs(withoutButtons(shown(core, ns))) do start[#start + 1] = string.match(s, "^g_start|(.*)$") end
+    check("diagnostic logs: last option of General but for Natural body proportions",
+      start[#start - 1] == "core.diagnosticLogs" and start[#start] == "body.ownProportions", table.concat(start, ","))
     local hidden = true
     for _, k in ipairs(SIX) do if core.settings.widgets[k] ~= nil then hidden = false end end
     check("diagnostic logs: the single switches still have no standard widget", hidden)
@@ -1442,9 +1452,10 @@ do
 
   -- ---------------------------------------------------------------- every registered key gets its stored value
   -- Keys with their own start path and a value that cannot be arbitrary are left out here (they have their own tests):
-  -- core.diagnosticLogs ("On for 5 minutes" becomes "off" on a restart, "until" holds the diagnostic switches) and
-  -- animation.pack (the pack in force forces eight other options).
-  local EXCLUDED = { ["core.diagnosticLogs"] = true, ["animation.pack"] = true }
+  -- core.diagnosticLogs ("On for 5 minutes" becomes "off" on a restart, "until" holds the diagnostic switches),
+  -- animation.pack (the pack in force forces eight other options) and the two reset switches of the body pages (switched on they put
+  -- their page back to 0 and turn themselves off: test_utpp_body_settings.lua).
+  local EXCLUDED = { ["core.diagnosticLogs"] = true, ["animation.pack"] = true, ["body.resetFemale"] = true, ["body.resetMale"] = true }
   do
     local probe = bootWithFile(nil)
     local lines, chosen = {}, {}
@@ -1474,7 +1485,7 @@ do
     -- a file of the current defaults revision (a stored value equal to an old default is a choice, not a leftover)
     table.insert(lines, 1, "core.defaultsRevision=" .. tostring(probe.DEFAULTS_REVISION or 1))
     check("T03 stored values: every key of the whole registry could be given a non-default value (" .. nKeys .. " keys)",
-      nKeys >= 150 and nKeys == #probe.settings.order - 2, nKeys .. " of " .. #probe.settings.order)
+      nKeys >= 150 and nKeys == #probe.settings.order - 4, nKeys .. " of " .. #probe.settings.order)
 
     local core = bootWithFile(table.concat(lines, "\n") .. "\n")
     local last = lastApplied()

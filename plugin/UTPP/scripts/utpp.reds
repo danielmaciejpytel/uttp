@@ -32,10 +32,23 @@ public native func UTPPSetRigLengthGuard(on: Bool) -> Bool
 // Body height of the third-person V in centimetres against the game's height, -10 .. 10 (CET settings body.heightFemale /
 // body.heightMale; 0 = the game's height, the default). Returns false for a broken value.
 public native func UTPPSetBodyHeight(femaleCm: Float, maleCm: Float) -> Bool
-// Body shape of the third-person V in per cent of her or his own shape (F = female, M = male; 0 = the game's shape, the default): width and
-// depth of the body -6 .. 6, waist -8 .. 6, body length -3 .. 3 (taller or shorter without getting wider). Values outside are limited; feet,
-// hands and head keep their place and size. Returns false for a broken value (nothing changes then).
+// Body shape of the third-person V (F = female, M = male) in per cent points of the game's body, counted from the mod's own slimmer figure
+// (width -6, depth -6, waist -8). Width -4 .. 12, depth -6 .. 12, waist -4 .. 14, body length -3 .. 3 (taller or shorter without getting wider).
+// 0 = the mod's figure (the default); 6, 6 and 8 = exactly the game's body. With the natural body proportions off the values count from the
+// game's body, and width, depth and waist above 6 stay at 6. Values outside are limited; feet, hands and head keep their place and size.
+// Returns false for a broken value (nothing changes then).
 public native func UTPPSetBodyGirth(widthF: Float, depthF: Float, waistF: Float, lengthF: Float, widthM: Float, depthM: Float, waistM: Float, lengthM: Float) -> Bool
+// Natural body proportions of the third-person V (CET setting body.ownProportions): the shoulders sit where V's own body has them, and the
+// female V's bones get the lengths of her body. Off until the settings are sent. Always returns true.
+public native func UTPPSetOwnProportions(on: Bool) -> Bool
+// Shoulder width in centimetres (female -3 .. 5, male -4 .. 2) and arm distance in degrees (female -1 .. 7, male -2 .. 5; above 0 = the free
+// arms hang further away); 0 = default. Values outside are limited. Returns false for a broken value (nothing changes then).
+public native func UTPPSetBodyFigure(femaleShoulderCm: Float, maleShoulderCm: Float, femaleArmDeg: Float, maleArmDeg: Float) -> Bool
+// Arm cyberware is drawn (blades, strong arms, wire, launcher): the arms keep the bone lengths its meshes are made for. Off by default. Always
+// returns true.
+public native func UTPPSetBodyLongArms(on: Bool) -> Bool
+// Diagnostic: the body figure settings, their shares in this frame and the state of the bone length stage.
+public native func UTPPBodyFigureStatus() -> String
 // The factor V's body is drawn with in this frame; 1 = the game's size (in vehicles, in first person and while a ragdoll runs).
 public native func UTPPBodyScale() -> Float
 // Load pose: after a save load V shows a standing idle until the first locomotion update (instead of the game's empty third-person
@@ -1704,7 +1717,7 @@ public native func UTPPSetMMKneeFix(mask: Int32) -> Bool
 // default 22); false = NaN / out of range (nothing changed).
 public native func UTPPSetMMHeadLead(on: Bool) -> Bool
 public native func UTPPSetMMHeadLeadParams(leadDeg: Float, maxDeg: Float) -> Bool
-// Feminine shoulder narrowing (motion poses, female body; CET setting mm.shoulderWidth -> 2.5 - width / 2, default 2.5): how far (cm, 0..5) each upper-arm
+// Feminine shoulder narrowing (motion poses, female body; CET setting body.shoulderWidthFemale -> 2.5 - width / 2, default 2.5): how far (cm, 0..5) each upper-arm
 // socket moves toward the spine at full weight; hands and weapon contacts are kept exactly. 0 = off. False = NaN / out of range.
 public native func UTPPSetMotionShoulderNarrow(cm: Float) -> Bool
 // Feminine figure (motion poses, female body; CET setting mm.feminineFigure, default on): sloping set-back shoulders, free arms closer

@@ -8,6 +8,7 @@
 #include "../src/BodyShapeRuntime.hpp"
 #include "../src/mm/BodyScale.hpp"
 #include "../src/mm/GroundFeetRuntime.hpp"
+#include "../src/mm/SupportGrip.hpp"
 namespace utpp::motionhost { void SetGroundFeet(bool aOn); }
 namespace bs = utpp::mm::bodyscale;
 namespace
@@ -18,6 +19,7 @@ struct Case
     float speed, dirDeg; // m/s, travel direction against the facing
     float stick;         // deflection
     bool aim;            // a drawn rifle, aiming ahead
+    bool longGun = false; // ... posed as a long gun at the shoulder
 };
 struct Out
 {
@@ -63,7 +65,7 @@ Out Run(const Rig& aRig, const mm::motion::MotionDatabase& aDb, const int (&aToe
     f.locoState = mm::integ::kLocoStand;
     f.haveAir = f.onGround = true;
     f.psmBlock = mm::integ::kPsmWeaponKnown | (c.aim ? mm::integ::kPsmWeaponDrawn | (uint32_t(6 + 1) << 13) : 0u);
-    motiondriver::SetOverlayInputs(c.aim ? 3 : 0, c.aim ? 1 : 0, false, false);
+    motiondriver::SetOverlayInputs(c.longGun ? 1 : c.aim ? 3 : 0, c.longGun ? 2 : c.aim ? 1 : 0, false, false);
     f.dt = kDt;
     double x = 0, y = 0, prev[2][2] = {};
     bool was[2] = {false, false};
@@ -204,9 +206,10 @@ int main(int argc, char** argv)
         motionhost::Feed(f);
         Check(bs::Applied() == 1.0f, "first person: the game's size");
     }
-    // body shape and body length (src/BodyShapeRuntime.hpp) step with the height, in the same feeds
+    // body shape and body length (src/BodyShapeRuntime.hpp) step with the height, in the same feeds; the base figure is off
     {
         namespace sh = utpp::bodyshaperuntime;
+        mm::bodyfigure::g_own.store(false);
         const auto shape = [&](float aWidth, float aLength) {
             const mm::bodyshape::Sliders s{aWidth, 0.0f, 0.0f, aLength};
             sh::SetSliders(body == 0 ? s : mm::bodyshape::Sliders{}, body == 1 ? s : mm::bodyshape::Sliders{});
@@ -286,6 +289,111 @@ int main(int argc, char** argv)
         shape(0.0f, 0.0f);
         sh::g_usable.store(false);
         bs::SetArmed(true);
+    }
+    // the base figure (sliders at 0, natural proportions on) through the same feeds
+    {
+        namespace sh = utpp::bodyshaperuntime;
+        namespace bsh = mm::bodyshape;
+        const Out base = Run(rig, *db, toe, cases[0], body, 10.0f, 0.0f);
+        const float height = bs::Applied();
+        const bsh::Factors want = bsh::FactorsOf(bsh::kBaseFigure, 1.0f);
+        const auto drawn = [&] {
+            sh::State s;
+            sh::g_state.Read(s);
+            return sh::Active() && s.body == body && s.root == bs::Applied() && std::memcmp(&s.factors, &want, sizeof want) == 0;
+        };
+        mm::bodyfigure::g_own.store(true);
+        sh::g_usable.store(true);
+        const Out figure = Run(rig, *db, toe, cases[0], body, 10.0f, 0.0f);
+        Check(figure.ok && drawn() && bs::Applied() == height, "base figure: on with every slider at 0, the height factor stays");
+        Check(figure.hash == base.hash && figure.slideCm == base.slideCm, "base figure: the published poses and the planted foot are the ones of before");
+        const bsh::Sliders game{-bsh::kBaseFigure.width, -bsh::kBaseFigure.depth, -bsh::kBaseFigure.waist, 0.0f};
+        sh::SetSliders(game, game);
+        const Out as = Run(rig, *db, toe, cases[0], body, 10.0f, 0.0f);
+        Check(as.hash == base.hash && bs::Applied() == height && !sh::Active(), "base figure: sliders at +6, +6, +8 are the game's body, the stage sleeps");
+        sh::SetSliders({}, {});
+        // the first feeds of a session, the body reported only after the view: no frame between the two shapes
+        ResetBase(rig);
+        mm::integ::SetKnownBody(-1);
+        bs::SetArmed(true);
+        motionhost::FeedInput f;
+        f.tppActive = true;
+        f.locoState = mm::integ::kLocoStand;
+        f.haveAir = f.onGround = true;
+        f.dt = kDt;
+        f.psmBlock = mm::integ::kPsmWeaponKnown;
+        bool game1 = true, full = true;
+        for (int i = 0; i < 10; ++i)
+            motionhost::Feed(f), game1 = game1 && !sh::Active();
+        mm::integ::SetKnownBody(body);
+        for (int i = 0; i < 10; ++i)
+            motionhost::Feed(f), full = full && drawn();
+        Check(game1 && full, "base figure: the first feed with a known body has the final width");
+        f.tppActive = false;
+        motionhost::Feed(f);
+        const bool closed = !sh::Active();
+        f.tppActive = true;
+        motionhost::Feed(f);
+        Check(closed && drawn(), "base figure: first person and back, the final width at once");
+        mm::bodyfigure::g_own.store(false);
+        motionhost::Feed(f);
+        const bool onTheWay = sh::Active() && !drawn();
+        for (int i = 0; i < 20; ++i)
+            motionhost::Feed(f);
+        Check(onTheWay && !sh::Active(), "base figure: switched off it eases to the game's body");
+        motionhost::OnDisarmed();
+        sh::g_usable.store(false);
+        bs::SetArmed(true);
+    }
+    // a long gun at the shoulder: the driver poses the stock for the shoulder that the shape will draw
+    {
+        namespace sh = utpp::bodyshaperuntime;
+        namespace bsh = mm::bodyshape;
+        namespace sg = mm::sgrip;
+        mm::ov::Skeleton sk;
+        mm::gik::Rig arms;
+        sk.n = static_cast<int>(db->NumBones());
+        for (int b = 0; b < sk.n; ++b)
+        {
+            sk.parent[b] = static_cast<int16_t>(rig.parents[static_cast<size_t>(b)]);
+            const auto name = db->BoneName(static_cast<uint32_t>(b));
+            for (const auto& [bone, at] : {std::pair{"LeftArm", &arms.left.upper}, {"LeftForeArm", &arms.left.lower}, {"LeftHand", &arms.left.hand}, {"RightArm", &arms.right.upper},
+                                           {"RightForeArm", &arms.right.lower}, {"RightHand", &arms.right.hand}, {"WeaponLeft", &arms.weaponLeft}, {"WeaponRight", &arms.weaponRight}})
+                if (name == bone)
+                    *at = b;
+        }
+        constexpr int kProfile = 18; // a long gun with a measured stock
+        motiondriver::SetRecoilProfile(900, kProfile);
+        const auto gap = [&](const bsh::Sliders& aSliders, const bsh::Factors& aShape) { // stock to shoulder on the last published pose (cm)
+            sh::SetSliders(aSliders, aSliders);
+            if (!Run(rig, *db, toe, {"aimed stand", 0.0f, 0.0f, 0.0f, true, true}, body, 0.0f, 0.0f).ok || !ReadPublished())
+                return 99.0f;
+            mm::ov::Pose pose;
+            pose.n = sk.n;
+            for (int b = 0; b < sk.n; ++b)
+            {
+                const float* x = &g_read.pose[static_cast<size_t>(b) * 7];
+                pose.b[b].t = {x[0], x[1], x[2]};
+                pose.b[b].r = {x[3], x[4], x[5], x[6]};
+            }
+            return 100.0f * sg::StockGap(sk, pose, arms, arms.right.upper, body == 0 ? sg::kPocketWoman : sg::kPocketMan, *sg::Of(kProfile), aShape);
+        };
+        mm::bodyfigure::g_own.store(true);
+        sh::g_usable.store(true);
+        const bsh::Sliders narrow{bsh::kSliderRanges.width.min, bsh::kSliderRanges.depth.min, bsh::kSliderRanges.waist.min, 0.0f};
+        const float base = gap({}, bsh::FactorsOf(bsh::kBaseFigure, 1.0f)), slim = gap(narrow, bsh::FactorsOf(bsh::Total(narrow, true), 1.0f));
+        const float missed = gap(narrow, {});
+        sh::g_usable.store(false); // the stage sleeps with the narrow shape as its last one
+        const float plain = gap(narrow, {});
+        char d[160];
+        std::snprintf(d, sizeof d, "game's body %.2f cm, base figure %.2f, narrow end %.2f (against the shoulder before the shape %.2f)", plain, base, slim, missed);
+        std::printf("INFO %s stock on the drawn shoulder: %s\n", bodyName.c_str(), d);
+        const auto held = [](float aGap) { return std::fabs(aGap) <= 100.0f * sg::kStockGapTolerance; };
+        Check(held(plain) && held(base) && held(slim) && !held(missed), "aiming a long gun: the stock is on the drawn shoulder with every shape", d);
+        motiondriver::SetRecoilProfile(0, 0);
+        mm::bodyfigure::g_own.store(false);
+        sh::SetSliders({}, {});
+        sh::g_usable.store(false);
     }
     // the ground feet gate while V runs down stairs (about 1 m/s down, on the ground) and in a jump, a fall and a lift
     {
@@ -379,6 +487,38 @@ int main(int argc, char** argv)
         motionhost::Feed(f);
         Check(std::fabs(shown - own) < 1e-6f && bs::Applied() == shown, "the load pose shows V's own size; the first feed changes nothing",
               std::to_string(shown));
+        // the same with the base figure of the body shape: whatever the load pose shows has the final width
+        {
+            namespace sh = utpp::bodyshaperuntime;
+            namespace bsh = mm::bodyshape;
+            const bsh::Factors want = bsh::FactorsOf(bsh::kBaseFigure, 1.0f);
+            const auto drawn = [&] {
+                sh::State s;
+                sh::g_state.Read(s);
+                return sh::Active() && std::memcmp(&s.factors, &want, sizeof want) == 0;
+            };
+            motionhost::SetBootPose(0);
+            start(false);
+            mm::bodyfigure::g_own.store(true);
+            sh::g_usable.store(true);
+            const bool before = sh::Active();
+            motionhost::SetBootPose(1);
+            int full = 0, other = 0;
+            for (int i = 0; i < 30; ++i)
+            {
+                Sleep(10);
+                g_hot.perspectiveWrite.Publish(true, QpcNow());
+                motionhost::Tick();
+                if (sh::Active())
+                    ++(drawn() ? full : other);
+            }
+            const bool held = drawn();
+            motionhost::Feed(f);
+            Check(!before && held && full > 5 && other == 0 && drawn(), "the load pose shows the base figure from its first frame on; the first feed changes nothing",
+                  std::to_string(full) + " ticks, " + std::to_string(other) + " with another width");
+            mm::bodyfigure::g_own.store(false);
+            sh::g_usable.store(false);
+        }
         start(true);
         motionhost::OnDisarmed();
         bs::SetHeights(0.0f, 0.0f);

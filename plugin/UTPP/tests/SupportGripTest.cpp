@@ -5,7 +5,8 @@
 //  (2) PoseEvaluator Rifle Ready / Aiming steady (Female V shoulder widths 0 / 2.5 / 5 cm per side, Male V; 30 and 144 Hz; Ajax, Saratoga,
 //      Copperhead, Hercules; without an aim point and with one at pitch -40 / 0 / +40, yaw at its clamp): LeftHand on the game grip of the
 //      weapon (position <= 0.5 cm, rotation <= 3 deg) with the arm inside the soft reach band and bent; stock contact on the shoulder pocket
-//      (|gap| <= 0.5 cm); support-hand twist within the 85 deg limit; (2b) every family; (2c) the stock gap of every stock-pass weapon;
+//      (|gap| <= 0.5 cm); support-hand twist within the 85 deg limit; (2b) every family; (2c) the stock gap of every stock-pass weapon,
+//      also on the shoulder as the body shape stage draws it (base figure, both slider ends);
 //  (3) unchanged: the Pistol2H overlay with an entry, and the Rifle overlay after its entry went away and the route faded out, are bit for
 //      bit the evaluator that never had an input;
 //  (4) continuity at 30 Hz over relaxed -> ready -> aim -> walk -> run -> sprint -> stop, hand-back, a weapon / overlay switch while the
@@ -13,6 +14,7 @@
 //      point (the route never jumps).
 // Arguments: woman .utppmm, woman .utppov, woman style, man .utppmm, man .utppov, man style.
 // Mutation (UTPP_SUPPORTGRIP_MUTATION=1, pass compiled out = the build before) must print "FAIL ".
+#include "../src/mm/BodyShape.hpp"
 #include "../src/mm/MotionPose.hpp"
 #include "../src/mm/RecoilProfiles.hpp"
 #include <cstdio>
@@ -131,6 +133,64 @@ float GapCm(const ov::OverlayFile& aOv, const motionpose::PoseEvaluator& aEv, co
     const math::Vec3 pocket = pp + math::QuatRotate(rp, pk.local);
     const math::Vec3 axis = math::QuatRotate(rw, math::Vec3{0.0f, 1.0f, 0.0f});
     return (math::Dot(pw - pocket, axis) + aE.stockY) * 100.0f;
+}
+// The same gap (cm) on the pose that the body shape stage leaves for the kinematics (S = Sp s, P = Pp + Rp (Sp t), R = Rp r). The point on
+// the skin has the scale of the upper arm. The overlay skeleton gets the skin helpers and bones that the stage looks for in the player's rig.
+float DrawnGapCm(const Data& aD, const motionpose::PoseEvaluator& aEv, const std::vector<BoneTransform>& aOut, const sgrip::Entry& aE,
+                 const bodyshape::Factors& aShape, bool& aWritten)
+{
+    static ov::Pose p;
+    aEv.ToOv(aOut.data(), p);
+    const ov::Skeleton& sk = aEv.Skel();
+    static bodyshape::Plan plans[2];
+    bodyshape::Plan& plan = plans[aD.woman ? 0 : 1];
+    if (plan.status == bodyshape::RigStatus::Off)
+    {
+        std::vector<uint64_t> names;
+        std::vector<int16_t> parents(sk.parent, sk.parent + sk.n);
+        for (int i = 0; i < sk.n; ++i)
+            names.push_back(integ::CNameHash(std::string(aD.ov->BoneName(i)).c_str()));
+        for (int h = 0; h < bodyshape::kHelpers; ++h)
+        {
+            const uint64_t bone = integ::CNameHash(bodyshape::kCore[bodyshape::HelperSegment(h)].name);
+            names.push_back(integ::CNameHash(bodyshape::HelperName(h)));
+            parents.push_back(static_cast<int16_t>(std::find(names.begin(), names.end(), bone) - names.begin()));
+        }
+        for (int i = 0; names.size() < bodyshape::kMinBones; ++i)
+            names.push_back(integ::CNameHash(("other" + std::to_string(i)).c_str())), parents.push_back(0);
+        plan = bodyshape::Resolve(names, parents);
+    }
+    static std::vector<float> rec;
+    rec.assign(size_t(plan.bones) * 12, 0.0f);
+    for (int i = 0; i < static_cast<int>(plan.bones); ++i)
+    {
+        float* r = &rec[static_cast<size_t>(i) * 12];
+        r[7] = r[8] = r[9] = r[10] = 1.0f;
+        if (i < sk.n)
+            r[0] = p.b[i].t.x, r[1] = p.b[i].t.y, r[2] = p.b[i].t.z, r[4] = p.b[i].r.x, r[5] = p.b[i].r.y, r[6] = p.b[i].r.z, r[7] = p.b[i].r.w;
+    }
+    aWritten = bodyshape::Apply(rec.data(), plan.bones, plan, aShape, aD.woman ? 0 : 1) == bodyshape::Result::Written;
+    const auto model = [&](int aBone, math::Quat& aR, math::Vec3& aS) {
+        std::vector<int> chain;
+        for (int b = aBone; b >= 0; b = sk.parent[b])
+            chain.push_back(b);
+        math::Vec3 at;
+        aR = {}, aS = {1.0f, 1.0f, 1.0f};
+        for (auto b = chain.rbegin(); b != chain.rend(); ++b)
+        {
+            const float* r = &rec[static_cast<size_t>(*b) * 12];
+            at = at + math::QuatRotate(aR, {aS.x * r[0], aS.y * r[1], aS.z * r[2]});
+            aR = math::QuatNormalize(math::QuatMul(aR, {r[4], r[5], r[6], r[7]}));
+            aS = {aS.x * r[8], aS.y * r[9], aS.z * r[10]};
+        }
+        return at;
+    };
+    math::Quat rw, rp;
+    math::Vec3 sw, sp;
+    const math::Vec3 pw = model(aEv.GripRig().weaponRight, rw, sw), pp = model(aEv.GripRig().right.upper, rp, sp);
+    const math::Vec3 local = (aD.woman ? sgrip::kPocketWoman : sgrip::kPocketMan).local;
+    const math::Vec3 pocket = pp + math::QuatRotate(rp, {sp.x * local.x, sp.y * local.y, sp.z * local.z});
+    return (math::Dot(pw - pocket, math::QuatRotate(rw, math::Vec3{0.0f, 1.0f, 0.0f})) + aE.stockY) * 100.0f;
 }
 // Distance (cm) of the shoulder pocket from the stock's centre line (the barrel axis through WeaponRight; the Ajax / Saratoga butts are
 // centred on it within 1 cm): the along-barrel gap alone would also be 0 with the stock beside or above the shoulder.
@@ -548,6 +608,56 @@ int main(int argc, char** argv)
                 Check(ok && info.finite && maxGap <= 0.5f, Lbl("stock pass weapons, aim: stock on the shoulder pocket (|gap| <= 0.5 cm), reach shift included", av));
             }
         }
+
+    // (2c) with the body shape: the stage moves the shoulder after the stock pass and leaves the hands and the gun where they are, so the pass
+    //      has to reach for the shoulder that will be drawn. The game's body, the base figure, the narrow and the wide ends, depth alone.
+    {
+        const bodyshape::Ranges& r = bodyshape::kTotals;
+        const bodyshape::Sliders& z = bodyshape::kBaseFigure;
+        const std::pair<const char*, bodyshape::Sliders> shapes[] = {{"game", {}}, {"base", z}, {"narrow", {r.width.min, r.depth.min, r.waist.min, 0.0f}},
+                                                                     {"flat", {z.width, r.depth.min, z.waist, 0.0f}}, {"wide", {r.width.max, r.depth.max, r.waist.max, 0.0f}},
+                                                                     {"wide, flat", {r.width.max, r.depth.min, z.waist, 0.0f}}, {"narrow, deep", {r.width.min, r.depth.max, z.waist, 0.0f}}};
+        for (Data& d : body)
+            for (const sgrip::Entry& e : sgrip::kTable)
+            {
+                if (!(e.stockY < 0.0f) || e.handFirst)
+                    continue;
+                for (const auto& [name, total] : shapes)
+                {
+                    const bodyshape::Factors shape = bodyshape::FactorsOf(total, 1.0f);
+                    float worst = 0, sum = 0;
+                    int frames = 0;
+                    bool ok = true;
+                    for (const AimVar& av : kAimVars)
+                    {
+                        auto ev = std::make_unique<motionpose::PoseEvaluator>();
+                        if (!ev->Init(d.db.get(), d.ov.get(), &d.style, 2, error))
+                            return 2;
+                        motionpose::OverlayFrameInputs in = Inputs(d, ov::PoseOverlay::Rifle, false, true, &e);
+                        SetAim(in, av);
+                        in.bodyShape = shape;
+                        motion::MatchResult match;
+                        match.clip = d.idle;
+                        std::vector<BoneTransform> out(d.db->NumBones());
+                        motionpose::FrameInfo info;
+                        for (int k = 0; k < 60; ++k)
+                        {
+                            match.clipTime = 0.5f + static_cast<float>(k) / 30.0f;
+                            ok = ev->Evaluate(1.0f / 30.0f, match, in, out.data(), static_cast<uint32_t>(out.size()), &info) && ok;
+                            if (k < 30)
+                                continue;
+                            bool written = false;
+                            const float gap = DrawnGapCm(d, *ev, out, e, shape, written);
+                            ok = ok && std::isfinite(gap) && written != shape.Neutral();
+                            worst = std::max(worst, std::fabs(gap)), sum += gap, ++frames;
+                        }
+                    }
+                    std::printf("%s %-10s aim, body shape %-12s: stock gap on the drawn shoulder mean %+.2f cm, largest %.2f cm\n", d.woman ? "woman" : "man",
+                                e.family, name, sum / static_cast<float>(frames), worst);
+                    Check(ok && worst <= 0.5f, "stock pass weapons, aim, body shape: stock on the drawn shoulder (|gap| <= 0.5 cm)");
+                }
+            }
+    }
 
     // (2d) round 6: the grip weight degrades monotonically with the aim pitch. Every family, both bodies, default width, steady Aim at
     //      pitch 0, +-10, +-20, +-30, +-40: the route weight never rises as |pitch| grows on either side (resolution of the reach / twist

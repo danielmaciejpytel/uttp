@@ -36,6 +36,8 @@
 #include "FkHook.hpp"
 #include "FaultReport.hpp"
 #include "BodyShapeRuntime.hpp"
+#include "BodyLengthsRuntime.hpp"
+#include "mm/BodyFigure.hpp"
 #include "MotionHost.hpp"
 #include "MotionDriver.hpp" // UTPP-MOTION SEAM
 #include "PoseHook.hpp"
@@ -698,6 +700,8 @@ void DisarmLocked()
     utpp::meleepose::OnDisarmed(); // melee full pose
     utpp::headlook::OnDisarmed(); // head look layer
     utpp::bodyshaperuntime::OnDisarmed(); // body shape: no bones to write
+    utpp::bodylengthsruntime::OnDisarmed(); // body figure: no bone lengths to write
+    utpp::bodyhelperruntime::OnDisarmed(); // skin helpers: the data for the drawn lengths counts as not ready
     utpp::mm::riglength::rt::OnDisarmed(); // rig length guard: forgets the rig and its learned lengths
 }
 
@@ -806,6 +810,16 @@ int32_t ArmLocked(bool aLogAlways)
                 LogInfo("UTPP body shape arm: %s", shape);
             else
                 LogWarn("UTPP body shape arm: %s - body width, depth, waist and length have no effect on this rig", shape);
+        }
+        // body figure: the spine, shoulders and arms whose lengths follow the drawn body, by name (fail closed)
+        {
+            const bool lengthsReady = utpp::bodylengthsruntime::OnArmed(reinterpret_cast<uint64_t>(info.metaRig), hashes, parents);
+            char lengths[384] = {};
+            utpp::bodylengthsruntime::Describe(lengths, sizeof(lengths));
+            if (lengthsReady)
+                LogInfo("UTPP body lengths arm: %s", lengths);
+            else
+                LogWarn("UTPP body lengths arm: %s - natural body proportions and shoulder width keep the bone lengths of this rig", lengths);
         }
         g_hot.armed.store(true, std::memory_order_release);
         utpp::mm::bodyscale::SetArmed(!g_hot.fault.load(std::memory_order_acquire));
@@ -1029,6 +1043,7 @@ void LogPendingFault()
 {
     faultreport::PrintPending([](const char* aLine) { LogError("%s", aLine); });
     faultreport::PrintPending([](const char* aLine) { LogError("%s", aLine); }, faultreport::g_bodyShapeSlot, "the body shape stage is");
+    faultreport::PrintPending([](const char* aLine) { LogError("%s", aLine); }, faultreport::g_bodyLengthsSlot, "the body lengths stage is");
 }
 
 // RED4ext Running-state update: at most once per second, re-arm if not armed or the player changed.
@@ -2259,9 +2274,9 @@ void Native_SetMMHeadLeadParams(RED4ext::IScriptable*, RED4ext::CStackFrame* aFr
         *aOut = ok;
 }
 
-// ---- feminine shoulder narrowing (motiondriver::SetFeminineShoulderCm): cm per side, default 2.5. CET mm.shoulderWidth (2026-11-09,
-// Mod Settings "Shoulder width (female V)", -5..5 cm) sends 2.5 - width / 2 = 0..5; the accepted range is the driver's
-// (motionpose::kFeminineMaxAmount * 100, femshoulder::kMaxAmountCm = 5 is the setting's end)
+// ---- feminine shoulder narrowing (motiondriver::SetFeminineShoulderCm): cm per side, default 2.5. CET body.shoulderWidthFemale
+// (-3..5 cm) sends 2.5 - width / 2 = 0..4; it acts as far as the natural proportions do not (mm/BodyFigure.hpp). The
+// accepted range is the driver's (motionpose::kFeminineMaxAmount * 100, femshoulder::kMaxAmountCm)
 void Native_SetMotionFeminineFigure(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, bool* aOut, int64_t)
 {
     bool on = true;
@@ -2652,7 +2667,8 @@ void Native_SetBodyHeight(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, b
         *aOut = ok;
 }
 
-// ---- body shape of the third-person player (BodyShapeRuntime.hpp): per cent of V's own shape, 0 = the game's shape (default)
+// ---- body shape of the third-person player (BodyShapeRuntime.hpp): per cent points of the game's body against the base figure
+// (mm/BodyShape.hpp kBaseFigure), 0 = the base figure (default); with the natural body proportions off, 0 = the game's body
 void Native_SetBodyGirth(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, bool* aOut, int64_t)
 {
     float v[8] = {}; // width, depth, waist, length: female, then male
@@ -2670,6 +2686,71 @@ void Native_SetBodyGirth(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, bo
             static_cast<unsigned long long>(sh::g_refused.exchange(0, std::memory_order_relaxed)));
     if (aOut)
         *aOut = ok;
+}
+
+// ---- body figure of the third-person player (mm/BodyFigure.hpp)
+// Natural body proportions: the clavicle angle of both bodies and the bone lengths of the female body. Off until the scripts send it.
+void Native_SetOwnProportions(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, bool* aOut, int64_t)
+{
+    bool on = false;
+    RED4ext::GetParameter(aFrame, &on);
+    aFrame->code++;
+    namespace bf = utpp::mm::bodyfigure;
+    bf::g_own.store(on, std::memory_order_relaxed);
+    LogInfo("UTPPSetOwnProportions(%d); skin helpers for the female lengths %s", on ? 1 : 0,
+            bf::g_meshReady.load(std::memory_order_acquire) ? "ready" : "not ready");
+    if (aOut)
+        *aOut = true;
+}
+
+// Shoulder width in centimetres and arm distance in degrees, 0 = default.
+void Native_SetBodyFigure(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, bool* aOut, int64_t)
+{
+    float v[4] = {}; // shoulder width female, male; arm distance female, male
+    for (float& x : v)
+        RED4ext::GetParameter(aFrame, &x);
+    aFrame->code++;
+    const bool ok = utpp::mm::bodyfigure::SetFigure(v[0], v[1], v[2], v[3]);
+    LogInfo("UTPPSetBodyFigure(shoulders female %.1f male %.1f cm, arms female %.1f male %.1f deg) -> %d", v[0], v[1], v[2], v[3], ok ? 1 : 0);
+    if (aOut)
+        *aOut = ok;
+}
+
+// Arm cyberware is drawn: its meshes are built for the long arm bones of the rig.
+void Native_SetBodyLongArms(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, bool* aOut, int64_t)
+{
+    bool on = false;
+    RED4ext::GetParameter(aFrame, &on);
+    aFrame->code++;
+    utpp::mm::bodyfigure::g_longArms.store(on, std::memory_order_relaxed);
+    LogInfo("UTPPSetBodyLongArms(%d)", on ? 1 : 0);
+    if (aOut)
+        *aOut = true;
+}
+
+// Settings, the shares of this frame and what the bone length stage reports.
+void Native_BodyFigureStatus(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, RED4ext::CString* aOut, int64_t)
+{
+    aFrame->code++;
+    if (!aOut)
+        return;
+    namespace bf = utpp::mm::bodyfigure;
+    const bool active = bf::g_active.load(std::memory_order_acquire);
+    bf::Shares now;
+    if (!active || !bf::g_shares.Read(now))
+        now = bf::Shares{}; // nothing is written: the shares of an earlier frame say nothing
+    char lengths[384] = {};
+    utpp::bodylengthsruntime::Describe(lengths, sizeof(lengths));
+    char text[640];
+    std::snprintf(text, sizeof(text),
+                  "own=%d share=%.2f helpers=%d active=%d body=%d arm=%.2f trunk=%.2f longArms=%d share=%.2f "
+                  "shoulderCm=%.1f/%.1f now=%.2f armDeg=%.1f/%.1f now=%.2f | %s",
+                  bf::g_own.load(std::memory_order_relaxed) ? 1 : 0, bf::g_ownShare.load(std::memory_order_relaxed),
+                  bf::g_meshReady.load(std::memory_order_acquire) ? 1 : 0, active ? 1 : 0, now.body, now.arm, now.trunk,
+                  bf::g_longArms.load(std::memory_order_relaxed) ? 1 : 0, now.longArms, bf::g_shoulderCm[0].load(std::memory_order_relaxed),
+                  bf::g_shoulderCm[1].load(std::memory_order_relaxed), now.shoulderCm, bf::g_armDeg[0].load(std::memory_order_relaxed),
+                  bf::g_armDeg[1].load(std::memory_order_relaxed), bf::g_armDegNow.load(std::memory_order_relaxed), lengths);
+    *aOut = RED4ext::CString(text);
 }
 
 // The factor V's body is drawn with in this frame (1 = the game's size): the camera pivot height follows it.
@@ -4495,7 +4576,7 @@ void PostRegisterTypes()
         hz->SetReturnType("Bool");
         rtti->RegisterFunction(hz);
     }
-    // body height and body shape
+    // body height, body shape and body figure
     {
         auto* bh = utpp::sdk::CreateGlobal("UTPPSetBodyHeight", "UTPPSetBodyHeight", &Native_SetBodyHeight);
         bh->flags = flags;
@@ -4509,6 +4590,26 @@ void PostRegisterTypes()
             bg->AddParam("Float", p);
         bg->SetReturnType("Bool");
         rtti->RegisterFunction(bg);
+        auto* op = utpp::sdk::CreateGlobal("UTPPSetOwnProportions", "UTPPSetOwnProportions", &Native_SetOwnProportions);
+        op->flags = flags;
+        op->AddParam("Bool", "on");
+        op->SetReturnType("Bool");
+        rtti->RegisterFunction(op);
+        auto* bf = utpp::sdk::CreateGlobal("UTPPSetBodyFigure", "UTPPSetBodyFigure", &Native_SetBodyFigure);
+        bf->flags = flags;
+        for (const char* p : {"femaleShoulderCm", "maleShoulderCm", "femaleArmDeg", "maleArmDeg"})
+            bf->AddParam("Float", p);
+        bf->SetReturnType("Bool");
+        rtti->RegisterFunction(bf);
+        auto* la = utpp::sdk::CreateGlobal("UTPPSetBodyLongArms", "UTPPSetBodyLongArms", &Native_SetBodyLongArms);
+        la->flags = flags;
+        la->AddParam("Bool", "on");
+        la->SetReturnType("Bool");
+        rtti->RegisterFunction(la);
+        auto* bfs = utpp::sdk::CreateGlobal("UTPPBodyFigureStatus", "UTPPBodyFigureStatus", &Native_BodyFigureStatus);
+        bfs->flags = flags;
+        bfs->SetReturnType("String");
+        rtti->RegisterFunction(bfs);
         auto* bsc = utpp::sdk::CreateGlobal("UTPPBodyScale", "UTPPBodyScale", &Native_BodyScale);
         bsc->flags = flags;
         bsc->SetReturnType("Float");

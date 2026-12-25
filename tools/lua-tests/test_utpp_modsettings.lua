@@ -400,7 +400,7 @@ local ok, err = pcall(function()
   check("T15 retired keys not kept in the baseline table", c9.msync.base["bind.enabled"] == nil
     and c9.msync.base["bind.headlook_toggle"] == nil and c9.msync.base["bind.camera_freelook"] == nil
     and c9.msync.base["bind.somethingElse"] == "1")
-  -- 2026-11-09: a migrated key (utpp_core MIGRATED_KEYS: mm.shoulderNarrow -> mm.shoulderWidth) is dropped the same way
+  -- 2026-11-09: a migrated key (utpp_core MIGRATED_KEYS: mm.shoulderNarrow -> body.shoulderWidthFemale) is dropped the same way
   check("T15 migrated key not kept in the baseline table nor in the saved baseline", c9.msync.base["mm.shoulderNarrow"] == nil
     and (readFile(baseFile) or ""):find("shoulderNarrow", 1, true) == nil)
   local b9 = readFile(baseFile) or ""
@@ -410,8 +410,8 @@ local ok, err = pcall(function()
 
   -- ---------------------------------------------------------------- T16 migrated value vs the Mod Settings class default (2026-11-09)
   -- a settings file (of the current reset level) that still holds the replaced key: utpp_settings.txt holds
-  -- mm.shoulderNarrow=2 (-> mm.shoulderWidth 1), the baseline of the
-  -- last sync has no mm.shoulderWidth line, and Mod Settings shows the new field at its class default 0 (no user.ini entry):
+  -- mm.shoulderNarrow=2 (-> body.shoulderWidthFemale 1), the baseline of the
+  -- last sync has no line of the new key, and Mod Settings shows the new field at its class default 0 (no user.ini entry):
   -- the migrated CET value must win and be pushed (the bridge must not undo the migration)
   os.remove(settingsFile)
   local fs = SAVED.open(settingsFile, "w")
@@ -421,19 +421,19 @@ local ok, err = pcall(function()
   fb2:write("# UTPP: values last synced with Mod Settings\nmm.shoulderNarrow=2.5\nt.steps=3\n")
   fb2:close()
   local c16 = newCore()
-  c16.Register({ key = "mm.shoulderWidth", section = "animation", type = "float", default = 0, min = -5, max = 5, step = 0.5,
-                 label = "Shoulder width (female V, cm)" })
-  check("T16 migrated on load: mm.shoulderWidth = 1, old key not stored", c16.settings.values["mm.shoulderWidth"] == 1
-    and c16.settings.stored["mm.shoulderNarrow"] == nil, c16.settings.values["mm.shoulderWidth"])
+  c16.Register({ key = "body.shoulderWidthFemale", section = "animation", type = "float", default = 0, min = -3, max = 5, step = 0.5,
+                 label = "Female V: shoulder width (cm)" })
+  check("T16 migrated on load: body.shoulderWidthFemale = 1, old key not stored", c16.settings.values["body.shoulderWidthFemale"] == 1
+    and c16.settings.stored["mm.shoulderNarrow"] == nil, c16.settings.values["body.shoulderWidthFemale"])
   local m16 = mockMS(defaultsPage())
-  m16.fields.mm_shoulderWidth = "0.000000"
+  m16.fields.body_shoulderWidthFemale = "0.000000"
   c16.msync.api = m16.api
   tick(c16, 1)
   check("T16 Mod Settings class default 0 does not undo the migrated value; CET value pushed",
-    c16.settings.values["mm.shoulderWidth"] == 1 and tonumber(m16.fields.mm_shoulderWidth) == 1
-    and next(c16.msync.dirty) == nil, m16.fields.mm_shoulderWidth)
+    c16.settings.values["body.shoulderWidthFemale"] == 1 and tonumber(m16.fields.body_shoulderWidthFemale) == 1
+    and next(c16.msync.dirty) == nil, m16.fields.body_shoulderWidthFemale)
   local b16 = readFile(baseFile) or ""
-  check("T16 baseline: new key synced, old key dropped", b16:find("mm.shoulderWidth=1", 1, true) ~= nil
+  check("T16 baseline: new key synced, old key dropped", b16:find("body.shoulderWidthFemale=1", 1, true) ~= nil
     and b16:find("shoulderNarrow", 1, true) == nil, b16)
 
   -- T16b renamed key (MIGRATED_KEYS: mm.walkSpeed -> mm.walkToggleSpeed, the same value): the baseline holds the old key and
@@ -595,6 +595,81 @@ local ok, err = pcall(function()
   case("update, height at the default, saved in the menu file", -0.35, -0.35, "t.steps=3\nt.view=tpp\nt.height=-0.35\n", page("-0.350000"))
   case("update, height at the default, not in the menu file", -0.35, -0.35, "t.steps=3\nt.view=tpp\nt.height=-0.35\n", page(ph))
   case("update with an own 0 in the menu file", 0, 0, "t.steps=3\nt.view=tpp\nt.height=0\n", page("0.000000"))
+
+  -- ---------------------------------------------------------------- T19 options that are new since the last sync
+  -- An update adds options, so the baseline has no line for them, and the player edits them in the main menu, where nothing is synced
+  -- (no session: revision -1). At the first sync a value off the class default is such an edit.
+  local function update(baseline, stored, fields)
+    for path, text in pairs({ [settingsFile] = "# UTPP settings\n" .. LEVEL_LINE .. (stored or ""), [baseFile] = baseline or false }) do
+      os.remove(path)
+      if text then
+        local f = SAVED.open(path, "w")
+        f:write(text)
+        f:close()
+      end
+    end
+    local m = mockMS({ t_view = "1", t_steps = "3", t_width = "0.000000", t_natural = "true" })
+    for k, v in pairs(fields or {}) do m.fields[k] = v end
+    m.api.revision = function() return m.rev end
+    local function start() -- the scripts start in the main menu
+      local c = newCore()
+      c.Register({ key = "t.width", section = "test", type = "float", default = 0, min = -6, max = 6, step = 0.5, label = "Width" })
+      c.Register({ key = "t.natural", section = "test", type = "bool", default = true, label = "Natural" })
+      m.rev, c.msync.api = -1, m.api
+      tick(c, 4)
+      return c
+    end
+    return start(), m, start
+  end
+  local function edited(c, m, fields)
+    m.open = true
+    tick(c, 2)
+    for k, v in pairs(fields) do m.fields[k] = v end
+    m.open = false
+    tick(c, 4)
+  end
+  local function state(c, m)
+    return table.concat({ tostring(c.Get("t.width")), tostring(c.Get("t.natural")), tostring(c.Get("t.steps")), m.fields.t_width, m.fields.t_natural }, " ")
+  end
+  local OLD_LINES = "t.steps=3\nt.view=tpp\n"
+  local c19, m19, start19 = update(OLD_LINES)
+  edited(c19, m19, { t_width = "-3.000000", t_natural = "false", t_steps = "5" })
+  check("T19 no session: nothing is read yet", state(c19, m19) == "0 true 3 -3.000000 false", state(c19, m19))
+  m19.rev = 0
+  tick(c19, 4)
+  check("T19 the first sync takes the edits of the new options like that of an old one", state(c19, m19) == "-3 false 5 -3.000000 false"
+    and next(c19.msync.dirty) == nil, state(c19, m19))
+  c19 = start19()
+  m19.rev = 0
+  tick(c19, 4)
+  check("T19 they are kept at the next start", state(c19, m19) == "-3 false 5 -3.000000 false", state(c19, m19))
+  c19, m19 = update(OLD_LINES, "t.width=2\n")
+  m19.rev = 0
+  tick(c19, 4)
+  check("T19 an own value of a new option that was not edited is kept and shown", state(c19, m19) == "2 true 3 2.000000 true", state(c19, m19))
+  c19, m19 = update(OLD_LINES, "t.width=2\n")
+  edited(c19, m19, { t_width = "-1.000000" })
+  m19.rev = 0
+  tick(c19, 4)
+  check("T19 an edit wins over an own value of a new option", state(c19, m19) == "-1 true 3 -1.000000 true", state(c19, m19))
+  c19, m19 = update(nil, "t.width=2\n", { t_width = "-3.000000", t_natural = "false" })
+  m19.rev = 0
+  tick(c19, 4)
+  check("T19 without a baseline file the own values are written to the page", state(c19, m19) == "2 true 3 2.000000 true", state(c19, m19))
+  c19, m19 = update("t.steps=3\nt.view=removed\n", nil, { t_view = "0" })
+  m19.rev = 0
+  tick(c19, 4)
+  check("T19 a baseline line that cannot be read is not a new option: the own value is kept", c19.Get("t.view") == "tpp" and m19.fields.t_view == "1", c19.Get("t.view"))
+  -- a settings reset forgets the baseline; the write-back has to wait until the game is closed
+  c19, m19, start19 = update("t.steps=5\nt.view=tpp\nt.width=5\nt.natural=false\n", nil, { t_width = "5.000000", t_natural = "false", t_steps = "5" })
+  c19.ModSettingsForgetBase()
+  m19.rev, m19.pending = 0, true
+  tick(c19, 8)
+  check("T19 reset, the page cannot be written: the defaults act", state(c19, m19) == "0 true 3 5.000000 false" and #m19.pushes > 0, state(c19, m19))
+  c19 = start19()
+  m19.rev, m19.pending = 0, false
+  tick(c19, 8)
+  check("T19 the values from before the reset do not come back at the next start", state(c19, m19) == "0 true 3 0.000000 true", state(c19, m19))
 end)
 if not ok then check("no Lua error", false, err) end
 

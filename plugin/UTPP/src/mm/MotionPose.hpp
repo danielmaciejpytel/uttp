@@ -96,6 +96,8 @@ struct OverlayFrameInputs
     bool readyLeanLimit = false;
     // Factor the body is drawn with (mm/BodyScale.hpp): the weapon keeps its size, so the support-hand grips on it are taken in body metres.
     float bodyScale = 1.0f;
+    // Shape the body is drawn with after this pose (mm/BodyShape.hpp): the stock of a long gun goes to the drawn shoulder. All 1 = no change.
+    bodyshape::Factors bodyShape;
     float overlayWeight = 1.0f;           // 0 = output is the inertialized base pose exactly
     const gik::Grip* leftGrip = nullptr;  // WeaponRight-space left grip (cache or table); nullptr = no left IK
     const ov::Xf* rightTarget = nullptr;  // model-space RightHand target; nullptr = no right IK
@@ -1291,7 +1293,7 @@ private:
                 {
                     sgrip::StockResult stock;
                     sgrip::ApplyStock(sk, *m_lay, m_rig, m_pocketBone, aIn.bodyWoman ? sgrip::kPocketWoman : sgrip::kPocketMan, *sgEntry,
-                                      stockW, m_gripParams, stock);
+                                      stockW, m_gripParams, stock, aIn.bodyShape);
                     info.stockGapM = stock.gap;
                     info.stockShiftM = stock.shift;
                     if (stock.applied)
@@ -1312,7 +1314,7 @@ private:
                     if (stockW > ov::kZeroWeight && m_pocketBone >= 0)
                     {
                         const float gap = sgrip::StockGap(sk, *m_lay, m_rig, m_pocketBone,
-                                                          aIn.bodyWoman ? sgrip::kPocketWoman : sgrip::kPocketMan, *sgEntry);
+                                                          aIn.bodyWoman ? sgrip::kPocketWoman : sgrip::kPocketMan, *sgEntry, aIn.bodyShape);
                         if (std::isfinite(gap))
                             shiftWant = std::fmin(shiftWant, std::fmax(0.0f, gap + sgrip::kStockGapTolerance));
                     }

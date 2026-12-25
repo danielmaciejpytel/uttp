@@ -1,6 +1,10 @@
-// Body shape of the third-person player (settings: body width, body depth, waist and body length, per cent of V's own shape): the last change
-// of the local records before the game's forward kinematics. Header-only, no RED4ext / Windows types; the frame state and the guarded call
-// are in BodyShapeRuntime.hpp.
+// Body shape of the third-person player (settings: body width, body depth, waist and body length, per cent): the last change of the local
+// records before the game's forward kinematics. Header-only, no RED4ext / Windows types; the frame state and the guarded call are in
+// BodyShapeRuntime.hpp.
+//
+// The sliders count from the base figure of both bodies (kBaseFigure, slimmer than the game's body), which belongs to the setting "Natural
+// body proportions" (mm/BodyFigure.hpp g_own): total = base + slider, in per cent points of the game's body. With the setting off the base
+// is 0 and the sliders count from the game's body. A total of 0 writes nothing.
 //
 // The kinematics multiply a bone's scale down the hierarchy, axis by axis and without shear (model scale = scale of the parent x own scale;
 // position = parent + parent rotation x (parent scale x translation); rotations never see a scale). So a wanted MODEL scale per bone is
@@ -36,34 +40,72 @@ namespace utpp::mm::bodyshape
 {
 // ------------------------------------------------------------------------------------------------ settings
 
-inline constexpr float kMaxWidthPct = 6.0f;                          // width and depth, both directions
-inline constexpr float kMinWaistPct = -8.0f, kMaxWaistPct = 6.0f;
-inline constexpr float kMaxLengthPct = 3.0f;
 inline constexpr float kWaistDepthShare = 0.6f;                      // the waist changes front to back by this share of its sideways change
 inline constexpr float kWaistWeight[3] = {0.8f, 1.0f, 1.0f};         // Spine, Spine1, Spine2
-inline constexpr float kEaseSeconds = 0.25f;                         // a moved slider
-// Common limit of combined sliders (relative change of one axis against the length of the body): up to the inner value untouched, beyond it
-// a soft knee that never passes the outer one. Every slider alone stays inside the inner value.
-inline constexpr float kTrunkInner = 0.06f, kTrunkOuter = 0.09f;     // width, depth
-inline constexpr float kWaistInner = 0.08f, kWaistOuter = 0.13f;     // the waist with width / depth on it
+inline constexpr float kEaseSeconds = 0.25f;                         // a moved slider, the base figure switched on or off
 
-// One body's sliders, per cent.
+// One body, per cent: the sliders, or their total with the base figure.
 struct Sliders
 {
     float width = 0.0f, depth = 0.0f, waist = 0.0f, length = 0.0f;
     bool operator==(const Sliders&) const = default;
     bool Neutral() const { return width == 0.0f && depth == 0.0f && waist == 0.0f && length == 0.0f; }
 };
+// What the sliders at 0 show, both bodies. The opposite values on the sliders are exactly the game's body.
+inline constexpr Sliders kBaseFigure{-6.0f, -6.0f, -8.0f, 0.0f};
+
+struct Range
+{
+    float min, max;
+};
+struct Ranges
+{
+    Range width, depth, waist, length;
+};
+// The totals against the game's body, one range for both bodies. At the narrow ends both still look natural in every garment: the width stops
+// at the size of her head and hands against the shoulders, the waist at the cut of his closed jacket.
+inline constexpr Ranges kTotals{{-10.0f, 6.0f}, {-12.0f, 6.0f}, {-12.0f, 6.0f}, {-3.0f, 3.0f}};
+// The sliders: the same ends seen from the base figure.
+constexpr Range FromBase(const Range& aTotal, float aBase) { return {aTotal.min - aBase, aTotal.max - aBase}; }
+constexpr Ranges FromBase(const Ranges& aTotals)
+{
+    return {FromBase(aTotals.width, kBaseFigure.width), FromBase(aTotals.depth, kBaseFigure.depth), FromBase(aTotals.waist, kBaseFigure.waist),
+            FromBase(aTotals.length, kBaseFigure.length)};
+}
+inline constexpr Ranges kSliderRanges = FromBase(kTotals); // width -4 .. 12, depth -6 .. 12, waist -4 .. 14, length -3 .. 3
+
+// Common limit of combined sliders (relative change of one axis against the length of the body), narrower and wider apart: up to the inner
+// value untouched, beyond it a soft knee that never passes the outer one. Every slider alone stays inside the inner value, on the base
+// figure and on the game's body.
+struct Limit
+{
+    float inner, outer;
+};
+struct Limits
+{
+    Limit narrower, wider;
+};
+inline constexpr Limits kTrunkLimits{{0.12f, 0.15f}, {0.06f, 0.09f}};  // width, depth
+inline constexpr Limits kWaistLimits{{0.192f, 0.21f}, {0.08f, 0.13f}}; // the waist with width / depth on it
+
+constexpr float Into(const Range& aRange, float aValue) { return std::clamp(aValue, aRange.min, aRange.max); }
+constexpr Sliders Into(const Ranges& aRanges, const Sliders& aValue)
+{
+    return {Into(aRanges.width, aValue.width), Into(aRanges.depth, aValue.depth), Into(aRanges.waist, aValue.waist), Into(aRanges.length, aValue.length)};
+}
 // False = a value that is not a number; aOut is not changed then.
 inline bool Clamped(const Sliders& aIn, Sliders& aOut)
 {
     if (!std::isfinite(aIn.width) || !std::isfinite(aIn.depth) || !std::isfinite(aIn.waist) || !std::isfinite(aIn.length))
         return false;
-    aOut.width = std::clamp(aIn.width, -kMaxWidthPct, kMaxWidthPct);
-    aOut.depth = std::clamp(aIn.depth, -kMaxWidthPct, kMaxWidthPct);
-    aOut.waist = std::clamp(aIn.waist, kMinWaistPct, kMaxWaistPct);
-    aOut.length = std::clamp(aIn.length, -kMaxLengthPct, kMaxLengthPct);
+    aOut = Into(kSliderRanges, aIn);
     return true;
+}
+// Total of one body. Without the base the upper part of a slider passes the largest total and stays there.
+inline Sliders Total(const Sliders& aSliders, bool aBase)
+{
+    const Sliders base = aBase ? kBaseFigure : Sliders{};
+    return Into(kTotals, {base.width + aSliders.width, base.depth + aSliders.depth, base.waist + aSliders.waist, base.length + aSliders.length});
 }
 
 // Factors of one frame: width and depth of the trunk (already divided by the length), the waist's own share on top of them, sideways and
@@ -71,36 +113,39 @@ inline bool Clamped(const Sliders& aIn, Sliders& aOut)
 struct Factors
 {
     float width = 1.0f, depth = 1.0f, waistWidth = 1.0f, waistDepth = 1.0f, length = 1.0f;
-    bool Neutral() const { return width == 1.0f && depth == 1.0f && waistWidth == 1.0f && waistDepth == 1.0f; }
+    // The length counts: with width and depth of the same per cent the other four are exactly 1, and V is drawn longer only by this stage.
+    bool Neutral() const { return width == 1.0f && depth == 1.0f && waistWidth == 1.0f && waistDepth == 1.0f && length == 1.0f; }
 };
-inline float SoftLimit(float aFactor, float aInner, float aOuter)
+inline float SoftLimit(float aFactor, const Limits& aLimits)
 {
-    const float change = aFactor - 1.0f, over = std::fabs(change) - aInner;
+    const float change = aFactor - 1.0f;
+    const Limit& limit = change < 0.0f ? aLimits.narrower : aLimits.wider;
+    const float over = std::fabs(change) - limit.inner;
     if (!(over > 0.0f))
         return aFactor;
-    const float knee = aOuter - aInner;
-    return 1.0f + std::copysign(aInner + knee * std::tanh(over / knee), change);
+    const float knee = limit.outer - limit.inner;
+    return 1.0f + std::copysign(limit.inner + knee * std::tanh(over / knee), change);
 }
-// aWeight: 1 = the sliders' shape, 0 = the game's (vehicles, a ragdoll).
-inline Factors FactorsOf(const Sliders& aSliders, float aWeight)
+// aTotal: Total(). aWeight: 1 = this shape, 0 = the game's (vehicles, a ragdoll).
+inline Factors FactorsOf(const Sliders& aTotal, float aWeight)
 {
     Factors f;
-    if (aSliders.Neutral() || !(aWeight > 0.0f))
+    if (aTotal.Neutral() || !(aWeight > 0.0f))
         return f;
     const float unit = 0.01f * std::min(aWeight, 1.0f);
-    f.length = 1.0f + aSliders.length * unit;
-    f.width = SoftLimit((1.0f + aSliders.width * unit) / f.length, kTrunkInner, kTrunkOuter);
-    f.depth = SoftLimit((1.0f + aSliders.depth * unit) / f.length, kTrunkInner, kTrunkOuter);
-    if (aSliders.waist != 0.0f)
+    f.length = 1.0f + aTotal.length * unit;
+    f.width = SoftLimit((1.0f + aTotal.width * unit) / f.length, kTrunkLimits);
+    f.depth = SoftLimit((1.0f + aTotal.depth * unit) / f.length, kTrunkLimits);
+    if (aTotal.waist != 0.0f)
     {
-        const float s = 1.0f + aSliders.waist * unit;
-        f.waistWidth = SoftLimit(f.width * s, kWaistInner, kWaistOuter) / f.width;
-        f.waistDepth = SoftLimit(f.depth * (1.0f + (s - 1.0f) * kWaistDepthShare), kWaistInner, kWaistOuter) / f.depth;
+        const float s = 1.0f + aTotal.waist * unit;
+        f.waistWidth = SoftLimit(f.width * s, kWaistLimits) / f.width;
+        f.waistDepth = SoftLimit(f.depth * (1.0f + (s - 1.0f) * kWaistDepthShare), kWaistLimits) / f.depth;
     }
     return f;
 }
 
-// The sliders on their way: a moved one eases to its new value. Stepped on the game thread.
+// The total on its way: a moved slider or the switched base figure eases to the new value. Stepped on the game thread.
 class Easing
 {
 public:
@@ -391,6 +436,24 @@ inline void Limb(const float* const* aRec, int aA, const Q4& aParent, const V3& 
     aOut.moved |= 6u << aA;
 }
 } // namespace detail
+
+// Way of a point on an upper arm (aPoint, fixed in that bone's frame) from the pose as it is to the one that Apply draws, in the same frame:
+// for a contact with the shoulder that is solved before the stage runs, while the hands and what they hold stay where they are. aArm: the
+// records of the clavicle, the upper arm, the forearm and the hand. The spine bones lie along their X axis, so the chest's joint does not move.
+inline detail::V3 ArmPointWay(const float* const (&aArm)[4], const detail::V3& aPoint, const Factors& aFactors)
+{
+    using namespace detail;
+    if (aFactors.width == 1.0f && aFactors.depth == 1.0f)
+        return {};
+    const float g = std::sqrt(aFactors.width * aFactors.depth);
+    const Q4 clavicle = Rotation(aArm[0]), before = Mul(clavicle, Rotation(aArm[1]));
+    const V3 way = V3{0.0f, aFactors.depth - 1.0f, aFactors.width - 1.0f} * (Position(aArm[0]) + Rotate(clavicle, Position(aArm[1])));
+    const float* rec[kSegments] = {};
+    std::copy_n(aArm + 1, 3, rec + kRUpperArm);
+    Pose out;
+    Limb(rec, kRUpperArm, clavicle, way, {1.0f, g, g}, {1.0f, g, g}, out);
+    return Rotate(Conj(before), way + Rotate(Mul(clavicle, out.rotation[kRUpperArm]), out.model[kRUpperArm] * aPoint)) - aPoint;
+}
 
 // Writes the shape into the local records of one pose (48 bytes per bone). aBody: 0 woman / 1 man (integ::KnownBody). Reads and writes only
 // the bones of the plan, never Root; the fourth float of a position and of a scale is not touched. All or nothing.

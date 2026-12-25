@@ -76,6 +76,9 @@ local function mock()
       if t.shoulderError then error("shoulder narrow native failure") end
       return not t.shoulderReject
     end,
+    setOwnProportions = function(on) t.own = t.own or {}; t.own[#t.own + 1] = on return true end,
+    setBodyGirth = function() return true end,
+    setBodyFigure = function() return true end,
     setPelvisYawTrim = function(deg)
       t.trim[#t.trim + 1] = deg
       if t.trimError then error("pelvis trim native failure") end
@@ -461,7 +464,7 @@ do
   check("shoulderNarrow is applied when motion comes on", v.Sync(t.api) == "enabled" and #t.shoulder == 1 and t.shoulder[1] == 1.5)
 end
 
--- mm.shoulderWidth (2026-11-09, user K5): cm against the default look, both shoulders, -5..5 step 0.5, default 0;
+-- body.shoulderWidthFemale: cm against her own shoulders, both together, -3..5 step 0.5, default 0; the older narrowing follows it:
 -- narrowing per side = 2.5 - width / 2 (0 -> 2.5 = the DLL default: no native call, the pose stays byte-identical)
 do
   local v = fresh()
@@ -483,30 +486,35 @@ do
   local v, t = fresh(), mock()
   local defs = {}
   v.RegisterSettings({ RegisterSection = function() end, Register = function(d) defs[d.key] = d end })
-  local sw = defs["mm.shoulderWidth"]
-  check("registered mm.shoulderWidth: float -5..5 step 0.5, default 0, animation section, label 'Shoulder width (female V, cm)'",
-    sw ~= nil and sw.type == "float" and sw.default == 0 and sw.min == -5 and sw.max == 5 and sw.step == 0.5
-    and sw.section == "animation" and sw.label == "Shoulder width (female V, cm)" and #sw.label <= 38 and type(sw.apply) == "function")
-  check("shoulderWidth description: says 0 = default look, male V unaffected, ASCII only",
-    type(sw.desc) == "string" and sw.desc:find("0 (default)", 1, true) ~= nil and sw.desc:find("No effect on male V", 1, true) ~= nil
+  local figure = {}
+  t.api.setBodyFigure = function(...) figure[#figure + 1] = table.concat({ ... }, " ") return true end
+  local sw = defs["body.shoulderWidthFemale"]
+  check("registered body.shoulderWidthFemale: float -3..5 step 0.5, default 0, animation section, label 'Female V: shoulder width (cm)'",
+    sw ~= nil and sw.type == "float" and sw.default == 0 and sw.min == -3 and sw.max == 5 and sw.step == 0.5
+    and sw.section == "animation" and sw.label == "Female V: shoulder width (cm)" and #sw.label <= 38 and type(sw.apply) == "function")
+  check("shoulderWidth description: says what 0 is, ASCII only",
+    type(sw.desc) == "string" and sw.desc:find("0 = her own shoulders", 1, true) ~= nil
     and not sw.desc:find("[\128-\255]") and not sw.label:find("[\128-\255]"))
-  check("the replaced key mm.shoulderNarrow is no longer registered", defs["mm.shoulderNarrow"] == nil)
+  check("the replaced keys mm.shoulderWidth and mm.shoulderNarrow are no longer registered",
+    defs["mm.shoulderWidth"] == nil and defs["mm.shoulderNarrow"] == nil)
   v.api = t.api
   sw.apply(sw.default) -- the core applies the shipped default
   v.SetEnabled(true)
   check("shoulderWidth default 0: motion on makes no shoulder call (DLL default kept, pose byte-identical)",
     v.Sync(t.api) == "enabled" and #t.shoulder == 0 and v.want.shoulderNarrow == 2.5)
-  sw.apply(-5)
-  check("shoulderWidth -5 sends 5 cm per side", #t.shoulder == 1 and t.shoulder[1] == 5)
+  check("the figure is sent once at the start, also at its default", #figure == 1 and figure[1] == "0 0 0 0", table.concat(figure, "; "))
+  figure = {}
+  sw.apply(-3)
+  check("shoulderWidth -3 sends the figure once and 4 cm per side", #t.shoulder == 1 and t.shoulder[1] == 4 and #figure == 1 and figure[1] == "-3 0 0 0")
   sw.apply(5)
-  check("shoulderWidth +5 sends 0 (no narrowing)", #t.shoulder == 2 and t.shoulder[2] == 0)
+  check("shoulderWidth +5 sends the figure once and 0 (no narrowing)", #t.shoulder == 2 and t.shoulder[2] == 0 and #figure == 2 and figure[2] == "5 0 0 0")
   sw.apply(0)
-  check("shoulderWidth back to 0 sends exactly 2.5 (the DLL default)", #t.shoulder == 3 and t.shoulder[3] == 2.5)
-  check("steady shoulderWidth is not resent", v.Sync(t.api) == "same" and #t.shoulder == 3)
+  check("shoulderWidth back to 0 sends exactly 2.5 (the DLL default)", #t.shoulder == 3 and t.shoulder[3] == 2.5 and #figure == 3 and figure[3] == "0 0 0 0")
+  check("steady shoulderWidth is not resent", v.Sync(t.api) == "same" and #t.shoulder == 3 and #figure == 3)
 end
 
--- migration (utpp_core MIGRATED_KEYS): a stored mm.shoulderNarrow becomes mm.shoulderWidth = 5 - 2 * narrow, the old key is
--- dropped from the file; a stored new key wins
+-- migration (utpp_core MIGRATED_KEYS): a stored mm.shoulderNarrow becomes body.shoulderWidthFemale = 5 - 2 * narrow, never below 0,
+-- the old key is dropped from the file; a stored new key wins
 do
   local tmp = UTPP_MOTION_PATH .. ".shoulder-migration-test.tmp"
   local function run(lines)
@@ -527,29 +535,29 @@ do
     local text = fh2:read("*a")
     fh2:close()
     os.remove(tmp)
-    return core.Get("mm.shoulderWidth"), t, text
+    return core.Get("body.shoulderWidthFemale"), t, text
   end
   local w, t, text = run({ "mm.shoulderNarrow=2" })
   check("migration 2.0 cm per side -> width 1, 2.0 sent, file has width=1 and no old key",
-    w == 1 and #t.shoulder == 1 and t.shoulder[1] == 2 and text:find("\nmm.shoulderWidth=1\n", 1, true) ~= nil
+    w == 1 and #t.shoulder == 1 and t.shoulder[1] == 2 and text:find("\nbody.shoulderWidthFemale=1\n", 1, true) ~= nil
     and text:find("shoulderNarrow", 1, true) == nil)
   w, t = run({ "mm.shoulderNarrow=4" })
-  check("migration 4 -> width -3 (4 cm per side sent)", w == -3 and #t.shoulder == 1 and t.shoulder[1] == 4)
+  check("migration 4 (narrower) -> width 0, no shoulder call", w == 0 and #t.shoulder == 0)
   w, t = run({ "mm.shoulderNarrow=0" })
   check("migration 0 (off) -> width 5 (0 sent)", w == 5 and #t.shoulder == 1 and t.shoulder[1] == 0)
   w, t = run({ "mm.shoulderNarrow=2.5" })
   check("migration 2.5 (old default) -> width 0, no shoulder call", w == 0 and #t.shoulder == 0)
   w, t = run({ "mm.shoulderNarrow=2.25" })
   check("migration 2.25 -> width 0.5 (2.25 sent)", w == 0.5 and #t.shoulder == 1 and t.shoulder[1] == 2.25)
-  w, t = run({ "mm.shoulderNarrow=3", "mm.shoulderWidth=2" })
+  w, t = run({ "mm.shoulderNarrow=3", "body.shoulderWidthFemale=2" })
   check("both keys stored: the new key wins (2 -> 1.5 cm per side)", w == 2 and #t.shoulder == 1 and t.shoulder[1] == 1.5)
-  w, t = run({ "mm.shoulderWidth=-1", "mm.shoulderNarrow=0" })
+  w, t = run({ "body.shoulderWidthFemale=-1", "mm.shoulderNarrow=0" })
   check("both keys stored, old key last: the new key still wins", w == -1 and #t.shoulder == 1 and t.shoulder[1] == 3)
   w, t, text = run({ "mm.shoulderNarrow=abc" })
   check("migration of an invalid value: default 0, no call, old key dropped", w == 0 and #t.shoulder == 0
     and text:find("shoulderNarrow", 1, true) == nil)
   w, t = run({ "mm.shoulderNarrow=10" })
-  check("migration out of range (10 -> -15) clamped to -5 (5 cm per side)", w == -5 and #t.shoulder == 1 and t.shoulder[1] == 5)
+  check("migration out of range (10 -> -15) -> width 0, no call", w == 0 and #t.shoulder == 0)
   w, t = run({})
   check("no stored value: width 0, no call", w == 0 and #t.shoulder == 0)
 end

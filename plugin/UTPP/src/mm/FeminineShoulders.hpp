@@ -8,7 +8,7 @@ namespace utpp::mm::femshoulder
 // Why a pass left (part of) the requested narrowing out. ApplyContinuous only; the legacy Apply leaves it None.
 enum class Reason : uint8_t { None = 0, ZeroWeight, Invalid, Crossed, Scale, Reach, Solve, Contact };
 inline constexpr float kLegacyAmount = 0.020f; // m per side at weight 1 (installed 2026-10-15)
-// Setting range (Mod Settings "Shoulder width (female V)" -5 .. +5 cm = 5 .. 0 cm per side; CET mm.shoulderWidth
+// Setting range (CET body.shoulderWidthFemale -5 .. +5 cm = 5 .. 0 cm per side
 // -> native UTPPSetMotionShoulderNarrow, cm per side). The pass below has no amount limit of its own: per frame the crossed margin
 // and the reach window cap the weight for any amount, contacts stay exact (FeminineShouldersAdaptiveTest: 5 cm per side). Above the
 // shipped default the socket may also drift toward the hand (DriftAllowance, ApplyContinuous), which keeps the frame-to-frame

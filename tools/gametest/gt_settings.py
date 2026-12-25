@@ -44,14 +44,20 @@ SETTINGS_MODES = (SETTINGS_AUTHOR, SETTINGS_SHIPPED)
 # pinned for the same reason (--shooter-mode on is the override that lets the neutral aim grid act). Keeping the leg stance when a gun is
 # drawn changes the feet of every standing draw / holster: pinned too. The knee over the planted foot and the knee guard change the knee
 # direction of every planted leg: pinned too. The standing guard stance (melee.guardFullBody) sets the legs of every standing fists
-# guard and strike: pinned too.
+# guard and strike: pinned too. The body pages (natural proportions, height and every shape slider) move the drawn joints: pinned at the
+# body every player starts with.
 LOCO_VALUES = (('mm.walkToggleSpeed', 1.9), ('mm.minAnalogWalkSpeed', 0.82), ('mm.stickSpeed', 'fixed'), ('mm.lean', True), ('mm.leanHead', True), ('mm.leanScale', 0.2),
                ('mm.leanHeadScale', 0.2), ('mm.leanCoverage', 'standard'), ('mm.orientWarp', True), ('mm.strideWarp', True),
                ('mm.footReplant', 'crouch'), ('mm.firmFeet', True), ('mm.footYawLock', True), ('mm.turnFootPin', True), ('mm.aimRootAccumulate', True),
                ('mm.bodyHeightSmooth', True),
                ('mm.neutralAim', True), ('mm.aimWorldSmooth', True), ('bodyturn.aimJog', True),
                ('bodyturn.aimJogSpeed', 3.85), ('bodyturn.aimSmooth', True), ('bodyturn.shooterMode', False),
-               ('mm.overlayInertialSwitch', True), ('mm.keepStanceOnDraw', True), ('mm.uprightPosture', True), ('mm.naturalStance', True), ('body.heightMale', 0), ('body.heightFemale', 0), ('mm.kneeOverFoot', True), ('body.kneeGuard', True),
+               ('mm.overlayInertialSwitch', True), ('mm.keepStanceOnDraw', True), ('mm.uprightPosture', True), ('mm.naturalStance', True), ('body.ownProportions', True),
+               ('body.heightFemale', 0), ('body.lengthFemale', 0), ('body.shoulderWidthFemale', 0), ('body.widthFemale', 0),
+               ('body.depthFemale', 0), ('body.waistFemale', 0), ('body.armDistanceFemale', 0), ('body.heightMale', 0),
+               ('body.lengthMale', 0), ('body.shoulderWidthMale', 0), ('body.widthMale', 0), ('body.depthMale', 0),
+               ('body.waistMale', 0), ('body.armDistanceMale', 0),
+               ('mm.kneeOverFoot', True), ('body.kneeGuard', True),
                ('melee.guardFullBody', True))
 LOCO_KEYS = tuple(k for k, _ in LOCO_VALUES)
 # Baseline pins: options that change what the scenario baselines recorded before them measured are set to these values in both modes

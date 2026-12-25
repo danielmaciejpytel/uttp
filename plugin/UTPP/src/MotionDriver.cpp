@@ -1,6 +1,7 @@
 // port v2 integration, native side. See MotionDriver.hpp.
 
 #include "MotionDriver.hpp"
+#include "BodyShapeRuntime.hpp"
 #include "CommonUtil.hpp"
 #include "mm/AirState.hpp" // step-down constants shared with the chooser mapping (static_assert at the MapConfig setup)
 #include "mm/AuthoredRecoil.hpp"
@@ -275,7 +276,7 @@ const void* g_owSkBundle = nullptr;
 // v2 feed (gates, forward-locomotion weight, feed dt), applied in FrameLocked on the leg-tail copy together with the orientation warp
 // (root +trim, torso -trim: only the pelvis turns). 0: no code path touches the frame, the pose and the root yaw are bit-identical.
 float g_pelvisTrimDeg = 2.0f;
-// Feminine shoulder narrowing in metres per side (CET mm.shoulderWidth -> cm per side -> SetFeminineShoulderCm); default = MotionPose.hpp constant.
+// Feminine shoulder narrowing in metres per side (CET body.shoulderWidthFemale -> cm per side -> SetFeminineShoulderCm); default = MotionPose.hpp constant.
 float g_femShoulderM = motionpose::kFeminineShoulderAmount;
 bool g_femFigureOn = true;
 owarp::TrimParams g_ptParams;
@@ -3996,6 +3997,7 @@ motionpose::OverlayFrameInputs FrameInputsLocked(const Bundle& b, const motion::
     in.uprightPosture = in.hipsFollowClip = in.readyLeanLimit = g_uprightPosture;
     in.naturalStance = g_naturalStance && !g_meleeMasked; // the game's melee upper body was made for the hips of the clip
     in.bodyScale = bodyscale::Applied();
+    in.bodyShape = bodyshaperuntime::Drawn();
     in.keepStanceOnDraw = g_keepStanceOnDraw; // Pistol1H / Pistol2H / Rifle standing idle (Relaxed / Ready / Aim) keeps the locomotion lower body (both bodies)
     // Pistol1H / Relax / standing idle scope and movement/aim continuity use existing pose weights.
     const float *actorTarget =

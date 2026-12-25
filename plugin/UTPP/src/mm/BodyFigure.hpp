@@ -10,6 +10,8 @@
 //   arm    forearm and hand lengths (female): everywhere in third person except while the engine or the get-up owns the body
 //   trunk  spine, neck, clavicle root and length, shoulder slider: as `arm`, and off in vehicles, where the seated head must not move
 //
+// The base figure of the body shape (mm/BodyShape.hpp kBaseFigure) belongs to the same setting, g_own, but not to these shares.
+//
 // Everything is off in first person at once. With nothing to do the pose thread reads one flag and no pose is touched.
 #pragma once
 

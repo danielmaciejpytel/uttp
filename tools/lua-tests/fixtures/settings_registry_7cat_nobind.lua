@@ -2,6 +2,10 @@
 return {
   ["afterReset"] = {
     ["animation.pack"] = "\"utpp\"",
+    ["body.armDistanceFemale"] = "0",
+    ["body.armDistanceMale"] = "0",
+    ["body.depthFemale"] = "0",
+    ["body.depthMale"] = "0",
     ["body.garmentOffsets"] = "false",
     ["body.garments"] = "true",
     ["body.headGuard"] = "true",
@@ -10,10 +14,21 @@ return {
     ["body.hideFpp"] = "true",
     ["body.impl"] = "true",
     ["body.kneeGuard"] = "true",
+    ["body.lengthFemale"] = "0",
+    ["body.lengthMale"] = "0",
+    ["body.ownProportions"] = "true",
+    ["body.resetFemale"] = "false",
+    ["body.resetMale"] = "false",
     ["body.retry"] = "true",
     ["body.rigLengthGuard"] = "true",
     ["body.shadowProxy"] = "false",
+    ["body.shoulderWidthFemale"] = "0",
+    ["body.shoulderWidthMale"] = "0",
     ["body.showTpp"] = "true",
+    ["body.waistFemale"] = "0",
+    ["body.waistMale"] = "0",
+    ["body.widthFemale"] = "0",
+    ["body.widthMale"] = "0",
     ["bodyturn.aimChestAlign"] = "true",
     ["bodyturn.aimJog"] = "true",
     ["bodyturn.aimJogSpeed"] = "3.8500000000000001",
@@ -159,7 +174,6 @@ return {
     ["mm.selectionGuards"] = "true",
     ["mm.shinobiBonusReload"] = "true",
     ["mm.shootTransfer"] = "true",
-    ["mm.shoulderWidth"] = "0",
     ["mm.slide"] = "true",
     ["mm.stairSteps"] = "false",
     ["mm.steadyAirPicks"] = "true",
@@ -311,10 +325,27 @@ return {
     "apply mm.slide(true,\"ok\")",
     "v2 setOrientWarp(true)",
     "apply mm.orientWarp(true,\"ok\")",
-    "apply mm.shoulderWidth(0,\"ok\")",
-    "apply mm.feminineFigure(true,\"ok\")",
-    "apply body.heightMale(0,\"ok\")",
+    "native UTPPSetOwnProportions(true)",
+    "apply body.ownProportions(true,\"ok\")",
     "apply body.heightFemale(0,\"ok\")",
+    "native UTPPSetBodyGirth(0,0,0,0,0,0,0,0)",
+    "apply body.lengthFemale(0,\"ok\")",
+    "native UTPPSetBodyFigure(0,0,0,0)",
+    "apply body.shoulderWidthFemale(0,\"ok\")",
+    "apply body.widthFemale(0,\"ok\")",
+    "apply body.depthFemale(0,\"ok\")",
+    "apply body.waistFemale(0,\"ok\")",
+    "apply body.armDistanceFemale(0,\"ok\")",
+    "apply mm.feminineFigure(true,\"ok\")",
+    "apply body.resetFemale(false,\"ok\")",
+    "apply body.heightMale(0,\"ok\")",
+    "apply body.lengthMale(0,\"ok\")",
+    "apply body.shoulderWidthMale(0,\"ok\")",
+    "apply body.widthMale(0,\"ok\")",
+    "apply body.depthMale(0,\"ok\")",
+    "apply body.waistMale(0,\"ok\")",
+    "apply body.armDistanceMale(0,\"ok\")",
+    "apply body.resetMale(false,\"ok\")",
     "native UTPPSetRigLengthGuard(true)",
     "apply body.rigLengthGuard(true,\"ok\")",
     "native UTPPSetMMLoadPose(true)",
@@ -601,10 +632,24 @@ return {
     "apply mm.aimGameUpper(false,\"ok\")",
     "apply mm.slide(true,\"ok\")",
     "apply mm.orientWarp(true,\"ok\")",
-    "apply mm.shoulderWidth(0,\"ok\")",
-    "apply mm.feminineFigure(true,\"ok\")",
-    "apply body.heightMale(0,\"ok\")",
+    "apply body.ownProportions(true,\"ok\")",
     "apply body.heightFemale(0,\"ok\")",
+    "apply body.lengthFemale(0,\"ok\")",
+    "apply body.shoulderWidthFemale(0,\"ok\")",
+    "apply body.widthFemale(0,\"ok\")",
+    "apply body.depthFemale(0,\"ok\")",
+    "apply body.waistFemale(0,\"ok\")",
+    "apply body.armDistanceFemale(0,\"ok\")",
+    "apply mm.feminineFigure(true,\"ok\")",
+    "apply body.resetFemale(false,\"ok\")",
+    "apply body.heightMale(0,\"ok\")",
+    "apply body.lengthMale(0,\"ok\")",
+    "apply body.shoulderWidthMale(0,\"ok\")",
+    "apply body.widthMale(0,\"ok\")",
+    "apply body.depthMale(0,\"ok\")",
+    "apply body.waistMale(0,\"ok\")",
+    "apply body.armDistanceMale(0,\"ok\")",
+    "apply body.resetMale(false,\"ok\")",
     "native UTPPSetRigLengthGuard(true)",
     "apply body.rigLengthGuard(true,\"ok\")",
     "native UTPPSetMMLoadPose(true)",
@@ -774,6 +819,50 @@ return {
       ["section"] = "general",
       ["type"] = "choice"
     },
+    ["body.armDistanceFemale"] = {
+      ["default"] = "0",
+      ["hasApply"] = true,
+      ["hold"] = false,
+      ["max"] = 7,
+      ["min"] = -1,
+      ["onOff"] = false,
+      ["section"] = "animation",
+      ["step"] = 0.5,
+      ["type"] = "float"
+    },
+    ["body.armDistanceMale"] = {
+      ["default"] = "0",
+      ["hasApply"] = true,
+      ["hold"] = false,
+      ["max"] = 5,
+      ["min"] = -2,
+      ["onOff"] = false,
+      ["section"] = "animation",
+      ["step"] = 0.5,
+      ["type"] = "float"
+    },
+    ["body.depthFemale"] = {
+      ["default"] = "0",
+      ["hasApply"] = true,
+      ["hold"] = false,
+      ["max"] = 12,
+      ["min"] = -6,
+      ["onOff"] = false,
+      ["section"] = "animation",
+      ["step"] = 0.5,
+      ["type"] = "float"
+    },
+    ["body.depthMale"] = {
+      ["default"] = "0",
+      ["hasApply"] = true,
+      ["hold"] = false,
+      ["max"] = 12,
+      ["min"] = -6,
+      ["onOff"] = false,
+      ["section"] = "animation",
+      ["step"] = 0.5,
+      ["type"] = "float"
+    },
     ["body.garmentOffsets"] = {
       ["default"] = "false",
       ["hasApply"] = false,
@@ -844,6 +933,52 @@ return {
       ["section"] = "animation",
       ["type"] = "bool"
     },
+    ["body.lengthFemale"] = {
+      ["default"] = "0",
+      ["hasApply"] = true,
+      ["hold"] = false,
+      ["max"] = 3,
+      ["min"] = -3,
+      ["onOff"] = false,
+      ["section"] = "animation",
+      ["step"] = 0.5,
+      ["type"] = "float"
+    },
+    ["body.lengthMale"] = {
+      ["default"] = "0",
+      ["hasApply"] = true,
+      ["hold"] = false,
+      ["max"] = 3,
+      ["min"] = -3,
+      ["onOff"] = false,
+      ["section"] = "animation",
+      ["step"] = 0.5,
+      ["type"] = "float"
+    },
+    ["body.ownProportions"] = {
+      ["default"] = "true",
+      ["hasApply"] = true,
+      ["hold"] = false,
+      ["onOff"] = false,
+      ["section"] = "animation",
+      ["type"] = "bool"
+    },
+    ["body.resetFemale"] = {
+      ["default"] = "false",
+      ["hasApply"] = true,
+      ["hold"] = false,
+      ["onOff"] = false,
+      ["section"] = "animation",
+      ["type"] = "bool"
+    },
+    ["body.resetMale"] = {
+      ["default"] = "false",
+      ["hasApply"] = true,
+      ["hold"] = false,
+      ["onOff"] = false,
+      ["section"] = "animation",
+      ["type"] = "bool"
+    },
     ["body.retry"] = {
       ["default"] = "true",
       ["hasApply"] = false,
@@ -868,6 +1003,28 @@ return {
       ["section"] = "body",
       ["type"] = "bool"
     },
+    ["body.shoulderWidthFemale"] = {
+      ["default"] = "0",
+      ["hasApply"] = true,
+      ["hold"] = false,
+      ["max"] = 5,
+      ["min"] = -3,
+      ["onOff"] = false,
+      ["section"] = "animation",
+      ["step"] = 0.5,
+      ["type"] = "float"
+    },
+    ["body.shoulderWidthMale"] = {
+      ["default"] = "0",
+      ["hasApply"] = true,
+      ["hold"] = false,
+      ["max"] = 2,
+      ["min"] = -4,
+      ["onOff"] = false,
+      ["section"] = "animation",
+      ["step"] = 0.5,
+      ["type"] = "float"
+    },
     ["body.showTpp"] = {
       ["default"] = "true",
       ["hasApply"] = false,
@@ -875,6 +1032,50 @@ return {
       ["onOff"] = false,
       ["section"] = "body",
       ["type"] = "bool"
+    },
+    ["body.waistFemale"] = {
+      ["default"] = "0",
+      ["hasApply"] = true,
+      ["hold"] = false,
+      ["max"] = 14,
+      ["min"] = -4,
+      ["onOff"] = false,
+      ["section"] = "animation",
+      ["step"] = 0.5,
+      ["type"] = "float"
+    },
+    ["body.waistMale"] = {
+      ["default"] = "0",
+      ["hasApply"] = true,
+      ["hold"] = false,
+      ["max"] = 14,
+      ["min"] = -4,
+      ["onOff"] = false,
+      ["section"] = "animation",
+      ["step"] = 0.5,
+      ["type"] = "float"
+    },
+    ["body.widthFemale"] = {
+      ["default"] = "0",
+      ["hasApply"] = true,
+      ["hold"] = false,
+      ["max"] = 12,
+      ["min"] = -4,
+      ["onOff"] = false,
+      ["section"] = "animation",
+      ["step"] = 0.5,
+      ["type"] = "float"
+    },
+    ["body.widthMale"] = {
+      ["default"] = "0",
+      ["hasApply"] = true,
+      ["hold"] = false,
+      ["max"] = 12,
+      ["min"] = -4,
+      ["onOff"] = false,
+      ["section"] = "animation",
+      ["step"] = 0.5,
+      ["type"] = "float"
     },
     ["bodyturn.aimChestAlign"] = {
       ["default"] = "true",
@@ -2156,17 +2357,6 @@ return {
       ["section"] = "animation",
       ["type"] = "bool"
     },
-    ["mm.shoulderWidth"] = {
-      ["default"] = "0",
-      ["hasApply"] = true,
-      ["hold"] = false,
-      ["max"] = 5,
-      ["min"] = -5,
-      ["onOff"] = false,
-      ["section"] = "animation",
-      ["step"] = 0.5,
-      ["type"] = "float"
-    },
     ["mm.slide"] = {
       ["default"] = "true",
       ["hasApply"] = true,
@@ -2722,6 +2912,10 @@ return {
   ["fileAfterBuild"] = "<none>",
   ["fresh"] = {
     ["animation.pack"] = "\"utpp\"",
+    ["body.armDistanceFemale"] = "0",
+    ["body.armDistanceMale"] = "0",
+    ["body.depthFemale"] = "0",
+    ["body.depthMale"] = "0",
     ["body.garmentOffsets"] = "false",
     ["body.garments"] = "true",
     ["body.headGuard"] = "true",
@@ -2730,10 +2924,21 @@ return {
     ["body.hideFpp"] = "true",
     ["body.impl"] = "true",
     ["body.kneeGuard"] = "true",
+    ["body.lengthFemale"] = "0",
+    ["body.lengthMale"] = "0",
+    ["body.ownProportions"] = "true",
+    ["body.resetFemale"] = "false",
+    ["body.resetMale"] = "false",
     ["body.retry"] = "true",
     ["body.rigLengthGuard"] = "true",
     ["body.shadowProxy"] = "false",
+    ["body.shoulderWidthFemale"] = "0",
+    ["body.shoulderWidthMale"] = "0",
     ["body.showTpp"] = "true",
+    ["body.waistFemale"] = "0",
+    ["body.waistMale"] = "0",
+    ["body.widthFemale"] = "0",
+    ["body.widthMale"] = "0",
     ["bodyturn.aimChestAlign"] = "true",
     ["bodyturn.aimJog"] = "true",
     ["bodyturn.aimJogSpeed"] = "3.8500000000000001",
@@ -2879,7 +3084,6 @@ return {
     ["mm.selectionGuards"] = "true",
     ["mm.shinobiBonusReload"] = "true",
     ["mm.shootTransfer"] = "true",
-    ["mm.shoulderWidth"] = "0",
     ["mm.slide"] = "true",
     ["mm.stairSteps"] = "false",
     ["mm.steadyAirPicks"] = "true",
@@ -3052,10 +3256,24 @@ return {
     "mm.aimGameUpper",
     "mm.slide",
     "mm.orientWarp",
-    "mm.shoulderWidth",
-    "mm.feminineFigure",
-    "body.heightMale",
+    "body.ownProportions",
     "body.heightFemale",
+    "body.lengthFemale",
+    "body.shoulderWidthFemale",
+    "body.widthFemale",
+    "body.depthFemale",
+    "body.waistFemale",
+    "body.armDistanceFemale",
+    "mm.feminineFigure",
+    "body.resetFemale",
+    "body.heightMale",
+    "body.lengthMale",
+    "body.shoulderWidthMale",
+    "body.widthMale",
+    "body.depthMale",
+    "body.waistMale",
+    "body.armDistanceMale",
+    "body.resetMale",
     "body.rigLengthGuard",
     "mm.loadPose",
     "mm.kneeOverFoot",
@@ -3277,10 +3495,24 @@ return {
     "mm.aimGameUpper",
     "mm.slide",
     "mm.orientWarp",
-    "mm.shoulderWidth",
-    "mm.feminineFigure",
-    "body.heightMale",
+    "body.ownProportions",
     "body.heightFemale",
+    "body.lengthFemale",
+    "body.shoulderWidthFemale",
+    "body.widthFemale",
+    "body.depthFemale",
+    "body.waistFemale",
+    "body.armDistanceFemale",
+    "mm.feminineFigure",
+    "body.resetFemale",
+    "body.heightMale",
+    "body.lengthMale",
+    "body.shoulderWidthMale",
+    "body.widthMale",
+    "body.depthMale",
+    "body.waistMale",
+    "body.armDistanceMale",
+    "body.resetMale",
     "body.rigLengthGuard",
     "mm.loadPose",
     "mm.kneeOverFoot",
@@ -3492,10 +3724,24 @@ return {
     "apply mm.aimGameUpper(false,\"ok\")",
     "apply mm.slide(true,\"ok\")",
     "apply mm.orientWarp(true,\"ok\")",
-    "apply mm.shoulderWidth(0,\"ok\")",
-    "apply mm.feminineFigure(true,\"ok\")",
-    "apply body.heightMale(0,\"ok\")",
+    "apply body.ownProportions(true,\"ok\")",
     "apply body.heightFemale(0,\"ok\")",
+    "apply body.lengthFemale(0,\"ok\")",
+    "apply body.shoulderWidthFemale(0,\"ok\")",
+    "apply body.widthFemale(0,\"ok\")",
+    "apply body.depthFemale(0,\"ok\")",
+    "apply body.waistFemale(0,\"ok\")",
+    "apply body.armDistanceFemale(0,\"ok\")",
+    "apply mm.feminineFigure(true,\"ok\")",
+    "apply body.resetFemale(false,\"ok\")",
+    "apply body.heightMale(0,\"ok\")",
+    "apply body.lengthMale(0,\"ok\")",
+    "apply body.shoulderWidthMale(0,\"ok\")",
+    "apply body.widthMale(0,\"ok\")",
+    "apply body.depthMale(0,\"ok\")",
+    "apply body.waistMale(0,\"ok\")",
+    "apply body.armDistanceMale(0,\"ok\")",
+    "apply body.resetMale(false,\"ok\")",
     "apply body.rigLengthGuard(true,\"ok\")",
     "apply mm.loadPose(true,\"ok\")",
     "apply mm.kneeOverFoot(true,\"ok\")",
@@ -3717,10 +3963,24 @@ mm.pistolAuto=true\r\
 mm.aimGameUpper=false\r\
 mm.slide=true\r\
 mm.orientWarp=true\r\
-mm.shoulderWidth=0\r\
-mm.feminineFigure=true\r\
-body.heightMale=0\r\
+body.ownProportions=true\r\
 body.heightFemale=0\r\
+body.lengthFemale=0\r\
+body.shoulderWidthFemale=0\r\
+body.widthFemale=0\r\
+body.depthFemale=0\r\
+body.waistFemale=0\r\
+body.armDistanceFemale=0\r\
+mm.feminineFigure=true\r\
+body.resetFemale=false\r\
+body.heightMale=0\r\
+body.lengthMale=0\r\
+body.shoulderWidthMale=0\r\
+body.widthMale=0\r\
+body.depthMale=0\r\
+body.waistMale=0\r\
+body.armDistanceMale=0\r\
+body.resetMale=false\r\
 body.rigLengthGuard=true\r\
 mm.loadPose=true\r\
 mm.kneeOverFoot=true\r\
@@ -3898,10 +4158,24 @@ vehicle.jumpOutSidePush=true\r\
       "mm.climbRelease",
       "mm.database",
       "mm.orientWarp",
-      "mm.shoulderWidth",
-      "mm.feminineFigure",
-      "body.heightMale",
+      "body.ownProportions",
       "body.heightFemale",
+      "body.lengthFemale",
+      "body.shoulderWidthFemale",
+      "body.widthFemale",
+      "body.depthFemale",
+      "body.waistFemale",
+      "body.armDistanceFemale",
+      "mm.feminineFigure",
+      "body.resetFemale",
+      "body.heightMale",
+      "body.lengthMale",
+      "body.shoulderWidthMale",
+      "body.widthMale",
+      "body.depthMale",
+      "body.waistMale",
+      "body.armDistanceMale",
+      "body.resetMale",
       "body.rigLengthGuard",
       "mm.loadPose",
       "mm.kneeOverFoot",
@@ -4141,6 +4415,10 @@ vehicle.jumpOutSidePush=true\r\
   },
   ["stored"] = {
     ["animation.pack"] = "\"utpp\"",
+    ["body.armDistanceFemale"] = "0",
+    ["body.armDistanceMale"] = "0",
+    ["body.depthFemale"] = "0",
+    ["body.depthMale"] = "0",
     ["body.garmentOffsets"] = "false",
     ["body.garments"] = "true",
     ["body.headGuard"] = "true",
@@ -4149,10 +4427,21 @@ vehicle.jumpOutSidePush=true\r\
     ["body.hideFpp"] = "true",
     ["body.impl"] = "true",
     ["body.kneeGuard"] = "true",
+    ["body.lengthFemale"] = "0",
+    ["body.lengthMale"] = "0",
+    ["body.ownProportions"] = "true",
+    ["body.resetFemale"] = "false",
+    ["body.resetMale"] = "false",
     ["body.retry"] = "false",
     ["body.rigLengthGuard"] = "true",
     ["body.shadowProxy"] = "false",
+    ["body.shoulderWidthFemale"] = "0",
+    ["body.shoulderWidthMale"] = "0",
     ["body.showTpp"] = "true",
+    ["body.waistFemale"] = "0",
+    ["body.waistMale"] = "0",
+    ["body.widthFemale"] = "0",
+    ["body.widthMale"] = "0",
     ["bodyturn.aimChestAlign"] = "true",
     ["bodyturn.aimJog"] = "true",
     ["bodyturn.aimJogSpeed"] = "3.8500000000000001",
@@ -4298,7 +4587,6 @@ vehicle.jumpOutSidePush=true\r\
     ["mm.selectionGuards"] = "true",
     ["mm.shinobiBonusReload"] = "true",
     ["mm.shootTransfer"] = "true",
-    ["mm.shoulderWidth"] = "0",
     ["mm.slide"] = "true",
     ["mm.stairSteps"] = "false",
     ["mm.steadyAirPicks"] = "true",
@@ -4440,10 +4728,24 @@ mm.pistolAuto=true\r\
 mm.aimGameUpper=false\r\
 mm.slide=true\r\
 mm.orientWarp=true\r\
-mm.shoulderWidth=0\r\
-mm.feminineFigure=true\r\
-body.heightMale=0\r\
+body.ownProportions=true\r\
 body.heightFemale=0\r\
+body.lengthFemale=0\r\
+body.shoulderWidthFemale=0\r\
+body.widthFemale=0\r\
+body.depthFemale=0\r\
+body.waistFemale=0\r\
+body.armDistanceFemale=0\r\
+mm.feminineFigure=true\r\
+body.resetFemale=false\r\
+body.heightMale=0\r\
+body.lengthMale=0\r\
+body.shoulderWidthMale=0\r\
+body.widthMale=0\r\
+body.depthMale=0\r\
+body.waistMale=0\r\
+body.armDistanceMale=0\r\
+body.resetMale=false\r\
 body.rigLengthGuard=true\r\
 mm.loadPose=true\r\
 mm.kneeOverFoot=true\r\
@@ -4638,10 +4940,24 @@ other.module=42\r\
     "/utpp/animation|switch|mm.climbRelease",
     "/utpp/animation|selector|mm.database",
     "/utpp/animation|switch|mm.orientWarp",
-    "/utpp/animation|float|mm.shoulderWidth",
-    "/utpp/animation|switch|mm.feminineFigure",
-    "/utpp/animation|float|body.heightMale",
+    "/utpp/animation|switch|body.ownProportions",
     "/utpp/animation|float|body.heightFemale",
+    "/utpp/animation|float|body.lengthFemale",
+    "/utpp/animation|float|body.shoulderWidthFemale",
+    "/utpp/animation|float|body.widthFemale",
+    "/utpp/animation|float|body.depthFemale",
+    "/utpp/animation|float|body.waistFemale",
+    "/utpp/animation|float|body.armDistanceFemale",
+    "/utpp/animation|switch|mm.feminineFigure",
+    "/utpp/animation|switch|body.resetFemale",
+    "/utpp/animation|float|body.heightMale",
+    "/utpp/animation|float|body.lengthMale",
+    "/utpp/animation|float|body.shoulderWidthMale",
+    "/utpp/animation|float|body.widthMale",
+    "/utpp/animation|float|body.depthMale",
+    "/utpp/animation|float|body.waistMale",
+    "/utpp/animation|float|body.armDistanceMale",
+    "/utpp/animation|switch|body.resetMale",
     "/utpp/animation|switch|body.rigLengthGuard",
     "/utpp/animation|switch|mm.loadPose",
     "/utpp/animation|switch|mm.kneeOverFoot",

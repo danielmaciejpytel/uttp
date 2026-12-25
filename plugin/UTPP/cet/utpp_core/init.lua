@@ -103,11 +103,14 @@ M.PACK_FORCED = {
 M.PACK_NOTE = " No effect with the Game Animations pack."
 M.PACK_DEPENDENT = {}
 for _, k in ipairs({ "mm.pelvisYawTrim", "mm.walkByDefault", "mm.walkToggleSpeed", "mm.minAnalogWalkSpeed",
-  "mm.strideWarp", "mm.firmFeet", "mm.groundFeet", "mm.stairSteps", "mm.footYawLock", "mm.turnFootPin", "mm.aimRootAccumulate", "mm.leanScale", "mm.leanHeadScale", "mm.fastTurnExit", "mm.shoulderWidth", "mm.feminineFigure", "mm.shinobiBonusReload", "mm.aimAtCrosshair", "melee.fullBody", "melee.guardFullBody", "melee.aimTilt", "bodyturn.shooterMode", "camera.idleOrbit",
+  "mm.strideWarp", "mm.firmFeet", "mm.groundFeet", "mm.stairSteps", "mm.footYawLock", "mm.turnFootPin", "mm.aimRootAccumulate", "mm.leanScale", "mm.leanHeadScale", "mm.fastTurnExit", "mm.feminineFigure", "mm.shinobiBonusReload", "mm.aimAtCrosshair", "melee.fullBody", "melee.guardFullBody", "melee.aimTilt", "bodyturn.shooterMode", "camera.idleOrbit",
   "camera.followHoldOnFlip", "vehicle.approachWalk", "mm.headLead", "mm.neutralAim", "traversal.jumpStartGround",
   "traversal.rejectedFallback", "traversal.finishClip", "traversal.obstacleContact", "traversal.obstacleReach", "traversal.dropVault",
   "traversal.trueDepthVault", "traversal.dropVaultFinish", "traversal.keepFacing", "traversal.exitKeepPace",
-  "traversal.slideSide", "traversal.noClipVault", "traversal.hoodSlide", "mm.steadyAirPicks", "mm.keepStanceOnDraw", "mm.uprightPosture", "mm.naturalStance", "body.heightMale", "body.heightFemale", "body.rigLengthGuard", "mm.loadPose", "mm.kneeOverFoot", "body.kneeGuard", "mm.idleBreaks", "mm.idleBreaksWeapon" }) do
+  "traversal.slideSide", "traversal.noClipVault", "traversal.hoodSlide", "mm.steadyAirPicks", "mm.keepStanceOnDraw", "mm.uprightPosture", "mm.naturalStance",
+  "body.ownProportions", "body.heightFemale", "body.lengthFemale", "body.shoulderWidthFemale", "body.widthFemale", "body.depthFemale",
+  "body.waistFemale", "body.armDistanceFemale", "body.heightMale", "body.lengthMale", "body.shoulderWidthMale", "body.widthMale",
+  "body.depthMale", "body.waistMale", "body.armDistanceMale", "body.rigLengthGuard", "mm.loadPose", "mm.kneeOverFoot", "body.kneeGuard", "mm.idleBreaks", "mm.idleBreaksWeapon" }) do
   M.PACK_DEPENDENT[k] = true
 end
 -- applied: pack in force; requested: value of the setting; pending: a change waits for a safe moment; sent: what the game
@@ -321,8 +324,11 @@ local RETIRED_KEYS = { ["perspective.enforceWithRef"] = true,
 -- keys replaced by a new key with a converted value. Load converts the stored value (when the file has no value of
 -- the new key; a stored new key wins) and drops the old key like a retired one (the next Save no longer writes it; the Mod
 -- Settings sync baseline skips it as well). convert(text) -> value of the new key or nil (invalid: the new key keeps its default).
--- mm.shoulderNarrow (female V shoulder narrowing, cm per side 0 .. 4, default 2.5) -> mm.shoulderWidth (cm against the
--- default look, both shoulders together, -5 .. 5, default 0): width = 5 - 2 * narrow (2.5 -> 0, 2 -> 1, 0 -> 5, 4 -> -3).
+-- mm.shoulderWidth (female V, cm against the look of earlier versions, -5 .. 5) -> body.shoulderWidthFemale (cm against her own
+-- shoulders, -3 .. 5, default 0): a wider choice is kept, a narrower one becomes 0 (it made up for shoulders that were too wide;
+-- on her own shoulders she would get too narrow).
+-- mm.shoulderNarrow (its predecessor, cm per side 0 .. 4, default 2.5) -> the same key: width = 5 - 2 * narrow (2.5 -> 0, 2 -> 1,
+-- 0 -> 5), then the same rule. older = true: it counts only when the file has no usable mm.shoulderWidth either.
 -- mm.walkSpeed -> mm.walkToggleSpeed and mm.minWalkSpeed -> mm.minAnalogWalkSpeed: renamed (the walk toggle speed and the
 -- minimum walk speed of a small stick tilt), the same value. The changed default of mm.walkSpeed (M.DEFAULT_CHANGES, revision 5)
 -- applies to the converted value.
@@ -331,11 +337,15 @@ local function sameNumber(v)
   if n == nil or n ~= n or n == math.huge or n == -math.huge then return nil end
   return n
 end
+local function ownShoulderWidth(cm) return clamp(cm, 0, 5) end
 local MIGRATED_KEYS = {
-  ["mm.shoulderNarrow"] = { key = "mm.shoulderWidth", convert = function(v)
-    local n = tonumber(v)
-    if n == nil or n ~= n or n == math.huge or n == -math.huge then return nil end
-    return 5 - 2 * n
+  ["mm.shoulderWidth"] = { key = "body.shoulderWidthFemale", convert = function(v)
+    local n = sameNumber(v)
+    return n and ownShoulderWidth(n)
+  end },
+  ["mm.shoulderNarrow"] = { key = "body.shoulderWidthFemale", older = true, convert = function(v)
+    local n = sameNumber(v)
+    return n and ownShoulderWidth(5 - 2 * n)
   end },
   ["mm.walkSpeed"] = { key = "mm.walkToggleSpeed", convert = sameNumber },
   ["mm.minWalkSpeed"] = { key = "mm.minAnalogWalkSpeed", convert = sameNumber },
@@ -457,7 +467,9 @@ function M.Load(path)
       end
     end
   end
-  -- converted after the whole file is read, so a stored new key wins whatever the line order
+  -- converted after the whole file is read, so a stored new key wins whatever the line order; the key of an older version last
+  for i, m in ipairs(migrated) do m.at = i + (MIGRATED_KEYS[m.from].older and #migrated or 0) end
+  table.sort(migrated, function(a, b) return a.at < b.at end)
   for _, m in ipairs(migrated) do
     local spec = MIGRATED_KEYS[m.from]
     local to = spec.key
@@ -553,8 +565,8 @@ end
 -- ================================================================ Native Settings tab
 -- The tab is a projection of the registry above: it never changes a key, default, value, registration / apply order or
 -- the settings file. Two views (session only, never saved):
---   * "standard" (default): own groups (M.MENU_GROUPS: General, Camera, Combat, Interactions, Vehicles, Advanced, Debug) with
---     the player and advanced options of each group in layout order (an advanced option stays in its own group),
+--   * "standard" (default): own groups (M.MENU_GROUPS: General, Body: female V, Body: male V, Camera, Combat, Interactions, Vehicles,
+--     Advanced, Debug) with the player and advanced options of each group in layout order (an advanced option stays in its own group),
 --     a "Menu" group (view switch, reset). Developer and diagnostic options get no widget here; they keep their stored
 --     values, callbacks and console access (GetMod("utpp_core").Set(key, value)).
 --   * "all": every option with a section under its source section (/utpp/<section>, registration order), as before, plus
@@ -565,9 +577,11 @@ M.ui = { built = false, ns = nil, view = "standard", pendingView = nil, tabOrder
 local TAB = "/utpp"
 local unpack = table.unpack or unpack
 
--- 7 categories; the group ids stay (field names, tests and utpp_camera's views use them), the labels changed
+-- 9 categories; the group ids stay (field names, tests and utpp_camera's views use them), the labels changed
 M.MENU_GROUPS = {
   { id = "start", label = "General" },
+  { id = "bodyf", label = "Body: female V" },
+  { id = "bodym", label = "Body: male V" },
   { id = "frame", label = "Camera" },
   { id = "combat", label = "Combat" },
   { id = "world", label = "Interactions" },
@@ -585,14 +599,22 @@ for i, g in ipairs(M.MENU_GROUPS) do GROUP_INDEX[g.id] = i end
 -- developer / diagnostic = "Show all options" only. label = presentation-only override.
 local LAYOUT = {
   --   General: "Use Ultimate Third Person" first, "Animation pack" second, then "Shooter mode" and "Head follows the camera"
-  -- (mm.neutralAim, utpp_motion: acts in the shooter facing and the strafe only); "Diagnostic logs" last
+  -- (mm.neutralAim, utpp_motion: acts in the shooter facing and the strafe only); "Diagnostic logs", then "Natural body proportions"
+  -- (body.ownProportions, utpp_motion, default on: both bodies) last
   --   no "Start in third person" option: the mod always starts in third person (perspective.defaultTpp and
   -- camera.startTpp are in the Debug developer list below, kept only so stored values load; Start in the last used view is hidden)
   --   "Use motion matching" (mm.enabled) is developer level: the animation pack decides which animations play
   { "player", "start", { "camera.impl", "animation.pack" } },
   { "advanced", "start", { "perspective.impl" } },
   { "developer", "start", { "mm.enabled" } },
-  { "player", "start", { "bodyturn.shooterMode", "mm.neutralAim", "perspective.startInLastView", "core.diagnosticLogs" } },
+  { "player", "start", { "bodyturn.shooterMode", "mm.neutralAim", "perspective.startInLastView", "core.diagnosticLogs", "body.ownProportions" } },
+  --   Body: female V / Body: male V: the same rows for both (utpp_motion, default 0): height and body length, then shoulder width,
+  -- body width, body depth and waist, then arm distance; female V also "feminine figure" (mm.feminineFigure, acts while "Natural body
+  -- proportions" is off); the switch that puts the rows of its body back to 0 last
+  { "player", "bodyf", { "body.heightFemale", "body.lengthFemale", "body.shoulderWidthFemale", "body.widthFemale", "body.depthFemale",
+                         "body.waistFemale", "body.armDistanceFemale", "mm.feminineFigure", "body.resetFemale" } },
+  { "player", "bodym", { "body.heightMale", "body.lengthMale", "body.shoulderWidthMale", "body.widthMale", "body.depthMale",
+                         "body.waistMale", "body.armDistanceMale", "body.resetMale" } },
   --   Camera: one fixed camera profile, no "Active profile" selector; utpp_camera's framing views
   -- (distance, shoulder offset, FOV, height: ranks 1-4) come first, then these
   --   "Run pelvis yaw trim" (mm.pelvisYawTrim, registered by utpp_motion) after the camera controls, then
@@ -624,9 +646,7 @@ local LAYOUT = {
   -- slide side" (traversal.trueDepthVault / dropVaultFinish / keepFacing / exitKeepPace, default on; traversal.slideSide,
   -- default Auto; all utpp_motion), then "Climb instead of passing through" (traversal.noClipVault, utpp_motion, default on)
   -- and "Hood slide by UTPP" (traversal.hoodSlide, utpp_motion, default on)
-  --   "Height of male V (cm)" and "Height of female V (cm)" (body.heightMale / body.heightFemale, utpp_motion, default 0), then
-  --   "Shoulder width (female V, cm)" (mm.shoulderWidth, utpp_motion) last: the menu has no body category and the
-  -- other options that shape how V looks in the third-person view are here; after them "Keep V's body proportions"
+  --   After "Natural standing posture" follow "Keep V's body proportions"
   -- (body.rigLengthGuard, utpp_motion: the bone lengths of the spine, neck, head, legs and arms are not stretched, default on)
   -- and "Keep V posed while loading" (mm.loadPose, utpp_motion: a standing idle after a save load until the game moves V, and no
   -- pose drop when the game adds parts to V's body right after loading, default on)
@@ -636,7 +656,7 @@ local LAYOUT = {
   { "player", "frame", { "camera.sens", "camera.invertX", "camera.invertY", "camera.zoomUnarmed.enabled", "mm.pelvisYawTrim",
                          "mm.headLead", "mm.walkByDefault", "mm.walkToggleSpeed", "mm.minAnalogWalkSpeed",
                          "mm.strideWarp", "mm.firmFeet", "mm.groundFeet", "mm.stairSteps", "mm.footYawLock", "mm.turnFootPin", "mm.aimRootAccumulate", "mm.leanScale", "mm.leanHeadScale",
-                         "mm.fastTurnExit", "mm.steadyAirPicks", "mm.keepStanceOnDraw", "mm.uprightPosture", "mm.naturalStance", "body.heightMale", "body.heightFemale", "mm.shoulderWidth", "mm.feminineFigure",
+                         "mm.fastTurnExit", "mm.steadyAirPicks", "mm.keepStanceOnDraw", "mm.uprightPosture", "mm.naturalStance",
                          "body.rigLengthGuard", "mm.loadPose", "mm.kneeOverFoot", "body.kneeGuard", "mm.idleBreaks",
                          "mm.idleBreaksWeapon" } },
   { "advanced", "frame", { "camera.idleOrbit", "camera.followHoldOnFlip", "camera.vaultRise", "camera.collision", "camera.sideRelief",
@@ -1138,9 +1158,10 @@ end
 -- they work in the main menu too.
 --   * sync (M.ModSettingsSync), at the first onUpdate tick with Mod Settings present and whenever its screen closes: per
 --     option, CET value, Mod Settings value and the last synced value (utpp_modsettings_sync.txt in this mod folder, the
---     baseline) decide: no baseline for the option (first run, new option) -> the CET value is pushed (existing CET-saved
---     values are kept and shown in Mod Settings); only Mod Settings changed -> imported with Set; only CET changed -> pushed;
---     both changed -> Mod Settings wins (the player's latest menu edit).
+--     baseline) decide: no baseline at all (first run) -> the CET value is pushed (existing CET-saved values are kept and
+--     shown in Mod Settings); no line for the option (new since the last sync) -> the same, unless Mod Settings holds another
+--     value than its class default: the player's edit in the main menu before the first session, imported; only Mod Settings
+--     changed -> imported with Set; only CET changed -> pushed; both changed -> Mod Settings wins (the player's latest menu edit).
 --   * every Set from elsewhere (console, profile editor, ResetAll) marks the key dirty; dirty options shown in
 --     Mod Settings are pushed (at most once per second, never while its screen is open or holds unconfirmed edits, because
 --     Mod Settings accepts changes globally).
@@ -1291,6 +1312,7 @@ function M.ModSettingsSync(fields, why)
   local base = msLoadBase()
   local firstRun = base == nil
   base = base or {}
+  local hadBase = next(base) ~= nil -- false also after a settings reset, which forgets the baseline: nothing is taken back then
   local pairsList = msPairs(fields)
   local imported = 0
   MS.importing = true
@@ -1303,10 +1325,12 @@ function M.ModSettingsSync(fields, why)
         local b = nil -- (not "x and validate(...) or nil": a false baseline of a switch would read as no baseline)
         if base[p.key] ~= nil then b = validate(def, base[p.key]) end
         -- Mod Settings changed since the last sync (or, without a baseline entry, since the last snapshot of this
-        -- session, e.g. while its values cannot be written): it wins
+        -- session, e.g. while its values cannot be written; an option new since the last sync was changed when it is off
+        -- its class default): it wins
         local msChanged
         if b ~= nil then msChanged = not M.ModSettingsSame(def, ms, b)
-        else msChanged = MS.msSeen[key] ~= nil and MS.msSeen[key] ~= p.raw end
+        elseif MS.msSeen[key] ~= nil then msChanged = MS.msSeen[key] ~= p.raw
+        else msChanged = hadBase and base[key] == nil and not M.ModSettingsSame(def, ms, msClassDefault(def)) end
         if msChanged then
           local v = ms
           if M.ModSettingsSame(def, ms, msClassDefault(def)) and not M.ModSettingsSame(def, ms, def.default) then
@@ -1315,6 +1339,7 @@ function M.ModSettingsSync(fields, why)
           end
           M.Set(key, v, { noSave = true })
           imported = imported + 1
+          p.taken = v == ms
         end
       end
     end
@@ -1331,6 +1356,10 @@ function M.ModSettingsSync(fields, why)
   for _, p in ipairs(pairsList) do
     local def, key = p.def, p.key
     if p.ms == nil or not M.ModSettingsSame(def, p.ms, S.values[key]) then
+      -- imported and changed again by a callback (a reset switch turns itself off and puts its sliders back): that change is used up, it
+      -- does not come back when Mod Settings still shows it at the next sync (a push that had to wait). Without a line the shown value is
+      -- noted as well: if the push does not happen before the game is closed, the next start must not take it for an edit
+      if p.ms ~= nil and (p.taken or base[key] == nil) then base[key] = baseEncode(def, p.ms) end
       MS.dirty[key] = true
       toPush = toPush + 1
     else

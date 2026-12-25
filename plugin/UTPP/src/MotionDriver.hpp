@@ -409,7 +409,7 @@ bool SetNaturalStance(bool aOn);
 // scaled down by the orientation warp weight. False on NaN / out of range (nothing changed). MMTRACE: pt=<deg>/<weight>/<reason> while
 // set; reason = the first gate holding the weight down (aim, drawn, wpnact, air, crouch, trav, release, noroot, noskel) or the motion
 // (idle, slow, dir, ok). Weight / reason of the last Step: PelvisYawTrimWeight / PelvisYawTrimReason (diagnostics, tests).
-// Feminine shoulder narrowing (CET mm.shoulderWidth; mm/FeminineShoulders.hpp, MotionPose.hpp): aCm (0..5, default 2.5) = how far each
+// Feminine shoulder narrowing (CET body.shoulderWidthFemale; mm/FeminineShoulders.hpp, MotionPose.hpp): aCm (0..5, default 2.5) = how far each
 // upper-arm socket of a female body moves toward the spine at full weight; hands and weapon stay exactly where the animation put them.
 // 0 = off. False on NaN / out of range (nothing changed). Applied to the installed bundle at once and to every bundle loaded later.
 bool SetFeminineShoulderCm(float aCm);

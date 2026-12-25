@@ -459,6 +459,7 @@ public class UTPPMotionGlue extends ScriptableSystem {
   private let m_sentAction: Int32;
   private let m_sentRelease: Bool;
   private let m_sentInjured: Bool;
+  private let m_sentLongArms: Bool; // false = also the state of the DLL before the first call
   private let m_recheckPending: Bool;
   // diagnostics
   private let m_lastWhy: String;
@@ -496,6 +497,7 @@ public class UTPPMotionGlue extends ScriptableSystem {
     // the next player may have the other body: no body is known until RefreshBody reports it again
     UTPPSetMMRigBody(-1);
     this.m_sentBody = -100;
+    this.SendLongArms(false);
     if this.m_enabled {
       UTPPSetMMWeaponAction(0);
     }
@@ -515,6 +517,7 @@ public class UTPPMotionGlue extends ScriptableSystem {
     this.m_dualFlushPending = false;
     this.m_dualOn = false; // sim time restarts with the session: a stale log time would mute the rate limiter
     this.m_dualLogAt = -10.0;
+    this.SendLongArms(false);
     this.m_sentBody = -100;
     this.m_sentPose = -100;
     this.m_sentResolvedAimPose = -100;
@@ -722,6 +725,36 @@ public class UTPPMotionGlue extends ScriptableSystem {
       UTPPSetMMRigBody(this.m_body);
       this.m_sentBody = this.m_body;
       this.m_lastWhy = "body:" + why;
+    }
+  }
+
+  // ---- arm cyberware (UTPPSetBodyLongArms) ----
+  // The meshes of the arm cyberware are made for the arm bones of the rig, not for the female V's shorter arms: while one is drawn the
+  // arms keep those lengths. Blades, strong arms and wire are weapons of the right hand (gamedataItemType, orphans.script:1086-1088);
+  // the launcher shows itself only in PSM.LeftHandCyberware (gamePSMLeftHandCyberware orphans.script:6814). Default 0 = never drawn,
+  // Unequip 12 = put away: the game leaves that value on the blackboard until the next use (leftHandCyberwareTransitions.script:1035).
+  private final func AreLongArmsDrawn() -> Bool {
+    let player: ref<PlayerPuppet> = this.m_player;
+    if !IsDefined(player) {
+      return false;
+    }
+    if IsDefined(this.m_psm) {
+      let launcher: Int32 = this.m_psm.GetInt(GetAllBlackboardDefs().PlayerStateMachine.LeftHandCyberware);
+      if launcher > 0 && launcher != 12 {
+        return true;
+      }
+    }
+    let weapon: ref<WeaponObject> = GameInstance.GetTransactionSystem(player.GetGame()).GetItemInSlot(player, t"AttachmentSlots.WeaponRight") as WeaponObject;
+    if !IsDefined(weapon) {
+      return false;
+    }
+    let kind: gamedataItemType = WeaponObject.GetWeaponType(weapon.GetItemID());
+    return Equals(kind, gamedataItemType.Cyb_MantisBlades) || Equals(kind, gamedataItemType.Cyb_StrongArms) || Equals(kind, gamedataItemType.Cyb_NanoWires);
+  }
+
+  private final func SendLongArms(on: Bool) -> Void {
+    if NotEquals(on, this.m_sentLongArms) && UTPPSetBodyLongArms(on) {
+      this.m_sentLongArms = on;
     }
   }
 
@@ -1199,6 +1232,7 @@ public class UTPPMotionGlue extends ScriptableSystem {
     this.RefreshRecoilWeapon();
     this.RefreshAmmoListener();
     this.RefreshBody(why);
+    this.SendLongArms(this.AreLongArmsDrawn());
     let pose: Int32;
     let aim: Int32;
     let release: Bool;
@@ -1482,7 +1516,7 @@ public class UTPPMotionGlue extends ScriptableSystem {
 
   // ---- CET API (cet\utpp_motion) ----
   public final func SetEnabled(on: Bool) -> Void {
-    if !on { this.ResetRecoilWeapon(); this.ResetReloadGrip(); }
+    if !on { this.ResetRecoilWeapon(); this.ResetReloadGrip(); this.SendLongArms(false); }
     if !on && this.m_enabled {
       UTPPSetMMWeaponAction(0);
     }

@@ -7,9 +7,15 @@
 // conversion between the world and the body follow it; the pose thread takes width, depth, waist and Root factor out of one published
 // state, so length and width never belong to two different frames.
 //
-// With all sliders at 0 the pose thread does one relaxed load. A rig that differs from the expected skeleton, or an exception in this
-// stage, switches only this stage off (and the body length with it).
+// Before the scripts have sent anything the figure is the game's body: the switch of the base figure (mm/BodyFigure.hpp g_own) starts off.
+// Nobody sees that one change into the base figure. The stage needs a reported body, the scripts report it only after they have sent the
+// settings of the session, and the first step with a known body, a usable rig or an open view takes the wanted figure at once. So the first
+// frame with the third-person body has its final width, with the switch on and off.
+//
+// With a total of 0 (mm/BodyShape.hpp) the pose thread does one relaxed load. A rig that differs from the expected skeleton, or an exception
+// in this stage, switches only this stage off (and the body length with it).
 
+#include "mm/BodyFigure.hpp"
 #include "mm/BodyScale.hpp"
 #include "mm/BodyShape.hpp"
 #include "mm/GameIntegration.hpp"
@@ -22,7 +28,7 @@ namespace utpp::bodyshaperuntime
 {
 namespace bsh = mm::bodyshape;
 
-// ---- settings (0 female / 1 male), per cent
+// ---- settings (0 female / 1 male), per cent points against the base figure
 inline std::atomic<float> g_sliders[2][4] = {};
 // All eight or none: false = a value that is not a number, nothing changes.
 inline bool SetSliders(const bsh::Sliders& aFemale, const bsh::Sliders& aMale)
@@ -68,13 +74,22 @@ public:
     {
         m_easing.Reset();
         m_factors = {};
+        m_usable = false;
+        m_body = -1;
         g_active.store(false, std::memory_order_release);
     }
     // After the height driver's step of the same frame. aAtOnce: its view just opened or is closed. Returns the length factor (1 = none).
     float Step(const mm::bodyscale::Driver& aHeight, bool aAtOnce, int32_t aBody, bool aEnabled, float aDt)
     {
-        const bool usable = g_usable.load(std::memory_order_acquire);
-        const bsh::Sliders& now = m_easing.Step(aEnabled && usable ? SlidersOf(aBody) : bsh::Sliders{}, aDt, aAtOnce || !usable);
+        const bool usable = g_usable.load(std::memory_order_acquire), known = aBody == 0 || aBody == 1;
+        // Another body and a rig that was not usable before start with the wanted figure: nothing of it was on screen to fade from.
+        const bool atOnce = aAtOnce || !usable || !m_usable || aBody != m_body;
+        m_usable = usable;
+        m_body = aBody;
+        const bsh::Sliders to = aEnabled && usable && known
+                                    ? bsh::Total(SlidersOf(aBody), mm::bodyfigure::g_own.load(std::memory_order_relaxed))
+                                    : bsh::Sliders{};
+        const bsh::Sliders& now = m_easing.Step(to, aDt, atOnce);
         m_factors = bsh::FactorsOf(now, aHeight.Weight());
         const bool active = !m_factors.Neutral();
         if (active)
@@ -87,6 +102,8 @@ public:
 private:
     bsh::Easing m_easing;
     bsh::Factors m_factors;
+    bool m_usable = false; // of the last step
+    int32_t m_body = -1;
 };
 
 // ---- arm / disarm (game thread) and the pose thread
@@ -97,6 +114,12 @@ int Describe(char* aOut, size_t aSize);
 bool Failed(); // an exception switched the stage off for this session
 
 inline bool Active() noexcept { return g_active.load(std::memory_order_relaxed); }
+// Game thread, after the step of the frame: the factors its pose will be drawn with, all 1 while the stage sleeps.
+inline bsh::Factors Drawn() noexcept
+{
+    State state;
+    return Active() && g_state.Read(state) ? state.factors : bsh::Factors{};
+}
 // The player's pose right before the kinematics: writes the shape, sets the shadow skeleton again and notes the records for a running
 // recording. True = written; aRoot is then the Root factor that belongs to it.
 bool Draw(uint8_t* aDesc, void* aRig, int64_t aNow, float& aRoot);

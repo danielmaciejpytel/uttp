@@ -20,6 +20,7 @@
 #include <string_view>
 
 #include "Additive.hpp"
+#include "BodyShape.hpp"
 #include "ForearmTwist.hpp"
 #include "GripIK.hpp"
 
@@ -530,9 +531,31 @@ inline void ApplyFingers(ov::Pose& aPose, const FingerBones& aBones, const Entry
     }
 }
 
+// The pocket of the shoulder that will be drawn: the body shape stage moves the right shoulder after the stock pass and leaves the gun where it
+// is. In the frame of the right upper arm of the pose as it is. No shape = the pocket bit for bit.
+inline Pocket DrawnPocket(const ov::Skeleton& aSk, const ov::Pose& aPose, const gik::Rig& aRig, const Pocket& aPocket, const bodyshape::Factors& aShape)
+{
+    if ((aShape.width == 1.0f && aShape.depth == 1.0f) || !aRig.Valid(aSk) || aSk.parent[aRig.right.upper] < 0)
+        return aPocket;
+    float records[4][12] = {};
+    const float* arm[4];
+    const int bones[4] = {aSk.parent[aRig.right.upper], aRig.right.upper, aRig.right.lower, aRig.right.hand};
+    for (int i = 0; i < 4; ++i)
+    {
+        const ov::Xf& b = aPose.b[bones[i]];
+        float* r = records[i];
+        r[0] = b.t.x, r[1] = b.t.y, r[2] = b.t.z, r[4] = b.r.x, r[5] = b.r.y, r[6] = b.r.z, r[7] = b.r.w;
+        arm[i] = r;
+    }
+    const Vec3& p = aPocket.local;
+    const bodyshape::detail::V3 way = bodyshape::ArmPointWay(arm, {p.x, p.y, p.z}, aShape);
+    return std::isfinite(way.x + way.y + way.z) ? Pocket{{p.x + way.x, p.y + way.y, p.z + way.z}} : aPocket;
+}
+
 // Stock contact -> shoulder pocket along the barrel on the pose as it is (m, + = stock in front of the shoulder; NaN = no stock contact).
+// aShape: the body is drawn with it after this pose, the pocket is the one of the drawn shoulder.
 inline float StockGap(const ov::Skeleton& aSk, const ov::Pose& aPose, const gik::Rig& aRig, int aPocketBone, const Pocket& aPocket,
-                      const Entry& aE)
+                      const Entry& aE, const bodyshape::Factors& aShape = {})
 {
     if (!(aE.stockY < 0.0f) || aPocketBone < 0 || aPocketBone >= aSk.n || !aRig.Valid(aSk))
         return std::numeric_limits<float>::quiet_NaN();
@@ -540,7 +563,8 @@ inline float StockGap(const ov::Skeleton& aSk, const ov::Pose& aPose, const gik:
     Vec3 pw, pp;
     gik::ModelOf(aSk, aPose, aRig.weaponRight, rw, pw);
     gik::ModelOf(aSk, aPose, aPocketBone, rp, pp);
-    return math::Dot(pw - (pp + math::QuatRotate(rp, aPocket.local)), math::QuatRotate(rw, Vec3{0.0f, 1.0f, 0.0f})) + aE.stockY;
+    const Vec3 local = DrawnPocket(aSk, aPose, aRig, aPocket, aShape).local;
+    return math::Dot(pw - (pp + math::QuatRotate(rp, local)), math::QuatRotate(rw, Vec3{0.0f, 1.0f, 0.0f})) + aE.stockY;
 }
 // Stock bound (m): the stock pass weapons keep |gap| <= this on the shoulder (utpp_supportgrip_test (2) / (2c)); the reach shift may slide
 // the butt behind the pocket only this far (review round 5, 2026-11-10: Masamune / Ajax / Saratoga), the rest of the reach goes to the
@@ -557,9 +581,9 @@ struct StockResult
 // Stock to shoulder: slides the weapon along its own barrel axis (aim direction and the right-hand grip on the weapon unchanged) until the
 // stock contact point stockY meets the shoulder pocket, by moving RightHand with the right-arm two-bone IK (hand rotation kept).
 // Request clamped to [-kMaxStockPush, kMaxStockPull]; aW scales the move (0 = pose bit for bit). The left hand is not touched here:
-// the grip IK that runs after it follows the moved weapon.
+// the grip IK that runs after it follows the moved weapon. aShape: as in StockGap.
 inline bool ApplyStock(const ov::Skeleton& aSk, ov::Pose& aIo, const gik::Rig& aRig, int aPocketBone, const Pocket& aPocket,
-                       const Entry& aE, float aW, const gik::Params& aP, StockResult& aOut)
+                       const Entry& aE, float aW, const gik::Params& aP, StockResult& aOut, const bodyshape::Factors& aShape = {})
 {
     aOut = StockResult{};
     const float w = ov::Clamp01(aW);
@@ -569,7 +593,7 @@ inline bool ApplyStock(const ov::Skeleton& aSk, ov::Pose& aIo, const gik::Rig& a
     Vec3 pw, pp, ph;
     gik::ModelOf(aSk, aIo, aRig.weaponRight, rw, pw);
     gik::ModelOf(aSk, aIo, aPocketBone, rp, pp);
-    const Vec3 pocket = pp + math::QuatRotate(rp, aPocket.local);
+    const Vec3 pocket = pp + math::QuatRotate(rp, DrawnPocket(aSk, aIo, aRig, aPocket, aShape).local);
     const Vec3 axis = math::QuatRotate(rw, Vec3{0.0f, 1.0f, 0.0f});
     const float gap = math::Dot(pw - pocket, axis) + aE.stockY;
     if (!std::isfinite(gap))
@@ -592,7 +616,7 @@ inline bool ApplyStock(const ov::Skeleton& aSk, ov::Pose& aIo, const gik::Rig& a
         {
             gik::ModelOf(aSk, io, aRig.weaponRight, rw, pw);
             gik::ModelOf(aSk, io, aPocketBone, rp, pp);
-            const float g = math::Dot(pw - (pp + math::QuatRotate(rp, aPocket.local)), axis) + aE.stockY;
+            const float g = math::Dot(pw - (pp + math::QuatRotate(rp, DrawnPocket(aSk, io, aRig, aPocket, aShape).local)), axis) + aE.stockY;
             // goal: the gap left = the first gap - w x its clamped part (w < 1 while the route fades in / out). Review round 5: was
             // (1 - w) x the clamped gap, which asked for the full 12 cm pull at any weight once the butt was further than the clamp from
             // the shoulder (an overlay switch into Rifle Aim: 12 cm weapon jump at w 0.003); identical inside the clamp.

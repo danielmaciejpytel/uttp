@@ -1,7 +1,8 @@
 // Body shape stage (src/mm/BodyShape.hpp, src/BodyShapeRuntime.hpp) on the recorded merged rigs of both bodies and their cyberware layouts:
-// neutral sliders touch nothing; hands, feet and head keep their place, rotation and size at every slider end and combination, in standing,
-// walking, aiming, crouching, running and stretched poses; the skin helpers take their bone's scale into their own axes on top of a live
-// scale; the body length makes V taller and not wider; every way to the game's shape; rigs that do not fit are refused.
+// a total of 0 touches nothing; hands (with the gun bones), feet and head (with the eyes) keep their place, rotation and size at the base
+// figure, at every slider end and combination, in standing, walking, aiming, crouching, running and stretched poses; the skin helpers take
+// their bone's scale into their own axes on top of a live scale; the body length makes V taller and not wider; every way to the game's shape;
+// the first frames of a session; the base figure switched on and off; rigs that do not fit are refused.
 // The kinematics rule used for the check: S = Sp s, P = Pp + Rp (Sp t), R = Rp r.
 // usage: BodyShapeTest <woman fixture> <man fixture> [reference values]
 #include "../src/BodyShapeRuntime.hpp"
@@ -23,6 +24,7 @@
 namespace bsh = utpp::mm::bodyshape;
 namespace bs = utpp::mm::bodyscale;
 namespace rt = utpp::bodyshaperuntime;
+namespace fig = utpp::mm::bodyfigure;
 using utpp::mm::integ::CNameHash;
 
 namespace
@@ -78,6 +80,41 @@ void Fill(float* r)
         r[i] /= std::sqrt(n);
     r[8] = r[9] = r[10] = r[11] = 1.0f;
 }
+// The base layout with the projectile launcher: the left wrist muscles hang under groups of their own, the launcher's parts under the twist
+// helpers of the left forearm, and a second set of hand bones under the forearm itself.
+Rig Launcher(const Rig& aBase)
+{
+    std::vector<std::pair<uint64_t, uint64_t>> bones; // name, name of the parent (0 = none)
+    for (size_t i = 0; i < aBase.hashes.size(); ++i)
+        bones.push_back({aBase.hashes[i], aBase.parents[i] < 0 ? 0 : aBase.hashes[size_t(aBase.parents[i])]});
+    for (const auto& [name, parent] : {std::pair{"launcher_base", "l_Wrist_0_JNT"}, {"main_left_plate", "l_Wrist_0_JNT"}, {"launcher_ammo_base", "launcher_base"},
+                                       {"up_wrist_left_plate", "l_Wrist_2_JNT"}, {"l_wrist_A_mscl_Offset_GRP", "l_Wrist_2_JNT"},
+                                       {"l_wrist_B_mscl_Offset_GRP", "l_Wrist_2_JNT"}, {"l_wrist_C_mscl_Offset_GRP", "l_Wrist_2_JNT"},
+                                       {"l_Wrist_2_JNT_setup", "LeftForeArm"}, {"LeftHand_setup", "LeftForeArm"}, {"WeaponLeft_setup", "LeftHand_setup"}})
+        bones.push_back({CNameHash(name), CNameHash(parent)});
+    for (const char* muscle : {"l_wrist_A_mscl", "l_wrist_B_mscl", "l_wrist_C_mscl"})
+        for (auto& [name, parent] : bones)
+            if (name == CNameHash((std::string(muscle) + "_JNT").c_str()))
+                parent = CNameHash((std::string(muscle) + "_Offset_GRP").c_str());
+    Rig r;
+    r.name = aBase.name + " launcher";
+    r.body = aBase.body;
+    std::map<uint64_t, int> at;
+    while (r.hashes.size() < bones.size()) // a parent comes before its child
+    {
+        const size_t before = r.hashes.size();
+        for (const auto& [name, parent] : bones)
+            if (!at.count(name) && (parent == 0 || at.count(parent)))
+            {
+                at[name] = int(r.hashes.size());
+                r.parents.push_back(parent == 0 ? int16_t(-1) : int16_t(at[parent]));
+                r.hashes.push_back(name);
+            }
+        if (r.hashes.size() == before)
+            return {};
+    }
+    return r;
+}
 bool Load(const std::string& aDir, int aBody, std::vector<Rig>& aRigs, std::vector<std::vector<Named>>& aPoses)
 {
     std::ifstream in(aDir + "/frames.txt");
@@ -121,6 +158,24 @@ bool Load(const std::string& aDir, int aBody, std::vector<Rig>& aRigs, std::vect
         }
     aRigs.push_back(rig);
     aPoses.push_back(poses);
+    const auto add = [&](const Rig& r) { // the recorded poses on another layout of the same body
+        std::map<uint64_t, int> at;
+        for (int i = 0; i < n; ++i)
+            at[rig.hashes[i]] = i;
+        std::vector<Named> own;
+        std::vector<float> fill(r.hashes.size() * 12);
+        for (size_t i = 0; i < r.hashes.size(); ++i)
+            Fill(&fill[i * 12]);
+        for (const Named& p : poses)
+        {
+            own.push_back({p.name, fill});
+            for (size_t i = 0; i < r.hashes.size(); ++i)
+                if (const auto b = at.find(r.hashes[i]); b != at.end())
+                    std::memcpy(&own.back().pose[i * 12], &p.pose[size_t(b->second) * 12], 48);
+        }
+        aRigs.push_back(r);
+        aPoses.push_back(own);
+    };
     for (const char* layout : {"strong_arms", "mantis_blades"}) // {"hashes": ["..."], "parents": [..]}
     {
         std::ifstream f(aDir + "/rigs/" + layout + ".json");
@@ -142,23 +197,9 @@ bool Load(const std::string& aDir, int aBody, std::vector<Rig>& aRigs, std::vect
             r.parents.push_back(int16_t(std::strtol(p + 1, &end, 10)));
             p = std::strpbrk(end, ",]");
         }
-        std::map<uint64_t, int> at;
-        for (int i = 0; i < n; ++i)
-            at[rig.hashes[i]] = i;
-        std::vector<Named> own;
-        std::vector<float> fill(r.hashes.size() * 12);
-        for (size_t i = 0; i < r.hashes.size(); ++i)
-            Fill(&fill[i * 12]);
-        for (const Named& p : poses)
-        {
-            own.push_back({p.name, fill});
-            for (size_t i = 0; i < r.hashes.size(); ++i)
-                if (const auto b = at.find(r.hashes[i]); b != at.end())
-                    std::memcpy(&own.back().pose[i * 12], &p.pose[size_t(b->second) * 12], 48);
-        }
-        aRigs.push_back(r);
-        aPoses.push_back(own);
+        add(r);
     }
+    add(Launcher(rig));
     return !poses.empty();
 }
 // Local rotation of a bone turned about one of its own axes (0 X along, 1 Y, 2 Z), degrees.
@@ -248,14 +289,18 @@ double Deg(const D4& a, const D4& b)
     return 2.0 * std::atan2(std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]), std::fabs(d[3])) * 57.29577951308232;
 }
 
-const bsh::Sliders kNone{};
-std::vector<bsh::Sliders> Ends() // every slider end alone and all corner combinations
+const bsh::Sliders kNone{}, kGame{-bsh::kBaseFigure.width, -bsh::kBaseFigure.depth, -bsh::kBaseFigure.waist, 0}; // kGame: on the base, the game's body
+std::vector<bsh::Sliders> Ends() // totals: the base figure, every slider end alone with and without it, all corner combinations
 {
-    std::vector<bsh::Sliders> v = {{-6, 0, 0, 0}, {6, 0, 0, 0}, {0, -6, 0, 0}, {0, 6, 0, 0}, {0, 0, -8, 0}, {0, 0, 6, 0}, {0, 0, 0, -3}, {0, 0, 0, 3}};
-    for (const float w : {-6.f, 6.f})
-        for (const float d : {-6.f, 6.f})
-            for (const float s : {-8.f, 0.f, 6.f})
-                for (const float l : {-3.f, 0.f, 3.f})
+    std::vector<bsh::Sliders> v = {bsh::kBaseFigure, {3, 3, 0, 3}, {-3, -3, 0, -3}}; // the last two: nothing but the length is left
+    const bsh::Ranges &r = bsh::kSliderRanges, &t = bsh::kTotals;
+    for (const bool base : {false, true})
+        for (const bsh::Sliders& s : {bsh::Sliders{r.width.min}, {r.width.max}, {0, r.depth.min}, {0, r.depth.max}, {0, 0, r.waist.min}, {0, 0, r.waist.max}, {0, 0, 0, r.length.min}, {0, 0, 0, r.length.max}})
+            v.push_back(bsh::Total(s, base));
+    for (const float w : {t.width.min, t.width.max})
+        for (const float d : {t.depth.min, t.depth.max})
+            for (const float s : {t.waist.min, 0.f, t.waist.max})
+                for (const float l : {t.length.min, 0.f, t.length.max})
                     v.push_back({w, d, s, l});
     return v;
 }
@@ -278,22 +323,49 @@ void Settings()
         }
     Check(refused && rt::SlidersOf(0) == bsh::Sliders{1, 2, 3, 1}, "a value that is not a number is refused and changes nothing");
     rt::SetSliders({-50, 50, -50, 50}, {50, -50, 50, -50});
-    Check(rt::SlidersOf(0) == bsh::Sliders{-6, 6, -8, 3} && rt::SlidersOf(1) == bsh::Sliders{6, -6, 6, -3}, "the ranges are bounded");
+    const bsh::Sliders first = rt::SlidersOf(0), second = rt::SlidersOf(1);
+    rt::SetSliders({50, -50, 50, -50}, {-50, 50, -50, 50});
+    Check(first == bsh::Sliders{-4, 12, -4, 3} && second == bsh::Sliders{12, -6, 14, -3} && rt::SlidersOf(0) == second && rt::SlidersOf(1) == first,
+          "one range for both bodies: width -4 .. 12, depth -6 .. 12, waist -4 .. 14, length -3 .. 3");
     rt::SetSliders(kNone, kNone);
+
+    // the base figure and what a slider means on it
+    Check(!fig::g_own.load(), "the switch of the base figure starts off");
+    const bsh::Factors game = bsh::FactorsOf(bsh::Total(kGame, true), 1);
+    Check(bsh::Total(kNone, true) == bsh::kBaseFigure && bsh::Total(kNone, false) == kNone && bsh::Total(kGame, true) == kNone &&
+              bsh::Total({-1, 2, -3, 1}, true) == bsh::Sliders{-7, -4, -11, 1} && bsh::Total({-1, 2, -3, 1}, false) == bsh::Sliders{-1, 2, -3, 1},
+          "total = base figure + slider; the opposite of the base is exactly the game's body");
+    Check(game.Neutral() && game.length == 1.0f, "... with factors of exactly 1");
+    const bsh::Factors base = bsh::FactorsOf(bsh::kBaseFigure, 1);
+    Check(std::fabs(base.width - 0.94f) < 1e-6f && std::fabs(base.depth - 0.94f) < 1e-6f && std::fabs(base.waistWidth - 0.92f) < 1e-6f &&
+              std::fabs(base.waistDepth - 0.952f) < 1e-6f && base.length == 1.0f,
+          "the base figure is drawn in full", Text("width %.4f, depth %.4f, at the waist %.4f and %.4f", base.width, base.depth, base.width * base.waistWidth, base.depth * base.waistDepth));
 
     Check(bsh::FactorsOf(kNone, 1).Neutral() && bsh::FactorsOf(kNone, 1).length == 1.0f && bsh::FactorsOf({-6, 6, -8, 3}, 0).Neutral() &&
               bsh::FactorsOf({-6, 6, -8, 3}, 0).length == 1.0f,
           "sliders at 0 and weight 0: exactly 1");
     const auto near = [](float a, float b) { return std::fabs(a - b) < 1e-6f; };
-    bool alone = true;
-    for (const float p : {-6.f, -3.f, 6.f})
-        alone = alone && near(bsh::FactorsOf({p, 0, 0, 0}, 1).width, 1 + p / 100) && near(bsh::FactorsOf({0, p, 0, 0}, 1).depth, 1 + p / 100) &&
-                bsh::FactorsOf({p, 0, 0, 0}, 1).depth == 1.0f;
-    for (const float p : {-8.f, 6.f})
-        alone = alone && near(bsh::FactorsOf({0, 0, p, 0}, 1).waistWidth, 1 + p / 100) && near(bsh::FactorsOf({0, 0, p, 0}, 1).waistDepth, 1 + p * 0.006f);
-    for (const float p : {-3.f, 3.f})
-        alone = alone && near(bsh::FactorsOf({0, 0, 0, p}, 1).width * (1 + p / 100), 1) && near(bsh::FactorsOf({0, 0, 0, p}, 1).length, 1 + p / 100);
-    Check(alone, "every slider alone gives its full value");
+    const auto full = [&](const bsh::Sliders& s) {
+        const bsh::Factors f = bsh::FactorsOf(s, 1);
+        return near(f.length, 1 + s.length / 100) && near(f.width * f.length, 1 + s.width / 100) && near(f.depth * f.length, 1 + s.depth / 100) &&
+               near(f.waistWidth, 1 + s.waist / 100) && near(f.waistDepth, 1 + s.waist * 0.006f);
+    };
+    int positions = 0, short_ = 0;
+    const bsh::Ranges& all = bsh::kSliderRanges;
+    for (const bool on : {false, true})
+        for (int slider = 0; slider < 4; ++slider)
+        {
+            const bsh::Range r[4] = {all.width, all.depth, all.waist, all.length};
+            for (float p = r[slider].min; p <= r[slider].max; p += 0.5f, ++positions)
+            {
+                float v[4] = {};
+                v[slider] = p;
+                short_ += !full(bsh::Total({v[0], v[1], v[2], v[3]}, on));
+            }
+        }
+    Check(short_ == 0 && positions > 100, "every position of every slider alone gives its full value, with and without the base figure",
+          Text("%.0f positions, %.0f short", positions, short_));
+    Check(bsh::FactorsOf({6, 0, 0, 0}, 1).depth == 1.0f && bsh::FactorsOf({0, 0, 6, 0}, 1).width == 1.0f, "a slider alone leaves the other axes at exactly 1");
     float low = 2, high = 0, waistLow = 2, waistHigh = 0;
     for (const bsh::Sliders& s : Ends())
     {
@@ -302,25 +374,30 @@ void Settings()
         waistLow = std::min({waistLow, f.width * f.waistWidth, f.depth * f.waistDepth});
         waistHigh = std::max({waistHigh, f.width * f.waistWidth, f.depth * f.waistDepth});
     }
-    Check(low > 0.91f && high < 1.09f && waistLow > 0.87f && waistHigh < 1.13f, "combined ends stay inside the common limit",
-          Text("trunk %.4f .. %.4f, waist %.4f .. %.4f", low, high, waistLow, waistHigh));
-    float prev = 0, step = 0;
-    bool rising = true;
-    for (int i = 0; i <= 2000; ++i)
+    Check(low > 1 - bsh::kTrunkLimits.narrower.outer && high < 1 + bsh::kTrunkLimits.wider.outer && waistLow > 1 - bsh::kWaistLimits.narrower.outer &&
+              waistHigh < 1 + bsh::kWaistLimits.wider.outer && high < 1.09f && waistHigh < 1.13f && waistLow >= 0.79f,
+          "combined ends stay inside the common limit", Text("trunk %.4f .. %.4f, waist %.4f .. %.4f", low, high, waistLow, waistHigh));
+    for (const bsh::Limits& limits : {bsh::kTrunkLimits, bsh::kWaistLimits})
     {
-        const float y = bsh::SoftLimit(0.8f + 0.0002f * float(i), bsh::kTrunkInner, bsh::kTrunkOuter);
-        if (i)
-            rising = rising && y >= prev, step = std::max(step, y - prev);
-        prev = y;
+        float prev = 0, step = 0;
+        bool rising = true;
+        for (int i = 0; i <= 3500; ++i)
+        {
+            const float y = bsh::SoftLimit(0.5f + 0.0002f * float(i), limits);
+            if (i)
+                rising = rising && y >= prev, step = std::max(step, y - prev);
+            prev = y;
+        }
+        Check(rising && step < 0.000201f, "the limit has no step and never turns back");
     }
-    Check(rising && step < 0.000201f, "the limit has no step and never turns back");
 }
 
 void Neutral(const Rig& aRig, const std::vector<Named>& aPoses, const bsh::Plan& aPlan)
 {
     // an address that cannot be read: any access would end the test
     Check(bsh::Apply(reinterpret_cast<float*>(uintptr_t(16)), aPlan.bones, aPlan, bsh::FactorsOf(kNone, 1), aRig.body) == bsh::Result::Neutral &&
-              bsh::Apply(reinterpret_cast<float*>(uintptr_t(16)), aPlan.bones, aPlan, bsh::FactorsOf({6, 6, 6, 3}, 0), aRig.body) == bsh::Result::Neutral,
+              bsh::Apply(reinterpret_cast<float*>(uintptr_t(16)), aPlan.bones, aPlan, bsh::FactorsOf({6, 6, 6, 3}, 0), aRig.body) == bsh::Result::Neutral &&
+              bsh::Apply(reinterpret_cast<float*>(uintptr_t(16)), aPlan.bones, aPlan, bsh::FactorsOf(bsh::Total(kGame, true), 1), aRig.body) == bsh::Result::Neutral,
           aRig.name + ": neutral reads no record");
     bool same = true;
     for (const Named& p : aPoses)
@@ -354,6 +431,9 @@ void Shapes(const Rig& aRig, const std::vector<Named>& aPoses, const bsh::Plan& 
             end[i] = end[i] >= 0 ? end[i] : end[up];
             under[i] = under[up] || held[up] >= 0;
         }
+    bool gunAndEyes = true;
+    for (const char* n : {"WeaponLeft", "WeaponRight", "LeftEye", "RightEye"})
+        gunAndEyes = gunAndEyes && aRig.Find(n) >= 0 && end[size_t(aRig.Find(n))] >= 0;
     double place = 0, turn = 0, size = 0, chest = 0, heldSize = 0, scale = 0, helper = 0, joint = 0, elbow = 0, length = 0, wide = 0, tall = 0;
     bool written = true, untouched = true, root = true;
     int runs = 0;
@@ -439,6 +519,7 @@ void Shapes(const Rig& aRig, const std::vector<Named>& aPoses, const bsh::Plan& 
         }
     const std::string n = aRig.name + ": ";
     Check(written && runs > 0, n + "every combination is written", Text("%.0f poses", runs));
+    Check(gunAndEyes, n + "the gun bones and the eyes are among the bones under hands and head");
     Check(place * 100 < 0.01 && turn < 0.02, n + "hands, feet, head and all under them keep place and rotation", Text("%.6f cm, %.5f deg", place * 100, turn));
     Check(size < 1e-5 && heldSize < 1e-5, n + "... and their size, like everything else that is held", Text("%.1e, held %.1e", size, heldSize));
     Check(chest * 100 < 0.01, n + "the hand control chain under the chest stays in place", Text("%.6f cm", chest * 100));
@@ -482,7 +563,7 @@ void Shapes(const Rig& aRig, const std::vector<Named>& aPoses, const bsh::Plan& 
         for (const int k : {int(bsh::kLUpperArm), int(bsh::kRForearm), int(bsh::kLHand), int(bsh::kLCalf), int(bsh::kRFoot), int(bsh::kSpine2)})
             in[size_t(aPlan.core[k]) * 12] *= 0.86f, in[size_t(aPlan.core[k]) * 12 + 1] += 0.004f;
         Pose out = in;
-        bsh::Apply(out.data(), uint32_t(count), aPlan, bsh::FactorsOf({-6, 6, -8, 0}, 1), aRig.body);
+        bsh::Apply(out.data(), uint32_t(count), aPlan, bsh::FactorsOf({-12, 6, -16, 0}, 1), aRig.body);
         const auto a = Kinematics(aRig, in), b = Kinematics(aRig, out);
         double far = 0;
         for (int i = 0; i < count; ++i)
@@ -535,9 +616,10 @@ void Rigs(const Rig& aRig)
           n + "a loading rig and broken tables are refused");
 }
 
-// The frame state: the ways to the game's shape are the height factor's own, length and width never part.
+// The frame state: the ways to the game's shape are the height factor's own, length and width never part. Without the base figure.
 void Ways()
 {
+    fig::g_own.store(false);
     const bsh::Sliders sl{-6, 4, -8, 3};
     rt::SetSliders(sl, kNone);
     rt::g_usable.store(true);
@@ -628,6 +710,164 @@ void Ways()
     rt::g_usable.store(false);
 }
 
+// The base figure in the frame state: the order of a session, the switch, the ways to the game's shape, the game's width on the sliders.
+void Base()
+{
+    const auto drawn = [] { // the factors the pose thread takes, none when the stage sleeps
+        rt::State st;
+        if (rt::Active())
+            rt::g_state.Read(st);
+        return rt::Active() ? st.factors : bsh::Factors{};
+    };
+    const auto is = [](const bsh::Factors& a, const bsh::Factors& b) {
+        return std::max({std::fabs(a.width - b.width), std::fabs(a.depth - b.depth), std::fabs(a.waistWidth - b.waistWidth), std::fabs(a.waistDepth - b.waistDepth), std::fabs(a.length - b.length)}) < 1e-6f;
+    };
+    const bsh::Factors base = bsh::FactorsOf(bsh::kBaseFigure, 1), none{};
+    for (const int fps : {30, 60, 144})
+    {
+        const float dt = 1.0f / float(fps);
+        const std::string n = "base figure, " + std::to_string(fps) + " fps: ";
+        const bs::Inputs hidden{}, foot{true, false, false, 1.0f}, car{true, true, false, 1.0f};
+        bs::Driver h;
+        rt::Stepper s;
+        const auto step = [&](const bs::Inputs& in, int aBody) {
+            const bool was = h.Shown();
+            h.Step(in, dt);
+            s.Step(h, !was || !h.Shown(), aBody, true, dt);
+            return drawn();
+        };
+        const auto fresh = [&] { h = {}, s = {}, fig::g_own.store(false), rt::SetSliders(kNone, kNone), rt::g_usable.store(false), rt::g_active.store(false); };
+        // a session: nothing sent, the settings, the rig, the body, the view
+        fresh();
+        bool game = true;
+        for (int i = 0; i < fps; ++i)
+            game = game && step(hidden, -1).Neutral();
+        fig::g_own.store(true);
+        for (int i = 0; i < fps; ++i)
+            game = game && step(hidden, -1).Neutral();
+        rt::g_usable.store(true);
+        for (int i = 0; i < fps; ++i)
+            game = game && step(hidden, i > fps / 2 ? 0 : -1).Neutral();
+        const bsh::Factors first = step(foot, 0);
+        bool steady = true;
+        for (int i = 0; i < fps; ++i)
+            steady = steady && is(step(foot, 0), first);
+        Check(game && is(first, base) && steady, n + "the first frame of a session has the final width", Text("width %.4f, depth %.4f, waist %.4f and %.4f", first.width, first.depth, first.waistWidth, first.waistDepth));
+        // the body, the rig or both known only after the view
+        fresh();
+        fig::g_own.store(true), rt::g_usable.store(true);
+        for (int i = 0; i < fps; ++i)
+            game = game && step(foot, -1).Neutral();
+        bool late = is(step(foot, 1), base);
+        rt::g_usable.store(false);
+        for (int i = 0; i < fps; ++i)
+            game = game && step(foot, 1).Neutral();
+        rt::g_usable.store(true);
+        late = late && is(step(foot, 1), base);
+        rt::SetSliders(kNone, {6, 6, 8, 0});
+        for (int i = 0; i < fps; ++i)
+            step(foot, 1);
+        late = late && is(step(foot, 0), base) && step(foot, 1).Neutral();
+        Check(game && late, n + "a body or a rig that is known later, or another body: the final width at once");
+        // the switch
+        fresh();
+        fig::g_own.store(true), rt::g_usable.store(true);
+        step(foot, 0);
+        for (const bool on : {false, true})
+        {
+            fig::g_own.store(on);
+            const bsh::Factors to = on ? base : none;
+            float jump = 0, prev = drawn().width;
+            int k = 0;
+            for (; k == 0 || (!is(drawn(), to) && k < 1000); ++k)
+            {
+                const float now = step(foot, 0).width;
+                jump = std::max(jump, std::fabs(now - prev)), prev = now;
+            }
+            Check(std::fabs(float(k) * dt - bsh::kEaseSeconds) < 1.6f * dt && jump < 0.06f * 1.6f * dt / bsh::kEaseSeconds, n + (on ? "... and on again" : "switched off it eases to the game's body in 0.25 s"),
+                  Text("%.3f s, largest step %.5f", k * dt, jump));
+        }
+        // the ways to the game's shape
+        int k = 0;
+        for (; rt::Active() && k < 1000; ++k)
+            step(car, 0);
+        Check(std::fabs(float(k) * dt - bs::kRestSeconds) < 1.6f * dt, n + "a vehicle: the game's body after 0.4 s", Text("%.3f s", k * dt));
+        for (int i = 0; i < fps; ++i)
+            step(foot, 0);
+        const bool back = is(drawn(), base);
+        Check(back && step(hidden, 0).Neutral() && !rt::Active() && is(step(foot, 0), base), n + "... and back; first person and back at once");
+        step(hidden, 0);
+        fig::g_own.store(false), rt::SetSliders({-3, 0, 0, 0}, kNone);
+        const bool own = is(step(foot, 0), bsh::FactorsOf({-3, 0, 0, 0}, 1));
+        step(hidden, 0);
+        fig::g_own.store(true), rt::SetSliders(kNone, kNone);
+        Check(own && is(step(foot, 0), base), n + "changed in first person: the view opens with the new width at once");
+        // the game's width on the sliders
+        rt::SetSliders(kGame, kGame);
+        for (k = 0; rt::Active() && k < 1000; ++k)
+            step(foot, 0);
+        Check(std::fabs(float(k) * dt - bsh::kEaseSeconds) < 1.6f * dt, n + "sliders at the opposite of the base: the stage sleeps again", Text("%.3f s", k * dt));
+    }
+    // the same for every frame of a session with that setting: the height factor bit for bit, nothing written
+    for (const bool on : {false, true})
+    {
+        fig::g_own.store(on), rt::g_usable.store(true), rt::g_active.store(false);
+        rt::SetSliders(on ? kGame : kNone, on ? kGame : kNone);
+        bs::Driver a, b;
+        rt::Stepper s;
+        bool same = true, idle = true;
+        for (int i = 0; i < 400; ++i)
+        {
+            const bs::Inputs in{i > 5 && i != 300, i > 60 && i < 120, i > 200, i > 30 ? bs::FactorOf(1, 7.5f) : 1.0f};
+            const bool was = b.Shown();
+            a.Step(in, 0.0137f), b.Step(in, 0.0137f);
+            const float f = bs::WithLength(b.Factor(), s.Step(b, !was || !b.Shown(), i % 2, true, 0.0137f));
+            same = same && std::memcmp(&f, &static_cast<const float&>(a.Factor()), 4) == 0;
+            idle = idle && !rt::Active();
+        }
+        Check(same && idle, on ? "base figure on, sliders at +6, +6, +8: bit for bit the game's body" : "base figure off, sliders at 0: bit for bit the game's body");
+    }
+    // wider and deeper by the same per cent as longer, the game's waist: width and depth against the length are 1, only the length is left
+    for (const bool on : {false, true})
+    {
+        fig::g_own.store(on), rt::g_usable.store(true);
+        const bsh::Sliders zero = on ? kGame : kNone;
+        int positions = 0, lost = 0;
+        double apart = 0;
+        for (float p = bsh::kSliderRanges.length.min; p <= bsh::kSliderRanges.length.max; p += 0.5f)
+        {
+            if (p == 0.0f)
+                continue;
+            bs::Driver h;
+            rt::Stepper s;
+            float used = 1.0f;
+            const auto step = [&](const bs::Inputs& in) { // the length the camera and the feet use against the one the body is drawn with
+                const bool was = h.Shown();
+                h.Step(in, 0.016f);
+                used = bs::WithLength(h.Factor(), s.Step(h, !was || !h.Shown(), 0, true, 0.016f));
+                rt::State st;
+                rt::g_state.Read(st);
+                const double off = std::fabs(double(used) - double(rt::Active() ? st.root : h.Factor()));
+                apart = std::max(apart, off);
+                return off == 0.0;
+            };
+            const bs::Inputs foot{true, false, false, 1.0f}, car{true, true, false, 1.0f};
+            rt::SetSliders(zero, kNone);
+            bool same = step(foot);
+            rt::SetSliders({zero.width + p, zero.depth + p, zero.waist, p}, kNone);
+            for (int i = 0; i < 30; ++i) // the slider on its way, then at rest
+                same = step(foot) && same;
+            same = same && rt::Active() && std::fabs(used - 1.0f - p / 100) < 1e-6f;
+            for (int i = 0; i < 40; ++i)
+                same = step(car) && same;
+            ++positions, lost += !same;
+        }
+        Check(positions == 12 && lost == 0 && !rt::Active(), on ? "... and with the base figure" : "a body that only grows is drawn with the length that the camera and the feet use",
+              Text("%.0f of %.0f positions lose it, up to %.2f %%", lost, positions, apart * 100));
+    }
+    fig::g_own.store(false), rt::g_usable.store(false), rt::SetSliders(kNone, kNone);
+}
+
 // Values of an independent implementation (poses of both bodies in motion, crouching and with weapons).
 void Reference(const char* aFile, const std::vector<Rig>& aRigs, const std::vector<std::vector<Named>>& aPoses)
 {
@@ -691,7 +931,7 @@ void Reference(const char* aFile, const std::vector<Rig>& aRigs, const std::vect
 
 void Cost(const Rig& aRig, const Pose& aPose, const bsh::Plan& aPlan)
 {
-    const bsh::Factors f = bsh::FactorsOf({-4, 5, -6, 3}, 1);
+    const bsh::Factors f = bsh::FactorsOf({-8, 5, -11, 3}, 1);
     std::vector<double> us;
     Pose work = aPose;
     for (int i = 0; i < 20000; ++i)
@@ -728,6 +968,7 @@ int main(int argc, char** argv)
         Cost(rigs[i], poses[i].front().pose, plan);
     }
     Ways();
+    Base();
     if (argc > 3)
         Reference(argv[3], rigs, poses);
     std::printf("body shape: %d passed, %d failed\n", g_pass, g_fail);
