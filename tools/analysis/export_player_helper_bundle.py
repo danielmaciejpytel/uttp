@@ -6,7 +6,7 @@ offline reference, validated against engine recordings) node for node, in the sa
 interpreter supports are exported. Output nodes are the owned helper bones; everything that does not feed them is pruned.
 
 Usage: export_player_helper_bundle.py --body man --owned owned.txt --out-dir DIR [--manifest manifest.json]
-         [--merged-rig merged_rig.json [--expect-closure BONES FINGERPRINT]]
+         [--merged-rig merged_rig.json [--expect-closure BONES FINGERPRINT]] [--graph base --same-wiring-as PROGRAM_IR]
   owned.txt: one helper bone name per line (non-core bones of the deformer rig). The set must be closed under descendants:
   every non-core child of an owned bone in the deformer rig, and every child in the merged player rig that is a non-core bone of
   the deformer rig, must be owned too (an unowned helper child would be compensated, i.e. frozen at its stale model transform).
@@ -14,6 +14,10 @@ Usage: export_player_helper_bundle.py --body man --owned owned.txt --out-dir DIR
   With --merged-rig the rig signature of the bundle (helper_rig_signature.closure_signature: closure bones and fingerprint, the
   values of the approved table entry) is computed and written to the manifest; --expect-closure refuses the bundle, before any
   file is written, when the signature differs from the expected one.
+  --graph base takes the constants from the graph of the game's third-person body of the same sex (its meshes are bound with other
+  bone lengths than the player rig) instead of the player's graph; the owned bones, their names and parents stay those of the player rig.
+  --same-wiring-as refuses the bundle unless it has the nodes, operations and operands of the given program.ir, so that the two
+  programs differ in constants only and can be blended constant by constant.
 Inputs (graph/rig JSON written by WolvenKit from the installed game, core clip name list, the owned list and the merged rig) and the tool itself
 are hashed into the manifest. The output is deterministic: the same inputs give byte-identical program.ir / binding.dat.
 """
@@ -320,7 +324,7 @@ def slice_program(prog, outputs, anchor):
     return need, keep_ops
 
 
-def write_bundle(prog, cur, ev, owned, children, out_dir, identity, anchor_name='Spine3'):
+def write_bundle(prog, cur, ev, owned, children, out_dir, identity, anchor_name='Spine3', same_wiring_as=None):
     owned_nodes = [cur[n] for n in owned]
     for n in owned:
         if prog.kind[cur[n]] == KIND_CORE:
@@ -369,6 +373,8 @@ def write_bundle(prog, cur, ev, owned, children, out_dir, identity, anchor_name=
             fixed.append(line)
         op_lines = fixed
     program_text = 'UTPP_DEFORMER_IR 1 %d %d\nSHA256 %s\n' % (len(order), len(ops), identity) + '\n'.join(lines) + '\n' + '\n'.join(op_lines) + '\n'
+    if same_wiring_as is not None and wiring(program_text) != wiring(same_wiring_as):
+        raise ValueError('Bundle refused: the nodes or operations differ from the given program, not only the constants')
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     program_bytes = program_text.encode('ascii')
@@ -389,6 +395,25 @@ def write_bundle(prog, cur, ev, owned, children, out_dir, identity, anchor_name=
             'program_sha256': prog_sha, 'binding_sha256': sha256_bytes(binding_bytes),
             'program_bytes': len(program_bytes), 'binding_bytes': len(binding_bytes), 'node_names': names,
             'owned_index': {n: new_index[cur[n]] for n in owned_sorted}}
+
+
+def wiring(program_text):
+    """What a program.ir computes with, without its constants: per node (name, parent, kind) and per operation (kind, operands, set
+    method, limit masks, track register, input nodes, channel nodes and kinds)."""
+    nodes, ops = [], []
+    for line in program_text.splitlines():
+        t = line.split()
+        if t[:1] == ['NODE']:
+            nodes.append(tuple(t[2:5]))
+        elif t[:1] == ['OP']:
+            kind, p = int(t[1]), t[7:15]  # OP kind handle target a b c | p0..p7 | 9 vector values | 10 transform values | inputs | channels
+            fixed = {OP_SET: p[:1], OP_LIMIT: p[:2], OP_SPLINETRACK: p[1:2]}.get(kind, [])
+            n = int(t[34])
+            inputs = t[35:35 + 2 * n:2]
+            rest = t[36 + 2 * n:]
+            channels = [tuple(rest[4 * k:4 * k + 3]) for k in range(int(t[35 + 2 * n]))]
+            ops.append((kind, tuple(t[3:7]), tuple(fixed), tuple(inputs), tuple(channels)))
+    return nodes, ops
 
 
 def merged_children(ev, owned, merged_names_hash, merged_parents, merged_hashes_known):
@@ -439,10 +464,16 @@ def main():
     ap.add_argument('--manifest')
     ap.add_argument('--expect-closure', nargs=2, metavar=('BONES', 'FINGERPRINT'),
                     help='refuse the bundle unless its rig signature in --merged-rig is exactly this (closure bones, hex fingerprint)')
+    ap.add_argument('--graph', choices=['player', 'base'], default='player',
+                    help="player = the player's own deformer graph; base = the graph of the game's third-person body")
+    ap.add_argument('--same-wiring-as', metavar='PROGRAM_IR', help='refuse the bundle unless it differs from this program.ir in constants only')
     a = ap.parse_args()
+    graph_body = a.body if a.graph == 'player' else a.body + '_base'
+    if graph_body not in E.BODY_FILES:
+        raise SystemExit('No %s graph for body %s' % (a.graph, a.body))
     if a.expect_closure and not a.merged_rig:
         raise SystemExit('--expect-closure needs --merged-rig')
-    ev = E.Evaluator(body=a.body)
+    ev = E.Evaluator(body=graph_body)
     owned = [x.strip() for x in Path(a.owned).read_text().splitlines() if x.strip() and not x.startswith('#')]
     if len(set(owned)) != len(owned):
         raise SystemExit('Duplicate name in the owned list')
@@ -470,12 +501,19 @@ def main():
         idh.update(Path(p).read_bytes())
     idh.update('\n'.join(sorted(owned)).encode())
     identity = idh.hexdigest()
-    info = write_bundle(prog, cur, ev, owned, children, a.out_dir, identity)
-    extra = [('owned list', a.owned)] + ([('merged rig (hashes + parents)', a.merged_rig)] if a.merged_rig else [])
+    same = Path(a.same_wiring_as).read_text() if a.same_wiring_as else None
+    try:
+        info = write_bundle(prog, cur, ev, owned, children, a.out_dir, identity, same_wiring_as=same)
+    except ValueError as ex:
+        raise SystemExit(str(ex))
+    extra = [('owned list', a.owned)] + ([('merged rig (hashes + parents)', a.merged_rig)] if a.merged_rig else []) + \
+            ([('program with the same wiring', a.same_wiring_as)] if a.same_wiring_as else [])
     manifest = {'tool': 'export_player_helper_bundle.py', 'tool_sha256': sha256_bytes(Path(__file__).read_bytes()), 'body': a.body, 'identity': identity,
                 'inputs': [{'path': str(Path(p).resolve()), 'sha256': sha256_bytes(Path(p).read_bytes())} for p in inputs] +
                           [{'path': str(Path(p).resolve()), 'sha256': sha256_bytes(Path(p).read_bytes()), 'role': role} for role, p in extra],
                 'merged_rig_children': [('%016X' % h) for h in children]}
+    if a.graph != 'player':
+        manifest['graph'] = a.graph
     if signature:
         manifest['rig_signature'] = signature
     manifest.update({k: v for k, v in info.items() if k not in ('node_names',)})

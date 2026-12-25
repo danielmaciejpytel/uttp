@@ -5,10 +5,13 @@ import numpy as np
 from replay_body_skin import trs,read_capture
 sys.setrecursionlimit(20000)
 ROOT=Path(__file__).resolve().parents[3]
+# woman_base = the graph and rig of the game's own third-person female body (same wiring for the player's helper bones, constants for the
+# bone lengths her body meshes are bound with); the CORE set is the one of the player.
 # body -> (graph json, rig json, clip whose bone_names are the physical CORE set). woman = historical default (unchanged behaviour).
 # man = player_man_fpp_deformations (the only male player deformation rig/graph in the game archives; 423 nodes vs 425 for woman:
 # 2 fewer TranslationLimit nodes), serialized from the current game by WolvenKit into Extracted/game/body-v/json.
 BODY_FILES={'woman':(ROOT/'Extracted/game/json/vanilla-extra/player_woman_base_deformations.animgraph.json',ROOT/'Extracted/game/json/vanilla-extra/player_woman_base_deformations.rig.json',ROOT/'Animations/retarget/out_sourcepack_woman/Pose_Pistol2H_Stand_Aim_Idle.utppclip.json'),
+'woman_base':(ROOT/'Extracted/game/rig250-json/graphs/woman_base_deformations.animgraph.json',ROOT/'Extracted/game/rig250-json/rigs/woman_base_deformations.rig.json',ROOT/'Animations/retarget/out_sourcepack_woman/Pose_Pistol2H_Stand_Aim_Idle.utppclip.json'),
 'man':(ROOT/'Extracted/game/body-v/json/player_man_fpp_deformations.animgraph.json',ROOT/'Extracted/game/body-v/json/player_man_fpp_deformations.rig.json',ROOT/'Animations/retarget/out_sourcepack_man/Pose_Pistol2H_Stand_Aim_Idle.utppclip.json')}
 def vec(v):return np.array([v[k]for k in 'XYZ'],float)
 def tm(q):return trs(list(vec(q['Translation']))+[1]+[q['Rotation'][k]for k in ['i','j','k','r']]+list(vec(q['Scale']))+[1])
