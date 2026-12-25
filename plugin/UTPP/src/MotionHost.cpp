@@ -41,7 +41,9 @@
 #include "mm/ChestAlign.hpp"
 #include "mm/FeedDump.hpp"
 #include "mm/BodyScale.hpp"
+#include "BodyLengthsRuntime.hpp"
 #include "BodyShapeRuntime.hpp"
+#include "mm/BodyFigure.hpp"
 #include "mm/FootLocker.hpp"
 #include "mm/GameIntegration.hpp"
 #include "mm/HostBodyLengths.hpp"
@@ -697,6 +699,8 @@ uint64_t g_mountCuts = 0, g_mountEventCuts = 0;
 bodyscale::Driver g_bodyScale;    // body height (mm/BodyScale.hpp): stepped once per feed, published for the hooks and the camera
 bodyscale::Inputs g_bodyScaleIn;  // ... with the state of the last feed
 bodyshaperuntime::Stepper g_bodyShape;   // body width, depth, waist and length (BodyShapeRuntime.hpp): stepped with it
+bodyfigure::Driver g_bodyFigure;         // bone lengths, clavicle angle, shoulder and arm sliders (mm/BodyFigure.hpp): stepped with it
+bodylengthsruntime::OffReason g_bodyLengthsOff = bodylengthsruntime::OffReason::None; // last one logged
 float g_bodyScaleNow = 1.0f;      // the factor of this feed
 void BodyScaleResetLocked()
 {
@@ -704,6 +708,7 @@ void BodyScaleResetLocked()
     g_bodyScaleIn = {};
     g_bodyScaleNow = 1.0f;
     g_bodyShape.Reset();
+    g_bodyFigure.Reset();
     bodyscale::g_applied.store(1.0f, std::memory_order_relaxed);
     bodyscale::g_heightOnly.store(1.0f, std::memory_order_relaxed);
     bodyscale::g_stepTicks.store(0, std::memory_order_relaxed);
@@ -4175,13 +4180,29 @@ void PlatformLogLocked(const FeedInput& aRawIn, bool aConditioned)
 }
 
 // Body height (mm/BodyScale.hpp): the factor of this frame, from the state this feed reports. Vehicles (from the mount event on), a ragdoll
-// and the get-up show V at the game's size. The body shape goes the same ways; its length is a part of the factor.
+// and the get-up show V at the game's size. The body shape goes the same ways; its length is a part of the factor. The figure (bone lengths,
+// clavicles, shoulder and arm sliders) takes the same state; while the late length stage is off the female body keeps the older figure.
 void BodyScalePublishLocked(float aDt, bool aStamp = true)
 {
     const bool wasShown = g_bodyScale.Shown();
     g_bodyScaleIn.size = g_enabled ? bodyscale::SizeOf(integ::KnownBody()) : 1.0f; // the game's own animations: the game's size
     g_bodyScale.Step(g_bodyScaleIn, aDt);
     const float length = g_bodyShape.Step(g_bodyScale, !wasShown || !g_bodyScale.Shown(), integ::KnownBody(), g_enabled, aDt);
+    const auto lengthsOff = bodylengthsruntime::Off();
+    bodyfigure::Inputs figure;
+    figure.shown = g_bodyScaleIn.shown;
+    figure.rest = g_bodyScaleIn.rest;
+    figure.quick = g_bodyScaleIn.quick;
+    figure.body = integ::KnownBody();
+    figure.enabled = g_enabled && (figure.body != 0 || lengthsOff == bodylengthsruntime::OffReason::None);
+    g_bodyFigure.Step(figure, aDt);
+    if (lengthsOff != g_bodyLengthsOff && g_log)
+    {
+        char line[120];
+        std::snprintf(line, sizeof line, "UTPP BODY LENGTHS stage: %s", bodylengthsruntime::kOffNames[static_cast<uint32_t>(lengthsOff)]);
+        g_log(line);
+        g_bodyLengthsOff = lengthsOff;
+    }
     bodyscale::g_heightOnly.store(g_bodyScale.Factor(), std::memory_order_relaxed);
     bodyscale::g_applied.store(bodyscale::WithLength(g_bodyScale.Factor(), length), std::memory_order_relaxed);
     if (aStamp)

@@ -26,6 +26,7 @@ namespace utpp::mm::bodyfigure
 {
 inline constexpr float kShoulderCm[2][2] = {{-3.0f, 5.0f}, {-4.0f, 2.0f}}; // 0 female / 1 male; distance of the shoulder joints
 inline constexpr float kArmDeg[2][2] = {{-1.0f, 7.0f}, {-2.0f, 5.0f}};     // above 0 = the arms hang further away
+inline constexpr float kClavicleCosine = 0.91f; // of the clavicles against the line between the shoulder joints (median over the motion set)
 inline constexpr float kShareSeconds = 0.4f;
 inline constexpr float kQuickSeconds = 0.033f;   // a ragdoll takes the body
 inline constexpr float kLongArmSeconds = 0.2f;   // arm cyberware drawn / put away

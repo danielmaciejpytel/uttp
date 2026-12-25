@@ -11,6 +11,7 @@
 // the mesh's lengths. Each of the two parts therefore has a share, and every constant follows the part whose helpers use it. With the
 // mesh's constants on the rig's clavicles the shoulder blade helpers go up to 14 cm away; with the rig's on short arms the forearm folds.
 #include "BodyDeformerOffline.hpp"
+#include "BodyFigure.hpp"
 
 #include <algorithm>
 #include <array>
@@ -327,8 +328,8 @@ struct TrunkStage
 {
     float share = 0.0f, slider = 0.0f; // 0..1, m
 };
-// The slider is set in cm of the distance between the shoulder joints. 0.91: cosine of the clavicles against that line, as in that stage.
-inline constexpr float ClavicleSlider(float aShoulderCm) { return aShoulderCm * 0.01f / 2.0f / 0.91f; }
+// The slider is set in cm of the distance between the shoulder joints.
+inline constexpr float ClavicleSlider(float aShoulderCm) { return aShoulderCm * 0.01f / 2.0f / bodyfigure::kClavicleCosine; }
 
 // Share of the mesh lengths in the two measured clavicle lengths (m): the share of the longer one. While that stage is at work the way of a
 // clavicle ends at the mesh's length plus the slider, also when the stage goes only a part of it (hands that would not reach their places).

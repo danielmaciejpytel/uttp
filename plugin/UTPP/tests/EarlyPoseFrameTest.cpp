@@ -9,6 +9,7 @@
 // Last, both hooks get an unreadable output descriptor: the pose latch must close and the first-fault record must be published.
 // usage: EarlyPoseFrameTest <woman helper fixture dir>
 #include "../src/BodyHelperRuntime.hpp"
+#include "../src/BodyLengthsRuntime.hpp"
 #include "../src/BodyShapeRuntime.hpp"
 #include "../src/EarlyPoseRuntime.hpp"
 #include "../src/FaultReport.hpp"
@@ -20,8 +21,10 @@
 #include "../src/mm/CoreWriteRecord.hpp"
 #include "../src/mm/GameIntegration.hpp"
 #include "../src/mm/NativeReloadContactsRuntime.hpp"
+#include "../src/mm/RigLengthGuard.hpp"
 #include "../src/mm/VaultTorso.hpp"
 #include "../src/mm/VehicleTransition.hpp"
+#include "../src/ragdoll/RagdollEpisode.hpp"
 #include "../src/ragdoll/RagdollSlotProbe.hpp"
 
 #include <Windows.h>
@@ -267,6 +270,7 @@ struct FrameSpec
     bool vault = false; int32_t overlay = 0; bool reloadEligible = false; bool authored = false;
     bool endTransitionBeforeFk = false; // the game thread ends the vehicle transition between the mapping jobs and the FK call
     bool firstPerson = false;           // the camera withdraws the third-person write window
+    float longGun = 0.f, pistol = 0.f, twoHand = 0.f; // what the motion pose holds
 };
 struct FrameOut
 {
@@ -293,6 +297,7 @@ FrameOut RunFrame(const FrameSpec& f)
     if (f.rigMismatch) snap.rig += 8;
     snap.traceOverlay = f.overlay; snap.reloadContactsEligible = f.reloadEligible; snap.reloadAuthoredClip = f.authored && f.reloadEligible;
     snap.reloadContactsWeight = f.reloadEligible ? 1.f : 0.f; snap.traceAction = 2;
+    snap.longGunWeight = f.longGun; snap.pistolWeight = f.pistol; snap.twoHandWeight = f.twoHand;
     g_mmPose.Publish(snap);
     if (f.vault)
     {
@@ -463,6 +468,42 @@ bool FindShadow(const Fixture& fx, ShadowRig& s)
     return true;
 }
 ShadowRig g_shadow;
+// Place, rotation and scale of a bone in the model as the kinematics combine them, in double: p' = p + r (s * t), r' = r q, s' = s * scale.
+struct Placed { double p[3]{}, q[4]{0, 0, 0, 1}, s[3]{1, 1, 1}; };
+void TurnBy(const double* q, const double* v, double* o)
+{
+    const double tx = 2 * (q[1] * v[2] - q[2] * v[1]), ty = 2 * (q[2] * v[0] - q[0] * v[2]), tz = 2 * (q[0] * v[1] - q[1] * v[0]);
+    o[0] = v[0] + q[3] * tx + q[1] * tz - q[2] * ty; o[1] = v[1] + q[3] * ty + q[2] * tx - q[0] * tz; o[2] = v[2] + q[3] * tz + q[0] * ty - q[1] * tx;
+}
+Placed Place(const std::vector<float>& aBones, int32_t aBone)
+{
+    std::vector<int32_t> way;
+    for (int32_t b = aBone; b >= 0; b = g_fx.parents[size_t(b)]) way.push_back(b);
+    Placed o;
+    for (size_t i = way.size(); i-- > 0;)
+    {
+        const float* r = &aBones[size_t(way[i]) * 12];
+        const double t[3] = {o.s[0] * r[0], o.s[1] * r[1], o.s[2] * r[2]}, b[4] = {r[4], r[5], r[6], r[7]};
+        double v[3];
+        TurnBy(o.q, t, v);
+        for (int c = 0; c < 3; ++c) o.p[c] += v[c], o.s[c] *= r[8 + c];
+        const double a[4] = {o.q[0], o.q[1], o.q[2], o.q[3]};
+        o.q[0] = a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1]; o.q[1] = a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0];
+        o.q[2] = a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3]; o.q[3] = a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2];
+        const double n = std::sqrt(o.q[0] * o.q[0] + o.q[1] * o.q[1] + o.q[2] * o.q[2] + o.q[3] * o.q[3]);
+        for (double& c : o.q) c /= n;
+    }
+    return o;
+}
+double Apart(const Placed& a, const Placed& b)
+{
+    return std::sqrt((a.p[0] - b.p[0]) * (a.p[0] - b.p[0]) + (a.p[1] - b.p[1]) * (a.p[1] - b.p[1]) + (a.p[2] - b.p[2]) * (a.p[2] - b.p[2]));
+}
+double BoneLength(const std::vector<float>& b, int32_t aBone)
+{
+    const float* r = &b[size_t(aBone) * 12];
+    return std::sqrt(double(r[0]) * r[0] + double(r[1]) * r[1] + double(r[2]) * r[2]);
+}
 bool IsShadow(size_t aBone)
 {
     if (std::find(g_shadow.shadow.begin(), g_shadow.shadow.end(), int32_t(aBone)) != g_shadow.shadow.end()) return true;
@@ -731,6 +772,612 @@ int main(int argc, char** argv)
         check(shadowcopy::Arm(reinterpret_cast<uint64_t>(g_metaRig), plain.names, plain.parents) == 0 &&
               shadowcopy::Status() == shadowcopy::ArmStatus::NoShadowBones, "shadow: a rig without shadow bones is left alone");
         shadowcopy::Disarm();
+    }
+
+    // ---- bone lengths of the drawn body (BodyLengthsRuntime.hpp) through the real hooks: after every layer that writes core bones, before the
+    // shadow copy, the helper recompute and the kinematics. The fixture of the woman only: the helper data of the lengths is hers.
+    if (g_body == 0)
+    {
+        namespace bf = mm::bodyfigure;
+        namespace bl = mm::bodylengths;
+        namespace lr = utpp::bodylengthsruntime;
+        const uint64_t rig = reinterpret_cast<uint64_t>(g_metaRig);
+        const fs::path meshFrom = fs::path(std::string(argv[1]) + "_mesh"), meshTo = work / "skin_helpers" / "woman_mesh";
+        std::error_code ec;
+        fs::create_directories(meshTo, ec);
+        for (const char* n : {"program.ir", "binding.dat"}) fs::copy_file(meshFrom / n, meshTo / n, fs::copy_options::overwrite_existing, ec);
+        const bl::Bones bones = bl::FindBones(g_fx.names, g_fx.parents);
+        check(bones.ok, "body lengths: the recorded rig has every bone");
+        // the recorded frame carries an older, narrower clavicle: the pose of this part has the skeleton's lengths throughout
+        const std::vector<float> recorded = g_fx.bones, recordedSource = g_main.source;
+        const auto setLength = [&](int32_t aBone, double aLength) {
+            const double f = aLength / BoneLength(g_fx.bones, aBone);
+            for (int c = 0; c < 3; ++c) g_fx.bones[size_t(aBone) * 12 + size_t(c)] = float(g_fx.bones[size_t(aBone) * 12 + size_t(c)] * f);
+        };
+        const auto refill = [&] { // the main job brings the same pose; in place, the job keeps the buffer pointer
+            for (size_t i = 0; i < g_main.names.size(); ++i)
+                std::copy_n(&g_fx.bones[size_t(g_main.pairs[2 * i + 1]) * 12], 12, &g_main.source[i * 12]);
+        };
+        const auto armLengths = [&](const bl::Lengths& l) {
+            for (int s = 0; s < 2; ++s) { setLength(bones.fore[s], l.fore[s]); setLength(bones.hand[s], l.hand[s]); }
+            refill();
+        };
+        for (int s = 0; s < 2; ++s) setLength(bones.arm[s], bl::kRig.arm[s]);
+        armLengths(bl::kRig);
+
+        bf::Driver figure;
+        // one step of the game thread, at the wanted state at once
+        const auto step = [&](bool aShown, bool aRest = false, int32_t aBody = 0) {
+            figure.Reset();
+            figure.Step({aShown, true, aRest, false, aBody}, 0.016f);
+        };
+        const auto arm = [&](er::Owner aOwner) {
+            const bool ok = Arm(aOwner, work);
+            bf::g_meshReady.store(br::MeshLengthsArmed());
+            return ok && lr::OnArmed(rig, g_fx.names, g_fx.parents);
+        };
+        const auto same = [](const std::vector<float>& a, const std::vector<float>& b) { return a.size() == b.size() && std::memcmp(a.data(), b.data(), a.size() * 4) == 0; };
+        const auto near5 = [](double a, double b) { return std::fabs(a - b) < 1e-5; };
+        const auto armsAre = [&](const std::vector<float>& b, const bl::Lengths& l) {
+            bool ok = true;
+            for (int s = 0; s < 2; ++s) ok = ok && near5(BoneLength(b, bones.fore[s]), l.fore[s]) && near5(BoneLength(b, bones.hand[s]), l.hand[s]);
+            return ok;
+        };
+        const auto trunkIs = [&](const std::vector<float>& b, const bl::Lengths& l) {
+            bool ok = near5(BoneLength(b, bones.neck), l.neck);
+            for (int i = 0; i < 4; ++i) ok = ok && near5(BoneLength(b, bones.spine[i]), l.spine[i]);
+            for (int s = 0; s < 2; ++s) ok = ok && near5(BoneLength(b, bones.arm[s]), l.arm[s]) && near5(b[size_t(bones.root[s]) * 12], l.root[s].x);
+            return ok;
+        };
+        const auto shadowEqual = [&](const std::vector<float>& b) {
+            double d = 0;
+            for (size_t j = 0; j < g_shadow.main.size(); ++j) d = std::fmax(d, RecordDiff(b, g_shadow.shadow[j], b, g_shadow.main[j]));
+            return d == 0.0;
+        };
+        const auto served = [](const FrameOut& o) { return o.outcome[size_t(br::Outcome::Committed)] + o.outcome[size_t(br::Outcome::Fade)] > 0; };
+        constexpr uint32_t kBit = cw::Bit(cw::kBodyLengths);
+        const auto status = [] { char l[640]; lr::Describe(l, sizeof l); return std::string(l); };
+        const auto waitMs = [](double ms) { const int64_t t = Now(); while (double(Now() - t) * 1e3 / double(Hz()) < ms) Sleep(ms > 3 ? 1 : 0); };
+        const auto helpersMoved = [&](const std::vector<float>& a, const std::vector<float>& b) { // the stage itself never writes them
+            size_t n = 0;
+            for (uint64_t h : g_catalog) n += RecordDiff(a, Find(h), b, Find(h)) > 1e-5;
+            return n;
+        };
+        mm::integ::SetKnownBody(0);
+        bf::g_own.store(true);
+        std::vector<float> atMapping;
+        for (const er::Owner owner : {er::Owner::Mapping, er::Owner::FK})
+        {
+            const std::string L = owner == er::Owner::Mapping ? "body lengths (Mapping): " : "body lengths (FK): ";
+            check(arm(owner) && bf::g_meshReady.load(), L + "armed with the helper program of her own lengths");
+            step(false);
+            const FrameOut off = RunFrame({});
+            const std::vector<float> before = g_atFk;
+            check(!bf::g_active.load() && !(off.record & kBit) && !(off.record & cw::kZeroWindow) && armsAre(before, bl::kRig), L + "nothing to do: no mark, no window, no length");
+
+            // the first call of a view is drawn at once, and its helpers are computed from this very pose
+            check(arm(owner), L + "armed again");
+            step(true);
+            check(bf::g_active.load() && bf::g_ownShare.load() == 1.f, L + "the shares are published");
+            const FrameOut opening = RunFrame({});
+            const std::vector<float> atFirst = g_atFk;
+            check((opening.record & kBit) && armsAre(atFirst, bl::kWoman) && trunkIs(atFirst, bl::kWoman) && served(opening), L + "the first frame of a view has her lengths and gets its helpers (" + Row(opening) + ")");
+            const FrameOut drawn = RunFrame({});
+            const std::vector<float> at = g_atFk;
+            check((drawn.record & kBit) && armsAre(at, bl::kWoman) && trunkIs(at, bl::kWoman), L + "the kinematics receive the lengths of her mesh");
+            check(MaxDiff(at, atFirst) < 1e-5, L + "... and the next one is the same picture (" + std::to_string(MaxDiff(at, atFirst)) + ")");
+            check(served(drawn) && helpersMoved(at, before) > 20, L + "the skin helpers of that call are committed (" + Row(drawn) + ", " + std::to_string(helpersMoved(at, before)) + " helpers moved)");
+            check(shadowEqual(at), L + "the shadow skeleton has the same body");
+            bool legs = true;
+            for (const char* n : {"Hips", "LeftUpLeg", "LeftLeg", "LeftFoot", "RightUpLeg", "RightLeg", "RightFoot", "Head"})
+                legs = legs && RecordDiff(at, FindIn(g_fx, n), before, FindIn(g_fx, n)) == 0.0;
+            check(legs, L + "hips, legs and head keep their records");
+            check(drawn.mmApplied == 1 && drawn.earlyApplied == (owner == er::Owner::Mapping ? 1u : 0u), L + "one motion write as before");
+            if (owner == er::Owner::Mapping) atMapping = at;
+            else check(MaxDiffMain(at, atMapping) < 1e-6, L + "both owners draw the same body");
+            std::printf("body lengths: shoulder joints %.2f -> %.2f cm\n", 100 * Apart(Place(before, bones.arm[0]), Place(before, bones.arm[1])),
+                        100 * Apart(Place(at, bones.arm[0]), Place(at, bones.arm[1])));
+
+            // a gun in both hands: from the weights of the published pose
+            {
+                FrameSpec f; f.longGun = f.twoHand = 1.f; f.overlay = int32_t(mm::ov::PoseOverlay::Rifle);
+                RunFrame(f);
+                const Placed r0 = Place(before, bones.hand[1]), r1 = Place(g_atFk, bones.hand[1]), l0 = Place(before, bones.hand[0]), l1 = Place(g_atFk, bones.hand[0]);
+                const Placed gun = Place(before, bones.weaponRight);
+                const double y[3] = {0, 1, 0}; double barrel[3], way[3], along = 0, across = 0, pair = 0;
+                TurnBy(gun.q, y, barrel);
+                for (int c = 0; c < 3; ++c) way[c] = r1.p[c] - r0.p[c], along += way[c] * barrel[c];
+                for (int c = 0; c < 3; ++c)
+                    across += std::pow(way[c] - along * barrel[c], 2), pair += std::pow((l1.p[c] - r1.p[c]) - (l0.p[c] - r0.p[c]), 2);
+                check(std::sqrt(across) < 1e-4 && std::sqrt(pair) < 1e-4 && std::fabs(along) > 1e-4 && trunkIs(g_atFk, bl::kWoman),
+                      L + "a long gun stays on its line with both hands (" + std::to_string(100 * along) + " cm along, " + std::to_string(100 * std::sqrt(across)) + " across)");
+            }
+            // the width stage behind it in the same call: hands, feet and head stay where the lengths put them
+            {
+                namespace bs = mm::bodyscale;
+                namespace sh = utpp::bodyshaperuntime;
+                bs::Driver height;
+                sh::Stepper shape;
+                const auto width = [&](const mm::bodyshape::Sliders& aSliders) {
+                    sh::SetSliders(aSliders, {});
+                    height.Reset(); shape.Reset();
+                    height.Step({true, false, false, 1.f}, 0.016f);
+                    const float length = shape.Step(height, true, 0, true, 0.016f);
+                    bs::g_heightOnly.store(1.f); bs::g_applied.store(bs::WithLength(1.f, length)); bs::g_stepTicks.store(Now());
+                };
+                check(sh::OnArmed(rig, g_fx.names, g_fx.parents) == mm::bodyshape::RigStatus::Ready, L + "width stage armed");
+                bs::SetArmed(true);
+                double moved = 0;
+                for (const float two : {0.f, 1.f})
+                {
+                    FrameSpec f; f.longGun = f.twoHand = two; if (two > 0.f) f.overlay = int32_t(mm::ov::PoseOverlay::Rifle);
+                    sh::OnDisarmed(); bs::SetArmed(false);
+                    RunFrame(f);
+                    const std::vector<float> lengths = g_atFk;
+                    sh::OnArmed(rig, g_fx.names, g_fx.parents); bs::SetArmed(true);
+                    width({-6, -6, -8, 0});
+                    const uint64_t writes = sh::g_written.load(), refusals = sh::g_refused.load();
+                    const FrameOut both = RunFrame(f);
+                    check(sh::g_written.load() == writes + 1 && sh::g_refused.load() == refusals && (both.record & kBit) && served(both),
+                          L + "the width stage takes the pose with her lengths");
+                    for (const char* n : {"LeftHand", "RightHand", "WeaponRight", "LeftFoot", "RightFoot", "Head"})
+                        moved = std::fmax(moved, 100 * Apart(Place(lengths, FindIn(g_fx, n)), Place(g_atFk, FindIn(g_fx, n))));
+                    std::printf("body lengths: with the width stage, joints %.2f -> %.2f cm\n", 100 * Apart(Place(lengths, bones.arm[0]), Place(lengths, bones.arm[1])),
+                                100 * Apart(Place(g_atFk, bones.arm[0]), Place(g_atFk, bones.arm[1])));
+                }
+                check(moved < 0.001, L + "hands, gun, feet and head do not move by the width (" + std::to_string(moved) + " cm)");
+                sh::SetSliders({}, {});
+                sh::OnDisarmed();
+                bs::SetArmed(false);
+                bs::g_heightOnly.store(1.f); bs::g_applied.store(1.f); bs::g_stepTicks.store(0);
+            }
+            // the permission of the camera is gone before the feed says so: nothing is drawn, and the lengths are back at once
+            {
+                FrameSpec f; f.firstPerson = true;
+                const FrameOut out = RunFrame(f);
+                check((out.record & kBit) && !(out.record & cw::kZeroWindow), L + "first person: her call is marked all the same, without the window");
+                const std::vector<float> first = g_atFk;
+                step(false);
+                RunFrame(f);
+                check(same(first, g_atFk) && armsAre(first, bl::kRig), L + "first person: the frame without the stage, byte for byte");
+            }
+            step(true);
+            RunFrame({});
+            RunFrame({});
+            check(armsAre(g_atFk, bl::kWoman), L + "back in third person");
+
+            // the game's own pose on foot (weight 0): marked with the window and drawn from the first call on
+            {
+                FrameSpec f; f.weight = 0.f; f.mmActive = false;
+                check(arm(owner), L + "weight 0: armed");
+                step(true);
+                FrameOut last = RunFrame(f);
+                bool marked = true, rule = armsAre(g_atFk, bl::kWoman);
+                int draws = 0;
+                for (int i = 0; i < 4; ++i)
+                {
+                    const FrameOut now = RunFrame(f);
+                    marked = marked && (now.record & kBit) && (now.record & cw::kZeroWindow) && !(now.record & cw::kVehicleThirdPerson);
+                    rule = rule && armsAre(g_atFk, bl::kWoman);
+                    draws += armsAre(g_atFk, bl::kWoman);
+                    last = now;
+                }
+                check(marked, L + "weight 0: every call is marked, with the window");
+                check(rule, L + "weight 0: every call has her lengths");
+                std::printf("body lengths: weight 0 on foot, %d of 4 frames drawn, last call %s\n", draws, Row(last).c_str());
+            }
+            // a seat: arms only, the vehicle camera is the permission; a clip that has her arm lengths is marked and not written
+            {
+                vt::SetVehicleCapture(true, rig); vt::SetMountTpp(true);
+                FrameSpec f; f.weight = 0.f; f.mmActive = false; f.firstPerson = true;
+                check(arm(owner), L + "seat: armed");
+                step(true, true);
+                FrameOut last = RunFrame(f);
+                bool marked = true, rule = armsAre(g_atFk, bl::kWoman);
+                int draws = 0;
+                for (int i = 0; i < 4; ++i)
+                {
+                    const FrameOut now = RunFrame(f);
+                    draws += armsAre(g_atFk, bl::kWoman);
+                    marked = marked && (now.record & kBit) && (now.record & cw::kZeroWindow) && (now.record & cw::kVehicleThirdPerson);
+                    rule = rule && armsAre(g_atFk, bl::kWoman) && trunkIs(g_atFk, bl::kRig);
+                    last = now;
+                }
+                check(marked, L + "seat: every call is marked as a vehicle call");
+                check(rule, L + "seat: every call has her arms, the trunk keeps its lengths");
+                std::printf("body lengths: seat, %d of 4 frames drawn, last call %s\n", draws, Row(last).c_str());
+                armLengths(bl::kWoman);
+                const FrameOut clip = RunFrame(f), again = RunFrame(f);
+                bool core = true;
+                for (const char* n : kCore) core = core && RecordDiff(g_atFk, FindIn(g_fx, n), g_fx.bones, FindIn(g_fx, n)) == 0.0;
+                check((clip.record & kBit) && (again.record & kBit) && core, L + "seat: a clip with her arm lengths is marked, no core bone changes");
+                armLengths(bl::kRig);
+                // the motion pose does not say what the hands hold while the game's own seat pose is the picture; the vehicle flag is the stage's own
+                {
+                    FrameSpec g = f; g.mmActive = true; g.weight = g.longGun = g.twoHand = 1.f;
+                    RunFrame(g);
+                    check(status().find("hands=0.00/0.00/") != std::string::npos, L + "seat: the hands hold nothing of the motion pose (" + status() + ")");
+                    g_bones = g_fx.bones;
+                    cw::Begin();
+                    lr::Stage(g_desc, g_metaRig, Now());
+                    check((cw::Current() & cw::kVehicleThirdPerson) && (cw::Current() & cw::kZeroWindow), L + "seat: the stage itself marks the window as the vehicle's");
+                }
+                // the way out: the vehicle's permission ends one call before the camera's comes
+                RunFrame(f);
+                vt::SetVehicleCapture(false, 0); vt::SetMountTpp(false);
+                const FrameOut between = RunFrame(f);
+                const bool kept = armsAre(g_atFk, bl::kWoman);
+                FrameSpec foot; foot.weight = 0.f; foot.mmActive = false;
+                RunFrame(foot);
+                check(kept && served(between) && armsAre(g_atFk, bl::kWoman), L + "the call between the seat and the third-person camera keeps her arms (" + Row(between) + ")");
+                vt::SetVehicleCapture(true, rig); vt::SetMountTpp(true);
+                RunFrame(f);
+                vt::SetVehicleCapture(false, 0); vt::SetMountTpp(false);
+                waitMs(130);
+                RunFrame(f);
+                check(armsAre(g_atFk, bl::kRig), L + "... for 0.1 s at most");
+            }
+            // other bodies: the man without a slider and an unknown body do nothing; a body the helpers do not know gets no length
+            check(arm(owner), L + "other bodies: armed");
+            for (const int32_t body : {1, -1})
+            {
+                mm::integ::SetKnownBody(body);
+                step(true, false, body);
+                const FrameOut o = RunFrame({});
+                check(!bf::g_active.load() && !(o.record & kBit) && same(g_atFk, before), L + "body " + std::to_string(body) + ": no mark, no byte");
+            }
+            mm::integ::SetKnownBody(1);
+            bf::g_shoulderCm[1].store(2.f);
+            step(true, false, 1);
+            const FrameOut other = RunFrame({});
+            check(bf::g_active.load() && !(other.record & kBit) && same(g_atFk, before), L + "slider of a body the helpers do not serve: no mark, no byte");
+            bf::g_shoulderCm[1].store(0.f);
+            mm::integ::SetKnownBody(0);
+            // another skeleton: only this stage stays off
+            std::vector<uint64_t> names = g_fx.names;
+            names[size_t(bones.neck)] = 1;
+            step(true);
+            check(!lr::OnArmed(rig, names, g_fx.parents) && lr::Off() == lr::OffReason::Skeleton, L + "another skeleton is refused");
+            const FrameOut refused = RunFrame({});
+            check(!(refused.record & kBit) && same(g_atFk, before) && refused.mmApplied == 1, L + "... and the frame is the one without the stage");
+            // arms of another length on the first poses
+            check(arm(owner) && lr::Off() == lr::OffReason::None, L + "the next rig switches the stage on again");
+            for (int s = 0; s < 2; ++s) setLength(bones.fore[s], 0.35);
+            refill();
+            bool untouched = true;
+            for (uint32_t i = 0; i < lr::kFitCalls; ++i)
+            {
+                untouched = untouched && lr::Off() == lr::OffReason::None;
+                const FrameOut o = RunFrame({});
+                untouched = untouched && !(o.record & kBit);
+            }
+            check(untouched && lr::Off() == lr::OffReason::Lengths, L + "poses with other arms: never marked, off after " + std::to_string(lr::kFitCalls) + " calls");
+            armLengths(bl::kRig);
+            // a new rig and a new body are checked again
+            check(arm(owner), L + "fit: armed");
+            RunFrame({});
+            const bool fitted = armsAre(g_atFk, bl::kWoman);
+            const auto longArms = [&] { for (int s = 0; s < 2; ++s) setLength(bones.fore[s], 0.35); refill(); };
+            longArms();
+            check(arm(owner), L + "fit: armed again");
+            const FrameOut newRig = RunFrame({});
+            armLengths(bl::kRig);
+            mm::integ::SetKnownBody(1);
+            bf::g_shoulderCm[1].store(2.f);
+            step(true, false, 1);
+            RunFrame({});
+            bf::g_shoulderCm[1].store(0.f);
+            mm::integ::SetKnownBody(0);
+            step(true);
+            longArms();
+            const FrameOut newBody = RunFrame({});
+            armLengths(bl::kRig);
+            check(fitted && !(newRig.record & kBit) && !(newBody.record & kBit), L + "a new rig and a new body are measured before anything is marked");
+            // shares of nothing and a table that is gone: not a mark
+            check(arm(owner), L + "nothing: armed");
+            bf::g_shares.Publish({0, 0, 0, 0, 0});
+            bf::g_active.store(true);
+            const FrameOut nothing = RunFrame({});
+            step(true);
+            lr::OnDisarmed();
+            const FrameOut gone = RunFrame({});
+            check(!(nothing.record & kBit) && !(gone.record & kBit) && same(g_atFk, before), L + "no share or no rig: no mark, no byte");
+        }
+        // which calls may be written, and what the hands hold
+        {
+            const std::string L = "body lengths, calls: ";
+            check(arm(er::Owner::Mapping), L + "armed");
+            step(true);
+            RunFrame({});
+            alignas(16) static uint8_t otherRig[0x40];
+            std::memcpy(otherRig, g_metaRig, sizeof otherRig);
+            struct Call { bool kept; uint32_t record; };
+            const auto call = [&](uint64_t aTag, void* aRig, uint32_t aCount) {
+                std::vector<float> mine = g_fx.bones;
+                alignas(16) uint8_t desc[0x40];
+                std::memcpy(desc, g_desc, sizeof desc);
+                Put<float*>(desc, 0x00, mine.data()); Put<uint64_t>(desc, 0x18, aTag); Put<uint32_t>(desc, 0x0C, aCount);
+                g_hot.perspectiveWrite.Publish(true, Now()); g_hot.mmActive.store(false);
+                FkDetour(desc, aRig);
+                return Call{armsAre(mine, bl::kRig) && trunkIs(mine, bl::kRig), cw::Current()};
+            };
+            const uint32_t n = uint32_t(g_fx.names.size());
+            const Call npc = call(kTag + 1, g_metaRig, n), rigOther = call(kTag, otherRig, n), few = call(kTag, g_metaRig, 20), mine = call(kTag, g_metaRig, n);
+            check(npc.kept && !(npc.record & kBit), L + "another body on the player's rig keeps its bones, no mark");
+            check(rigOther.kept && !(rigOther.record & kBit), L + "the player's body on another rig keeps its bones, no mark");
+            check(few.kept && !mine.kept, L + "a pose with too few bones is left alone, the player's own is written");
+            // a call that comes while another one is inside: it leaves its pose alone
+            {
+                const size_t bytes = g_fx.bones.size() * 4;
+                static float* page = nullptr;
+                static std::vector<float> inner;
+                static bool innerWrote;
+                static int entered;
+                page = static_cast<float*>(VirtualAlloc(nullptr, bytes, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE));
+                std::memcpy(page, g_fx.bones.data(), bytes);
+                inner = g_fx.bones, innerWrote = false, entered = 0;
+                void* const handler = AddVectoredExceptionHandler(1, [](EXCEPTION_POINTERS* e) -> LONG {
+                    if (e->ExceptionRecord->ExceptionCode != STATUS_GUARD_PAGE_VIOLATION) return EXCEPTION_CONTINUE_SEARCH;
+                    alignas(16) uint8_t desc[0x40];
+                    std::memcpy(desc, g_desc, sizeof desc);
+                    Put<float*>(desc, 0x00, inner.data());
+                    ++entered;
+                    innerWrote = lr::Stage(desc, g_metaRig, Now());
+                    return EXCEPTION_CONTINUE_EXECUTION; // the guard is gone after its first use
+                });
+                alignas(16) uint8_t desc[0x40];
+                std::memcpy(desc, g_desc, sizeof desc);
+                Put<float*>(desc, 0x00, page);
+                DWORD old = 0;
+                VirtualProtect(page, 4096, PAGE_READWRITE | PAGE_GUARD, &old);
+                g_hot.perspectiveWrite.Publish(true, Now());
+                cw::Begin();
+                const bool outer = lr::Stage(desc, g_metaRig, Now());
+                RemoveVectoredExceptionHandler(handler);
+                check(entered == 1 && outer && !innerWrote && same(inner, g_fx.bones), L + "a call that meets another one inside the stage leaves its pose alone");
+                VirtualFree(page, 0, MEM_RELEASE);
+            }
+            // what counts as the motion pose for the hands
+            const auto with = [&](bool aActive, double aAgeMs, bool aOtherRig) {
+                g_bones = g_fx.bones;
+                const int64_t t = Now();
+                g_hot.perspectiveWrite.Publish(true, t); g_hot.mmActive.store(aActive); g_hot.mmStaleTicks.store(uint64_t(Hz()) / 5);
+                auto s = MotionPose(1.f, t - int64_t(aAgeMs * double(Hz()) / 1e3));
+                s.longGunWeight = s.twoHandWeight = 1.f;
+                if (aOtherRig) s.rig += 8;
+                g_mmPose.Publish(s);
+                cw::Begin();
+                lr::Stage(g_desc, g_metaRig, t);
+                g_hot.mmStaleTicks.store(0);
+                return status();
+            };
+            const auto has = [](const std::string& l, const char* t) { return l.find(t) != std::string::npos; };
+            const auto hands = [](const std::string& l) { return " (" + l.substr(l.find("hands="), 20) + ")"; };
+            const auto fresh = with(true, 0, false), stale = with(true, 400, false), inactive = with(false, 0, false), other = with(true, 0, true);
+            check(has(fresh, "hands=1.00/0.00/1.00"), L + "the hands hold what the motion pose says" + hands(fresh));
+            check(has(stale, "hands=0.00/0.00"), L + "an old motion pose holds nothing" + hands(stale));
+            check(has(inactive, "hands=0.00/0.00"), L + "an inactive motion pose holds nothing" + hands(inactive));
+            check(has(other, "hands=0.00/0.00"), L + "the pose of another rig holds nothing" + hands(other));
+            // the left hand far from the gun, and its way past the weapon hand in the game's own pose: both arms of the pose decide
+            const std::vector<float> pose = g_fx.bones;
+            const auto handsApart = [&] { return 100 * Apart(Place(g_fx.bones, bones.hand[0]), Place(g_fx.bones, bones.hand[1])); };
+            // turns the left upper arm of the recorded pose until the hands are as near to each other, or as far apart, as it can bring them
+            const auto turnLeft = [&](bool aNear) {
+                std::vector<float> best = pose;
+                double at = aNear ? 1e9 : -1;
+                for (int axis = 0; axis < 3; ++axis)
+                    for (int deg = -90; deg <= 90; deg += 5)
+                    {
+                        g_fx.bones = pose;
+                        float* q = &g_fx.bones[size_t(bones.arm[0]) * 12 + 4];
+                        const double p[4] = {q[0], q[1], q[2], q[3]}, w = std::cos(deg * 0.00872664626), v = std::sin(deg * 0.00872664626);
+                        const double u[3] = {axis == 0 ? v : 0, axis == 1 ? v : 0, axis == 2 ? v : 0};
+                        q[0] = float(p[3] * u[0] + p[0] * w + p[1] * u[2] - p[2] * u[1]), q[1] = float(p[3] * u[1] - p[0] * u[2] + p[1] * w + p[2] * u[0]);
+                        q[2] = float(p[3] * u[2] + p[0] * u[1] - p[1] * u[0] + p[2] * w), q[3] = float(p[3] * w - p[0] * u[0] - p[1] * u[1] - p[2] * u[2]);
+                        const double d = handsApart();
+                        if (aNear ? d < at : d > at) at = d, best = g_fx.bones;
+                    }
+                g_fx.bones = best;
+                refill();
+                return at;
+            };
+            FrameSpec gun; gun.longGun = gun.twoHand = 1.f; gun.overlay = int32_t(mm::ov::PoseOverlay::Rifle);
+            RunFrame(gun);
+            const auto on = status();
+            const double apart = turnLeft(false);
+            RunFrame(gun);
+            const auto off = status();
+            check(apart > 60 && has(on, "hands=1.00/0.00/1.00") && has(off, "hands=1.00/0.00/0.0"),
+                  L + "a left hand " + std::to_string(int(apart)) + " cm from the gun does not hold it" + hands(on) + hands(off));
+            FrameSpec own; own.weight = 0.f; own.mmActive = false; own.overlay = int32_t(mm::ov::PoseOverlay::Pistol1H);
+            RunFrame(own);
+            const double grip = turnLeft(true);
+            RunFrame(own);
+            const auto past = status();
+            for (int i = 0; i < 45; ++i) { waitMs(10); RunFrame(own); }
+            const auto rests = status();
+            std::printf("body lengths: left hand of the game's pose %.0f cm from the right one: at once%s, after 0.45 s%s\n", grip, hands(past).c_str(), hands(rests).c_str());
+            check(grip < 25 && has(past, "hands=0.00/1.00/0.0") && has(rests, "hands=0.00/1.00/1.00"), L + "a left hand holds the weapon of the game's pose only when it rests there");
+            g_fx.bones = pose; refill();
+        }
+        // the rig length guard works on the skeleton's lengths, the length stage behind it
+        {
+            namespace rl = mm::riglength;
+            check(arm(er::Owner::Mapping), "body lengths, order: armed");
+            rl::rt::OnArmed(g_metaRig, g_fx.names);
+            step(true);
+            for (int i = 0; i < 400 && !rl::rt::g_learned.load(); ++i) RunFrame({});
+            const std::vector<float> pose = g_fx.bones;
+            setLength(bones.fore[0], bl::kRig.fore[0] * 1.3); // a clip of the game pulls one forearm apart
+            refill();
+            FrameSpec f; f.weight = 0.f; f.mmActive = false;
+            step(false);
+            for (int i = 0; i < 30; ++i) { RunFrame(f); waitMs(8); }
+            const double guard = BoneLength(g_atFk, bones.fore[0]);
+            step(true);
+            for (int i = 0; i < 30; ++i) { RunFrame(f); waitMs(8); }
+            const double with = BoneLength(g_atFk, bones.fore[0]), want = bl::kWoman.fore[0] + std::fmax(0.0, guard - bl::kRig.fore[0] * 1.12);
+            check(rl::rt::g_learned.load() && guard < 0.34 && std::fabs(with - want) < 2e-4,
+                  "body lengths, order: the stage works on the pose the rig length guard leaves (" + std::to_string(100 * guard) + " -> " + std::to_string(100 * with) + " cm)");
+            g_fx.bones = pose; refill();
+            rl::rt::OnDisarmed();
+        }
+        // calls whose helpers are not computed, on foot and in a seat; real time
+        for (const bool seat : {false, true})
+        {
+            const std::string L = seat ? "body lengths, unserved in a seat: " : "body lengths, unserved on foot: ";
+            FrameSpec f; f.weight = 0.f; f.mmActive = false; f.firstPerson = seat;
+            if (seat) { vt::SetVehicleCapture(true, rig); vt::SetMountTpp(true); }
+            check(arm(er::Owner::Mapping), L + "armed");
+            step(true, seat);
+            for (int i = 0; i < 20; ++i) { RunFrame(f); waitMs(10); }
+            const std::vector<float> good = g_atFk;
+            check(armsAre(good, bl::kWoman), L + "drawn with her arms while the helpers are computed");
+            const auto hers = [&](const std::vector<float>& b) { return (bl::kRig.fore[0] - BoneLength(b, bones.fore[0])) / (bl::kRig.fore[0] - bl::kWoman.fore[0]); };
+            const auto helperError = [&](const std::vector<float>& a) {
+                double m = 0;
+                for (uint64_t h : g_catalog)
+                {
+                    const size_t i = size_t(Find(h)) * 12;
+                    m = std::fmax(m, std::hypot(std::hypot(double(a[i]) - good[i], double(a[i + 1]) - good[i + 1]), double(a[i + 2]) - good[i + 2]));
+                }
+                return m;
+            };
+            // the deformer job of the cycle is missing for 0.9 s
+            const auto pairs = g_helper.pairs;
+            g_helper.pairs.resize(2); g_helper.Wire();
+            struct At { double ms, arms, helpers; };
+            std::vector<At> at;
+            const int64_t t0 = Now();
+            const auto run = [&](double aUntilMs) {
+                for (double ms = 0; (ms = double(Now() - t0) * 1e3 / double(Hz())) < aUntilMs;) { RunFrame(f); at.push_back({ms, hers(g_atFk), helperError(g_atFk)}); waitMs(8); }
+            };
+            run(900);
+            const double whole = at.back().helpers;
+            double early = 1, slowest = 0;
+            for (const At& a : at)
+            {
+                if (a.ms < 90) early = std::fmin(early, a.arms);
+                if (a.arms > 1e-3) slowest = a.ms;
+            }
+            check(early == 1 && at.back().arms < 1e-4 && slowest > 380 && slowest < 700, L + "her arms stay 0.1 s, then go back within 0.4 s (" + std::to_string(int(slowest)) + " ms)");
+            if (!seat)
+            {
+                // a pause in between: the first pictures afterwards are drawn whole, also while the helpers are still missing
+                waitMs(300);
+                double least = 1;
+                for (int i = 0; i < 6; ++i) { RunFrame(f); least = std::fmin(least, hers(g_atFk)); waitMs(10); }
+                check(least > 0.9999, L + "after a pause the next view starts with her arms (" + std::to_string(least) + ")");
+                const int64_t t1 = Now();
+                while (double(Now() - t1) < 0.7 * double(Hz())) { RunFrame(f); waitMs(8); }
+            }
+            const int64_t t2 = Now();
+            g_helper.pairs = pairs; g_helper.Wire();
+            RunFrame(f);
+            double jump = 0, was = hers(g_atFk);
+            const size_t before = at.size();
+            while (double(Now() - t2) < 0.6 * double(Hz()))
+            {
+                waitMs(8);
+                RunFrame(f);
+                at.push_back({double(Now() - t0) * 1e3 / double(Hz()), hers(g_atFk), helperError(g_atFk)});
+                jump = std::fmax(jump, at.back().arms - was), was = at.back().arms;
+            }
+            check(was > 0.9999 && jump < 0.25, L + "helpers that come back bring her arms back without a jump (" + std::to_string(jump) + " in one picture)");
+            double apart = 0;
+            for (size_t i = 0; i < at.size() && whole > 0; ++i)
+                apart = std::fmax(apart, std::fabs(at[i].arms - (1 - at[i].helpers / whole)) * (i < before || at[i].ms > 0));
+            std::printf("%sarms and helpers at most %.2f of the way apart\n", L.c_str(), apart);
+            if (seat) { vt::SetVehicleCapture(false, 0); vt::SetMountTpp(false); }
+        }
+        // a ragdoll: the hooks leave its pose alone; a call that is already in the stage gives the lengths back within 0.033 s
+        {
+            check(arm(er::Owner::Mapping), "body lengths, ragdoll: armed");
+            step(true);
+            for (int i = 0; i < 5; ++i) { RunFrame({}); waitMs(8); }
+            const bool drawnBefore = armsAre(g_atFk, bl::kWoman);
+            ragdoll::g_episode.Begin(0.0); ragdoll::g_episode.Tick(true, 0.1);
+            const FrameOut fallen = RunFrame({});
+            check(drawnBefore && ragdoll::GameOwned() && !(fallen.record & kBit) && armsAre(g_atFk, bl::kRig), "body lengths, ragdoll: the hooks do not reach the stage");
+            const auto stage = [&] {
+                g_bones = g_fx.bones;
+                g_hot.perspectiveWrite.Publish(true, Now());
+                cw::Begin();
+                lr::Stage(g_desc, g_metaRig, Now());
+            };
+            const int64_t t = Now();
+            while (double(Now() - t) < 0.06 * double(Hz())) { stage(); waitMs(8); }
+            stage();
+            check(armsAre(g_bones, bl::kRig), "body lengths, ragdoll: a call in the stage gives them back within 0.06 s (" + status() + ")");
+            ragdoll::g_episode.Abort(5.0);
+        }
+        // cost of the whole stage on the pose thread (shares, table, gate, query, hands, lengths); printed only
+        {
+            check(arm(er::Owner::Mapping), "body lengths cost: armed");
+            step(true);
+            RunFrame({});
+            FrameSpec f; f.longGun = f.twoHand = 1.f;
+            RunFrame(f);
+            const std::vector<float> pose = g_fx.bones;
+            std::vector<double> us;
+            uint64_t draws = 0;
+            for (int i = 0; i < 20000; ++i)
+            {
+                std::copy(pose.begin(), pose.end(), g_bones.begin());
+                cw::Begin();
+                const int64_t t0 = Now();
+                draws += lr::Stage(g_desc, g_metaRig, t0);
+                us.push_back(double(Now() - t0) * 1e6 / double(Hz()));
+            }
+            std::sort(us.begin(), us.end());
+            check(draws == us.size(), "body lengths cost: every call wrote");
+            std::printf("body lengths: whole stage p50 %.2f us, p99 %.2f us, max %.2f us\n", us[us.size() / 2], us[us.size() * 99 / 100], us.back());
+            step(false);
+            int64_t t0 = Now();
+            for (int i = 0; i < 1000000; ++i) draws += lr::Stage(g_desc, g_metaRig, t0);
+            std::printf("body lengths: nothing to do %.1f ns\n", double(Now() - t0) * 1e3 / double(Hz()));
+            char line[640];
+            lr::Describe(line, sizeof line);
+            check(std::string(line).find("stage=on") != std::string::npos && std::string(line).find("helpers=ready") != std::string::npos, std::string("body lengths: status line (") + line + ")");
+            std::printf("body lengths: %s\n", line);
+        }
+        // an exception in the stage: only the stage goes off, for this session
+        {
+            namespace fr = utpp::faultreport;
+            check(arm(er::Owner::Mapping), "lengths fault: armed");
+            step(true);
+            RunFrame({});
+            RunFrame({});
+            check(armsAre(g_atFk, bl::kWoman), "lengths fault: drawn before it");
+            const size_t bytes = g_fx.bones.size() * 4;
+            auto* page = static_cast<float*>(VirtualAlloc(nullptr, bytes, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE));
+            std::memcpy(page, g_fx.bones.data(), bytes);
+            DWORD old = 0;
+            VirtualProtect(page, bytes, PAGE_READONLY, &old);
+            alignas(16) uint8_t desc[0x40];
+            std::memcpy(desc, g_desc, sizeof desc);
+            Put<float*>(desc, 0x00, page);
+            g_hot.mmActive.store(false);
+            g_mmPose.Publish(MotionPose(0.f, Now()));
+            FkDetour(desc, g_metaRig);
+            check(lr::Off() == lr::OffReason::Exception && !g_hot.fault.load(), "lengths fault: the stage is off, the pose stages go on");
+            check(std::memcmp(page, g_fx.bones.data(), bytes) == 0, "lengths fault: no record changed");
+            std::string line;
+            fr::PrintPending([&](const char* s) { line = s; }, fr::g_bodyLengthsSlot, "the body length stage is");
+            check(line.find("the body length stage is off for this session") != std::string::npos && line.find("(body lengths)") != std::string::npos &&
+                      fr::g_slot.state.load() == fr::kEmpty, "lengths fault: reported in its own line (" + line + ")");
+            check(lr::OnArmed(rig, g_fx.names, g_fx.parents) && lr::Off() == lr::OffReason::Exception, "lengths fault: a new rig does not switch it on again");
+            const FrameOut next = RunFrame({});
+            check(next.mmApplied == 1 && !(next.record & kBit) && armsAre(g_atFk, bl::kRig), "lengths fault: the next frame has the motion pose at the skeleton's lengths");
+            VirtualFree(page, 0, MEM_RELEASE);
+        }
+        lr::OnDisarmed();
+        figure.Reset();
+        bf::g_own.store(false); bf::g_meshReady.store(false);
+        mm::integ::SetKnownBody(-1);
+        g_fx.bones = recorded;
+        std::copy(recordedSource.begin(), recordedSource.end(), g_main.source.begin());
+        g_hot.armed.store(false);
     }
 
     // ---- body shape and Root factor (BodyShapeRuntime.hpp) through the real hooks: after the helper recompute, before the kinematics

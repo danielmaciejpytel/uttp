@@ -117,6 +117,12 @@ utpp_test_exe(utpp_body_height_host_test tests/BodyHeightHostTest.cpp ${UTPP_MOT
 foreach(_body woman man)
     add_test(NAME utpp_body_height_host_${_body} COMMAND utpp_body_height_host_test "${_utpp_mdmotion_data_native}" "${UTPP_MMDB_TEST_FILE}" ${_body})
 endforeach()
+# The figure's shares from the real host (tests/BodyFigureHostTest.cpp): on foot, seat, get-up, first person, length stage off, disarm.
+utpp_test_exe(utpp_body_figure_host_test tests/BodyFigureHostTest.cpp ${UTPP_MOTION_TRAV_OBJS}
+    DEFS WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE UTPP_MOTION_DRIVER_TEST_TRAV LIBS bcrypt)
+foreach(_body woman man)
+    add_test(NAME utpp_body_figure_host_${_body} COMMAND utpp_body_figure_host_test "${_utpp_mdmotion_data_native}" "${UTPP_MMDB_TEST_FILE}" ${_body})
+endforeach()
 # Bone lengths of the host pose (tests/HostBodyLengthsTest.cpp) with the full host database: its subset already has the female lengths.
 # Mutant 1 = the database's own skeleton is shown, 2 = its own step rate on the male body's shorter legs (the planted feet slide).
 utpp_test_exe(utpp_host_body_lengths_test tests/HostBodyLengthsTest.cpp ${UTPP_MOTION_TRAV_OBJS}

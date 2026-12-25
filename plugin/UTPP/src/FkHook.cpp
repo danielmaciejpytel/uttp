@@ -43,6 +43,7 @@
 #include "mm/BodyDeformerTrace.hpp"
 #include "mm/CoreWriteRecord.hpp"
 #include "BodyHelperRuntime.hpp"
+#include "BodyLengthsRuntime.hpp"
 #include "BodyShapeRuntime.hpp"
 #include "mm/NativeReloadContactsRuntime.hpp"
 #include "mm/ReloadTraceRing.hpp"
@@ -528,6 +529,8 @@ __declspec(noinline) void RdFkCapture(const uint8_t* aDesc, void* aRig, bool aMa
     }
 }
 
+void ApplyFkOwnerPose(uint8_t* aDesc, void* aRig, uint32_t aCount, int64_t aNow);
+
 void ApplyMotionMatching(uint8_t* aDesc, void* aRig, uint32_t aCount, int64_t aNow)
 {
     // Ragdoll episode: first line, before the seated neck cut (it runs for every owner) and the FK-side vehicle transition / MM blend.
@@ -618,16 +621,32 @@ void ApplyMotionMatching(uint8_t* aDesc, void* aRig, uint32_t aCount, int64_t aN
                                           g_hot.perspectiveWrite.Allows(aNow, g_hot.perspectiveWriteMaxAge.load(std::memory_order_relaxed))))
             mm::corewrite::Mark(mm::corewrite::kVaultTorso);
     }
-    // The game filled the shadow skeleton before this stage, for every write owner: what the correctors above changed is copied to it, so
-    // the shadow shows the same body. Both writer bits are set in third person only.
+    // Bone lengths of the drawn body (BodyLengthsRuntime.hpp): once per call, on the finished pose, behind every corrector (they work at the
+    // skeleton's lengths) and before the shadow copy and the skin helpers. The FK owner writes its pose further down and has it after that.
+    const bool fkOwner = earlyruntime::CurrentOwner() == earlyruntime::Owner::FK;
+    const bool lengthsWritten = !fkOwner && bodylengthsruntime::Stage(aDesc, aRig, aNow);
+    // The game filled the shadow skeleton before this stage, for every write owner: what the stages above changed is copied to it, so
+    // the shadow shows the same body. All of them write in third person only.
     faultreport::Enter(faultreport::Layer::ShadowCopy);
-    if (mm::corewrite::Current() & (mm::corewrite::Bit(mm::corewrite::kVaultTorso) | mm::corewrite::Bit(mm::corewrite::kRigLength)))
+    if (lengthsWritten ||
+        (mm::corewrite::Current() & (mm::corewrite::Bit(mm::corewrite::kVaultTorso) | mm::corewrite::Bit(mm::corewrite::kRigLength))))
         shadowcopy::Apply(*reinterpret_cast<uint8_t**>(aDesc + kDescBonesOff), aCount, reinterpret_cast<uint64_t>(aRig));
     // Ownership is session-scoped, not a per-frame fallback. A rejected early
     // mapping pass must never reopen the late FK write path.
     faultreport::Enter(faultreport::Layer::VehicleTransition);
-    if (earlyruntime::CurrentOwner() != earlyruntime::Owner::FK)
+    if (!fkOwner)
         return;
+    ApplyFkOwnerPose(aDesc, aRig, aCount, aNow);
+    if (bodylengthsruntime::Stage(aDesc, aRig, aNow))
+    {
+        faultreport::Enter(faultreport::Layer::ShadowCopy);
+        shadowcopy::Apply(*reinterpret_cast<uint8_t**>(aDesc + kDescBonesOff), aCount, reinterpret_cast<uint64_t>(aRig));
+    }
+}
+
+// The pose write of the FK owner: a vehicle transition frame or the blend of the published pose.
+void ApplyFkOwnerPose(uint8_t* aDesc, void* aRig, uint32_t aCount, int64_t aNow)
+{
     // Vehicle mount / exit transition (mm/VehicleTransition.hpp). Wanted() is false unless MMDriver called BeginMount or
     // SetVehicleCapture, so the on-foot path below is unchanged. It runs at MM weight 0, keeps the perspective gate and the
     // rig check (inside); a transition frame skips the MM blend, reload contacts, AO and CaptureGamePoseSample.
