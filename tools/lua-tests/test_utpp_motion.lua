@@ -494,7 +494,7 @@ do
     sw ~= nil and sw.type == "float" and sw.default == 0 and sw.min == -3 and sw.max == 5 and sw.step == 0.5
     and sw.section == "animation" and sw.label == "Female V: shoulder width (cm)" and #sw.label <= 38 and type(sw.apply) == "function")
   check("shoulderWidth description: says what 0 is, ASCII only",
-    type(sw.desc) == "string" and sw.desc:find("0 = her own shoulders", 1, true) ~= nil
+    type(sw.desc) == "string" and sw.desc:find("0 = default", 1, true) ~= nil
     and not sw.desc:find("[\128-\255]") and not sw.label:find("[\128-\255]"))
   check("the replaced keys mm.shoulderWidth and mm.shoulderNarrow are no longer registered",
     defs["mm.shoulderWidth"] == nil and defs["mm.shoulderNarrow"] == nil)

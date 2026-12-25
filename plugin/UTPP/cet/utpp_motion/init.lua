@@ -110,14 +110,16 @@
 --                  while standing still with a handgun or a long gun (drawn, raised to the hip, aimed, lowered, holstered) the legs
 --                  and pelvis keep the unarmed stance (native UTPPSetMMKeepStanceOnDraw).
 --   body.ownProportions bool, default true ("Natural body proportions" in Mod Settings > General; DLL default off) - the shoulders of both
---                  bodies sit where V's own body has them and the female V's bones get the lengths of her body; off = the longer arms and
---                  wider shoulders of earlier versions (native UTPPSetOwnProportions).
+--                  bodies sit where V's own body has them, the female V's bones get the lengths of her body and both bodies get the slimmer
+--                  base figure of the DLL; off = the longer arms, wider shoulders and the game's figure of earlier versions (native
+--                  UTPPSetOwnProportions).
 --   The rows of "Body: female V" and "Body: male V" (Mod Settings): float, step 0.5, default 0, per body (...Female / ...Male). Motion off:
 --                  0 is sent, V has the game's body.
 --     body.stature      -10 .. 10 cm, the whole body larger or smaller about the floor point; 0 = 7.5 cm (female) / 10 cm (male) above the
 --                       game's height (M.HEIGHT_ZERO_CM); in vehicles and during a ragdoll the game's height (native UTPPSetBodyHeight)
 --     body.length       -3 .. 3 % taller or shorter without getting wider  (body.length, width, depth and waist: native UTPPSetBodyGirth)
---     body.width        -4 .. 12 % seen from the front; 0 = the slimmer base figure of the DLL, 6 = the game's width
+--     body.width        -4 .. 12 % seen from the front; 0 = the slimmer base figure of the DLL, 6 = the game's width (natural proportions
+--                       off: 0 = the game's figure, width, depth and waist end at 6)
 --     body.depth        -6 .. 12 % seen from the side; 6 = the game's depth
 --     body.waist        -4 .. 14 % only the waist; 8 = the game's waist
 --     body.shoulderWidth female -3 .. 5, male -4 .. 2 cm, both shoulders together (body.shoulderWidth, armDistance: native
@@ -135,8 +137,8 @@
 --                  UTPPSetMMUprightPosture). Moving with any gun, the hips and legs are those of the locomotion clip (with
 ---                  mm.keepStanceOnDraw on, as standing), and in Ready the lean of the clip and of the weapon pose do not add up.
 --   mm.naturalStance bool, default true ("Natural standing posture"; DLL default off, sent with the other M.OPTIONS) - standing still,
---                  unarmed or with a gun, V's pelvis and back are straight and the shoulders set back; feet, look and aim stay
---                  (native UTPPSetMMNaturalStance).
+--                  unarmed or with a gun, V's pelvis and back are straight, the shoulders set back and the knees straighter; feet, look
+--                  and aim stay (native UTPPSetMMNaturalStance).
 --   body.rigLengthGuard bool, default true ("Keep V's body proportions"; DLL default on, sent by its own apply, not with
 --                  M.OPTIONS: it acts on every pose owner) - the local bone lengths of the spine, neck, head, legs, feet, forearms and
 --                  hands are not lengthened beyond V's own length band when a game animation pulls the joints apart; shortening
@@ -673,7 +675,7 @@ end
 -- as the pelvis trim: nothing is called while the wanted value equals what the DLL holds. nil / non-numeric / NaN -> 2.5; otherwise
 -- clamped to 0 .. 5 (the setting body.shoulderWidthFemale maps onto it; the native rejects more).
 M.SHOULDER_DEFAULT_CM = 2.5 -- cm per side at shoulderWidth 0 (= MotionPose.hpp kFeminineShoulderAmount, the DLL default)
-M.SHOULDER_MAX_CM = 5       -- cm per side at shoulderWidth -5
+M.SHOULDER_MAX_CM = 5       -- cm per side, the largest value of the native and of the console call (the setting reaches 4)
 local function shoulderCm(v)
   local x = tonumber(v)
   if x == nil or x ~= x then return M.SHOULDER_DEFAULT_CM end
@@ -1319,24 +1321,23 @@ function M.RegisterSettings(core)
     apply = function(v) M.SetBodyValue("lengthFemale", v) end })
   core.Register({ key = "body.shoulderWidthFemale", section = "animation", type = "float", default = 0, min = -3, max = 5, step = 0.5,
     label = "Female V: shoulder width (cm)",
-    desc = "Moves both shoulders in or out. Below 0 = narrower, 0 = her own shoulders, above 0 = wider. The bones "
-      .. "change, not the pose, so clothes follow. The hands stay on the weapon. Not in vehicles.",
+    desc = "Moves both shoulders in or out. Below 0 = narrower, 0 = default, above 0 = wider. The hands stay on the "
+      .. "weapon. Not in vehicles.",
     apply = function(v) M.SetBodyValue("shoulderWidthFemale", v) end })
   core.Register({ key = "body.widthFemale", section = "animation", type = "float", default = 0, min = -4, max = 12, step = 0.5,
     label = "Female V: body width (%)",
-    desc = "Slimmer or wider, seen from the front: chest, hips, arms and legs. 0 = the slimmer figure of this mod "
-      .. "(default), 6 = the game's width, below 0 = slimmer still. Head, hands and feet do not change. Not in "
-      .. "vehicles.",
+    desc = "Slimmer or wider, seen from the front: chest, hips, arms and legs. 0 = default, 6 = the game's width; with "
+      .. "Natural body proportions off, 0 is the game's width and above 6 changes nothing. Not in vehicles.",
     apply = function(v) M.SetBodyValue("widthFemale", v) end })
   core.Register({ key = "body.depthFemale", section = "animation", type = "float", default = 0, min = -6, max = 12, step = 0.5,
     label = "Female V: body depth (%)",
-    desc = "Thinner or thicker, seen from the side. 0 = the slimmer figure of this mod (default), 6 = the game's depth, "
-      .. "below 0 = thinner still. Head, hands and feet do not change. Not in vehicles.",
+    desc = "Thinner or thicker, seen from the side. 0 = default, 6 = the game's depth; with Natural body proportions "
+      .. "off, 0 is the game's depth and above 6 changes nothing. Head, hands and feet do not change. Not in vehicles.",
     apply = function(v) M.SetBodyValue("depthFemale", v) end })
   core.Register({ key = "body.waistFemale", section = "animation", type = "float", default = 0, min = -4, max = 14, step = 0.5,
     label = "Female V: waist (%)",
-    desc = "Only the waist, narrower or wider. 0 = the slimmer figure of this mod (default), 8 = the game's waist, below "
-      .. "0 = narrower still. Shoulders, hips, arms and legs stay as they are. Not in vehicles.",
+    desc = "Only the waist, narrower or wider. 0 = default, 8 = the game's waist if width and depth are at 6; with "
+      .. "Natural body proportions off, 0 is the game's waist and above 6 changes nothing. Not in vehicles.",
     apply = function(v) M.SetBodyValue("waistFemale", v) end })
   core.Register({ key = "body.armDistanceFemale", section = "animation", type = "float", default = 0, min = -1, max = 7, step = 0.5,
     label = "Female V: arm distance (degrees)",
@@ -1365,24 +1366,23 @@ function M.RegisterSettings(core)
     apply = function(v) M.SetBodyValue("lengthMale", v) end })
   core.Register({ key = "body.shoulderWidthMale", section = "animation", type = "float", default = 0, min = -4, max = 2, step = 0.5,
     label = "Male V: shoulder width (cm)",
-    desc = "Moves both shoulders in or out. Below 0 = narrower, 0 = his own shoulders, above 0 = wider. The bones "
-      .. "change, not the pose, so clothes follow. The hands stay on the weapon. Not in vehicles.",
+    desc = "Moves both shoulders in or out. Below 0 = narrower, 0 = default, above 0 = wider. The hands stay on the "
+      .. "weapon. Not in vehicles.",
     apply = function(v) M.SetBodyValue("shoulderWidthMale", v) end })
   core.Register({ key = "body.widthMale", section = "animation", type = "float", default = 0, min = -4, max = 12, step = 0.5,
     label = "Male V: body width (%)",
-    desc = "Slimmer or wider, seen from the front: chest, hips, arms and legs. 0 = the slimmer figure of this mod "
-      .. "(default), 6 = the game's width, below 0 = slimmer still. Head, hands and feet do not change. Not in "
-      .. "vehicles.",
+    desc = "Slimmer or wider, seen from the front: chest, hips, arms and legs. 0 = default, 6 = the game's width; with "
+      .. "Natural body proportions off, 0 is the game's width and above 6 changes nothing. Not in vehicles.",
     apply = function(v) M.SetBodyValue("widthMale", v) end })
   core.Register({ key = "body.depthMale", section = "animation", type = "float", default = 0, min = -6, max = 12, step = 0.5,
     label = "Male V: body depth (%)",
-    desc = "Thinner or thicker, seen from the side. 0 = the slimmer figure of this mod (default), 6 = the game's depth, "
-      .. "below 0 = thinner still. Head, hands and feet do not change. Not in vehicles.",
+    desc = "Thinner or thicker, seen from the side. 0 = default, 6 = the game's depth; with Natural body proportions "
+      .. "off, 0 is the game's depth and above 6 changes nothing. Head, hands and feet do not change. Not in vehicles.",
     apply = function(v) M.SetBodyValue("depthMale", v) end })
   core.Register({ key = "body.waistMale", section = "animation", type = "float", default = 0, min = -4, max = 14, step = 0.5,
     label = "Male V: waist (%)",
-    desc = "Only the waist, narrower or wider. 0 = the slimmer figure of this mod (default), 8 = the game's waist, below "
-      .. "0 = narrower still. Shoulders, hips, arms and legs stay as they are. Not in vehicles.",
+    desc = "Only the waist, narrower or wider. 0 = default, 8 = the game's waist if width and depth are at 6; with "
+      .. "Natural body proportions off, 0 is the game's waist and above 6 changes nothing. Not in vehicles.",
     apply = function(v) M.SetBodyValue("waistMale", v) end })
   core.Register({ key = "body.armDistanceMale", section = "animation", type = "float", default = 0, min = -2, max = 5, step = 0.5,
     label = "Male V: arm distance (degrees)",

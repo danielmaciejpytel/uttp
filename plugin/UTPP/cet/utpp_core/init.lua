@@ -648,7 +648,7 @@ local LAYOUT = {
   -- "Steadier jump and landing animations" (mm.steadyAirPicks, utpp_motion, default on), then "Keep leg stance when drawing a gun"
   -- (mm.keepStanceOnDraw, utpp_motion: the feet stay put when a handgun or a rifle is drawn, raised, aimed or lowered standing still, default on),
   -- then "Straighter posture with a gun" (mm.uprightPosture, utpp_motion: a straighter back and neck with a gun ready or aimed, default on),
-  -- then "Natural standing posture" (mm.naturalStance, utpp_motion: V stands with a straight back and set-back shoulders, default on)
+  -- then "Natural standing posture" (mm.naturalStance, utpp_motion: V stands with a straight back, set-back shoulders and straighter knees, default on)
   --   Advanced camera options: "Camera rise over obstacles (m)" (camera.vaultRise, utpp_camera, default 0.6; 0 = off), after
   -- "Camera collision" the option "Camera moves toward the centre near walls" (camera.sideRelief, default on). The
   -- advanced interaction options end with "Climbing straight after a jump" and "Try other climb animations"
@@ -2468,9 +2468,9 @@ M.Register({ key = M.DIAG_KEY, section = "general", type = "choice", default = "
 -- "Ultimate Third Person Project" (utpp, default) = the mod's animations. "Game Animations" (game) = the game's own animations
 -- on the third-person body: the camera, the full body, the head, the crosshair, the shoulder key and the corrections that the
 -- third-person view needs stay; the mod's locomotion and everything that depends on it (weapon poses, aim offset, recoil, hand
--- grip, shoulders, lean, traversal), the authored reload, the melee clips, the vehicle entry and exit clips and Shooter mode
--- are off. How: M.Effective returns the PACK_FORCED values while "game" is in force (the stored options of the player are not
--- touched), the apply callbacks of those keys run again (M.ReapplyPack), the body-turn executor and the
+-- grip, shoulders, lean, traversal, V's height and figure), the authored reload, the melee clips, the vehicle entry and exit
+-- clips and Shooter mode are off. How: M.Effective returns the PACK_FORCED values while "game" is in force (the stored options
+-- of the player are not touched), the apply callbacks of those keys run again (M.ReapplyPack), the body-turn executor and the
 -- reload gate are switched through their modules, the vehicle entry clips go through Game.UTPPSetVehicleEntryClips and the
 -- melee clips through the wrapper variable utpp_melee_tpp (utpp_body).
 -- The setting is the request. The pack in force changes at a safe moment only: with no player at once (menu, loading), in
@@ -2623,7 +2623,7 @@ end
 M.Register({ key = M.PACK_KEY, section = "general", type = "choice", default = "utpp",
   choices = { { "utpp", "Ultimate Third Person Project" }, { "game", "Game Animations" } },
   label = "Animation pack",
-  desc = "V's animations: this mod's or the game's (camera, body and crosshair stay; arm and shoulder deformations "
+  desc = "V's animations: this mod's, or the game's with the game's height and figure (arm and shoulder deformations "
     .. "can return). It works at once while V stands idle, else after the action; some only at the next weapon "
     .. "draw, vehicle entry or reload.",
   apply = function(v) M.RequestAnimationPack(v, "setting") end })

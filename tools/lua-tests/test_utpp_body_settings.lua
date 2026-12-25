@@ -1,7 +1,8 @@
 -- The body pages of the menu ("Natural body proportions", Body: female V, Body: male V) from the stored value to the native call:
 -- every body.* option of utpp_motion acts in every branch of the session sync, carries the animation pack note and is pinned by the
 -- in-game harness; one native call per change; the values of the replaced shoulder keys; the reset switch of one body; the script side of
--- the arm cyberware report; the room for the status text.
+-- the arm cyberware report; the order of the values inside the native functions; the numbers in the texts of width, depth and waist; the room
+-- for the status text.
 -- Globals: UTPP_CORE_PATH, UTPP_MOTION_PATH (run_lua_tests.py sets them). Mutations of the shipped files must be caught.
 local passed, failed = 0, 0
 local function check(name, ok, detail)
@@ -25,7 +26,8 @@ end
 local ROOT = string.gsub(UTPP_CORE_PATH, "[/\\]plugin[/\\]UTPP[/\\]cet[/\\]utpp_core[/\\]init%.lua$", "")
 local SRC = { core = readFile(UTPP_CORE_PATH), motion = readFile(UTPP_MOTION_PATH), pins = readFile(ROOT .. "/tools/gametest/gt_settings.py"),
               reds = readFile(ROOT .. "/plugin/UTPP/scripts/utpp.reds"), glue = readFile(ROOT .. "/plugin/UTPP/scripts/utpp_motion.reds"),
-              dll = readFile(ROOT .. "/plugin/UTPP/src/Main.cpp"), scale = readFile(ROOT .. "/plugin/UTPP/src/mm/BodyScale.hpp") }
+              dll = (string.gsub(readFile(ROOT .. "/plugin/UTPP/src/Main.cpp"), "\r", "")), scale = readFile(ROOT .. "/plugin/UTPP/src/mm/BodyScale.hpp"),
+              shape = readFile(ROOT .. "/plugin/UTPP/src/mm/BodyShape.hpp") }
 
 -- the native side: the values the DLL holds, by setting key ("narrow" = the older shoulder narrowing), and the calls it got
 local GIRTH = { "width", "depth", "waist", "length" }
@@ -187,6 +189,57 @@ do
   check("values reach their parameter: shape, figure, height, natural proportions", sent.UTPPSetBodyGirth == "0.5,1,1.5,2,3.5,4,4.5,5"
     and sent.UTPPSetBodyFigure == "2.5,5.5,3,6" and sent.UTPPSetBodyHeight == "8.5,12" and sent.UTPPSetOwnProportions == "true",
     table.concat({ tostring(sent.UTPPSetBodyGirth), tostring(sent.UTPPSetBodyFigure), tostring(sent.UTPPSetBodyHeight), tostring(sent.UTPPSetOwnProportions) }, " | "))
+end
+
+-- which V a value reaches inside the native functions is C++ that nothing here can run: the calls that hand the values on are read
+do
+  local CALLS = {
+    { "sh::SetSliders({v[0], v[1], v[2], v[3]}, {v[4], v[5], v[6], v[7]});", "sh::SetSliders({v[4], v[5], v[6], v[7]}, {v[0], v[1], v[2], v[3]});", "shape" },
+    { "bodyfigure::SetFigure(v[0], v[1], v[2], v[3]);", "bodyfigure::SetFigure(v[2], v[3], v[0], v[1]);", "shoulder width and arm distance" },
+    { "bs::SetHeights(female, male);", "bs::SetHeights(male, female);", "height" },
+    { "RED4ext::GetParameter(aFrame, &female);\n    RED4ext::GetParameter(aFrame, &male);",
+      "RED4ext::GetParameter(aFrame, &male);\n    RED4ext::GetParameter(aFrame, &female);", "height as it is read" },
+    { "float v[8] = {}; // width, depth, waist, length: female, then male\n    for (float& x : v)\n        RED4ext::GetParameter(aFrame, &x);",
+      "float v[8] = {};\n    for (int i = 7; i >= 0; --i)\n        RED4ext::GetParameter(aFrame, &v[i]);", "shape as it is read" },
+    { "float v[4] = {}; // shoulder width female, male; arm distance female, male\n    for (float& x : v)\n        RED4ext::GetParameter(aFrame, &x);",
+      "float v[4] = {};\n    for (int i = 3; i >= 0; --i)\n        RED4ext::GetParameter(aFrame, &v[i]);", "shoulder width and arm distance as they are read" },
+  }
+  local function wrong(src)
+    local list = {}
+    for _, c in ipairs(CALLS) do
+      local _, n = string.gsub(src.dll, string.gsub(c[1], "%p", "%%%0"), "")
+      if n ~= 1 then list[#list + 1] = c[3] end
+    end
+    return table.concat(list, "; ")
+  end
+  check("the native functions hand the values of the female V on as hers and those of the male V as his", wrong(SRC) == "", wrong(SRC))
+  for _, c in ipairs(CALLS) do
+    check("mutation [" .. c[3] .. " in the wrong order] is caught", wrong(changed("dll", c[1], c[2])) == c[3])
+  end
+end
+
+-- the texts of width, depth and waist name the value of the game's body with the natural proportions on and off, and where the sliders end
+-- without them: the numbers of the DLL (base figure and largest totals)
+do
+  local function wrong(src)
+    local list, base, most = {}, {}, {}
+    base.width, base.depth, base.waist = string.match(src.shape, "constexpr Sliders kBaseFigure{(%-?[%d%.]+)f, (%-?[%d%.]+)f, (%-?[%d%.]+)f,")
+    most.width, most.depth, most.waist = string.match(src.shape,
+      "constexpr Ranges kTotals{{%-?[%d%.]+f, ([%d%.]+)f}, {%-?[%d%.]+f, ([%d%.]+)f}, {%-?[%d%.]+f, ([%d%.]+)f},")
+    local s = boot(nil, src)
+    for _, body in ipairs({ "Female", "Male" }) do
+      for _, row in ipairs({ "width", "depth", "waist" }) do
+        -- the waist slider works on top of width and depth
+        local also = row == "waist" and string.format(" if width and depth are at %g", -tonumber(base.width)) or ""
+        local want = string.format("0 = default, %g = the game's %s%s; with Natural body proportions off, 0 is the game's %s and above %g changes nothing.",
+          -tonumber(base[row]), row, also, row, tonumber(most[row]))
+        if not string.find(s.core.settings.defs["body." .. row .. body].desc, want, 1, true) then list[#list + 1] = row .. body end
+      end
+    end
+    return table.concat(list, "; ")
+  end
+  check("width, depth and waist: the text is right with the natural proportions on and off", wrong(SRC) == "", wrong(SRC))
+  check("mutation [another base figure] is caught", wrong(changed("shape", "kBaseFigure{-6.0f, -6.0f, -8.0f,", "kBaseFigure{-6.0f, -6.0f, -7.0f,")) == "waistFemale; waistMale")
 end
 
 -- one native call per change, nothing while the DLL holds the values, 0 / off with motion off. The first call of a group is sent whatever

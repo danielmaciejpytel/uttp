@@ -400,7 +400,7 @@ bool SetKeepStanceOnDraw(bool aOn);
 // of the locomotion pose; head, arms and barrel keep their direction. Always true.
 bool SetUprightPosture(bool aOn);
 // Natural standing posture (CET mm.naturalStance; mm/StandingPosture.hpp, OverlayFrameInputs::naturalStance; default off): unarmed and with a
-// gun, V stands with a straight pelvis and back and the shoulders set back; feet, gaze and barrel keep their place and direction. Off while the
+// gun, V stands with a straight pelvis and back, straighter knees and the shoulders set back; feet, gaze and barrel keep their place and direction. Off while the
 // game's melee upper body is shown. Always true.
 bool SetNaturalStance(bool aOn);
 // Run pelvis yaw trim (CET mm.pelvisYawTrim; mm/OrientWarp.hpp PelvisTrim): aDeg (+ = left, -10..10, default 0) turns the pelvis of

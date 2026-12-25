@@ -566,9 +566,13 @@ from 0.2.0, the options that were new in 0.2.5 start at their defaults and the r
 was saved as off. New defaults since 0.2.51: V walks by default on the keyboard (hold Shift to run, press it twice and hold to
 sprint), stands with a straight back and the shoulders further back, and holds a gun more upright. On foot in third person V is
 taller (female V about 186.5 cm, male V about 190 cm) and slimmer: the height sliders count from there (-7.5 and -10 give the
-game's height), and the option "Natural body proportions" switches the slimmer figure off. New defaults since 0.2.0: aiming with a scope in third person, instant perspective switches, idle
-animations also with a weapon drawn, and body lean only without a weapon. They are switched once where your saved value is still the
-old default; any other value you chose stays. The shoulder-switch key and controller button are not changed.
+game's height), and the option "Natural body proportions" (General) switches off the slimmer figure, the corrected shoulders of both
+bodies and the bone lengths of the female V's own body (shorter arms). The sliders are on the pages "Body: female V" and
+"Body: male V".
+New defaults since 0.2.0: aiming with a scope in third person, instant perspective switches, idle animations also with a weapon drawn,
+and body lean only without a weapon. They are switched once where your saved value is still the old default; any other value you chose
+stays, except a shoulder width of the female V below 0: it becomes 0, because her shoulders are narrower now (set it again on the page
+"Body: female V"), and "Body lean" or "Head lean" above 1, which becomes 1. The shoulder-switch key and controller button are not changed.
 Logs: red4ext\\logs\\utpp-*.log. The mod always writes a small basic log there; the detailed "Diagnostic logs" are off
 by default (see "How to report a problem" below).
 Shoulder switch: one key that the game itself does not use - L on the keyboard, right stick click held for 0.5 s on a
@@ -580,11 +584,12 @@ the third-person interaction range / interaction descriptor changes).
 
 Animation pack: Mod Settings > Ultimate Third Person > General > Animation pack. "Ultimate Third Person Project" (default) = the
 animations of this mod. "Game Animations" = the animations of the game itself on the third-person body: the camera, the full body,
-the head, the crosshair and the shoulder key stay; the mod's movement, weapon poses, recoil, hand grip, shoulder and lean corrections,
-traversal, the authored reload, the melee clips, the vehicle entry and exit clips and Shooter mode are off, and the options that depend
-on them have no effect. V turns with the camera, as in the game. Arm and shoulder deformations of the game's first-person
-animations can come back with this pack. The change works at once while V stands idle; melee, vehicle and reload animations change at
-the next weapon draw, vehicle entry or reload, and a change waits while V reloads, aims, fights, climbs, drives or is in a scene.
+the head, the crosshair and the shoulder key stay; V has the height and figure of the game; the mod's movement, weapon poses, recoil,
+hand grip, shoulder and lean corrections, traversal, the authored reload, the melee clips, the vehicle entry and exit clips and Shooter
+mode are off, and the options that depend on them have no effect. V turns with the camera, as in the game. Arm and shoulder
+deformations of the game's first-person animations can come back with this pack. The change works at once while V stands
+idle; melee, vehicle and reload animations change at the next weapon draw, vehicle entry or reload, and a change waits while V
+reloads, aims, fights, climbs, drives or is in a scene.
 Your other settings are kept. The archives of the mod stay installed and replace some game resources also with this pack; their UTPP
 entries are inactive then.
 
@@ -611,7 +616,8 @@ Animation data. The motion-matching databases, overlays, traversal and lean tabl
 Some animation, recoil and skin helper data is derived from Cyberpunk 2077 content (CD PROJEKT RED) and only works with a copy of the game.
 Skin helper data: red4ext\\plugins\\UTPP\\skin_helpers holds the data with which the plugin recomputes the muscle and shoulder helper bones
 of the player body (one set per body and one for the woman's own bone lengths, produced by the mod's tools from the game's own deformation data). The plugin uses a set only when it
-is exactly the one built into UTPP.dll. mode.txt in that folder contains APPLY; write OFF into it to switch the recomputation off.
+is exactly the one built into UTPP.dll. mode.txt in that folder contains APPLY; write OFF into it to switch the recomputation off:
+female V then also has the arm lengths and shoulders of earlier versions, and her arm distance slider does nothing.
 Licence: see LICENSE.txt. Third-party code and notices: see THIRD_PARTY_NOTICES.txt.
 Not affiliated with or endorsed by CD PROJEKT RED, Epic Games, Polygon Hive{nvidia_unaffiliated}.
 """
@@ -1588,7 +1594,7 @@ def main():
     ap.add_argument("--data-root", dest="data_roots", action="append", metavar="DIR",
                     help="extra folder searched for pinned data files by content (repeatable; default: <project>\\Data)")
     ap.add_argument("--skin-data-root", default=None, metavar="DIR",
-                    help="folder with body_helper_man and body_helper_woman (default <project>\\Build\\test-data)")
+                    help="folder with %s (default <project>\\Build\\test-data)" % ", ".join(SKIN_SOURCE_DIR.values()))
     ap.add_argument("--stage-dir", default=None, metavar="DIR",
                     help="where the stage is built (default <out>\\stage); must be inside the project, e.g. Build\\stages\\utpp-0.1.0")
     ap.add_argument("--manifest", default=str(DEFAULT_MANIFEST),

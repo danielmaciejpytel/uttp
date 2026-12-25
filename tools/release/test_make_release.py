@@ -7,6 +7,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 spec = importlib.util.spec_from_file_location("make_release", HERE / "make_release.py")
@@ -705,6 +706,36 @@ class ReleaseTexts(unittest.TestCase):
         self.assertIn("(-%g and -%g give the game's height)" % (female, male), r)
         text = (Path(mr.__file__).resolve().parents[2] / "plugin" / "UTPP" / "cet" / "utpp_core" / "init.lua").read_text(encoding="utf-8")
         self.assertRegex(text, r"M\.DEFAULTS_REVISION\s*=\s*\d+")   # the line the check reads
+
+    def test_readme_describes_the_figure_of_v(self):
+        plugin = Path(mr.__file__).resolve().parents[2] / "plugin" / "UTPP"
+        page = (plugin / "scripts" / "utpp_modsettings.reds").read_text(encoding="utf-8")
+        r = " ".join(mr.gen_readme().decode().split())
+        update = r[r.index("New defaults since 0.2.51"):r.index("New defaults since 0.2.0")]
+        for kind, name in (("displayName", "Natural body proportions"), ("category", "Body: female V"), ("category", "Body: male V")):
+            self.assertIn('ModSettings.%s", "%s"' % (kind, name), page)  # the names the player sees
+            self.assertIn('"%s"' % name, update)
+        for s in ("slimmer figure", "shoulders of both bodies", "bone lengths"):
+            self.assertIn(s, update)
+        # the stored values that an update does not keep (utpp_core ownShoulderWidth and the range of the two lean options)
+        core = (plugin / "cet" / "utpp_core" / "init.lua").read_text(encoding="utf-8")
+        self.assertIn("local function ownShoulderWidth(cm) return clamp(cm, 0, 5) end", core)
+        self.assertIn("any other value you chose stays, except a shoulder width of the female V below 0: it becomes 0", r)
+        motion = (plugin / "cet" / "utpp_motion" / "init.lua").read_text(encoding="utf-8")
+        for key, name in (("mm.leanScale", "Body lean"), ("mm.leanHeadScale", "Head lean")):
+            self.assertRegex(motion, r'key = "%s"[^\n]*max = 1[,.]' % key.replace(".", r"\."))
+            self.assertIn('ModSettings.displayName", "%s' % name, page)
+        self.assertIn('and "Body lean" or "Head lean" above 1, which becomes 1.', r)
+        pack = r[r.index('"Game Animations" ='):r.index("V turns with the camera, as in the game")]
+        self.assertIn("V has the height and figure of the game", pack)
+
+    def test_help_names_every_skin_data_folder(self):
+        out = io.StringIO()
+        with mock.patch.object(sys, "argv", ["make_release.py", "--help"]), contextlib.redirect_stdout(out), self.assertRaises(SystemExit):
+            mr.main()
+        words = out.getvalue().replace(",", " ").split()
+        for folder in mr.SKIN_SOURCE_DIR.values():
+            self.assertIn(folder, words)
 
     def test_test_command_module_is_never_shipped(self):
         F = mr.Findings()

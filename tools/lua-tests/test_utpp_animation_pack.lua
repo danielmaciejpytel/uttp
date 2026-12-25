@@ -107,6 +107,8 @@ local function shipped()
   check("desc: what it does, when it works, the deformation warning", def ~= nil and string.find(def.desc, "works at once while V stands idle", 1, true) ~= nil
     and string.find(def.desc, "next weapon draw, vehicle entry or reload", 1, true) ~= nil
     and string.find(def.desc, "deformations", 1, true) ~= nil)
+  check("desc: V has the game's height and figure with the game's animations", def ~= nil and string.find(def.desc, "the game's height and figure", 1, true) ~= nil
+    and string.find(def.desc, "stay", 1, true) == nil, def and def.desc)
   local level, group, rank = core.MenuPlacement("animation.pack")
   check("placement: player level, General, second (rank 20, before Shooter mode)", level == "player" and group == "start" and rank == 20
     and select(3, core.MenuPlacement("bodyturn.shooterMode")) > rank)
