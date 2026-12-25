@@ -5,6 +5,7 @@
 #define main UnusedIntegrationMain
 #include "MotionDriverIntegrationTest.cpp"
 #undef main
+#include "../src/BodyShapeRuntime.hpp"
 #include "../src/mm/BodyScale.hpp"
 #include "../src/mm/GroundFeetRuntime.hpp"
 namespace utpp::motionhost { void SetGroundFeet(bool aOn); }
@@ -202,6 +203,89 @@ int main(int argc, char** argv)
         f.tppActive = false;
         motionhost::Feed(f);
         Check(bs::Applied() == 1.0f, "first person: the game's size");
+    }
+    // body shape and body length (src/BodyShapeRuntime.hpp) step with the height, in the same feeds
+    {
+        namespace sh = utpp::bodyshaperuntime;
+        const auto shape = [&](float aWidth, float aLength) {
+            const mm::bodyshape::Sliders s{aWidth, 0.0f, 0.0f, aLength};
+            sh::SetSliders(body == 0 ? s : mm::bodyshape::Sliders{}, body == 1 ? s : mm::bodyshape::Sliders{});
+        };
+        const Out base = Run(rig, *db, toe, cases[0], body, 10.0f, 0.0f);
+        const float height = bs::Applied();
+        sh::g_usable.store(true);
+        shape(0.0f, 0.0f);
+        const Out still = Run(rig, *db, toe, cases[0], body, 10.0f, 0.0f);
+        Check(still.hash == base.hash && bs::Applied() == height && !sh::Active(), "body shape at 0: the poses and the factor of before");
+        shape(-6.0f, 0.0f);
+        const Out slim = Run(rig, *db, toe, cases[0], body, 10.0f, 0.0f);
+        Check(slim.hash == base.hash && bs::Applied() == height && sh::Active(), "body width: the poses and the factor stay, the stage is on");
+        shape(0.0f, 3.0f);
+        const Out longer = Run(rig, *db, toe, cases[0], body, 10.0f, 0.0f);
+        const auto per = [](const Out& o) { return o.travelM > 0 ? o.slideCm / o.travelM : 1e9; };
+        char d[160];
+        std::snprintf(d, sizeof d, "factor %.4f -> %.4f, slide cm per m %.2f -> %.2f", height, bs::Applied(), per(base), per(longer));
+        std::printf("INFO %s body length %s\n", bodyName.c_str(), d);
+        Check(std::fabs(bs::Applied() - height * 1.03f) < 1e-6f && bs::g_heightOnly.load() == height, "body length is a part of the factor", d);
+        Check(longer.ok && per(longer) <= per(base) + 0.5, "the drawn planted foot holds with the body length", d);
+        motionhost::FeedInput f;
+        f.tppActive = true;
+        f.locoState = mm::integ::kLocoStand;
+        f.haveAir = f.onGround = true;
+        f.dt = kDt;
+        f.psmBlock = mm::integ::kPsmWeaponKnown;
+        // every published state: width x length and the Root factor come from one step
+        double apart = 0;
+        const auto feed = [&](int aFeeds) {
+            for (int i = 0; i < aFeeds; ++i)
+            {
+                motionhost::Feed(f);
+                if (!sh::Active())
+                    continue;
+                sh::State s;
+                sh::g_state.Read(s);
+                apart = std::fmax(apart, std::fabs(double(s.factors.width) * s.factors.length - 1.0));
+                apart = std::fmax(apart, std::fabs(double(s.root) - double(bs::Applied())));
+            }
+        };
+        feed(5);
+        f.psmBlock |= mm::integ::kPsmVehicle;
+        feed(12);
+        const bool onTheWay = sh::Active() && bs::Applied() > 1.0f;
+        feed(20);
+        Check(onTheWay && !sh::Active() && bs::Applied() == 1.0f, "a vehicle leads to the game's shape on the height's way");
+        f.psmBlock &= ~uint32_t(mm::integ::kPsmVehicle);
+        feed(40);
+        Check(sh::Active() && std::fabs(bs::Applied() - height * 1.03f) < 1e-6f, "... and back");
+        f.tppActive = false;
+        feed(1);
+        Check(!sh::Active() && bs::Applied() == 1.0f, "first person: the game's shape at once");
+        f.tppActive = true;
+        feed(3);
+        Check(apart < 1e-6, "length, width and Root factor are of one step in every feed", std::to_string(apart));
+        sh::g_usable.store(false); // a rig that does not fit
+        feed(1);
+        Check(!sh::Active() && bs::Applied() == height, "no usable rig: the height without the length");
+        // at height 0 a mount without another feed still counts as a fresh step until the shape is gone
+        sh::g_usable.store(true);
+        bs::SetHeights(0.0f, 0.0f);
+        shape(-6.0f, 0.0f);
+        feed(60);
+        motionhost::MountEvent(true);
+        const int64_t before = bs::g_stepTicks.load();
+        int stamped = 0;
+        for (int i = 0; i < 120 && sh::Active(); ++i)
+        {
+            Sleep(10);
+            motionhost::Tick();
+            stamped += bs::g_stepTicks.load() != before;
+        }
+        Check(!sh::Active() && stamped > 5, "a mount without another feed: a smooth way at height 0 too", std::to_string(stamped));
+        motionhost::OnDisarmed();
+        Check(!sh::Active(), "a disarm ends the shape");
+        shape(0.0f, 0.0f);
+        sh::g_usable.store(false);
+        bs::SetArmed(true);
     }
     // the ground feet gate while V runs down stairs (about 1 m/s down, on the ground) and in a jump, a fall and a lift
     {

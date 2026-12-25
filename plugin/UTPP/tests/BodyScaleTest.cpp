@@ -68,6 +68,37 @@ static void Centimetres()
     g_applied.store(1.0f);
 }
 
+// The body length on the factor and the weight the body shape fades with.
+static void Length()
+{
+    Check(WithLength(1.0371f, 1.0f) == 1.0371f && WithLength(1.0f, 1.0f) == 1.0f, "no body length: the same factor, bit for bit");
+    Check(std::fabs(WithLength(1.05f, 1.03f) - 1.05f * 1.03f) < 1e-7f, "the body length multiplies the height factor");
+    g_applied.store(1.08f);
+    g_heightOnly.store(1.05f);
+    Check(Applied() == 1.0f && AppliedHeightOnly() == 1.0f, "not armed: neither of them");
+    SetArmed(true);
+    Check(Applied() == 1.08f && AppliedHeightOnly() == 1.05f, "armed: the conversions see both, a pose without the shape only the height");
+    SetArmed(false);
+    g_applied.store(1.0f);
+    g_heightOnly.store(1.0f);
+    Driver d;
+    Check(d.Weight() == 0.0f && !d.Shown(), "nothing shown yet: weight 0");
+    d.Step({true, false, false, 1.0f}, 0.016f);
+    Check(d.Weight() == 1.0f && d.Shown(), "the open view: weight 1, also at height 0");
+    float prev = 1.0f;
+    bool falls = true;
+    for (int i = 0; i < 30; ++i)
+    {
+        d.Step({true, true, false, 1.0f}, 0.016f);
+        falls = falls && d.Weight() <= prev;
+        prev = d.Weight();
+    }
+    Check(falls && prev == 0.0f, "a vehicle: the weight falls to 0");
+    d.Step({true, false, false, 1.0f}, 1.0f);
+    d.Step({false, false, false, 1.0f}, 0.016f);
+    Check(d.Weight() == 0.0f && !d.Shown(), "first person: weight 0 at once");
+}
+
 static void Ways()
 {
     const float size = 1.055f;
@@ -217,6 +248,7 @@ int main()
 {
     RootRecord();
     Centimetres();
+    Length();
     Ways();
     GroundFeet();
     std::printf("body scale: %d failures\n", g_fail);

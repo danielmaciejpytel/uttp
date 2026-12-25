@@ -9,11 +9,13 @@
 // Last, both hooks get an unreadable output descriptor: the pose latch must close and the first-fault record must be published.
 // usage: EarlyPoseFrameTest <woman helper fixture dir>
 #include "../src/BodyHelperRuntime.hpp"
+#include "../src/BodyShapeRuntime.hpp"
 #include "../src/EarlyPoseRuntime.hpp"
 #include "../src/FaultReport.hpp"
 #include "../src/FkHook.hpp"
 #include "../src/PoseHook.hpp"
 #include "../src/State.hpp"
+#include "../src/mm/BodyDeformerTrace.hpp"
 #include "../src/mm/BodyHeightRuntime.hpp"
 #include "../src/mm/CoreWriteRecord.hpp"
 #include "../src/mm/GameIntegration.hpp"
@@ -141,7 +143,8 @@ void* FakeMapping(void* aGraph, void*, void*, unsigned int)
     return nullptr;
 }
 uint64_t g_fkCalls = 0;
-void* FakeFk(void*, void*) { ++g_fkCalls; return nullptr; }
+std::vector<float> g_atFk; // the records as the kinematics receive them
+void* FakeFk(void*, void*) { ++g_fkCalls; g_atFk = g_bones; return nullptr; }
 void RunJob(Job& aJob) { MappingDetour(aJob.graph, aJob.context, aJob.sourceDesc, 0); }
 
 // ---- the motion pose: core bones of the merged rig (not helpers), the fixture pose with the left upper arm turned by 8 degrees
@@ -725,6 +728,148 @@ int main(int argc, char** argv)
         check(shadowcopy::Arm(reinterpret_cast<uint64_t>(g_metaRig), plain.names, plain.parents) == 0 &&
               shadowcopy::Status() == shadowcopy::ArmStatus::NoShadowBones, "shadow: a rig without shadow bones is left alone");
         shadowcopy::Disarm();
+    }
+
+    // ---- body shape and Root factor (BodyShapeRuntime.hpp) through the real hooks: after the helper recompute, before the kinematics
+    {
+        namespace bs = mm::bodyscale;
+        namespace sh = utpp::bodyshaperuntime;
+        const uint64_t rig = reinterpret_cast<uint64_t>(g_metaRig);
+        const int32_t rootBone = FindIn(g_fx, "Root"), chest = FindIn(g_fx, "Spine3"), hand = FindIn(g_fx, "LeftHand"),
+                      buttock = FindIn(g_fx, "l_leg_buttock_mscl_JNT");
+        bs::Driver height;
+        sh::Stepper shape;
+        // one step of the game thread: a height factor and the woman's sliders
+        const auto step = [&](float aSize, const mm::bodyshape::Sliders& aSliders, bool aShown = true) {
+            sh::SetSliders(aSliders, {});
+            height.Reset(); shape.Reset();
+            height.Step({aShown, false, false, aSize}, 0.016f);
+            const float length = shape.Step(height, true, 0, true, 0.016f);
+            bs::g_heightOnly.store(height.Factor()); bs::g_applied.store(bs::WithLength(height.Factor(), length)); bs::g_stepTicks.store(Now());
+        };
+        const auto scale = [](const std::vector<float>& b, int32_t aBone, int aAxis) { return b[size_t(aBone) * 12 + 8 + size_t(aAxis)]; };
+        const auto close = [](float a, float b) { return std::fabs(a - b) < 1e-6f; };
+        for (const er::Owner owner : {er::Owner::Mapping, er::Owner::FK})
+        {
+            const std::string L = owner == er::Owner::Mapping ? "body shape (Mapping): " : "body shape (FK): ";
+            check(Arm(owner, work), L + "armed");
+            check(sh::OnArmed(rig, g_fx.names, g_fx.parents) == mm::bodyshape::RigStatus::Ready, L + "the recorded rig is accepted");
+            bs::SetArmed(true);
+            step(1.f, {});
+            const uint64_t writes = sh::g_written.load();
+            const FrameOut plain = RunFrame({});
+            const std::vector<float> before = g_atFk;
+            check(!sh::Active() && sh::g_written.load() == writes, L + "sliders at 0: the stage never runs");
+            step(1.f, {-5, -4, -6, 0});
+            const FrameOut slim = RunFrame({});
+            const std::vector<float> at = g_atFk;
+            check(sh::g_written.load() == writes + 1 && close(scale(at, chest, 2) * scale(at, FindIn(g_fx, "Hips"), 2) * scale(at, FindIn(g_fx, "Spine"), 2) *
+                      scale(at, FindIn(g_fx, "Spine1"), 2) * scale(at, FindIn(g_fx, "Spine2"), 2), 0.95f), L + "the kinematics receive the width");
+            check(slim.record == plain.record && slim.outcome == plain.outcome, L + "the helper recompute runs before it, with the same writers and outcome");
+            check(scale(at, buttock, 0) != 1.f && std::memcmp(&at[size_t(rootBone) * 12], &before[size_t(rootBone) * 12], 48) == 0,
+                  L + "skin helpers are scaled, Root is not (height 0, length 0)");
+            double pair = 0, toe = 0;
+            for (size_t j = 0; j < g_shadow.main.size(); ++j) pair = std::fmax(pair, RecordDiff(at, g_shadow.shadow[j], at, g_shadow.main[j]));
+            for (int side = 0; side < 2; ++side) toe = std::fmax(toe, ToeDiff(at, g_shadow.heel[side], g_shadow.toe[side], g_shadow.shadowToe[side]));
+            check(pair == 0.0 && toe < 1e-5 && scale(at, FindIn(g_fx, "shadow_Hips"), 2) == scale(at, FindIn(g_fx, "Hips"), 2),
+                  L + "the shadow skeleton has the same body (" + std::to_string(pair) + ", toes " + std::to_string(toe) + ")");
+            // height and length
+            step(1.05f, {0, 0, 0, 3});
+            RunFrame({});
+            check(close(scale(g_atFk, rootBone, 0), 1.05f * 1.03f) && close(scale(g_atFk, FindIn(g_fx, "Hips"), 2) * 1.03f, 1.f) && close(scale(g_atFk, FindIn(g_fx, "Hips"), 1) * 1.03f, 1.f) &&
+                      scale(g_atFk, FindIn(g_fx, "Hips"), 0) == 1.f, L + "body length: Root and the width change together");
+            check(scale(g_bones, rootBone, 0) == before[size_t(rootBone) * 12 + 8], L + "Root is taken back after the kinematics");
+            // the shape is refused for this pose: no length either
+            sh::OnArmed(rig + 8, g_fx.names, g_fx.parents);
+            const uint64_t refused = sh::g_refused.load();
+            RunFrame({});
+            check(close(scale(g_atFk, rootBone, 0), 1.05f) && scale(g_atFk, FindIn(g_fx, "Hips"), 2) == 1.f && sh::g_refused.load() == refused + 1,
+                  L + "a pose of another rig: only the height, counted as refused");
+            sh::OnArmed(rig, g_fx.names, g_fx.parents);
+            // no fresh step and no third-person permission: nothing
+            step(1.05f, {-5, 0, 0, 3});
+            bs::g_stepTicks.store(Now() - 2 * Hz());
+            { FrameSpec f; f.firstPerson = true; f.weight = 0.f; RunFrame(f); }
+            check(scale(g_atFk, rootBone, 0) == 1.f && scale(g_atFk, chest, 2) == 1.f && scale(g_atFk, FindIn(g_fx, "Hips"), 2) == 1.f,
+                  L + "a stopped feed in first person: neither height nor shape");
+            // sliders back at 0: the frame of before, byte for byte
+            step(1.f, {});
+            RunFrame({});
+            check(std::memcmp(g_atFk.data(), before.data(), before.size() * 4) == 0, L + "back at 0 every byte is the same");
+        }
+        // cost of the whole stage (state and table read, the shape, the second shadow copy); printed only
+        {
+            step(1.f, {-5, 4, -6, 2});
+            std::vector<double> us;
+            for (int i = 0; i < 20000; ++i)
+            {
+                std::copy(g_fx.bones.begin(), g_fx.bones.end(), g_bones.begin());
+                float root = 1.f;
+                const int64_t t0 = Now();
+                sh::Draw(g_desc, g_metaRig, t0, root);
+                us.push_back(double(Now() - t0) * 1e6 / double(Hz()));
+            }
+            std::sort(us.begin(), us.end());
+            std::printf("body shape: whole stage p50 %.2f us, p99 %.2f us, max %.2f us\n", us[us.size() / 2], us[us.size() * 99 / 100], us.back());
+        }
+        // a running recording gets one more row: the records after the stage
+        {
+            auto& capture = mm::bodytrace::g_postHelperCapture;
+            mm::bodytrace::Map map;
+            for (auto& i : map.index) i = -1;
+            map.rig = rig; map.rigCount = uint32_t(g_fx.names.size());
+            map.index[0] = FindIn(g_fx, "Hips"); map.index[1] = hand;
+            check(Arm(er::Owner::Mapping, work) && capture.Arm(map), "recording: armed");
+            sh::OnArmed(rig, g_fx.names, g_fx.parents);
+            bs::SetArmed(true);
+            step(1.f, {});
+            RunFrame({});
+            mm::bodytrace::PostHelperFrame a, b;
+            check(capture.Pop(a) && !capture.Pop(b), "recording: one row per frame while the sliders are at 0");
+            step(1.f, {-5, 0, 0, 0});
+            RunFrame({});
+            const bool two = capture.Pop(a) && capture.Pop(b);
+            check(two && a.local[0][10] == 1.f && close(b.local[0][10], 0.95f) && b.ticks > a.ticks && b.receiptCycle == a.receiptCycle &&
+                      b.receiptGeneration == a.receiptGeneration, "recording: the second row holds the scale the kinematics receive");
+            capture.Cancel();
+        }
+        // an exception in the stage: only the stage goes off
+        {
+            namespace fr = utpp::faultreport;
+            check(Arm(er::Owner::FK, work), "stage fault: armed");
+            sh::OnArmed(rig, g_fx.names, g_fx.parents);
+            bs::SetArmed(true);
+            step(1.f, {-5, 0, 0, 3});
+            const size_t bytes = g_fx.bones.size() * 4;
+            auto* page = static_cast<float*>(VirtualAlloc(nullptr, bytes, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE));
+            std::memcpy(page, g_fx.bones.data(), bytes);
+            DWORD old = 0;
+            VirtualProtect(page, bytes, PAGE_READONLY, &old);
+            alignas(16) uint8_t desc[0x40];
+            std::memcpy(desc, g_desc, sizeof desc);
+            Put<float*>(desc, 0x00, page);
+            g_hot.mmActive.store(false);
+            g_mmPose.Publish(MotionPose(0.f, Now()));
+            FkDetour(desc, g_metaRig);
+            check(sh::Failed() && !sh::Active() && !sh::g_usable.load() && !g_hot.fault.load() && bs::g_armed.load(),
+                  "stage fault: the stage is off, the pose stages and the height go on");
+            check(std::memcmp(page, g_fx.bones.data(), bytes) == 0, "stage fault: no length on Root without the shape");
+            std::string line;
+            fr::PrintPending([&](const char* s) { line = s; }, fr::g_bodyShapeSlot, "the body shape stage is");
+            check(line.find("the body shape stage is off for this session") != std::string::npos && line.find("(body shape)") != std::string::npos &&
+                      fr::g_slot.state.load() == fr::kEmpty, "stage fault: reported in its own line (" + line + ")");
+            check(sh::OnArmed(rig, g_fx.names, g_fx.parents) == mm::bodyshape::RigStatus::Ready && !sh::g_usable.load(), "stage fault: a new rig does not switch it on again");
+            step(1.05f, {-5, 0, 0, 3});
+            check(!sh::Active() && bs::Applied() == 1.05f, "stage fault: the next step takes the length back");
+            const FrameOut next = RunFrame({});
+            check(next.mmApplied == 1 && close(scale(g_atFk, rootBone, 0), 1.05f), "stage fault: the next frame has the motion pose and the height");
+            VirtualFree(page, 0, MEM_RELEASE);
+        }
+        sh::SetSliders({}, {});
+        sh::OnDisarmed();
+        bs::SetArmed(false);
+        bs::g_heightOnly.store(1.f); bs::g_applied.store(1.f); bs::g_stepTicks.store(0);
+        g_hot.armed.store(false);
     }
 
     // ---- an unreadable output descriptor through both hooks (LAST: the fault latch and the process-wide fault record stay used):

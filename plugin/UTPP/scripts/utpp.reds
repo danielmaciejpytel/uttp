@@ -32,6 +32,10 @@ public native func UTPPSetRigLengthGuard(on: Bool) -> Bool
 // Body height of the third-person V in centimetres against the game's height, -10 .. 10 (CET settings body.heightFemale /
 // body.heightMale; 0 = the game's height, the default). Returns false for a broken value.
 public native func UTPPSetBodyHeight(femaleCm: Float, maleCm: Float) -> Bool
+// Body shape of the third-person V in per cent of her or his own shape (F = female, M = male; 0 = the game's shape, the default): width and
+// depth of the body -6 .. 6, waist -8 .. 6, body length -3 .. 3 (taller or shorter without getting wider). Values outside are limited; feet,
+// hands and head keep their place and size. Returns false for a broken value (nothing changes then).
+public native func UTPPSetBodyGirth(widthF: Float, depthF: Float, waistF: Float, lengthF: Float, widthM: Float, depthM: Float, waistM: Float, lengthM: Float) -> Bool
 // The factor V's body is drawn with in this frame; 1 = the game's size (in vehicles, in first person and while a ragdoll runs).
 public native func UTPPBodyScale() -> Float
 // Load pose: after a save load V shows a standing idle until the first locomotion update (instead of the game's empty third-person

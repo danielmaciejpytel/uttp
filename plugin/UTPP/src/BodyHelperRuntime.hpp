@@ -66,6 +66,11 @@ bool PrepareArm(uint64_t rig,std::span<const int16_t> parents,
 // which layers wrote core bones in this call; the outcome is counted for each of them (Coverage).
 bool Evaluate(uint8_t* desc,uint8_t* bones,uint32_t count,uint64_t rig,
               const mm::mappingcycle::Receipt& receipt,int64_t now) noexcept;
+// One more row of a running recording of the recomputed pose (BodyDeformerTrace.hpp PostHelperCapture): the records after the body shape stage
+// wrote them, which is what the kinematics receive. Same thread and call as the Evaluate that recomputed the helpers; the row carries the
+// receipt of that recompute and a later time, so a reader that takes the row nearest to the frame still finds the first one. Nothing
+// without a recording.
+void NoteAfterShape(const uint8_t* desc,const uint8_t* bones,uint32_t count,uint64_t rig,int64_t now) noexcept;
 // A player FK call that did not reach Evaluate (aRecord = its core write record). No-op while the helpers are disabled.
 void NoteNotEvaluated(uint32_t aRecord) noexcept;
 // Bone lengths of the drawn female body. Evaluate reads the share of her mesh lengths from the records themselves (forearms and hands,

@@ -43,6 +43,7 @@
 #include "mm/BodyDeformerTrace.hpp"
 #include "mm/CoreWriteRecord.hpp"
 #include "BodyHelperRuntime.hpp"
+#include "BodyShapeRuntime.hpp"
 #include "mm/NativeReloadContactsRuntime.hpp"
 #include "mm/ReloadTraceRing.hpp"
 #include "mm/BodyScale.hpp"
@@ -773,16 +774,26 @@ __declspec(noinline) void ApplyGuarded(uint8_t* aDesc, void* aRig, int64_t aNow)
         faultreport::Finish(); // outside the handler block: a stack overflow gets its guard page back
 }
 
-// The factor of this frame (stepped by the locomotion feed) on the Root of every pose of the player. Without a fresh feed (a scene, a
-// workspot) the camera's third-person permission decides alone, so a first-person body never keeps the factor.
-void BeginBodyScale(uint8_t* aDesc, int64_t aNow, mm::bodyscale::RootWrite& aWrite)
+// Without a fresh feed (a scene, a workspot) the camera's third-person permission decides alone, so a first-person body never keeps the
+// height factor or the body shape.
+bool BodyScaleAllowed(int64_t aNow)
 {
     namespace bs = mm::bodyscale;
-    const float scale = bs::Applied();
+    const double age = double(aNow - bs::g_stepTicks.load(std::memory_order_relaxed)) / double(util::QpcFrequency());
+    return !(age > bs::kStaleSeconds) || g_hot.perspectiveWrite.Allows(aNow, g_hot.perspectiveWriteMaxAge.load(std::memory_order_relaxed));
+}
+
+// The factor of this frame (stepped by the locomotion feed) on the Root of every pose of the player. The body length is in it only when the
+// shape stage wrote this pose: it divides the width by the same number.
+void BeginBodyScale(uint8_t* aDesc, void* aRig, int64_t aNow, mm::bodyscale::RootWrite& aWrite)
+{
+    namespace bs = mm::bodyscale;
+    float scale = bs::AppliedHeightOnly();
+    if (bodyshaperuntime::Active() && bs::g_armed.load(std::memory_order_acquire) && BodyScaleAllowed(aNow))
+        bodyshaperuntime::Draw(aDesc, aRig, aNow, scale);
     if (scale == 1.0f || *reinterpret_cast<const uint32_t*>(aDesc + kDescCountOff) == 0)
         return;
-    const double age = double(aNow - bs::g_stepTicks.load(std::memory_order_relaxed)) / double(util::QpcFrequency());
-    if (age > bs::kStaleSeconds && !g_hot.perspectiveWrite.Allows(aNow, g_hot.perspectiveWriteMaxAge.load(std::memory_order_relaxed)))
+    if (!BodyScaleAllowed(aNow))
         return;
     const bool written = aWrite.Begin(*reinterpret_cast<float**>(aDesc + kDescBonesOff), scale);
     (written ? bs::g_written : bs::g_refused).fetch_add(1, std::memory_order_relaxed);
@@ -824,10 +835,11 @@ void* FkDetour(void* aDesc, void* aRig)
     float rdPre[4] = {};
     if (rdOn)
         RdFkPre(static_cast<const uint8_t*>(aDesc), rdPre);
-    // Body scale: last write before the kinematics, taken back right after them (mm/BodyScale.hpp).
+    // Body shape and body scale: the last writes before the kinematics. The Root factor is taken back right after them (mm/BodyScale.hpp);
+    // the shape needs no way back, the kinematics replace the local records of all other bones with the model pose.
     mm::bodyscale::RootWrite bodyScale;
     if (aDesc && (mm::corewrite::Current() & mm::corewrite::kPlayerCall))
-        BeginBodyScale(static_cast<uint8_t*>(aDesc), t0.QuadPart, bodyScale);
+        BeginBodyScale(static_cast<uint8_t*>(aDesc), aRig, t0.QuadPart, bodyScale);
     void* result = g_originalFK(aDesc, aRig);
     bodyScale.End();
     // FK of a descriptor ends its merge evaluation: the keep store must not outlive it (RdKeep.hpp). Deliberately outside

@@ -15,6 +15,9 @@
 //   - the planar root offset of a vehicle mount (VehicleTransition.hpp); the camera pivot height (utpp_camera).
 // The raw feed, game speeds and thresholds, absolute positions and everything sent to the game stay in game units.
 //
+// Body length (mm/BodyShape.hpp, per cent): taller or shorter without getting wider. It is one more part of this factor (WithLength), and the
+// body shape stage divides the width and the depth of the body by the same number in the same frame. 0 % leaves the height factor as it is.
+//
 // The game's size (factor 1) is used in vehicles and while the engine or the get-up owns the body (faded), in first person (at once, the
 // body is not seen) and while the body is unknown. Factor 1 (the default) = no write at all.
 #pragma once
@@ -62,6 +65,7 @@ public:
         if (!aIn.shown)
         {
             m_shown = false;
+            m_weight = 0.0f;
             return m_factor = 1.0f;
         }
         const float dt = std::isfinite(aDt) ? std::clamp(aDt, 0.0f, kMaxStep) : 0.0f;
@@ -78,10 +82,13 @@ public:
             m_share = std::clamp(m_share + (aIn.rest ? -step : step), 0.0f, 1.0f);
         }
         const float w = m_share * m_share * (3.0f - 2.0f * m_share);
+        m_weight = w;
         m_factor = w <= 0.0f ? 1.0f : w >= 1.0f ? m_size : 1.0f + (m_size - 1.0f) * w;
         return m_factor;
     }
     float Factor() const { return m_factor; }
+    float Weight() const { return m_weight; } // 0 = the game's body, 1 = V's own (eased): the body shape fades with it
+    bool Shown() const { return m_shown; }
     bool Settled() const { return m_factor == 1.0f && (!m_shown || m_share <= 0.0f || m_size == 1.0f); }
 
 private:
@@ -89,12 +96,17 @@ private:
     float m_share = 1.0f;  // 0 = the game's size, 1 = V's own
     float m_size = 1.0f;   // rate-limited setting
     float m_factor = 1.0f;
+    float m_weight = 0.0f;
 };
+
+// Height factor with the body length on it; 1 does no arithmetic.
+inline float WithLength(float aFactor, float aLength) noexcept { return aLength == 1.0f ? aFactor : aFactor * aLength; }
 
 // Settings (cm, 0 female / 1 male) and the published state.
 inline std::atomic<float> g_cm[2] = {0.0f, 0.0f};
 inline std::atomic<bool> g_armed{false};    // the kinematics hook draws the player (arm / disarm)
-inline std::atomic<float> g_applied{1.0f};
+inline std::atomic<float> g_applied{1.0f};   // height and body length
+inline std::atomic<float> g_heightOnly{1.0f}; // the same step without the body length: for a pose the shape stage did not write
 inline std::atomic<int64_t> g_stepTicks{0}; // clock of the last step
 inline std::atomic<uint64_t> g_written{0}, g_refused{0}; // Root writes since the last setting call
 
@@ -114,6 +126,10 @@ inline float SizeOf(int32_t aBody)
 inline float Applied() noexcept
 {
     return g_armed.load(std::memory_order_acquire) ? g_applied.load(std::memory_order_relaxed) : 1.0f;
+}
+inline float AppliedHeightOnly() noexcept
+{
+    return g_armed.load(std::memory_order_acquire) ? g_heightOnly.load(std::memory_order_relaxed) : 1.0f;
 }
 inline void SetArmed(bool aArmed) noexcept { g_armed.store(aArmed, std::memory_order_release); }
 

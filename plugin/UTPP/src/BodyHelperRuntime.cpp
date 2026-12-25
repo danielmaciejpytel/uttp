@@ -122,6 +122,9 @@ void NoteCommitted(const Slot* slot,int64_t now) noexcept
 }
 thread_local mm::bodyhelpercandidate::Scratch g_scratch;
 thread_local mm::helperpatch::Patch g_patch;
+// Receipt of the last recorded recompute of this thread, for the row after the body shape stage (NoteAfterShape).
+struct Recorded { uint64_t desc=0,generation=0,cycle=0;int64_t started=0,last=0,now=0; };
+thread_local Recorded g_recorded;
 
 // Weight-0 writer recompute (mm/BodyHelperAdmission.hpp Route, mm/BodyHelperCarry.hpp). One state for the player: its FK calls run one
 // after another (on changing worker threads), so a try-lock is enough; a call that finds it busy writes nothing on a weight-0 writer's
@@ -650,12 +653,23 @@ bool Evaluate(uint8_t* desc,uint8_t* bones,uint32_t count,uint64_t rig,
         // This is the first point where the local records include the applied
         // helper correction. Keep it separate from FkHook's earlier MM/Aim pair.
         if(mm::bodytrace::g_postHelperCapture.Active())
+        {
             mm::bodytrace::g_postHelperCapture.Capture(bones,count,rig,
                 reinterpret_cast<uint64_t>(desc),now,GetCurrentThreadId(),receipt.generation,
                 receipt.cycle,receipt.startedTicks,receipt.lastTicks);
+            g_recorded={reinterpret_cast<uint64_t>(desc),receipt.generation,receipt.cycle,receipt.startedTicks,receipt.lastTicks,now};
+        }
     }
     else Tally(record,Outcome::ProposedOnly);
     return true;
+}
+
+void NoteAfterShape(const uint8_t* desc,const uint8_t* bones,uint32_t count,uint64_t rig,int64_t now) noexcept
+{
+    if(!mm::bodytrace::g_postHelperCapture.Active()||g_recorded.now!=now||g_recorded.desc!=reinterpret_cast<uint64_t>(desc))return;
+    LARGE_INTEGER clock{};QueryPerformanceCounter(&clock);
+    mm::bodytrace::g_postHelperCapture.Capture(bones,count,rig,g_recorded.desc,clock.QuadPart>now?clock.QuadPart:now+1,GetCurrentThreadId(),
+        g_recorded.generation,g_recorded.cycle,g_recorded.started,g_recorded.last);
 }
 
 MeshLengths QueryMeshLengths(const mm::integ::PoseSnapshot& pose,int64_t now) noexcept

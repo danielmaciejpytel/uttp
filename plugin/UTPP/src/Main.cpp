@@ -35,6 +35,7 @@
 #include "EarlyPoseRuntime.hpp"
 #include "FkHook.hpp"
 #include "FaultReport.hpp"
+#include "BodyShapeRuntime.hpp"
 #include "MotionHost.hpp"
 #include "MotionDriver.hpp" // UTPP-MOTION SEAM
 #include "PoseHook.hpp"
@@ -696,6 +697,7 @@ void DisarmLocked()
     utpp::meleebase::OnDisarmed(); // melee chest base correction (2026-11-13)
     utpp::meleepose::OnDisarmed(); // melee full pose
     utpp::headlook::OnDisarmed(); // head look layer
+    utpp::bodyshaperuntime::OnDisarmed(); // body shape: no bones to write
     utpp::mm::riglength::rt::OnDisarmed(); // rig length guard: forgets the rig and its learned lengths
 }
 
@@ -794,6 +796,17 @@ int32_t ArmLocked(bool aLogAlways)
         utpp::mm::vaulttorso::rt::OnArmed(info.metaRig, hashes, parents); // vault torso limiter: Hips, Spine..Spine3 (fail closed)
         utpp::mm::vaultshoulder::rt::OnArmed(info.metaRig, hashes, parents); // vault shoulder limiter: Spine3, shoulders, upper arms (fail closed)
         utpp::mm::riglength::rt::OnArmed(info.metaRig, hashes); // rig length guard: rigid bones by name (fail closed), lengths learned again
+        // body shape: the body's bones, the skin helpers and everything that must keep its size, by name (fail closed)
+        {
+            const bool shapeReady = utpp::bodyshaperuntime::OnArmed(reinterpret_cast<uint64_t>(info.metaRig), hashes, parents) ==
+                                    utpp::mm::bodyshape::RigStatus::Ready;
+            char shape[160];
+            utpp::bodyshaperuntime::Describe(shape, sizeof(shape));
+            if (shapeReady)
+                LogInfo("UTPP body shape arm: %s", shape);
+            else
+                LogWarn("UTPP body shape arm: %s - body width, depth, waist and length have no effect on this rig", shape);
+        }
         g_hot.armed.store(true, std::memory_order_release);
         utpp::mm::bodyscale::SetArmed(!g_hot.fault.load(std::memory_order_acquire));
         // load pose re-arm keep (the rig only grew, the published pose continues on the new map): the camera's third-person permission of
@@ -1015,6 +1028,7 @@ void LogHelperCoverageIfDue()
 void LogPendingFault()
 {
     faultreport::PrintPending([](const char* aLine) { LogError("%s", aLine); });
+    faultreport::PrintPending([](const char* aLine) { LogError("%s", aLine); }, faultreport::g_bodyShapeSlot, "the body shape stage is");
 }
 
 // RED4ext Running-state update: at most once per second, re-arm if not armed or the player changed.
@@ -2634,6 +2648,26 @@ void Native_SetBodyHeight(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, b
     LogInfo("UTPPSetBodyHeight(%.1f, %.1f) -> %d; before: factor %.4f, Root writes %llu, refused %llu", female, male, ok ? 1 : 0, bs::Applied(),
             static_cast<unsigned long long>(bs::g_written.exchange(0, std::memory_order_relaxed)),
             static_cast<unsigned long long>(bs::g_refused.exchange(0, std::memory_order_relaxed)));
+    if (aOut)
+        *aOut = ok;
+}
+
+// ---- body shape of the third-person player (BodyShapeRuntime.hpp): per cent of V's own shape, 0 = the game's shape (default)
+void Native_SetBodyGirth(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, bool* aOut, int64_t)
+{
+    float v[8] = {}; // width, depth, waist, length: female, then male
+    for (float& x : v)
+        RED4ext::GetParameter(aFrame, &x);
+    aFrame->code++;
+    namespace sh = utpp::bodyshaperuntime;
+    const bool ok = sh::SetSliders({v[0], v[1], v[2], v[3]}, {v[4], v[5], v[6], v[7]});
+    char rig[160];
+    sh::Describe(rig, sizeof(rig));
+    LogInfo("UTPPSetBodyGirth(female width %.1f depth %.1f waist %.1f length %.1f, male width %.1f depth %.1f waist %.1f length %.1f) -> %d; "
+            "%s; before: active %d, poses %llu, refused %llu",
+            v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], ok ? 1 : 0, rig, sh::Active() ? 1 : 0,
+            static_cast<unsigned long long>(sh::g_written.exchange(0, std::memory_order_relaxed)),
+            static_cast<unsigned long long>(sh::g_refused.exchange(0, std::memory_order_relaxed)));
     if (aOut)
         *aOut = ok;
 }
@@ -4461,7 +4495,7 @@ void PostRegisterTypes()
         hz->SetReturnType("Bool");
         rtti->RegisterFunction(hz);
     }
-    // body height
+    // body height and body shape
     {
         auto* bh = utpp::sdk::CreateGlobal("UTPPSetBodyHeight", "UTPPSetBodyHeight", &Native_SetBodyHeight);
         bh->flags = flags;
@@ -4469,6 +4503,12 @@ void PostRegisterTypes()
         bh->AddParam("Float", "maleCm");
         bh->SetReturnType("Bool");
         rtti->RegisterFunction(bh);
+        auto* bg = utpp::sdk::CreateGlobal("UTPPSetBodyGirth", "UTPPSetBodyGirth", &Native_SetBodyGirth);
+        bg->flags = flags;
+        for (const char* p : {"widthF", "depthF", "waistF", "lengthF", "widthM", "depthM", "waistM", "lengthM"})
+            bg->AddParam("Float", p);
+        bg->SetReturnType("Bool");
+        rtti->RegisterFunction(bg);
         auto* bsc = utpp::sdk::CreateGlobal("UTPPBodyScale", "UTPPBodyScale", &Native_BodyScale);
         bsc->flags = flags;
         bsc->SetReturnType("Float");

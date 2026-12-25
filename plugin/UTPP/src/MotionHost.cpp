@@ -41,6 +41,7 @@
 #include "mm/ChestAlign.hpp"
 #include "mm/FeedDump.hpp"
 #include "mm/BodyScale.hpp"
+#include "BodyShapeRuntime.hpp"
 #include "mm/FootLocker.hpp"
 #include "mm/GameIntegration.hpp"
 #include "mm/HostBodyLengths.hpp"
@@ -695,13 +696,16 @@ bool g_mountMuted = false;        // last feed: muted by the vehicle bit
 uint64_t g_mountCuts = 0, g_mountEventCuts = 0;
 bodyscale::Driver g_bodyScale;    // body height (mm/BodyScale.hpp): stepped once per feed, published for the hooks and the camera
 bodyscale::Inputs g_bodyScaleIn;  // ... with the state of the last feed
+bodyshaperuntime::Stepper g_bodyShape;   // body width, depth, waist and length (BodyShapeRuntime.hpp): stepped with it
 float g_bodyScaleNow = 1.0f;      // the factor of this feed
 void BodyScaleResetLocked()
 {
     g_bodyScale.Reset();
     g_bodyScaleIn = {};
     g_bodyScaleNow = 1.0f;
+    g_bodyShape.Reset();
     bodyscale::g_applied.store(1.0f, std::memory_order_relaxed);
+    bodyscale::g_heightOnly.store(1.0f, std::memory_order_relaxed);
     bodyscale::g_stepTicks.store(0, std::memory_order_relaxed);
 }
 float g_mountEventLeft = 0.0f;    // s the MountingEvent keeps MM muted until the PSM vehicle bit arrives (max kMountEventHold)
@@ -4171,12 +4175,15 @@ void PlatformLogLocked(const FeedInput& aRawIn, bool aConditioned)
 }
 
 // Body height (mm/BodyScale.hpp): the factor of this frame, from the state this feed reports. Vehicles (from the mount event on), a ragdoll
-// and the get-up show V at the game's size.
+// and the get-up show V at the game's size. The body shape goes the same ways; its length is a part of the factor.
 void BodyScalePublishLocked(float aDt, bool aStamp = true)
 {
+    const bool wasShown = g_bodyScale.Shown();
     g_bodyScaleIn.size = g_enabled ? bodyscale::SizeOf(integ::KnownBody()) : 1.0f; // the game's own animations: the game's size
     g_bodyScale.Step(g_bodyScaleIn, aDt);
-    bodyscale::g_applied.store(g_bodyScale.Factor(), std::memory_order_relaxed);
+    const float length = g_bodyShape.Step(g_bodyScale, !wasShown || !g_bodyScale.Shown(), integ::KnownBody(), g_enabled, aDt);
+    bodyscale::g_heightOnly.store(g_bodyScale.Factor(), std::memory_order_relaxed);
+    bodyscale::g_applied.store(bodyscale::WithLength(g_bodyScale.Factor(), length), std::memory_order_relaxed);
     if (aStamp)
         bodyscale::g_stepTicks.store(Qpc(), std::memory_order_relaxed);
     g_bodyScaleNow = bodyscale::Applied(); // 1 while the kinematics hook is not armed
@@ -4199,7 +4206,7 @@ void BodyScaleStaleLocked(int64_t aNow, float aDt)
     if (!g_bodyScaleIn.shown && maxAge > 0 && g_hot.perspectiveWrite.Allows(aNow, maxAge) && integ::KnownBody() >= 0 &&
         (g_realFeedsSinceArm > 0 || g_bootAllowMode != 0)) // a save loaded inside a vehicle: the game's size
         g_bodyScaleIn.shown = true;
-    BodyScalePublishLocked(aDt, g_bodyScaleIn.rest && g_bodyScale.Factor() != 1.0f);
+    BodyScalePublishLocked(aDt, g_bodyScaleIn.rest && (g_bodyScale.Factor() != 1.0f || !g_bodyShape.Neutral()));
 }
 
 void Feed(const FeedInput& aRawIn)

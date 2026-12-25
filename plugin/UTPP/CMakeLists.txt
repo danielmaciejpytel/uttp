@@ -690,6 +690,7 @@ endforeach()
 utpp_test_exe(utpp_body_helper_candidate_test tests/BodyHelperCandidateTest.cpp src/mm/BodyHelperCandidate.hpp)
 add_test(NAME utpp_body_helper_candidate_test COMMAND utpp_body_helper_candidate_test)
 
+target_sources(UTPP PRIVATE src/BodyShapeRuntime.cpp src/BodyShapeRuntime.hpp src/mm/BodyShape.hpp src/mm/BodyShapeHelpers.hpp)
 target_sources(UTPP PRIVATE src/BodyHelperRuntime.cpp src/BodyHelperRuntime.hpp src/mm/BodyHelperAdmission.hpp src/mm/BodyHelperBlend.hpp)
 
 utpp_test_exe(utpp_body_helper_commit_test tests/BodyHelperCommitTest.cpp src/mm/BodyHelperCommit.hpp)

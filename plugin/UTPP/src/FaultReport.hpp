@@ -53,13 +53,14 @@ enum class Layer : uint32_t
     ReloadTrace,
     ShadowCopy,
     TestRotation,
+    BodyShape,
     Count
 };
 inline constexpr const char* kLayerNames[] = {
     "entry", "identify", "body trace", "zero-weight window", "neck guard", "slide mirror", "rig length", "vault torso",
     "vault shoulder", "vehicle transition", "pose gate (FK)", "body height", "early evaluate", "pose gate", "reload prepare",
     "melee guard", "blend", "melee pose", "aim offset", "melee base", "melee aim", "head look", "gun bash", "reload contacts",
-    "reload trace", "shadow copy", "test rotation"};
+    "reload trace", "shadow copy", "test rotation", "body shape"};
 static_assert(sizeof(kLayerNames) / sizeof(kLayerNames[0]) == static_cast<size_t>(Layer::Count));
 
 struct Snapshot
@@ -86,6 +87,7 @@ struct Slot
 };
 
 inline Slot g_slot;
+inline Slot g_bodyShapeSlot; // the body shape stage fails on its own: everything else goes on
 inline thread_local Layer t_layer = Layer::Entry;
 inline thread_local uint32_t t_code = 0;
 inline thread_local Slot* t_claimed = nullptr;
@@ -179,7 +181,8 @@ inline Module ResolveModule(uint64_t aAddress)
     return out;
 }
 
-inline void Format(const Snapshot& aFault, const Module& aModule, char* aOut, size_t aSize)
+// aOff: what the exception switched off.
+inline void Format(const Snapshot& aFault, const Module& aModule, char* aOut, size_t aSize, const char* aOff = "pose stages are")
 {
     char where[192];
     if (aModule.base && aFault.address >= aModule.base)
@@ -208,22 +211,22 @@ inline void Format(const Snapshot& aFault, const Module& aModule, char* aOut, si
         }
     const size_t layer = static_cast<size_t>(aFault.layer);
     std::snprintf(aOut, aSize,
-                  "UTPP fault: pose stages are off for this session after exception 0x%08X%s at %s; stage=%s layer=%u (%s) "
+                  "UTPP fault: %s off for this session after exception 0x%08X%s at %s; stage=%s layer=%u (%s) "
                   "writers=%s further=%u%s",
-                  aFault.code, access, where, aFault.stage == Stage::FK ? "FK" : "mapping", static_cast<unsigned>(layer),
+                  aOff, aFault.code, access, where, aFault.stage == Stage::FK ? "FK" : "mapping", static_cast<unsigned>(layer),
                   layer < static_cast<size_t>(Layer::Count) ? kLayerNames[layer] : "?", used ? writers : "none", aFault.further,
                   overflow);
 }
 
 // Game thread: one relaxed-cost check while nothing is pending; passes the line to aSink once per published record.
 template<typename Sink>
-bool PrintPending(Sink&& aSink, Slot& aSlot = g_slot)
+bool PrintPending(Sink&& aSink, Slot& aSlot = g_slot, const char* aOff = "pose stages are")
 {
     Snapshot fault;
     if (!Take(fault, aSlot))
         return false;
     char line[640];
-    Format(fault, ResolveModule(fault.address), line, sizeof(line));
+    Format(fault, ResolveModule(fault.address), line, sizeof(line), aOff);
     aSink(static_cast<const char*>(line));
     return true;
 }
