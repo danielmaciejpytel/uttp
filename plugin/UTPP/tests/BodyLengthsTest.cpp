@@ -166,7 +166,7 @@ void SetLength(Pose& p, int aBone, double aLength)
 struct Placed
 {
     V joint[2], elbow[2], hand[2], neck, barrel;
-    Q handRot[2], chest;
+    Q foreRot[2], handRot[2], chest;
     double Joints() const { return Len(joint[0] - joint[1]); }
 };
 Placed Place(const Pose& p, const bl::Bones& b)
@@ -185,7 +185,7 @@ Placed Place(const Pose& p, const bl::Bones& b)
         Q r = q;
         down(b.root[s], a, r);
         down(b.arm[s], a, r), o.joint[s] = a;
-        down(b.fore[s], a, r), o.elbow[s] = a;
+        down(b.fore[s], a, r), o.elbow[s] = a, o.foreRot[s] = r;
         down(b.hand[s], a, r), o.hand[s] = a, o.handRot[s] = r;
         if (s == 1)
             o.barrel = Turn(Mul(r, RotOf(R(p, b.weaponRight))), {0, 1, 0});
@@ -527,6 +527,32 @@ void TestSlider(const Rig& aRig)
     Check(std::fabs(sum / n - 1) < 0.12, std::string(who) + ": over the recorded poses", Text("%.3f cm for a centimetre, farthest %.2f cm at the ends", sum / n, asked.value));
 }
 
+// Twist of a hand against its forearm along the forearm, degrees.
+double Twist(const Placed& aP, int aSide)
+{
+    const Q& f = aP.foreRot[aSide];
+    const Q back{-f.x, -f.y, -f.z, f.w}, h = Mul(back, aP.handRot[aSide]);
+    const V fore = Turn(back, aP.hand[aSide] - aP.elbow[aSide]);
+    return 2 * std::atan2(std::fabs(Dot({h.x, h.y, h.z}, fore)) / Len(fore), std::fabs(1.0 * h.w)) * 57.29577951308232;
+}
+void TurnWrist(Pose& p, const bl::Bones& b, int aSide, double aDegrees)
+{
+    const Placed a = Place(p, b);
+    const Q& h = a.handRot[aSide];
+    TurnBone(p, b.hand[aSide], Turn({-h.x, -h.y, -h.z, h.w}, a.hand[aSide] - a.elbow[aSide]), aDegrees);
+}
+// The furthest her left hand may stay on a long gun without the gun coming back: a hundredth short of the most length the arm can get, or as far as it
+// is in the pose. The most length is her own, the one of the pose or the one of the skeleton.
+double LongestArm(const Pose& aPose, const bl::Bones& b)
+{
+    return std::max({1.0 * bl::kWoman.fore[0] + bl::kWoman.hand[0], 1.0 * bl::kRig.fore[0] + bl::kRig.hand[0], 1.0 * LengthOf(aPose, b.fore[0]) + LengthOf(aPose, b.hand[0])});
+}
+double FurthestHand(const Pose& aPose, const bl::Bones& b, const Placed& aPlaced)
+{
+    const double longest = LongestArm(aPose, b);
+    return std::max(0.99 * longest, std::min(Len(aPlaced.hand[0] - aPlaced.joint[0]), bl::kReachable * longest));
+}
+
 void TestGrips(const Rig& aRig, float aShoulderCm)
 {
     const bl::Bones& b = aRig.bones;
@@ -560,10 +586,10 @@ void TestGrips(const Rig& aRig, float aShoulderCm)
             along.Take(gun ? 100 * std::fabs(k - r.result.gunAlongM) : 0, at);
             if (hands.longGun == 1 && aRig.body == 0)
             {
-                // as far as the shoulder, less the way back for a left arm that would be nearly straight (TestSupport)
+                // as far as the shoulder, less the way back for a left arm that is too short with all the length it can get (TestSupport)
                 const V v = a.hand[0] + a.barrel * Dot(o.joint[1] - a.joint[1], a.barrel) - o.joint[0];
-                const double beyond = Len(v) - 0.97 * (bl::kWoman.fore[0] + bl::kWoman.hand[0]);
-                const double back = beyond > 0 ? hands.two * std::min(beyond * std::max(0.0, Dot(v, a.barrel) / Len(v)), 0.03) : 0;
+                const double radius = FurthestHand(p, b, a), over = Dot(v, v) - radius * radius, ahead = Dot(v, a.barrel);
+                const double back = over > 0 ? hands.two * std::max(0.0, ahead - std::sqrt(std::max(0.0, ahead * ahead - over))) : 0;
                 free.Take(100 * std::fabs(k + back - Dot(o.joint[1] - a.joint[1], a.barrel)), at);
             }
             if (r.result.trunkBack > 0 || r.result.armBack[0] > 0 || r.result.armBack[1] > 0)
@@ -690,15 +716,14 @@ void TestGiveWay(const Rig& w)
           Text("%.2f at once in the first pose of a view, else %.0f poses of 10 ms, at most %.3f in one", held.result.trunkBack, poses, most));
 }
 
-// The left arm of the female body on a long gun: the gun comes back before that arm is straight, and with the muzzle down its elbow stays
-// beside the chest.
+// The left arm of the female body on a long gun: it gets all its length before the gun comes back for it, and with the muzzle down its elbow
+// stays beside the chest as far as the wrist can turn.
 void TestSupport(const Rig& w)
 {
     const bl::Bones& b = w.bones;
-    const double arm = bl::kWoman.fore[0] + bl::kWoman.hand[0];
-    Worst step, back, straight, same;
+    Worst step, back, same, reaches;
     Placed lastIn;
-    double lastWay = 0, bent = 0;
+    double lastWay = 0, length = 0;
     for (int i = 0; i <= 600; ++i)
     {
         Pose p = Mix(w, w.Of("aim_stand.s1"), 0);
@@ -710,25 +735,24 @@ void TestSupport(const Rig& w)
         const Placed o = Place(r.pose, b);
         const double way = 100 * (Dot(o.joint[1] - a.joint[1], a.barrel) - r.result.gunAlongM); // back from where the shoulder takes it
         back.Take(way, at);
-        // without the way back this arm would use `need` of its length
-        const double need = Len(a.hand[0] + a.barrel * Dot(o.joint[1] - a.joint[1], a.barrel) - o.joint[0]) / arm;
-        if (need < 0.97)
+        // without the way back this arm would have to be `need` long
+        const double need = Len(a.hand[0] + a.barrel * Dot(o.joint[1] - a.joint[1], a.barrel) - o.joint[0]);
+        if (need < FurthestHand(p, b, a))
             same.Take(std::fabs(way), at);
-        else if (way < 2.99)
-            straight.Take(Len(o.hand[0] - o.joint[0]) / arm - 0.97 - 0.35 * (need - 0.97), at);
-        bent = std::max(bent, 100 * (need * arm - Len(o.hand[0] - o.joint[0])));
+        length = std::max(length, 1.0 * r.result.armBack[0]);
+        reaches.Take(100 * r.result.missM[0], at);
         if (i)
             step.Take(std::fabs(way - lastWay) - 100 * Len(a.hand[0] - lastIn.hand[0]), at);
         lastIn = a, lastWay = way;
     }
-    same.Limit("long gun: no way back for a left arm that is bent", 0.001, "cm");
+    same.Limit("long gun: no way back for a left arm that has length left", 0.001, "cm");
     back.Limit("long gun: back along the barrel", 3.001, "cm");
-    Check(back.value > 1.0, "long gun: it comes back for a left arm that is nearly straight", Text("%.2f cm, the arm uses %.2f cm less", back.value, bent));
-    straight.Limit("long gun: the left arm stays bent", 0, "of the arm length above the wanted share");
+    Check(back.value > 1.0 && length > 0.04, "long gun: the left arm gets all its length, then the gun comes back", Text("%.2f cm, length %.3f of the arm", back.value, length));
+    reaches.Limit("long gun: the left hand stays on it", 0.01, "cm");
     step.Limit("long gun: the way back is continuous", 0.02, "cm more than the hand of the pose");
 
-    // the left arm goes from bent to nearly straight and back within one frame each: the gun follows at a limited speed. For an arm that goes
-    // straight at once it is faster, as far as the hand needs it to stay on the gun.
+    // the left arm goes from bent to nearly straight and back within one frame each: the arm gets length and the gun stays with the shoulder.
+    // For an arm that goes straight at once the gun comes back, as far as the hand needs it to stay on the gun.
     for (const bool straightArm : {false, true})
     {
         bl::Memory memory;
@@ -742,8 +766,7 @@ void TestSupport(const Rig& w)
             const Run r = Go(w, p, Shares(0), Hold(1, 0, 1), 1, &memory);
             const Placed o = Place(r.pose, b);
             const double way = 100 * (Dot(o.joint[1] - a.joint[1], a.barrel) - r.result.gunAlongM);
-            const double full = std::max(1.0 * bl::kWoman.fore[0] + bl::kWoman.hand[0], 1.0 * bl::kRig.fore[0] + bl::kRig.hand[0]);
-            if (Len(o.hand[0] - o.joint[0]) < 0.9999 * full) // an arm with all its length: the gun has to follow the hand
+            if (Len(o.hand[0] - o.joint[0]) < 0.9999 * LongestArm(p, b)) // an arm with all its length: the gun has to follow the hand
                 jump.Take(std::fabs(way - was), Text("frame %.0f", double(i)));
             reach.Take(100 * std::max(r.result.missM[0], r.result.missM[1]), Text("frame %.0f", double(i)));
             most = std::max(most, way), was = way;
@@ -751,45 +774,58 @@ void TestSupport(const Rig& w)
         const std::string who = straightArm ? "long gun, the left arm straight at once: " : "long gun, the left arm nearly straight at once: ";
         jump.Limit(who + "way of the gun in a frame of 1/60 s while the arm has length left", 0.51, "cm");
         reach.Limit(who + "both hands stay on it", 0.01, "cm");
-        Check(most > 2.0 && was < 0.001, who + "it comes back, and forward again", Text("%.2f cm, at the end %.3f", most, was));
+        Check((straightArm ? most > 1.0 : most < 0.001) && was < 0.001, who + (straightArm ? "it comes back, and forward again" : "it stays with the shoulder"),
+              Text("%.2f cm, at the end %.3f", most, was));
     }
 
-    // both arms turned up about the axis across the chest: the barrel goes from steeply down to above level
-    Worst turn, slide;
-    double level = 0, down = 0, before = 0, steep = 0;
-    for (int i = 0; i <= 500; ++i)
+    // Both arms turned up about the axis across the chest: the barrel goes from steeply down to above level. The wrist not twisted, and twisted
+    // as far as a grip can take it to either side.
+    for (const double wrist : {0.0, 90.0, -90.0})
     {
-        Pose p = Mix(w, w.Of("aim_stand.s1"), 0);
-        Reach(p, b, 0, 0.85);
-        const Placed still = Place(p, b);
-        for (int s = 0; s < 2; ++s)
+        Worst turn, slide, twist;
+        double level = 0, down = 0, before = 0, steep = 0;
+        for (int i = 0; i <= 500; ++i)
         {
-            const Q q = Mul(Mul(still.chest, RotOf(R(p, b.root[s]))), RotOf(R(p, b.arm[s])));
-            TurnBone(p, b.arm[s], Turn({-q.x, -q.y, -q.z, q.w}, still.joint[0] - still.joint[1]), -i * 0.1);
+            Pose p = Mix(w, w.Of("aim_stand.s1"), 0);
+            Reach(p, b, 0, 0.85);
+            const double posed = Twist(Place(p, b), 0);
+            TurnWrist(p, b, 0, posed);
+            if (Twist(Place(p, b), 0) > 1)
+                TurnWrist(p, b, 0, -2 * posed);
+            TurnWrist(p, b, 0, wrist);
+            const Placed still = Place(p, b);
+            for (int s = 0; s < 2; ++s)
+            {
+                const Q q = Mul(Mul(still.chest, RotOf(R(p, b.root[s]))), RotOf(R(p, b.arm[s])));
+                TurnBone(p, b.arm[s], Turn({-q.x, -q.y, -q.z, q.w}, still.joint[0] - still.joint[1]), -i * 0.1);
+            }
+            const Placed a = Place(p, b);
+            const Placed o = Place(Go(w, p, Shares(0), Hold(1, 0, 1)).pose, b);
+            const V up = a.neck - (PosOf(R(p, b.hips)));
+            const double pitch = Dot(a.barrel, up) / Len(up);
+            const V across = (o.joint[0] - o.joint[1]) * (1 / o.Joints());
+            // how far the elbow stands outward of the line from the joint to the hand, against the pose
+            const auto outward = [&](const Placed& q) {
+                const V line = (q.hand[0] - q.joint[0]) * (1 / Len(q.hand[0] - q.joint[0])), e = q.elbow[0] - q.joint[0];
+                return 100 * Dot(e - line * Dot(e, line), across);
+            };
+            const double x = outward(o) - outward(a);
+            if (pitch > 0)
+                level = std::max(level, std::fabs(x));
+            if (pitch < -0.45)
+                down = std::max(down, x), steep = std::min(steep, pitch);
+            if (i)
+                turn.Take(std::fabs(x - before), Text("%.1f deg", i * 0.1));
+            twist.Take(Twist(o, 0), Text("%.1f deg", i * 0.1));
+            slide.Take(100 * Len((o.hand[0] - o.hand[1]) - (a.hand[0] - a.hand[1])), Text("%.1f deg", i * 0.1));
+            before = x;
         }
-        const Placed a = Place(p, b);
-        const Placed o = Place(Go(w, p, Shares(0), Hold(1, 0, 1)).pose, b);
-        const V up = a.neck - (PosOf(R(p, b.hips)));
-        const double pitch = Dot(a.barrel, up) / Len(up);
-        const V across = (o.joint[0] - o.joint[1]) * (1 / o.Joints());
-        // how far the elbow stands outward of the line from the joint to the hand, against the pose
-        const auto outward = [&](const Placed& q) {
-            const V line = (q.hand[0] - q.joint[0]) * (1 / Len(q.hand[0] - q.joint[0])), e = q.elbow[0] - q.joint[0];
-            return 100 * Dot(e - line * Dot(e, line), across);
-        };
-        const double x = outward(o) - outward(a);
-        if (pitch > 0)
-            level = std::max(level, std::fabs(x));
-        if (pitch < -0.45)
-            down = std::max(down, x), steep = std::min(steep, pitch);
-        if (i)
-            turn.Take(std::fabs(x - before), Text("%.1f deg", i * 0.1));
-        slide.Take(100 * Len((o.hand[0] - o.hand[1]) - (a.hand[0] - a.hand[1])), Text("%.1f deg", i * 0.1));
-        before = x;
+        if (wrist == 0)
+            Check(level < 1.0 && down > 1.0, "long gun: the left elbow goes outward with the muzzle down only", Text("level %.2f cm, down %.2f cm at %.2f", level, down, steep));
+        twist.Limit(Text("long gun: ... the wrist, twisted by %+.0f deg in the pose, is twisted no further than it may", wrist), 95.1, "deg");
+        turn.Limit("long gun: ... continuous (0.1 deg steps of both arms)", 0.05, "cm");
+        slide.Limit("long gun: ... with both hands on the gun", 0.01, "cm");
     }
-    Check(level < 1.0 && down > 1.0, "long gun: the left elbow goes outward with the muzzle down only", Text("level %.2f cm, down %.2f cm at %.2f", level, down, steep));
-    turn.Limit("long gun: ... continuous (0.1 deg steps of both arms)", 0.05, "cm");
-    slide.Limit("long gun: ... with both hands on the gun", 0.01, "cm");
 }
 
 void TestLedge(const Rig& w, const Rig& m)

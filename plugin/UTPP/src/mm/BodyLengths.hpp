@@ -11,10 +11,13 @@
 //   hands     a free hand follows its arm (no rotation is written). A gun stays on the line of its barrel: a long gun moves along it with
 //             the right shoulder, a pistol with the right hand. The other hand of a two-handed grip keeps its place on it, a hand on an
 //             obstacle keeps its place in the world. The arm is solved in its present bend plane and the hand keeps its rotation; with the
-//             muzzle down her left elbow goes outward as far as the shoulders came in, so that the upper arm stays beside the chest.
-//   give-way  a held hand is never out of reach. In this order: a long gun comes back along the barrel until her left arm is bent; the arm
-//             gets length back up to the skeleton's, more and more from 94 % of its reach on; the trunk goes back toward its old lengths.
-//             The male body has no arm length to give back: his gun comes back until both hands reach it.
+//             muzzle down, or both hands on a pistol close to the body, her left elbow goes outward as far as the shoulders came in, so that
+//             the upper arm stays beside the chest, and no further than the wrist can be twisted.
+//   give-way  a held hand is never out of reach. In this order: the arm gets length back up to the skeleton's, more and more from 94 % of its
+//             reach on; the gun comes back until both hands reach it; the trunk goes back toward its old lengths. No arm uses the last
+//             hundredth of its length, where the elbow would snap straight, unless the pose had it so. The gun never comes back for an arm
+//             that has length left: how far it stands from the shoulder is decided with the pose, not here. The male body has no arm
+//             length to give back.
 //   floor     the shoulder joints never come closer than 24 cm, or than they were when they were closer before.
 //
 // Pure: no globals, no Windows. All or nothing: a pose that does not look like the expected skeleton is left alone. One call per pose:
@@ -35,6 +38,9 @@ namespace utpp::mm::bodylengths
 using math::Quat;
 using math::Vec3;
 
+#ifndef UTPP_HELD_GUN_MUTATION
+#define UTPP_HELD_GUN_MUTATION 0 // tests only (tests/HeldGunTest.cpp): one rule for held guns is taken away
+#endif
 #ifndef UTPP_BODY_LENGTHS_MUTATION
 #define UTPP_BODY_LENGTHS_MUTATION 0 // tests only: 1 difference instead of the band, 2 no gun line, 3 no width floor, 4 no helper gate
 #endif
@@ -67,7 +73,7 @@ inline constexpr float kFitTolerance = 0.10f;     // forearms and hands of the f
 inline constexpr float kRefuseTolerance = 0.40f;  // any bone of any pose
 inline constexpr float kScaleTolerance = 0.001f;
 inline constexpr float kNoChange = 0.00005f;      // m: below this no length changes and nothing is written
-inline constexpr float kStraight = 0.995f;        // share of the arm length the male body's held hands may use
+inline constexpr float kStraight[2] = {0.99f, 0.995f}; // share of the longest arm a hand on a gun may use before the gun comes back, woman and man; or what the pose has
 inline constexpr float kSoftReach = 0.94f;        // from this share of the arm length on a held hand gets length back, without a corner
 inline constexpr float kReachable = 0.99999f;
 inline constexpr float kMissTolerance = 0.00005f; // m
@@ -75,13 +81,14 @@ inline constexpr int kGiveSteps = 12;
 inline constexpr float kGivePerSecond = 12.0f;    // the trunk gives way at most this fast
 inline constexpr float kGiveBackPerSecond = 6.0f; // and returns to its share at most this fast
 inline constexpr float kWidthFloor = 0.24f;       // m
-inline constexpr float kGunBackLimit = 0.04f;     // m, male body
-inline constexpr float kSupportReach = 0.97f;     // female body, long gun: share of the arm length the left hand may use before the gun comes back
-inline constexpr float kSupportBackLimit = 0.03f; // m
-inline constexpr float kSupportPerSecond = 0.3f;  // m: the gun goes back, and forward again, at most this fast while the left hand reaches
+inline constexpr float kGunBackLimit = 0.04f;     // m
+inline constexpr float kGunForwardPerSecond = 0.3f; // m: a gun that came back for the left arm goes forward again at most this fast
 inline constexpr float kElbowTurn = 0.28f;        // rad: the left elbow about the line from the joint to the hand, for shoulders kElbowWay closer
 inline constexpr float kElbowWay = 0.045f;        // m
 inline constexpr float kElbowRoom = 0.05f;        // m: an elbow nearer to that line turns less
+inline constexpr float kElbowIn = 0.12f;          // rad: the other way, for a wrist that is twisted too far without any turn
+inline constexpr float kWristTwist = 1.658f;      // rad: the turn ends where the hand is twisted this far against the forearm
+inline constexpr float kFoldedReach = 0.93f, kFoldedBand = 0.07f; // share of its length an arm uses that holds a pistol out / less: close to the body
 inline constexpr float kMuzzleDown = -0.45f, kMuzzleLevel = -0.05f; // sine of the barrel against the trunk: the whole turn, none
 
 // ---- bones
@@ -148,9 +155,9 @@ struct Hands
 };
 struct Memory
 {
-    float trunkGive = 0.0f;   // part of the trunk share that is given back for a hand
-    float supportBack = 0.0f; // m, way back of a long gun for the left arm
-    bool fresh = true;        // no pose yet: the first one gives way at once
+    float trunkGive = 0.0f; // part of the trunk share that is given back for a hand
+    float gunBack = 0.0f;   // m, way back of her gun for the left arm
+    bool fresh = true;      // no pose yet: the first one gives way at once
 };
 struct Result // metres, shares
 {
@@ -292,6 +299,14 @@ inline void Measure(const float* aRecords, const Bones& aB, Pose& aP)
     aP.barrel = math::QuatRotate(math::QuatNormalize(math::QuatMul(aP.arm[1].handRot, Rot(At(aRecords, aB.weaponRight)))), {0.0f, 1.0f, 0.0f});
 }
 
+// Twist of a hand of rotation aHand against a forearm of rotation aFore along aAlong (a unit vector), without its sign.
+inline float WristTwist(const Quat& aFore, const Quat& aHand, Vec3 aAlong)
+{
+    const Quat h = math::QuatMul(math::QuatInv(aFore), aHand);
+    const Vec3 x = math::QuatRotate(math::QuatInv(aFore), aAlong);
+    return 2.0f * std::atan2(std::fabs(h.x * x.x + h.y * x.y + h.z * x.z), std::fabs(h.w));
+}
+
 // The arm of lengths aUpper, aLower from aJoint to aTarget in its present bend plane; the hand keeps its rotation. aOut: the way the elbow
 // goes about the line from the joint to the hand, of length 1 for the whole kElbowTurn (hand and joint stay).
 inline void Solve(const Arm& aArm, Vec3 aJoint, Vec3 aTarget, float aUpper, float aLower, Vec3 aOut, Quat (&aLocal)[3], Vec3& aHand)
@@ -314,8 +329,32 @@ inline void Solve(const Arm& aArm, Vec3 aJoint, Vec3 aTarget, float aUpper, floa
         Vec3 elbow = math::QuatRotate(swing, aArm.upper) * aUpper;
         elbow = elbow - to * math::Dot(elbow, to);
         const float off = Len(elbow);
-        if (off > 1e-4f) // never beyond aOut: the turn is less than the sine of the angle that is left
-            swing = math::QuatMul(math::QuatFromScaledAngleAxis(to * (kElbowTurn * Smooth(off / kElbowRoom) * math::Dot(math::Cross(elbow, aOut), to) / off)), swing);
+        if (off > 1e-4f)
+        {
+            // never beyond aOut: the turn is less than the sine of the angle that is left
+            const float room = Smooth(off / kElbowRoom), whole = kElbowTurn * room * math::Dot(math::Cross(elbow, aOut), to) / off;
+            const Quat fore = math::QuatMul(Arc(aArm.lower, lower, axis), aArm.foreRot);
+            const auto turned = [&](float a) { return math::QuatMul(math::QuatFromScaledAngleAxis(to * a), swing); };
+            const auto twist = [&](float a) {
+                const Quat q = turned(a);
+                return WristTwist(math::QuatNormalize(math::QuatMul(q, fore)), aArm.handRot, math::QuatRotate(q, lower));
+            };
+            // The turn takes the elbow outward; the other way, never further than that one, it goes for the wrist only.
+            const float less = std::min(kElbowIn * room * std::min(Len(aOut), 1.0f), std::fabs(whole)), in = whole < 0.0f ? less : -less, still = twist(0.0f);
+            float turn = whole;
+            const float limit = std::max(kWristTwist, std::min(still, twist(in))) + 1e-4f;
+            if (twist(whole) > limit && UTPP_HELD_GUN_MUTATION != 4)
+            {
+                float fits = still > limit ? in : 0.0f, over = whole;
+                for (int i = 0; i < 12; ++i)
+                {
+                    const float mid = 0.5f * (fits + over);
+                    (twist(mid) > limit ? over : fits) = mid;
+                }
+                turn = fits;
+            }
+            swing = turned(turn);
+        }
     }
     const Quat armRot = math::QuatNormalize(math::QuatMul(swing, aArm.armRot));
     const Quat foreRot = math::QuatNormalize(math::QuatMul(swing, math::QuatMul(Arc(aArm.lower, lower, axis), aArm.foreRot)));
@@ -381,8 +420,10 @@ inline Hands Combine(const HandInputs& aIn)
     h.longGun = Clamp01(a * Clamp01(aIn.longGun) + (aIn.gameLongGun ? rest : 0.0f));
     h.pistol = std::min(Clamp01(a * Clamp01(aIn.pistol) + (aIn.gamePistol ? rest : 0.0f)), 1.0f - h.longGun);
     // `two` says which pose the motion set plays, not where the hand is: it leaves the gun in climbs and while a weapon is drawn. No grip of
-    // the set is wider than 0.35 m; a hand on its way to or from the gun passes the band in several pictures.
-    const float close = 1.0f - detail::Smooth((aIn.handDistance - 0.40f) / 0.30f);
+    // the set is wider than 0.35 m, on a pistol than 0.15 m; a hand on its way to or from the gun passes the band in several pictures. The
+    // narrower band is for a pistol alone: in a change to or from a long gun the hand is faster than that.
+    const float small = h.pistol > h.longGun && UTPP_HELD_GUN_MUTATION != 8 ? 2.0f * h.pistol / (h.pistol + h.longGun) - 1.0f : 0.0f;
+    const float close = 1.0f - detail::Smooth((aIn.handDistance - (0.40f - 0.20f * small)) / (0.30f - 0.15f * small));
     h.two = Clamp01(a * Clamp01(aIn.two) * close + rest * Clamp01(aIn.gameTwo));
     h.ledge[0] = a * Clamp01(aIn.ledge[0]);
     h.ledge[1] = a * Clamp01(aIn.ledge[1]);
@@ -481,10 +522,9 @@ inline void Apply(float* aRecords, uint32_t aCount, const Bones& aB, const bodyf
     const float dt = std::isfinite(aDt) ? std::clamp(aDt, 0.0f, 0.1f) : 0.0f;
     const float most = aMemory.fresh ? 1.0f : aMemory.trunkGive + kGivePerSecond * dt; // what the trunk may give at this pose
     const float kept = std::max(0.0f, aMemory.trunkGive - kGiveBackPerSecond * dt);    // what it still gives of the poses before
-    const float backLeast = std::max(0.0f, aMemory.supportBack - kSupportPerSecond * dt); // the same two for the way back of a long gun
-    const float backMost = aMemory.fresh ? kSupportBackLimit : std::min(kSupportBackLimit, aMemory.supportBack + kSupportPerSecond * dt);
+    const float backKept = std::max(0.0f, aMemory.gunBack - kGunForwardPerSecond * dt); // the same for the way back of her gun
     aMemory.trunkGive = kept;
-    aMemory.supportBack = backLeast;
+    aMemory.gunBack = backKept;
     aMemory.fresh = false;
     const bool woman = aShares.body == 0;
     const float gate = Clamp01(aGate), trunk = Clamp01(aShares.trunk) * gate;
@@ -578,7 +618,7 @@ inline void Apply(float* aRecords, uint32_t aCount, const Bones& aB, const bodyf
         Vec3 joint[2], target[2];
         float length[2] = {1.0f, 1.0f};    // factor on both arm bones
         float miss[2] = {};                // of a held hand, with all the length the arm can get back
-        float along = 0.0f, supportBack = 0.0f;
+        float along = 0.0f, back = 0.0f;
     };
     const auto place = [&](float aTrunk) {
         Place o;
@@ -599,41 +639,28 @@ inline void Apply(float* aRecords, uint32_t aCount, const Bones& aB, const bodyf
         const float alongLong = math::Dot(o.joint[1] - p.arm[1].joint, p.barrel), alongPistol = math::Dot(ride[1] - p.arm[1].hand, p.barrel);
         o.along = alongPistol + (alongLong - alongPistol) * longPart;
         const Vec3 between = p.arm[0].hand - p.arm[1].hand;
-        if (woman && longPart > 0.0f)
+        if (gun > 0.0f)
         {
-            // a long gun comes back by what the left arm is short of a bent one, as far as the barrel lies along the arm
-            const Vec3 v = p.arm[1].hand + p.barrel * o.along + between - o.joint[0];
-            const float d = Len(v), beyond = d - kSupportReach * (fore[0] + hand[0]);
-            const float wanted = beyond > 0.0f ? std::min(beyond * std::max(0.0f, math::Dot(v, p.barrel) / d), kSupportBackLimit) : 0.0f;
-            const float weight = gun * longPart * two * arms;
-            o.supportBack = std::clamp(wanted, backLeast, backMost);
-            if (wanted > o.supportBack && weight > 0.0f)
-            {
-                // faster only as far as the left hand would leave the gun with all the length its arm can get
-                const float radius = kReachable * std::max(fore[0] + hand[0], kRig.fore[0] + kRig.hand[0]);
-                const Vec3 left = v - p.barrel * (weight * o.supportBack);
-                const float over = math::Dot(left, left) - radius * radius, b = math::Dot(left, p.barrel);
-                if (over > 0.0f && b > 0.0f)
-                    o.supportBack = std::min(wanted, o.supportBack + (b - std::sqrt(std::max(0.0f, b * b - over))) / weight);
-            }
-            o.along -= weight * o.supportBack;
-        }
-        if (!woman && gun > 0.0f)
-        {
-            // no arm length to give back: the gun goes back until both hands reach it as they did before
+            // No arm length to give back: the gun goes back until both hands reach it, his as they did before, hers as far as the left hand
+            // needs it with all the length its arm can get.
             float back = 0.0f;
-            for (int s = 0; s < 2; ++s)
+            for (int s = 0; s < (woman ? 1 : 2); ++s)
             {
                 const float weight = s ? gun : gun * two;
                 if (!(weight > 0.0f))
                     continue;
-                const float full = fore[s] + hand[s], radius = std::max(kStraight * full, std::min(Len(p.arm[s].hand - p.arm[s].joint), kReachable * full));
+                const float full = fore[s] + hand[s], before = p.arm[s].lengthFore + p.arm[s].lengthHand;
+                const float longest = woman ? std::max({full, before, kRig.fore[s] + kRig.hand[s]}) : full;
+                // an arm at its full length would have its elbow snap straight: the last part of it stays unused
+                const float straight = UTPP_HELD_GUN_MUTATION == 15 ? kReachable : kStraight[woman ? 0 : 1];
+                const float radius = std::max(straight * longest, std::min(Len(p.arm[s].hand - p.arm[s].joint), kReachable * longest));
                 const Vec3 v = p.arm[1].hand + p.barrel * o.along + (s ? Vec3{} : between) - o.joint[s];
                 const float over = math::Dot(v, v) - radius * radius, b = math::Dot(v, p.barrel);
                 if (over > 0.0f)
                     back = std::max(back, weight * std::max(0.0f, b - std::sqrt(std::max(0.0f, b * b - over))));
             }
-            o.along -= std::min(back, kGunBackLimit);
+            o.back = std::max(std::min(back, kGunBackLimit), woman ? backKept : 0.0f);
+            o.along -= o.back;
         }
         const Vec3 right = math::Lerp(ride[1], p.arm[1].hand + p.barrel * o.along, gun);
         o.target[1] = math::Lerp(right, p.arm[1].hand, ledge[1]);
@@ -679,9 +706,9 @@ inline void Apply(float* aRecords, uint32_t aCount, const Bones& aB, const bodyf
     aMemory.trunkGive = aOut.trunkBack = give;
     if (give > 0.0f)
         now = place(trunk * (1.0f - give));
-    aMemory.supportBack = now.supportBack;
+    aMemory.gunBack = woman ? now.back : 0.0f;
 
-    // the left elbow beside the chest: only with the muzzle down, and only as far as the shoulders came in
+    // the left elbow beside the chest: only with the muzzle down or with the arm folded over a pistol, and only as far as the shoulders came in
     const Vec3 between = now.joint[0] - now.joint[1];
     aOut.jointsAfter = Len(between);
     Vec3 elbow;
@@ -689,7 +716,9 @@ inline void Apply(float* aRecords, uint32_t aCount, const Bones& aB, const bodyf
     {
         const Vec3 trunkWay = p.spine[0] + p.spine[1] + p.spine[2] + p.spine[3];
         const float pitch = math::Dot(p.barrel, trunkWay) / std::max(Len(trunkWay), 1e-3f);
-        elbow = between * (gun * two * Smooth((kMuzzleLevel - pitch) / (kMuzzleLevel - kMuzzleDown)) *
+        const float down = Smooth((kMuzzleLevel - pitch) / (kMuzzleLevel - kMuzzleDown));
+        const float used = Len(now.target[0] - now.joint[0]) / (fore[0] + hand[0]), folded = UTPP_HELD_GUN_MUTATION == 7 ? 0.0f : (1.0f - longPart) * Smooth((kFoldedReach - used) / kFoldedBand);
+        elbow = between * (gun * two * std::max(down, folded) *
                            Clamp01((aOut.jointsBefore - aOut.jointsAfter) / kElbowWay) / std::max(aOut.jointsAfter, 1e-3f));
     }
 

@@ -375,7 +375,8 @@ int main(int argc, char** argv)
         int overlay, aim;
         float longGun, pistol, twoHand;
     };
-    const Case cases[] = {{"empty hands", 0, 0, 0, 0, 0}, {"rifle", 1, 0, 1, 0, 1}, {"rifle, aimed", 1, 2, 1, 0, 1}, {"pistol in one hand", 2, 0, 0, 1, 0},
+    const Case cases[] = {{"empty hands", 0, 0, 0, 0, 0}, {"rifle", 1, 0, 1, 0, 1}, {"rifle, aimed", 1, 2, 1, 0, 1}, {"pistol lowered in one hand", 2, 0, 0, 0, 0},
+                          {"pistol in one hand", 2, 1, 0, 1, 0},
                           {"pistol in two hands", 3, 1, 0, 1, 1}, {"injured", 9, 0, 0, 0, 0}};
     for (const Case& c : cases)
     {
@@ -518,9 +519,14 @@ void RuleChecks()
     m.poses.key[2] = key(O::Default, ov::AimState::Relaxed, true, false), m.poses.w[2] = 0.2f;
     const Composition c = Of(m);
     const auto is = [](float a, float b) { return std::fabs(a - b) < 1e-5f; };
-    Check(is(c.longGun, 0.5f) && is(c.pistol, 0.3f) && is(c.twoHand, 0.5f) && is(c.holdL, 0.5f) && is(c.holdR, 0.5f) && is(c.longHeld, 0.5f) &&
+    // a pistol lowered in one hand rides with that arm: it is no held gun
+    Check(is(c.longGun, 0.5f) && is(c.pistol, 0.0f) && is(c.twoHand, 0.5f) && is(c.holdL, 0.5f) && is(c.holdR, 0.5f) && is(c.longHeld, 0.5f) &&
               is(c.aim, 0.5f) && is(c.pistolAim, 0.0f) && is(c.freeShare, 0.2f) && c.game == 0.0f,
           "composition: weights of a crossfade between three weapon poses");
+    m.poses.key[1] = key(O::Pistol1H, ov::AimState::Ready, false, false);
+    const Composition r = Of(m);
+    Check(is(r.longGun, 0.5f) && is(r.pistol, 0.3f) && is(r.twoHand, 0.5f) && is(r.holdL, 0.5f) && is(r.holdR, 0.8f) && is(r.freeShare, 0.2f),
+          "composition: the same with the pistol raised in one hand");
 }
 
 void UntouchedShareChecks(Body& aB)
@@ -541,7 +547,7 @@ void UntouchedShareChecks(Body& aB)
 }
 
 uint64_t g_digest = 0;
-constexpr uint64_t kDigestWoman = 0x869e04429aac2411ull, kDigestMan = 0x22f5cd74eb994e3aull; // recorded with share 1, every state above, standing posture off and on
+constexpr uint64_t kDigestWoman = 0xd43e0711be912ee1ull, kDigestMan = 0xf5ea195e6c907f86ull; // recorded with share 1, every state above, standing posture off and on
 void SteadyChecks(Body& aB)
 {
     const char* t = aB.tag.c_str();
@@ -575,7 +581,15 @@ void SteadyChecks(Body& aB)
             Check(a->ok && i->ok && b->ok && !i->info.clavicles.applied && r.keep == (kept ? 0.0f : 1.0f),
                   F("%s: the %s", n.c_str(), kept ? "arms of the gun keep their shoulders" : "whole turn"));
             // the angles
-            bool rule = true, near = true, still = true;
+            // The shoulder of the arm that supports a gun takes its share of the turn, or less where the hand would not reach; every other one
+            // the whole turn.
+            const float whole[2] = {!hold[0] || kept               ? 1.0f
+                                    : s.overlay == O::Pistol2H     ? clavangle::kPistolSupportTurn
+                                    : s.overlay != O::Rifle        ? 1.0f
+                                    : s.ready || s.aim             ? clavangle::kSupportTurn[aB.man]
+                                                                   : clavangle::kSupportTurnLow[aB.man],
+                                    1.0f};
+            bool rule = true, near = true, still = true, shares = true;
             for (int e = 0; e < 2; ++e)
             {
                 const clavangle::Angles x = i->angle[e], y = b->angle[e];
@@ -587,13 +601,23 @@ void SteadyChecks(Body& aB)
                 const clavangle::Band backBand = aB.man ? clavangle::kBackMan[gun] : clavangle::kBackWoman[gun], downBand = clavangle::kDownWoman[gun];
                 const float slope = s.aim ? 6.0f : 12.0f, back = clavangle::Into(x.back + 19.8f, backBand);
                 const float down = aB.man ? x.down : clavangle::Into(x.down + slope, downBand);
-                rule = rule && std::fabs(y.back - back) < 0.3f && std::fabs(y.down - down) < 0.3f;
-                near = near && y.back > backBand.lo - 4.5f && y.back < backBand.hi + 1.0f && (aB.man || (y.down > downBand.lo - 1.5f && y.down < downBand.hi + 1.0f));
+                const float taken = r.taken[e], sign = e ? 1.0f : -1.0f;
+                shares = shares && taken < whole[e] + 1e-3f && taken > (whole[e] < 1.0f ? 0.5f * whole[e] : 0.999f);
+                const math::Vec3 from = clavangle::DirOf(x, sign), to = clavangle::DirOf({back, down}, sign);
+                const clavangle::Angles want = clavangle::AnglesOf(legik::Norm(from + (to - from) * taken), sign);
+                rule = rule && std::fabs(y.back - want.back) < 0.3f && std::fabs(y.down - want.down) < 0.3f;
+                if (whole[e] == 1.0f)
+                    near = near && y.back > backBand.lo - 4.5f && y.back < backBand.hi + 1.0f && (aB.man || (y.down > downBand.lo - 1.5f && y.down < downBand.hi + 1.0f));
             }
-            Check(rule && near && still, n + ": both clavicles at the angle of the band");
+            Check(rule && near && still, n + ": both clavicles at the angle of the band, or on the way to it");
+            Check(kept || shares, F("%s: shares of the turn %.2f %.2f of %.2f %.2f", n.c_str(), r.taken[0], r.taken[1], whole[0], whole[1]));
             // one shoulder back and one with the gun: their distance goes with the depth between them, so across the chest is measured
             const float before = oneAim ? lateral(*i) : i->width, after = oneAim ? lateral(*b) : b->width;
-            Check(after <= before + 0.3f && (kept || after < before - 1.0f), F("%s: shoulder joints %.2f -> %.2f cm%s", n.c_str(), before, after, oneAim ? " across" : ""));
+            // One centimetre at least; less where the shoulder of the support arm keeps most of its place: her aimed long gun, his long gun at the
+            // shoulder and his pistol in two hands.
+            const bool low = s.overlay == O::Rifle && !s.ready && !s.aim;
+            const float least = whole[0] == 1.0f || low ? 1.0f : aB.man ? 0.6f : s.aim ? 0.8f : 1.0f;
+            Check(after <= before + 0.3f && (kept || after < before - least), F("%s: shoulder joints %.2f -> %.2f cm%s", n.c_str(), before, after, oneAim ? " across" : ""));
             if (aB.man && !oneAim)
                 Check(b->width <= a->width + 0.3f, F("%s: not wider than without the share (%.2f -> %.2f cm)", n.c_str(), a->width, b->width));
             if (kept && !oneAim)
@@ -610,13 +634,22 @@ void SteadyChecks(Body& aB)
             // the gun and its hands
             if (hold[0] || hold[1])
             {
-                // straight back, but for the stage after the pass that lets a long gun slide along its barrel for the left hand
+                // Back as far as the pass says, a long gun at the shoulder sideways and up with that shoulder too, but for the stage after the pass
+                // that lets a long gun slide along its barrel for the left hand.
+                const math::Vec3 beside = r.gunSide * 100.0f;
+                const float up = beside.z + r.gunUpM * 100.0f;
+                const bool shouldered = s.overlay == O::Rifle && (s.ready || s.aim);
                 const math::Vec3 barrel = math::QuatRotate(i->pose.q[rig.weaponRight], math::Vec3{0.0f, 1.0f, 0.0f});
                 const math::Vec3 way = (b->pose.p[rig.weaponRight] - i->pose.p[rig.weaponRight] + barrel * (b->info.reachShiftM - i->info.reachShiftM)) * 100.0f;
                 const float turned = ov::AngleDeg(i->pose.q[rig.weaponRight], b->pose.q[rig.weaponRight]);
                 const float miss = std::max(hold[0] ? r.handErr[0] : 0.0f, hold[1] ? r.handErr[1] : 0.0f) * 100.0f;
-                Check(miss < 0.1f && turned < 0.1f && std::fabs(way.x) < 0.3f && std::fabs(way.z) < 0.3f && way.y < 0.05f && way.y > -10.5f,
-                      F("%s: the gun %.1f cm straight back (%+.2f, %+.2f), turned %.3f deg, hands %.3f cm", n.c_str(), -way.y, way.x, way.z, turned, miss));
+                Check(miss < 0.1f && turned < 0.1f && std::fabs(way.x - beside.x) < 0.3f && std::fabs(way.z - up) < 0.3f && way.y < 0.05f && way.y > -10.5f,
+                      F("%s: the gun %.1f cm back, sideways %+.2f of %+.2f, up %+.2f of %+.2f, turned %.3f deg, hands %.3f cm", n.c_str(), -way.y, way.x, beside.x,
+                        way.z, up, turned, miss));
+                Check(shouldered && !s.aim ? r.gunUpM >= 0.0f && r.gunUpM < 0.08f : r.gunUpM == 0.0f,
+                      F("%s: the gun goes up with the shoulder only when it is ready there (%.1f cm)", n.c_str(), r.gunUpM * 100.0f));
+                Check(shouldered ? beside.x < -1.0f && beside.x > -7.0f && std::fabs(math::Dot(r.gunSide, barrel)) < 1e-4f : gik::Len(beside) == 0.0f,
+                      F("%s: %s (%+.2f)", n.c_str(), shouldered ? "the gun comes in across its barrel" : "no way sideways", beside.x));
                 if (s.overlay == O::Pistol2H)
                     Check(gik::Len((b->pose.p[rig.left.hand] - i->pose.p[rig.left.hand]) * 100.0f - way) < 0.1f, n + ": the support hand stays on the pistol");
             }

@@ -21,3 +21,11 @@ foreach(_body woman man)
   endif()
   add_test(NAME utpp_clavicle_angle_host_${_body} COMMAND utpp_clavicle_angle_host_test "${_utpp_mdmotion_data_native}" "${UTPP_MMDB_TEST_FILE}" ${_body} ${_dodge})
 endforeach()
+# ---- Held guns on the pose that is drawn, after every stage of the body (tests/HeldGunTest.cpp). The last argument takes one rule away;
+# each of those runs MUST report at least one [FAIL].
+utpp_test_exe(utpp_supportgrip_drawn_test tests/HeldGunTest.cpp src/mm/ClavicleAngle.hpp src/mm/BodyLengths.hpp src/mm/SupportGrip.hpp)
+add_test(NAME utpp_supportgrip_drawn_test COMMAND utpp_supportgrip_drawn_test ${UTPP_POSEV2_TEST_ARGS})
+foreach(_m RANGE 1 19)
+  add_test(NAME utpp_supportgrip_drawn_mut${_m} COMMAND utpp_supportgrip_drawn_test ${UTPP_POSEV2_TEST_ARGS} ${_m})
+  set_tests_properties(utpp_supportgrip_drawn_mut${_m} PROPERTIES PASS_REGULAR_EXPRESSION "\\[FAIL\\]")
+endforeach()

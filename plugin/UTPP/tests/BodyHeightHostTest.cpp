@@ -10,6 +10,7 @@
 #include "BodyHeightSliders.hpp"
 #include "../src/BodyShapeRuntime.hpp"
 #include "../src/mm/BodyScale.hpp"
+#include "../src/mm/ClavicleAngle.hpp"
 #include "../src/mm/GroundFeetRuntime.hpp"
 #include "../src/mm/SupportGrip.hpp"
 #include "../src/mm/TraversalContact.hpp"
@@ -670,15 +671,17 @@ int main(int argc, char** argv)
         const bsh::Sliders narrow{bsh::kSliderRanges.width.min, bsh::kSliderRanges.depth.min, bsh::kSliderRanges.waist.min, 0.0f};
         const float base = gap({}, bsh::FactorsOf(bsh::kBaseFigure, 1.0f)), slim = gap(narrow, bsh::FactorsOf(bsh::Total(narrow, true), 1.0f));
         const bsh::Sliders full{bsh::kSliderRanges.width.max, bsh::kSliderRanges.depth.max, bsh::kSliderRanges.waist.max, 0.0f};
-        const float wide = gap(full, bsh::FactorsOf(bsh::Total(full, true), 1.0f)), missed = std::fmax(std::fabs(gap(full, {})), std::fabs(gap(narrow, {})));
+        // the aimed gun of the man keeps some room to his shoulder on purpose
+        const float room = 100.0f * mm::clavangle::kStockAheadM[body == 0 ? 0 : 1];
+        const float wide = gap(full, bsh::FactorsOf(bsh::Total(full, true), 1.0f)), missed = std::fmax(std::fabs(gap(full, {}) - room), std::fabs(gap(narrow, {}) - room));
         sh::g_usable.store(false); // the stage sleeps with the narrow shape as its last one
         const float plain = gap(narrow, {});
         char d[160];
-        std::snprintf(d, sizeof d, "game's body %.2f cm, base figure %.2f, narrow end %.2f, wide end %.2f (against the shoulder before the shape %.2f)", plain, base, slim,
-                      wide, missed);
+        std::snprintf(d, sizeof d, "game's body %.2f cm, base figure %.2f, narrow end %.2f, wide end %.2f, wanted %.2f (against the shoulder before the shape %.2f off)", plain,
+                      base, slim, wide, room, missed);
         std::printf("INFO %s stock on the drawn shoulder: %s\n", bodyName.c_str(), d);
         // the way to the drawn shoulder is a few millimetres only, so the limit is a fifth of the grip's own tolerance
-        const auto held = [](float aGap) { return std::fabs(aGap) <= 20.0f * sg::kStockGapTolerance; };
+        const auto held = [room](float aGap) { return std::fabs(aGap - room) <= 20.0f * sg::kStockGapTolerance; };
         Check(held(plain) && held(base) && held(slim) && held(wide) && missed > 40.0f * sg::kStockGapTolerance, "aiming a long gun: the stock is on the drawn shoulder with every shape", d);
         motiondriver::SetRecoilProfile(0, 0);
         mm::bodyfigure::g_own.store(false);

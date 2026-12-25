@@ -382,6 +382,34 @@ inline bool SlideWeaponBack(const ov::Skeleton& aSk, ov::Pose& aIo, const gik::R
     return true;
 }
 
+// The same for an arm that may be straighter than the soft reach of the IK, which refuses every slide of such an arm: the reach the arm has
+// now is allowed, and when the whole slide does not fit the largest part of it that does.
+inline bool SlideWeaponWithinReach(const ov::Skeleton& aSk, ov::Pose& aIo, const gik::Rig& aRig, float aSlide, const gik::Params& aP)
+{
+    if (!(std::fabs(aSlide) > 1e-5f) || !aRig.Valid(aSk))
+        return false;
+    Quat r;
+    Vec3 shoulder, hand;
+    gik::ModelOf(aSk, aIo, aRig.right.upper, r, shoulder);
+    gik::ModelOf(aSk, aIo, aRig.right.hand, r, hand);
+    const float full = gik::Len(aIo.b[aRig.right.lower].t) + gik::Len(aIo.b[aRig.right.hand].t);
+    gik::Params p = aP;
+    if (full > 1e-4f)
+        p.softStart = std::fmin(0.9995f, std::fmax(aP.softStart, gik::Len(hand - shoulder) / full));
+    p.maxReach = std::fmax(aP.maxReach, p.softStart + 0.0004f);
+    if (SlideWeaponBack(aSk, aIo, aRig, aSlide, p))
+        return true;
+    const ov::Xf keep[3] = {aIo.b[aRig.right.upper], aIo.b[aRig.right.lower], aIo.b[aRig.right.hand]};
+    float low = 0.0f, high = 1.0f;
+    for (int i = 0; i < 7; ++i)
+    {
+        const float mid = 0.5f * (low + high);
+        (SlideWeaponBack(aSk, aIo, aRig, aSlide * mid, p) ? low : high) = mid;
+        aIo.b[aRig.right.upper] = keep[0], aIo.b[aRig.right.lower] = keep[1], aIo.b[aRig.right.hand] = keep[2];
+    }
+    return low > 0.0f && SlideWeaponBack(aSk, aIo, aRig, aSlide * low, p);
+}
+
 using FingerBones = std::array<int, kFingerCount>;
 template <class NameFn>
 inline FingerBones FindFingers(int aCount, NameFn aName)

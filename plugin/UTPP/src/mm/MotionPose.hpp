@@ -1263,7 +1263,8 @@ private:
                 const auto girdle = [&](float aHold) { return own > 0.0f ? 1.0f - own * (1.0f - aHold * clavangle::AimYield(held.pistolAim)) : 1.0f; };
                 const bool standingMoved =
                     standing::Apply(sk, m_standingBones, m_rig, fm, aIn.bodyWoman ? standing::kWoman : standing::kMan,
-                                    m_standingW * w * reloadShare, aIn.machine.airW, *m_lay, info.standing, girdle(held.holdL),
+                                    m_standingW * w * reloadShare, aIn.machine.airW, *m_lay, info.standing,
+                                    girdle(held.holdL + (held.holdR - held.holdL) * (UTPP_HELD_GUN_MUTATION == 6 ? 0.0f : ov::Clamp01(aIn.leftAsRight))),
                                     girdle(held.holdR));
                 if (standingMoved)
                     UTPP_STAGE_TRACE(Standing);
@@ -1278,6 +1279,7 @@ private:
                     cp.freeShare = held.freeShare;
                     cp.aim = held.aim;
                     cp.longHeld = held.longHeld;
+                    cp.size = aIn.bodyScale;
                     cp.longGun = held.longGun;
                     cp.holdL = held.holdL;
                     cp.holdR = held.holdR;
@@ -1292,7 +1294,9 @@ private:
                         cp.support = gunAt + math::QuatRotate(gunR, sgrip::BlendGrip(authoredGrip, *sgEntry, supportW).t);
                         cp.supportW = supportW;
                         cp.supportReach = m_gripParams.softStart;
+                        cp.gripBelow = -sgEntry->t.z;
                     }
+                    cp.settled = !sgEntry || (!sgRelease && m_routeW > 0.999f);
 #endif
                     cp.dt = aIn.upperHeld ? 0.0f : aDt;
                     claviclesMoved = clavangle::Apply(sk, m_standingBones, m_rig, cp, m_clavAngle, *m_lay, info.clavicles);
@@ -1300,6 +1304,14 @@ private:
                         holdL = held.holdL;
                     holdL += (info.clavicles.holdL - holdL) * cp.weight;
                     info.clavicles.elbowDeg *= reloadShare; // in a reload the hand is not on the gun
+#if !(defined(UTPP_SUPPORTGRIP_MUTATION) && UTPP_SUPPORTGRIP_MUTATION == 1)
+                    if (sgEntry && sgEntry->stockY < 0.0f && info.clavicles.stockAheadM > 0.0f)
+                    {
+                        sgScaled = *sgEntry;
+                        sgScaled.stockY -= info.clavicles.stockAheadM;
+                        sgEntry = &sgScaled;
+                    }
+#endif
                 }
                 else
                     m_clavAngle.Reset();
@@ -1340,6 +1352,11 @@ private:
                 CaptureStageDelta(aimBefore, *m_lay, info.aimDelta);
 #endif
 #if !(defined(UTPP_SUPPORTGRIP_MUTATION) && UTPP_SUPPORTGRIP_MUTATION == 1)
+            // Turned shoulders leave the right arm nearly straight at times: the slide it has no room for is cut, not dropped in one frame.
+            const auto slideBack = [&](float aSlide) {
+                return own > 0.0f && UTPP_HELD_GUN_MUTATION != 5 ? sgrip::SlideWeaponWithinReach(sk, *m_lay, m_rig, aSlide, m_gripParams)
+                                  : sgrip::SlideWeaponBack(sk, *m_lay, m_rig, aSlide, m_gripParams);
+            };
             if (sgEntry && sgRelease)
             {
                 // release (sgrip::Release, review round 5): none of the old entry's geometry on this pose (it may hold another weapon). The
@@ -1350,7 +1367,7 @@ private:
                 m_reachShiftHave = true;
                 const float slide = (m_release.reach + m_release.stock) * f;
                 sgSlide = std::fabs(slide) > 1e-5f;
-                if (std::fabs(slide) > 1e-5f && sgrip::SlideWeaponBack(sk, *m_lay, m_rig, slide, m_gripParams))
+                if (std::fabs(slide) > 1e-5f && slideBack(slide))
                 {
                     info.reachShiftM = m_reachShift;
                     info.stockShiftM = -m_release.stock * f;
@@ -1396,7 +1413,7 @@ private:
                     m_reachShift = m_reachShiftHave ? std::fmin(m_reachShift + rate, std::fmax(m_reachShift - rate, shiftWant)) : shiftWant;
                     m_reachShiftHave = true;
                 }
-                if (m_reachShift > 1e-5f && sgrip::SlideWeaponBack(sk, *m_lay, m_rig, m_reachShift, m_gripParams))
+                if (m_reachShift > 1e-5f && slideBack(m_reachShift))
                 {
                     info.reachShiftM = m_reachShift;
                     sgReachApplied = m_reachShift;

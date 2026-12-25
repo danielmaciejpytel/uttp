@@ -3,14 +3,19 @@
 //   1. measures each clavicle in the frame of the chest: back (+ = behind the lateral axis) and down (+ = below it);
 //   2. adds the constant angle and, for the woman, the slope of her shoulders;
 //   3. keeps the angle inside a band by its slow average, so the swing of the shoulders in walking and running stays as it is;
-//   4. lets a held gun decide how much of the turn is possible: a shouldered long gun goes back with the shoulder, any gun a little more
-//      while an arm would be too long; what is still missing takes the turn away from that shoulder, completely after a few centimetres. A
-//      part of the turn is no way out: on the way back a clavicle passes the lateral axis, where the shoulders are at their widest. The
-//      arms of an aimed pistol never reach with turned shoulders, so there the turn goes with the crossfade of the pose already and not in
-//      the last centimetres of the raise;
-//      The share of the turn itself moves at a limited speed, and a hand that swings away from the gun is a free hand;
+//   4. lets a held gun decide how much of the turn is possible: a shouldered long gun goes back, up and sideways with the right shoulder and
+//      with nothing else, and with what the later stages do to that shoulder: they bring hers in, and they draw the body larger than the gun.
+//      The aimed one of the man stops a little ahead of his shoulder, as far as the support hand still reaches it: the chest beside the
+//      shoulder does not go back with it. Any gun goes back a little more while a hand of the pose would be too far; what is still missing
+//      takes the turn away from that shoulder, completely after a few centimetres. A part of the turn is no way out for a free arm: on the way
+//      back a clavicle passes the lateral axis, where the shoulders are at their widest. The arm that supports a long gun is nearly straight
+//      before the turn: its shoulder takes only a part of it, and gives that back when the place of the hand on the gun would get out of reach.
+//      Under a grip that hangs low the arm lies across the chest, where the gun may hardly come closer: the left shoulder stays, the right one
+//      nearly. The arms of an aimed pistol never reach with turned shoulders, so there the turn goes with the crossfade of the pose already and
+//      not in the last centimetres of the raise. The share of the turn itself moves at a limited speed, and a hand that swings away from the
+//      gun is a free hand;
 //   5. turns the clavicles; free arms go with the shoulders and hang a little closer to the body, held hands are solved back onto the gun,
-//      which keeps its direction, its height and its side.
+//      which keeps its direction and its place at the shoulder.
 // The weight is own x the share of the pose that comes from the clips of the motion set. Weight 0 = the pose is not touched.
 #pragma once
 
@@ -24,6 +29,10 @@
 #include <algorithm>
 #include <cmath>
 
+#ifndef UTPP_HELD_GUN_MUTATION
+#define UTPP_HELD_GUN_MUTATION 0 // tests only (tests/HeldGunTest.cpp): one rule for held guns is taken away
+#endif
+
 namespace utpp::mm::clavangle
 {
 inline constexpr float kForwardDeg = 19.8f;                         // the constant angle in the clips
@@ -36,7 +45,16 @@ inline constexpr float kSoftDeg = 3.0f, kOutside = 0.2f;            // edge of a
 inline constexpr float kReachLow = 0.96f, kReachHigh = 0.985f;      // longest shoulder - hand distance of a holding arm (share of its length)
 inline constexpr float kSupportReach = 0.95f, kSupportSlideM = 0.015f; // the same for the place of the left hand on a long gun, unless the grip stage says otherwise; what that stage may go on doing itself
 inline constexpr float kGunMoreM = 0.04f, kYieldM = 0.03f;          // way back of the gun for reach; missing reach that takes the whole turn
-inline constexpr float kGunSteep = 3.0f, kGunAheadM = 0.20f, kGunWayM = 0.10f; // that way per missing reach at most; no help for a hand less than this ahead of its shoulder; whole way of a long gun for that place
+inline constexpr float kGunSteep = 3.0f, kGunAheadM = 0.20f;        // that way per missing reach at most; no help for a hand less than this ahead of its shoulder
+inline constexpr float kSupportTurn[2] = {0.3f, 0.22f}, kSupportTurnLow[2] = {1.0f, 0.7f}; // share of the turn for the shoulder of the support arm, woman and man: long gun at the shoulder, lowered
+inline constexpr float kGunGripM = 0.6f; // furthest grip of a long gun ahead of the shoulder
+inline constexpr float kGiveEarlyM = 0.006f, kGiveM = 0.02f, kGiveSeconds = 0.1f; // the shoulder of the support arm gives its turn back from this little before the reach ends, over this way, in no less
+inline constexpr float kPistolSupportTurn = 0.75f;                  // the same for the second hand on a pistol
+inline constexpr float kGunSide[2] = {0.4f, 0.7f};                  // share of the right joint's way across the barrel that the shoulder point of the stock makes
+inline constexpr float kGunRise[2] = {1.0f, 0.5f};                  // share of its way up that a long gun makes: the wrists of the man bend too far for more
+inline constexpr float kStockAheadM[2] = {0.0f, 0.025f};            // the stock of an aimed long gun stands this much further ahead of the shoulder: the chest beside it does not go back
+inline constexpr float kJointInM[2] = {0.045f, 0.0f}; // m: the shoulder joint comes in by this much more with the real bone lengths (BodyLengths.hpp)
+inline constexpr float kGripLowM = 0.10f, kGripLowestM = 0.16f, kGripLowTurn = 0.3f; // support grip this far under the gun: the shoulders begin to stay, they stay; the right one with this share of its turn
 inline constexpr float kGunSeconds = 0.15f;                         // the whole of it takes no less, there and back
 inline constexpr float kAimYield = 0.7f;                            // share of an aimed pistol that takes the whole turn from its arms
 inline constexpr float kTurnBackSeconds = 0.25f, kTurnAwaySeconds = 0.15f; // the turn of a holding arm comes back / gives way in no less
@@ -62,12 +80,17 @@ struct Params
     float leftAsRight = 0.0f; // the left arm is shown as the mirror image of the right one: its shoulder turns as much as the right one
     math::Vec3 support;       // place of the left hand on the gun after the grip stage (model)
     float supportW = 0.0f, supportReach = kSupportReach; // its weight; share of the arm at which that stage lets go of the gun
+    float gripBelow = 0.0f; // m, how far that place hangs under the gun
+    float size = 1.0f;      // of the drawn body against the pose
+    bool settled = true;    // the left hand is not on its way to a long gun or away from it
     float dt = 0.0f;
 };
-struct State // slow averages of the corrected angles, the shares of the turn (0 left, 1 right) and of the left hand on a pistol
+// Slow averages of the corrected angles, the shares of the turn (0 left, 1 right) and of the left hand on a pistol; give: share of its turn
+// that the shoulder of the support arm gives back; low: share of a grip that hangs low.
+struct State
 {
     bool have = false;
-    float back[2] = {}, down[2] = {}, turn[2] = {}, handOn = 0.0f, more = 0.0f, elbow = 0.0f; // more, elbow: shares of kGunMoreM and kElbowOutDeg
+    float back[2] = {}, down[2] = {}, turn[2] = {}, handOn = 0.0f, give = 0.0f, low = 0.0f, more = 0.0f, room = 1.0f, elbow = 0.0f; // more, room, elbow: shares of kGunMoreM, kStockAheadM and kElbowOutDeg
     float elbowDeg = 0.0f; // the angle ElbowOut turned last
     void Reset() { *this = State{}; }
 };
@@ -76,10 +99,14 @@ struct Result
     bool applied = false;             // the pose was changed
     float keep = 1.0f;                // share of the turn the holding arms allow (the smaller one)
     float gunBackM = 0.0f;            // way of a held gun
+    float gunUpM = 0.0f;              // way of a long gun at the shoulder, up
+    float stockAheadM = 0.0f;         // room between the shoulder and the stock of an aimed long gun, for the stage that puts the two together
+    math::Vec3 gunSide;               // way of a long gun across its barrel, level (m)
     float back[2] = {}, down[2] = {}; // the angles after the pass (deg)
     float handErr[2] = {};            // held hand against its target (m)
     float holdL = 0.0f;               // Params::holdL without a left hand that swings free
     float elbowDeg = 0.0f;            // for ElbowOut
+    float taken[2] = {};              // share of the wanted turn both shoulders took
 };
 
 // What the composed poses hold, from the weights of their crossfade.
@@ -89,7 +116,7 @@ struct Composition
     float freeShare = 0.0f, aim = 0.0f, longHeld = 0.0f; // no weapon pose; an aimed weapon pose; a shouldered long gun (ready or aimed)
     float pistolAim = 0.0f;                              // an aimed pistol, in one hand or two
     float holdL = 0.0f, holdR = 0.0f;                    // hands on a gun; a pistol lowered in one hand hangs in a free arm
-    float longGun = 0.0f, pistol = 0.0f, twoHand = 0.0f; // weapon poses by their kind, in every aim state
+    float longGun = 0.0f, pistol = 0.0f, twoHand = 0.0f; // weapon poses by their kind; a pistol lowered in one hand rides with that arm and is none
 };
 inline Composition Of(const ov::OverlayMachine& aMachine)
 {
@@ -111,7 +138,7 @@ inline Composition Of(const ov::OverlayMachine& aMachine)
         else if (!rifle && !two && !one)
             c.freeShare += w;
         c.longGun += rifle ? w : 0.0f;
-        c.pistol += two || one ? w : 0.0f;
+        c.pistol += two || (one && (a != ov::AimState::Relaxed || UTPP_HELD_GUN_MUTATION == 9)) ? w : 0.0f;
         c.twoHand += rifle || two ? w : 0.0f;
         c.holdR += rifle || two || (one && a != ov::AimState::Relaxed) ? w : 0.0f;
         c.longHeld += rifle && a != ov::AimState::Relaxed ? w : 0.0f;
@@ -265,6 +292,14 @@ inline bool Apply(const ov::Skeleton& aSk, const standing::Bones& aB, const gik:
     aOut.holdL = longGun + (share(aParams.holdL) - longGun) * aState.handOn;
     // the weights of a crossfade run at a constant speed; shoulders, arms and gun start and stop softly
     const float free = Smooth(aParams.freeShare), hold[2] = {Smooth(aOut.holdL), Smooth(aParams.holdR)}, longHeld = Smooth(aParams.longHeld);
+    const int body = aParams.woman ? 0 : 1;
+    // how much of the turn a long gun leaves to each shoulder
+    const float below = UTPP_HELD_GUN_MUTATION == 3 ? 0.0f : Smooth((aParams.gripBelow - kGripLowM) / (kGripLowestM - kGripLowM)) * share(aParams.supportW);
+    aState.low = Limited(aState.low, below, aState.have, dt, kTurnBackSeconds, kTurnBackSeconds);
+    const float stay = Smooth(longGun) * aState.low;
+    const float lowered = UTPP_HELD_GUN_MUTATION == 17 ? kSupportTurn[body] : kSupportTurnLow[body];
+    const float support = UTPP_HELD_GUN_MUTATION == 1 ? 1.0f : lowered + (kSupportTurn[body] - lowered) * longHeld;
+    const float part[2] = {(1.0f - stay) * (1.0f - (1.0f - support) * Smooth(longGun)), 1.0f - (1.0f - kGripLowTurn) * stay};
 
     // --- the wanted direction of both clavicles
     struct Side
@@ -305,25 +340,43 @@ inline bool Apply(const ov::Skeleton& aSk, const standing::Bones& aB, const gik:
         if (aParams.woman)
             a.down += Into(aState.down[s], downBand) - aState.down[s];
         c.d1 = math::QuatRotate(chest, DirOf(a, c.sign));
+        if (part[s] < 1.0f)
+            c.d1 = legik::Norm(c.d0 + (c.d1 - c.d0) * part[s]);
         c.joint1 = c.root + c.d1 * c.length;
     }
 
     // --- how much of it the hands of a held gun allow
+    math::Vec3 rise; // the way up or down of a long gun at the shoulder
     const auto distance = [&](const Side& c, float aTurn, float aGun) { // shoulder - hand after a share of the turn and of the gun's way
         const math::Vec3 joint = c.root + legik::Norm(c.d0 + (c.d1 - c.d0) * aTurn) * c.length;
-        return legik::Len(c.hand + back * aGun - joint);
+        return legik::Len(c.hand + back * aGun + rise - joint);
     };
-    float gun = longHeld * std::fmax(0.0f, math::Dot(side[1].joint1 - p0[aB.arm[1]], back)), more = 0.0f; // the stock stays at the shoulder
+    const math::Vec3 shoulderWay = side[1].joint1 - p0[aB.arm[1]];
+    float gun = longHeld * std::fmax(0.0f, math::Dot(shoulderWay, back)), more = 0.0f; // the stock stays at the shoulder
+    // The body is drawn larger than the pose and the gun is not: by that much more its grip would stand ahead of the shoulder. The gun of the
+    // woman ends nearer to hers than without the pass until she aims, and the arm on a grip that hangs low has no room for it.
+    const float larger = aParams.size > 1.0f && aParams.size < 2.0f && UTPP_HELD_GUN_MUTATION != 11
+                             ? longHeld * (1.0f - stay) * (aParams.woman ? Smooth(aParams.aim) : 1.0f) * (1.0f - 1.0f / aParams.size)
+                             : 0.0f;
+    const math::Vec3 grip = p0[aRig.weaponRight] - p0[aB.arm[1]];
+    gun += larger * std::clamp(math::Dot(grip, back * -1.0f), 0.0f, kGunGripM);
+    // With the trunk bent forward the shoulder goes back and up. Never down, where the support arm meets the chest; an aimed gun keeps the
+    // height of the aim.
+    const float up = UTPP_HELD_GUN_MUTATION == 12 ? 0.0f : kGunRise[UTPP_HELD_GUN_MUTATION == 14 ? 0 : body];
+    rise.z = up * (1.0f - Smooth(aParams.aim)) * (1.0f - stay) * longHeld * std::fmax(0.0f, shoulderWay.z);
+    // The room between the stock and the shoulder, as far as the support hand reaches its place on the gun with it.
+    float ahead = UTPP_HELD_GUN_MUTATION == 13 ? 0.0f : kStockAheadM[body];
+    if (ahead > 0.0f)
+    {
+        const float lack = legik::Len(aParams.support + back * (gun - ahead) + rise - side[0].joint1) - side[0].full * aParams.supportReach;
+        const float room = UTPP_HELD_GUN_MUTATION == 18 ? 1.0f : 1.0f - hold[0] * share(aParams.supportW) * std::clamp(lack / ahead, 0.0f, 1.0f);
+        aState.room = Limited(aState.room, room, aState.have, dt, kGunSeconds, kGunSeconds);
+        ahead *= aState.room * Smooth(2.0f * longHeld - 1.0f) * (1.0f - stay) * Smooth(aParams.aim);
+    }
+    gun = std::fmax(0.0f, gun - ahead);
     for (int s = 0; s < 2; ++s)
         if (hold[s] > 1e-3f)
-            more = std::fmax(more, hold[s] * WayBack(side[s].hand + back * gun - side[s].joint1, side[s].limit));
-    if (hold[0] > 1e-3f && share(aParams.supportW) > 0.0f)
-    {
-        // The left hand ends on the place the gun has for it, not on the one of the clip: that place stays in reach, too.
-        const float reach = side[0].full * aParams.supportReach, before = legik::Len(aParams.support - p0[aB.arm[0]]);
-        const float way = WayBack(aParams.support + back * gun - side[0].joint1, std::clamp(before, reach, reach + kSupportSlideM));
-        more = std::fmax(more, hold[0] * share(aParams.supportW) * std::fmin(way, std::fmax(kGunWayM - gun, 0.0f)));
-    }
+            more = std::fmax(more, hold[s] * WayBack(side[s].hand + back * gun + rise - side[s].joint1, side[s].limit));
     aState.more = Limited(aState.more, more / kGunMoreM, aState.have, dt, kGunSeconds, kGunSeconds);
     gun += aState.more * kGunMoreM;
 #if !(defined(UTPP_CLAVANGLE_MUTATION) && UTPP_CLAVANGLE_MUTATION == 1) // mutation 1: the turn never gives way
@@ -369,9 +422,38 @@ inline bool Apply(const ov::Skeleton& aSk, const standing::Bones& aB, const gik:
             hi += (aOut.keep - hi) * longHeld;
         c.turn += (hi - c.turn) * hold[s];
     }
+    {
+        // The left hand ends on the place the gun has for it, not on the one of the clip. When that place would be out of reach the shoulder
+        // gives way, not the gun: its stock is at the other shoulder.
+        float give = 0.0f;
+        if (hold[0] > 1e-3f && share(aParams.supportW) > 0.0f)
+        {
+            const float reach = side[0].full * aParams.supportReach, before = legik::Len(aParams.support - p0[aB.arm[0]]);
+            const float lack = legik::Len(aParams.support + back * gun + rise - side[0].joint1) - std::clamp(before, reach, reach + kSupportSlideM);
+            give = UTPP_HELD_GUN_MUTATION == 10 ? 0.0f : hold[0] * share(aParams.supportW) * Smooth((lack + (UTPP_HELD_GUN_MUTATION == 19 ? 0.0f : kGiveEarlyM)) / kGiveM);
+        }
+        aState.give = Limited(aState.give, give, old, dt, kTurnBackSeconds, UTPP_HELD_GUN_MUTATION == 19 ? kTurnAwaySeconds : kGiveSeconds);
+        const float pistolPart = UTPP_HELD_GUN_MUTATION == 7 ? 0.0f : std::clamp(aOut.holdL - longGun, 0.0f, 1.0f);
+        side[0].turn *= (1.0f - aState.give) * (1.0f - (1.0f - kPistolSupportTurn) * pistolPart);
+    }
     side[0].turn += (side[1].turn - side[0].turn) * share(aParams.leftAsRight);
     gun *= k;
     aOut.gunBackM = gun;
+    aOut.gunUpM = rise.z * k;
+    aOut.stockAheadM = ahead * k;
+    if (longHeld > 0.0f && UTPP_HELD_GUN_MUTATION != 2)
+    {
+        // the stock stays beside the shoulder: its way across the barrel, on the level
+        const Side& c = side[1];
+        math::Vec3 level = math::QuatRotate(chest, math::Vec3{1.0f, 0.0f, 0.0f});
+        level.z = 0.0f;
+        level = legik::Norm(level);
+        const math::Vec3 barrel = math::QuatRotate(q0[aRig.weaponRight], math::Vec3{0.0f, 1.0f, 0.0f});
+        const math::Vec3 across = level - barrel * math::Dot(level, barrel);
+        const float square = math::Dot(across, across); // nothing for a barrel that lies along the shoulders
+        const math::Vec3 way = c.root + legik::Norm(c.d0 + (c.d1 - c.d0) * (c.turn * k)) * c.length - p0[aB.arm[1]];
+        aOut.gunSide = across * (longHeld * Smooth(2.0f * square - 0.5f) * (kGunSide[body] * math::Dot(way, across) / std::fmax(square, 1e-3f) - kJointInM[body] * k));
+    }
 
     // --- the pose
     const float armIn = ((aParams.woman ? kArmInDeg : 0.0f) - (std::isfinite(aParams.armDistanceDeg) ? aParams.armDistanceDeg : 0.0f)) * free * k;
@@ -384,6 +466,7 @@ inline bool Apply(const ov::Skeleton& aSk, const standing::Bones& aB, const gik:
         const Angles a = AnglesOf(math::QuatRotate(toChest, d), c.sign);
         aOut.back[s] = a.back;
         aOut.down[s] = a.down;
+        aOut.taken[s] = std::fmax(c.turn, 0.0f) * part[s];
         if (c.turn > 0.0f || armIn != 0.0f)
         {
             const math::Quat clav = c.turn > 0.0f ? math::QuatNormalize(math::QuatMul(legik::FromTo(c.d0, d), q0[aB.clav[s]])) : q0[aB.clav[s]];
@@ -399,7 +482,7 @@ inline bool Apply(const ov::Skeleton& aSk, const standing::Bones& aB, const gik:
             gik::Params params; // an arm that was straighter than the bounds before keeps its length
             params.softStart = std::fmax(kReachHigh, c.reach);
             params.maxReach = std::fmax(0.998f, c.reach);
-            const math::Vec3 target = c.hand + back * gun;
+            const math::Vec3 target = c.hand + back * gun + math::Vec3{0.0f, 0.0f, aOut.gunUpM} + aOut.gunSide;
             gik::Result r;
             gik::SolveArm(aSk, aPose, *arm[s], target, &q0[arm[s]->hand], hold[s], params, r);
             math::Quat rot;
@@ -415,9 +498,11 @@ inline bool Apply(const ov::Skeleton& aSk, const standing::Bones& aB, const gik:
         // she gets the lengths of her bones, for her shoulders come closer once more there.
         const float muzzle = math::Dot(math::QuatRotate(q0[aRig.weaponRight], math::Vec3{0.0f, 1.0f, 0.0f}), math::QuatRotate(chest, math::Vec3{0.0f, 0.0f, 1.0f}));
         // On its way to the gun the hand has less and less room for it: not before the gun is held.
-        const float out = longGun > 0.999f ? Smooth((kMuzzleLevel - muzzle) / (kMuzzleLevel - kMuzzleDown)) : 0.0f;
+        const bool holds = longGun > 0.999f && (aParams.settled || UTPP_HELD_GUN_MUTATION == 16);
+        const float out = holds ? Smooth((kMuzzleLevel - muzzle) / (kMuzzleLevel - kMuzzleDown)) : 0.0f;
         aState.elbow = Limited(aState.elbow, out, old, dt, kElbowSeconds, kElbowSeconds);
-        aOut.elbowDeg = std::fmin(kElbowOutDeg * aState.elbow * side[0].turn, aState.elbowDeg + kElbowOutDeg * std::fmax(dt, 0.0f) / kElbowSeconds); // side[].turn has the weight of the pass
+        const float step = kElbowOutDeg * std::fmax(dt, 0.0f) / kElbowSeconds;
+        aOut.elbowDeg = std::clamp(kElbowOutDeg * aState.elbow * side[0].turn, 0.0f, std::fmax(0.0f, aState.elbowDeg + (out > 0.0f ? step : -step))); // side[].turn has the weight of the pass
         if (!(aOut.elbowDeg > 0.0f))
             aState.elbowDeg = 0.0f;
     }
