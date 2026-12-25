@@ -5303,6 +5303,21 @@ bool FinishFrameLocked(std::chrono::steady_clock::time_point t0)
     return true;
 }
 
+// Two weapons on a montage frame: the montage has its own left arm and the mirror is not built (it fades in again afterwards). The
+// montage pose is blended in from the evaluator's own last pose, which never holds the mirrored arm, so the left arm shown last leaves
+// here, over the same time. After a gap (as in DualWieldMirrorStepLocked) nothing was shown: nothing to leave from.
+void DualWieldMirrorLeaveLocked(Bundle& b, float aDt)
+{
+    const int64_t now = SteadyNs();
+    if (g_dualMirrorNs == 0 || now - g_dualMirrorNs > 250000000ll)
+        g_dualMirrorFollow.Reset();
+    g_dualMirrorNs = now;
+    g_dualMirrorRamp.Reset();
+    dualmirror::ApplyLeave(b.dualMirror, g_dualMirrorFollow, b.pose.data(), aDt / kTravBlendIn);
+    g_dualMirrorW = std::fmin(g_dualMirrorW, g_dualMirrorFollow.w); // the left shoulder (leftAsRight) goes with it
+    g_dualTwinDeg = 0.0f;
+}
+
 // One traversal frame: montage pose (database clip at the Player's pose time) + warp root (plan root - capsule on the root
 // children). The Player hands back at its end frame: this frame still shows the montage, the next Step is MM (JustTraversed).
 bool TravFrameLocked(Bundle& b, const motionhost::FeedInput& aRaw, const motion::ChooserState& cs, const adapter::MotionFeed& f, float dt,
@@ -5341,10 +5356,6 @@ bool TravFrameLocked(Bundle& b, const motionhost::FeedInput& aRaw, const motion:
     in.montageBase = true; // DB and raw traversal share the protected external bridge
     motionpose::FrameInfo info;
     g_ovArmsNow = false; // traversal montage frames never claim both hands on the weapon
-    g_dualMirrorRamp.Reset(); // dual wield left arm: not on montage frames; fades in again afterwards
-    g_dualMirrorFollow.Reset();
-    g_dualMirrorW = 0.0f;
-    g_dualTwinDeg = 0.0f;
     const bool ok = fromPoses ? b.eval.EvaluateWithPose(dt, mr, b.travRaw.data(), in, b.pose.data(),
                                                         static_cast<uint32_t>(b.pose.size()), &info)
                               : b.eval.Evaluate(dt, mr, in, b.pose.data(), static_cast<uint32_t>(b.pose.size()), &info);
@@ -5358,6 +5369,7 @@ bool TravFrameLocked(Bundle& b, const motionhost::FeedInput& aRaw, const motion:
         Skip(g_evalFail, info.finite ? "no-pose" : "fault");
         return false;
     }
+    DualWieldMirrorLeaveLocked(b, dt); // chest-relative: before the root placement and the obstacle contact
     // capsule: the feed's entity position (batch 1b UTPPFeedLocomotionExtra), else integrated from the event position
     if (aRaw.haveExtra && std::isfinite(aRaw.capsulePos[0] + aRaw.capsulePos[1] + aRaw.capsulePos[2]))
         std::memcpy(g_trav.cap, aRaw.capsulePos, sizeof g_trav.cap);
@@ -5410,7 +5422,11 @@ bool TravFrameLocked(Bundle& b, const motionhost::FeedInput& aRaw, const motion:
             g_trav.limbTurn[k] = math::QuatInv(b.pose[static_cast<size_t>(b.contactRig.id[kTravLimbs[k]])].q);
         const ov::PoseOverlay held = b.eval.Machine().overlay;
         const bool unarmed = held == ov::PoseOverlay::Default || held == ov::PoseOverlay::Injured;
-        const bool allow[2] = {unarmed || held == ov::PoseOverlay::Pistol1H, unarmed};
+        const bool leaving = g_dualMirrorFollow.w > 0.0f; // two weapons: not yet the left arm of the montage (DualWieldMirrorLeaveLocked)
+        // Two weapons are shown in the one-handed pose, but the left hand holds one too. A contact that is under way when the second
+        // weapon is drawn runs out: cut, the hand would jump.
+        const bool leftHolds = DualWieldNow() && !(g_trav.hands.w[0] > 0.0);
+        const bool allow[2] = {(unarmed || held == ov::PoseOverlay::Pistol1H) && !leaving && !leftHolds, unarmed};
         const traversal::contact::Applied applied =
             traversal::contact::Apply(g_trav.contact, b.contactRig, b.pose.data(), traversal::contact::Space{TravV(g_trav.cap), yaw, aRaw.bodyScale},
                                       mr.clipTime, allow, g_trav.hands, dt);

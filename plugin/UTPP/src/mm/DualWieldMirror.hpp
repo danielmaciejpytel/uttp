@@ -528,6 +528,26 @@ inline bool ApplyFollow(const Mirror& aM, Follow& aF, BoneTransform* aPose, floa
     return true;
 }
 
+// A frame whose pose brings its own left arm (a montage): no target. The chain shown last is held and its weight falls by aStep; it is
+// blended over aPose. Weight 0: the pose is not touched and the follower is reset. Returns true when the pose was edited.
+inline bool ApplyLeave(const Mirror& aM, Follow& aF, BoneTransform* aPose, float aStep)
+{
+    const float w = aM.ok && aF.valid && std::isfinite(aStep) ? aF.w - std::fmax(0.0f, aStep) : 0.0f;
+    if (aPose == nullptr || !(w > 0.0f))
+    {
+        aF.Reset();
+        return false;
+    }
+    aF.w = w;
+    for (int k = 0; k < kPairs; ++k)
+    {
+        BoneTransform& b = aPose[aM.left[k]];
+        b.q = math::QuatNlerpShortest(b.q, aF.local[k].q, w);
+        b.p = math::Lerp(b.p, aF.local[k].p, w);
+    }
+    return true;
+}
+
 // Twin stance in model space. The one-handed aim / fire stance is bladed (the chest turned ~45 deg to the left), so a mirror across the
 // chest mid plane points the left weapon far to the left of the right one. In the stance the right arm keeps its own pose and the left
 // chain gets its own target:

@@ -14,7 +14,13 @@
 //  - holster during a left kick: the left hand difference has no step larger than the reference bound (the kick fades with the mirror);
 //  - one weapon drawn: every published pose is bit-identical with and without the left feed, and the left feed is counted dropped;
 //  - two weapons put away during a stretch without the third-person pose (first person, longer than 0.25 s): the left hand comes back on
-//    the pose of the one weapon, as in a run that had one weapon all along.
+//    the pose of the one weapon, as in a run that had one weapon all along;
+//  - a vault and a climb with two weapons, from the ready and from the raised pose, with the natural proportions on: the montage has its own
+//    left arm, and the left arm shown before leaves over its first frames: no frame step of the left hand above 15 cm or of the left
+//    shoulder above 2 cm; when the weapons were put away in first person just before, the montage starts as with one weapon;
+//  - the obstacle contact of a montage (a walked hurdle, where a free left hand rests on the block) never takes a left hand that holds a
+//    weapon; with the weapons put away just after the start (hurdle and climb) it waits until the arm shown before has left; a second
+//    weapon drawn while the hand rests on the block does not make the hand jump.
 // States: hip fire and aimed fire, standing and moving, both bodies; profile pairs: Liberty in both hands (2 / 2), the pair of the
 // in-game dual wield runs (Liberty right, Lexington left: 2 / 6) and Lexington in both hands (6 / 6). The shot pulse is fed between
 // two frames with the weapon action 8 raised on the frame before (the action edge, then the shot event).
@@ -23,6 +29,8 @@
 #define main UnusedIntegrationMain
 #include "MotionDriverIntegrationTest.cpp"
 #undef main
+#include "../src/BodyShapeRuntime.hpp"
+#include "../src/mm/BodyFigure.hpp"
 
 namespace utpp::motiondriver
 {
@@ -80,10 +88,33 @@ int32_t ProfileToken(const std::string& aCase, const char* aToken)
 
 constexpr uint32_t kRightEpoch = 702, kLeftEpoch = 9001;
 constexpr double kSettleS = 2.0, kRecordS = 1.2, kShotS = 0.217, kHolsterAtS = 0.05;
+constexpr int kMontageFrame = 5; // recorded frames before the montage starts
+
+// A vault (run), climb (stand) or hurdle (walk) of a 1 m block, forced on one montage; the detail state goes with every feed of it.
+bool StartMontage(bool aClimb, bool aHurdle, float aSpeed)
+{
+    motiondriver::TestForceTraversal(aClimb    ? "AM_M_Neutral_Traversal_Mantle_1_0_stand_F_Lfoot"
+                                     : aHurdle ? "AM_M_Neutral_Traversal_Hurdle_1_0_walk_F_V2_Lfoot"
+                                               : "AM_M_Neutral_Traversal_Vault_1_0_run_F_Lfoot",
+                                     false);
+    motiondriver::TraversalEvent e;
+    e.action = aClimb ? 8 : 9;
+    e.topPoint[1] = 0.6f;
+    e.topPoint[2] = e.obstacleEnd[2] = 1.0f;
+    e.collisionNormal[1] = -1.0f;
+    e.topExtent = aClimb ? 0.8f : 0.3f;
+    e.obstacleEnd[1] = aClimb ? 1.4f : 0.9f;
+    e.behindPoint[1] = aClimb ? 1.7f : 1.3f;
+    e.inputDirection[1] = e.ownerForward[1] = e.climbSpeedModifier = 1.0f;
+    e.speed = aSpeed;
+    return motiondriver::FeedTraversal(e);
+}
 
 // Child: <exe> --dual-child <data> <db> <out> <hz> <case>. Case tokens: single | dual, -aim, -move, -man, -pl<N> / -pr<N> (profiles),
 // the shots -right / -left / -both / -none, -leftfeed (single weapon: the left feed is called too), -holster (two weapons put away
-// 0.05 s after the shot), -gap (0.3 s of first person before the recorded frames, one weapon after it).
+// 0.05 s after the shot), -gap (0.3 s of first person before the recorded frames, one weapon after it), -vault / -climb / -hurdle (no
+// shot: the montage starts at the recorded frame kMontageFrame, with -gap at the first one), -onehand (one weapon is held in the
+// one-handed pose), -away (one weapon from the third montage frame on), -draw (two weapons once the left hand rests on the block).
 int DualChildMain(const std::string& aData, const std::string& aDb, const std::string& aOut, int aHz, const std::string& aCase)
 {
     const bool man = Has(aCase, "-man"), aim = Has(aCase, "-aim"), moving = Has(aCase, "-move");
@@ -91,6 +122,10 @@ int DualChildMain(const std::string& aData, const std::string& aDb, const std::s
     const bool shotRight = Has(aCase, "-right") || Has(aCase, "-both"), shotLeft = Has(aCase, "-left") || Has(aCase, "-both");
     const bool leftFeed = shotLeft || Has(aCase, "-leftfeed");
     const bool holster = Has(aCase, "-holster"), gap = Has(aCase, "-gap");
+    const bool climb = Has(aCase, "-climb"), hurdle = Has(aCase, "-hurdle"), montage = climb || hurdle || Has(aCase, "-vault");
+    const bool away = Has(aCase, "-away"), draw = Has(aCase, "-draw");
+    const float speed = !moving ? 0.0f : hurdle ? 2.0f : montage ? 4.0f : 2.5f;
+    bool detail = false; // the feed is one of the montage
     const int32_t profileLeft = ProfileToken(aCase, "-pl"), profileRight = ProfileToken(aCase, "-pr");
     // "-early<N>": the shot pulses come N frames BEFORE the weapon action 8 (a shot event ahead of the action publication)
     const size_t earlyAt = aCase.find("-early");
@@ -145,12 +180,14 @@ int DualChildMain(const std::string& aData, const std::string& aDb, const std::s
         in.distToGround = -2.0f;
         if (moving)
         {
-            in.velWorld[1] = 2.5f;
+            in.velWorld[1] = speed;
             in.move[1] = 1.0f;
         }
         // two weapons: PSM.UpperBody DualWield (7) is not reported in the 3-bit field (0), the dual flag is set; one weapon: Ready / Aim
         const uint32_t upper = dual ? 0u : ((aim ? 6u : 0u) + 1u) << mm::integ::kPsmUpperShift;
         in.psmBlock = upper | weaponBits | (dual ? mm::integ::kPsmDualFlag : 0u);
+        if (detail)
+            in.psmBlock |= mm::integ::kPsmDetailed | (uint32_t((climb ? 8 : 9) + 1) << mm::integ::kPsmDetailShift);
         motiondriver::FeedAirFromInput(in);
         motionhost::Feed(in);
     };
@@ -160,20 +197,22 @@ int DualChildMain(const std::string& aData, const std::string& aDb, const std::s
     std::unique_ptr<mm::motion::MotionDatabase> sourceDb;
     if (!RigFromDb(DataPaths(aData, man ? "man" : "woman").files.db, sourceRig, &sourceDb))
         return 34;
-    int32_t chest = -1, handL = -1, handR = -1, weaponL = -1, weaponR = -1;
+    int32_t chest = -1, handL = -1, handR = -1, weaponL = -1, weaponR = -1, shoulderL = -1;
     for (uint32_t i = 0; i < sourceDb->NumBones(); ++i)
     {
         const std::string_view n = sourceDb->BoneName(i);
         if (n == "Spine3") chest = static_cast<int32_t>(i);
+        if (n == "LeftArm") shoulderL = static_cast<int32_t>(i);
         if (n == "LeftHand") handL = static_cast<int32_t>(i);
         if (n == "RightHand") handR = static_cast<int32_t>(i);
         if (n == "WeaponLeft") weaponL = static_cast<int32_t>(i);
         if (n == "WeaponRight") weaponR = static_cast<int32_t>(i);
     }
-    if (chest < 0 || handL < 0 || handR < 0 || weaponL < 0 || weaponR < 0)
+    if (chest < 0 || handL < 0 || handR < 0 || weaponL < 0 || weaponR < 0 || shoulderL < 0)
         return 35;
     motiondriver::SetRigBody(man ? 1 : 0);
-    motiondriver::SetOverlayInputs(3, aim ? 2 : 1, false, false); // Pistol2H, turned into the one-handed pose by the dual flag
+    // Pistol2H, turned into the one-handed pose by the dual flag; -onehand: Pistol1H
+    motiondriver::SetOverlayInputs(Has(aCase, "-onehand") ? 2 : 3, aim ? 2 : 1, false, false);
     motiondriver::SetAimGameUpper(false);
     motionhost::SetWeaponUpper(false);
     motiondriver::SetWeaponUpper(false);
@@ -186,6 +225,13 @@ int DualChildMain(const std::string& aData, const std::string& aDb, const std::s
     motionhost::OnArmed(&rig, sourceRig.hashes, sourceRig.parents);
     weaponBits = mm::integ::kPsmWeaponKnown | mm::integ::kPsmWeaponDrawn;
     motiondriver::SetRecoilProfile(kRightEpoch, profileRight);
+    if (montage) // the natural proportions, as shipped: the left shoulder is turned with the shown arm
+    {
+        utpp::bodyshaperuntime::SetSliders({}, {});
+        mm::bodyfigure::SetFigure(0, 0, 0, 0);
+        mm::bodyfigure::g_meshReady.store(true);
+        mm::bodyfigure::g_own.store(true);
+    }
     simClock = true;
     motiondriver::TestSetRecoilClock(1000.0);
     const int settle = static_cast<int>(std::lround(kSettleS * aHz));
@@ -206,9 +252,24 @@ int DualChildMain(const std::string& aData, const std::string& aDb, const std::s
     }
     const int record = static_cast<int>(std::lround(kRecordS * aHz)), shotFrames = static_cast<int>(std::lround(kShotS * aHz));
     const int holsterAt = static_cast<int>(std::lround(kHolsterAtS * aHz));
+    const uint64_t montageBefore = motiondriver::ProbeTraversal().frames;
+    float contact = 0.0f, leavingContact = 0.0f; // weight of the obstacle contact on the left hand; while the arm shown before is leaving
+    int drawnAt = -1;
     for (int i = 0; i < record; ++i)
     {
-        if (i == 0)
+        if (montage)
+        {
+            const int at = gap ? 0 : kMontageFrame;
+            detail = i >= at;
+            if (i == at && !StartMontage(climb, hurdle, speed))
+                out << "traversal refused\n";
+            if (away && i == at + 2)
+                dual = false;
+            if (draw && !dual && contact > 0.9f)
+                dual = true, drawnAt = i;
+            feed();
+        }
+        else if (i == 0)
         {
             // the action edge first (the weapon enters Shoot), then the shot event of each weapon before the next frame;
             // -early<N>: the shot events first, the action edge N frames later
@@ -231,17 +292,25 @@ int DualChildMain(const std::string& aData, const std::string& aDb, const std::s
             feed();
         }
         float l[3] = {0, 0, 0}, r[3] = {0, 0, 0}, lw[3] = {0, 0, 0}, rw[3] = {0, 0, 0};
-        float lq[4] = {0, 0, 0, 1}, rq[4] = {0, 0, 0, 1}, unused[4] = {0, 0, 0, 1};
+        float lq[4] = {0, 0, 0, 1}, rq[4] = {0, 0, 0, 1}, unused[4] = {0, 0, 0, 1}, sh[3] = {0, 0, 0};
         const bool pub = ReadPublished();
         const bool ok = pub && InChest(g_read, sourceRig, chest, handL, l, unused) && InChest(g_read, sourceRig, chest, handR, r, unused) &&
-                        InChest(g_read, sourceRig, chest, weaponL, lw, lq) && InChest(g_read, sourceRig, chest, weaponR, rw, rq);
+                        InChest(g_read, sourceRig, chest, weaponL, lw, lq) && InChest(g_read, sourceRig, chest, weaponR, rw, rq) &&
+                        InChest(g_read, sourceRig, chest, shoulderL, sh, unused);
         const std::string st = motiondriver::Status();
+        if (montage && motiondriver::TravActive())
+        {
+            contact = std::max(contact, motiondriver::ProbeTraversal().contactHandW[0]);
+            if (std::atof(StatusField(st, "dualMirror=").c_str()) > 0.0)
+                leavingContact = std::max(leavingContact, motiondriver::ProbeTraversal().contactHandW[0]);
+        }
         char line[768];
         std::snprintf(line, sizeof line,
-                      "F %d %d %.5f %.5f %.5f %.5f %.5f %.5f %.7f %.7f %.7f %.7f %.7f %.7f %.7f %.7f %.4f %s %s %llu", i, ok ? 1 : 0,
+                      "F %d %d %.5f %.5f %.5f %.5f %.5f %.5f %.7f %.7f %.7f %.7f %.7f %.7f %.7f %.7f %.4f %s %s %llu %.5f %.5f %.5f", i, ok ? 1 : 0,
                       l[0], l[1], l[2], r[0], r[1], r[2], lq[0], lq[1], lq[2], lq[3], rq[0], rq[1], rq[2], rq[3],
                       pub ? static_cast<double>(g_read.upperScale) : -1.0, StatusField(st, "dualLeftKick=").c_str(),
-                      StatusField(st, "dualMirror=").c_str(), static_cast<unsigned long long>(pub ? SnapHash(g_read) : 0));
+                      StatusField(st, "dualMirror=").c_str(), static_cast<unsigned long long>(pub ? SnapHash(g_read) : 0), sh[0], sh[1],
+                      sh[2]);
         out << line << "\n";
     }
     const std::string st = motiondriver::Status();
@@ -249,7 +318,9 @@ int DualChildMain(const std::string& aData, const std::string& aDb, const std::s
         << " dualLeftProfile=" << StatusField(st, "dualLeftProfile=") << " dualLeftKickFrames=" << StatusField(st, "dualLeftKickFrames=")
         << " dualLeftKickPeak=" << StatusField(st, "dualLeftKickPeak=") << " dualLeftSkip=" << StatusField(st, "dualLeftSkip=")
         << " dualPreMirrorFrames=" << StatusField(st, "dualPreMirrorFrames=") << " dualNativeFrames=" << StatusField(st, "dualNativeFrames=")
-        << " dualWaitExpired=" << StatusField(st, "dualWaitExpired=") << " wait=" << StatusField(st, "shotWaitExpired=") << "\n";
+        << " dualWaitExpired=" << StatusField(st, "dualWaitExpired=") << " wait=" << StatusField(st, "shotWaitExpired=")
+        << " montageFrames=" << motiondriver::ProbeTraversal().frames - montageBefore << " leavingContact=" << leavingContact
+        << " contact=" << contact << " drawnAt=" << drawnAt << "\n";
     out.close();
     motiondriver::SetEnabled(false);
     motionhost::SetMotionHooks(nullptr);
@@ -264,6 +335,7 @@ struct DualRun
     std::vector<std::array<float, 14>> f; // left hand xyz, right hand xyz (cm), left weapon quat, right weapon quat (chest frame)
     std::vector<float> upper, kick, mirror;
     std::vector<uint64_t> hash;
+    std::vector<std::array<float, 3>> shoulder; // left shoulder joint (cm, chest frame)
     bool ok = false;
 };
 DualRun ReadRun(const ChildRef& aKid)
@@ -290,13 +362,15 @@ DualRun ReadRun(const ChildRef& aKid)
             s >> i >> ok;
             for (float& v : h)
                 s >> v;
-            s >> upper >> kick >> mirror >> hash;
+            std::array<float, 3> sh{};
+            s >> upper >> kick >> mirror >> hash >> sh[0] >> sh[1] >> sh[2];
             allValid = allValid && ok == 1;
             r.f.push_back(h);
             r.upper.push_back(upper);
             r.kick.push_back(kick.empty() ? -1.0f : std::stof(kick));
             r.mirror.push_back(mirror.empty() ? -1.0f : std::stof(mirror));
             r.hash.push_back(hash);
+            r.shoulder.push_back(sh);
         }
         else if (r.head.empty())
             r.head = line;
@@ -340,6 +414,27 @@ float MaxStep(const DualRun& a, const DualRun& aRef, int aSide)
         m = std::max(m, std::sqrt(x * x + y * y + z * z));
     }
     return m;
+}
+// largest per-frame step of a joint in the chest frame (cm) and the frame it is made at
+float OwnStep(const std::vector<std::array<float, 3>>& aAt, int& aFrame)
+{
+    float m = 0.0f;
+    aFrame = -1;
+    for (size_t i = 1; i < aAt.size(); ++i)
+    {
+        const float x = aAt[i][0] - aAt[i - 1][0], y = aAt[i][1] - aAt[i - 1][1], z = aAt[i][2] - aAt[i - 1][2];
+        const float d = std::sqrt(x * x + y * y + z * z);
+        if (d > m)
+            m = d, aFrame = static_cast<int>(i);
+    }
+    return m;
+}
+std::vector<std::array<float, 3>> LeftHand(const DualRun& a)
+{
+    std::vector<std::array<float, 3>> out;
+    for (const auto& f : a.f)
+        out.push_back({f[0], f[1], f[2]});
+    return out;
 }
 // per-frame turn of one weapon bone against the reference run (deg)
 std::vector<float> WeaponTurn(const DualRun& a, const DualRun& aRef, int aSide)
@@ -449,6 +544,22 @@ int main(int argc, char** argv)
     for (const char* body : {"", "-man"})
         for (const char* before : {"dual-none-gap", "single-none-gap"})
             gapKids.push_back(SubmitModeChild("dualwielddriver", L"--dual-child", data, v1, L" 60 " + Wide(std::string(before) + body), baseExists));
+    std::vector<std::string> montages; // two weapons at the start of a vault or climb
+    std::vector<ChildRef> montageKids;
+    for (const char* body : {"", "-man"})
+        for (const char* event : {"-move-vault", "-climb", "-move-hurdle"})
+            for (const char* state : {"", "-aim"})
+                montages.push_back(std::string("dual") + state + event + body);
+    for (const std::string& m : montages)
+        montageKids.push_back(SubmitModeChild("dualwielddriver", L"--dual-child", data, v1, L" 60 " + Wide(m), baseExists));
+    std::vector<ChildRef> montageGapKids; // the montage is the first third-person frame; two weapons / one weapon before the gap
+    for (const char* body : {"", "-man"})
+        for (const char* before : {"dual-climb-gap", "single-climb-gap"})
+            montageGapKids.push_back(SubmitModeChild("dualwielddriver", L"--dual-child", data, v1, L" 60 " + Wide(std::string(before) + body), baseExists));
+    std::vector<ChildRef> contactKids; // a free left hand on the block, a second weapon drawn on the way, two weapons put away at the start
+    for (const char* body : {"", "-man"})
+        for (const char* start : {"single-onehand-move-hurdle", "single-onehand-draw-move-hurdle", "dual-onehand-away-move-hurdle", "dual-onehand-away-climb"})
+            contactKids.push_back(SubmitModeChild("dualwielddriver", L"--dual-child", data, v1, L" 60 " + Wide(std::string(start) + body), baseExists));
     std::vector<ChildRef> singleKids;
     for (const std::string& s : singles)
         singleKids.push_back(SubmitModeChild("dualwielddriver", L"--dual-child", data, v1, L" 60 " + Wide(s), baseExists));
@@ -556,6 +667,61 @@ int main(int argc, char** argv)
         Check(two.head.find("mirror=1.00") != std::string::npos && MaxOf(off) <= 5.0f,
               tag + ": back in third person the left hand is on the pose of the one weapon (<= 5 cm from a run with one weapon all along)",
               "largest distance " + Fmt(MaxOf(off)) + " cm, first frame " + Fmt(off.front()) + " cm | " + two.head);
+    }
+    for (size_t i = 0; i < montages.size(); ++i)
+    {
+        const DualRun r = ReadRun(montageKids[i]);
+        Check(r.ok && r.head.find("mirror=1.00") != std::string::npos && std::atoi(FieldOf(r.end, "montageFrames=").c_str()) >= 12,
+              montages[i] + ": the child ran, the mirror was shown and the montage played", r.head + " | " + r.end);
+        if (!r.ok)
+            continue;
+        int handAt = 0, shoulderAt = 0;
+        const float handStep = OwnStep(LeftHand(r), handAt), shoulderStep = OwnStep(r.shoulder, shoulderAt);
+        const std::string detail = "left hand " + Fmt(handStep) + " cm at frame " + std::to_string(handAt) + ", left shoulder " +
+            Fmt(shoulderStep) + " cm at frame " + std::to_string(shoulderAt) + " (the montage starts at " + std::to_string(kMontageFrame) + ")";
+        Check(handStep <= 15.0f && shoulderStep <= 2.0f,
+              montages[i] + ": the left arm goes over to the montage without a jump (<= 15 cm at the hand, <= 2 cm at the shoulder per frame)", detail);
+        const float left = *std::min_element(r.mirror.begin() + kMontageFrame, r.mirror.begin() + kMontageFrame + 15);
+        Check(r.mirror[kMontageFrame - 1] == 1.0f && left == 0.0f, montages[i] + ": the arm is the montage's own within 0.25 s", Fmt(left));
+        Check(FieldOf(r.end, "leavingContact=") == "0", montages[i] + ": the obstacle contact does not take the hand before that", r.end);
+        Check(FieldOf(r.end, " contact=") == "0", montages[i] + ": nor afterwards: the hand holds a weapon", r.end);
+    }
+    for (size_t i = 0; i + 3 < contactKids.size(); i += 4)
+    {
+        const std::string tag = std::string("hurdle") + (i ? " (man)" : "");
+        const DualRun one = ReadRun(contactKids[i]), drawn = ReadRun(contactKids[i + 1]);
+        const DualRun awayRuns[2] = {ReadRun(contactKids[i + 2]), ReadRun(contactKids[i + 3])};
+        Check(one.ok && drawn.ok && awayRuns[0].ok && awayRuns[1].ok, tag + ": the four children ran",
+              one.head + " | " + drawn.head + " | " + awayRuns[0].head + " | " + awayRuns[1].head);
+        if (!one.ok || !drawn.ok || !awayRuns[0].ok || !awayRuns[1].ok)
+            continue;
+        Check(std::atof(FieldOf(one.end, " contact=").c_str()) > 0.9, tag + ": one weapon in the right hand: the left hand rests on the block", one.end);
+        int at = 0;
+        const float step = OwnStep(LeftHand(drawn), at);
+        Check(std::atoi(FieldOf(drawn.end, "drawnAt=").c_str()) > kMontageFrame && step <= 15.0f,
+              tag + ": a second weapon drawn meanwhile: no jump of the hand (<= 15 cm per frame)",
+              Fmt(step) + " cm at frame " + std::to_string(at) + " | " + drawn.end);
+        for (const DualRun& away : awayRuns)
+        {
+            const float awayStep = OwnStep(LeftHand(away), at);
+            Check(away.head.find("mirror=1.00") != std::string::npos && FieldOf(away.end, "leavingContact=") == "0" && awayStep <= 15.0f,
+                  std::string(&away == awayRuns ? "hurdle" : "climb") + (i ? " (man)" : "") +
+                      ": two weapons put away after the start: the contact waits until the arm shown before has left, no jump",
+                  Fmt(awayStep) + " cm at frame " + std::to_string(at) + " | " + away.end);
+        }
+    }
+    for (size_t i = 0; i + 1 < montageGapKids.size(); i += 2)
+    {
+        const std::string tag = std::string("two weapons put away in first person, then a climb") + (i ? " (man)" : "");
+        const DualRun two = ReadRun(montageGapKids[i]), one = ReadRun(montageGapKids[i + 1]);
+        Check(two.ok && one.ok && std::atoi(FieldOf(two.end, "montageFrames=").c_str()) >= 20, tag + ": both children ran, the montage played",
+              two.head + " | " + one.head + " | " + two.end);
+        if (!two.ok || !one.ok)
+            continue;
+        const auto off = HandDiff(two, one, 0);
+        Check(two.head.find("mirror=1.00") != std::string::npos && MaxOf(off) <= 5.0f,
+              tag + ": the left hand is on the pose of the one weapon (<= 5 cm from a run with one weapon all along)",
+              "largest distance " + Fmt(MaxOf(off)) + " cm, first frame " + Fmt(off.front()) + " cm");
     }
     for (size_t i = 0; i + 1 < singles.size(); i += 2)
     {
