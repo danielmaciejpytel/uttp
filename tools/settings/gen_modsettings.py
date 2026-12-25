@@ -14,7 +14,7 @@ standard menu projection becomes one redscript class, UTPPModSettings, with one 
   * types: bool -> Bool, float -> Float, int -> Int32 (min / max / step), choice -> one enum per option (values 0..n-1 in
     the registry's choice order, each member's label as its own ModSettings.displayValues.<member> property); any other
     type fails;
-  * labels, descriptions and defaults are the registry's.
+  * labels, descriptions and defaults are the registry's; a description over 255 characters fails (the page cuts it there).
 
 Usage: python -I tools/settings/gen_modsettings.py           write the file
        python -I tools/settings/gen_modsettings.py --check   exit 1 when the file differs from the registry
@@ -36,6 +36,7 @@ OUT = STAGE / "plugin" / "UTPP" / "scripts" / "utpp_modsettings.reds"
 MOD_NAME = "Ultimate Third Person"  # entry in the Mod Settings list
 BRIDGE = STAGE / "plugin" / "UTPP" / "scripts" / "utpp_modsettings_bridge.reds"
 CLASS_NAME = "UTPPModSettings"
+MAX_DESCRIPTION = 255  # the Mod Settings page cuts a description after this many characters
 VISIBLE_LEVELS = ("player", "advanced")
 # redscript 0.5 accepts only constant field initializers and a negative number is not one (INVALID_CONSTANT). Options with
 # a negative default get a placeholder as the Mod Settings class default (reviewed list, anything else fails): an in-range value
@@ -99,6 +100,12 @@ def reds_text(s, what):
     if any(ord(c) > 126 or (ord(c) < 32) for c in s):
         raise SystemExit(f"non-ASCII or control character in {what}: {s!r}")
     return s.replace("\\", "\\\\").replace('"', '\\"')
+
+
+def check_description(key, desc):
+    """desc is the text as it lands in the page (the registry's, with any note utpp_core added)."""
+    if len(desc) > MAX_DESCRIPTION:
+        raise SystemExit(f"{key}: description has {len(desc)} characters, the page shows at most {MAX_DESCRIPTION}")
 
 
 def num(x, is_float):
@@ -207,6 +214,7 @@ def render(reg):
         w('  @runtimeProperty("ModSettings.order", "%d")' % order)
         w('  @runtimeProperty("ModSettings.displayName", "%s")' % reds_text(it["label"], key))
         if it.get("desc"):
+            check_description(key, str(it["desc"]))
             w('  @runtimeProperty("ModSettings.description", "%s")' % reds_text(it["desc"], key))
         if t == "bool":
             if not isinstance(it["default"], bool):

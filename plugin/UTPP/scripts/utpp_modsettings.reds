@@ -94,7 +94,7 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.category.order", "1")
   @runtimeProperty("ModSettings.order", "2")
   @runtimeProperty("ModSettings.displayName", "Animation pack")
-  @runtimeProperty("ModSettings.description", "Chooses the animations that V uses in third person. Ultimate Third Person Project: the animations of this mod (movement, aiming, reload, melee, vehicles). Game Animations: the animations of the game itself, with the third-person camera, body and crosshair kept; arm and shoulder deformations of the game animations can come back. The change works at once while V stands idle; melee, vehicle and reload animations change at the next weapon draw, vehicle entry or reload. During an action the change waits until it ends.")
+  @runtimeProperty("ModSettings.description", "V's animations: this mod's or the game's (camera, body and crosshair stay; arm and shoulder deformations can return). It works at once while V stands idle, else after the action; some only at the next weapon draw, vehicle entry or reload.")
   @runtimeProperty("ModSettings.displayValues.UltimateThirdPersonProject", "Ultimate Third Person Project")
   @runtimeProperty("ModSettings.displayValues.GameAnimations", "Game Animations")
   public let animation_pack: UTPPMS_animation_pack = UTPPMS_animation_pack.UltimateThirdPersonProject;
@@ -114,7 +114,7 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.category.order", "1")
   @runtimeProperty("ModSettings.order", "4")
   @runtimeProperty("ModSettings.displayName", "Shooter mode")
-  @runtimeProperty("ModSettings.description", "Third-person-shooter style movement relative to the camera. Standing still: V does not turn when you turn the camera (you orbit around her). When V moves, aims or shoots she turns with the start / turn / pivot animations (one smooth turn, no spin) until she faces where the camera looks; she then runs forward, side-steps (70 % of the run speed) or backpedals (60 %) with the strafe animations. Sprint works only roughly forward. Off = V turns toward the movement direction (body turn). No effect with the Game Animations pack.")
+  @runtimeProperty("ModSettings.description", "Movement relative to the camera. Standing, V does not turn with it; moving or aiming, she faces where it looks, side-steps (70 % speed) or backs up (60 %). Sprint only roughly forward. Off = she faces her movement. No effect with the Game Animations pack.")
   public let bodyturn_shooterMode: Bool = false;
 
   // mm.neutralAim
@@ -123,7 +123,7 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.category.order", "1")
   @runtimeProperty("ModSettings.order", "5")
   @runtimeProperty("ModSettings.displayName", "Head follows the camera")
-  @runtimeProperty("ModSettings.description", "In Shooter mode and while strafing without aiming, V's head and neck turn and tilt towards where the camera looks (up to 45 degrees to the side); further round, the upper body turns with them. Off = the head stays with the body. No effect with the Game Animations pack.")
+  @runtimeProperty("ModSettings.description", "In Shooter mode and when strafing without aiming, V's head and neck follow where the camera looks (up to 45 degrees sideways); further round, the upper body turns too. Off = the head stays with the body. No effect with the Game Animations pack.")
   public let mm_neutralAim: Bool = true;
 
   // core.diagnosticLogs
@@ -132,7 +132,7 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.category.order", "1")
   @runtimeProperty("ModSettings.order", "6")
   @runtimeProperty("ModSettings.displayName", "Diagnostic logs")
-  @runtimeProperty("ModSettings.description", "For reporting a problem. 'On for 5 minutes' switches every UTPP diagnostic log on for 5 minutes of gameplay, then off by itself: switch it on, repeat the problem in the game, then switch it off or wait. A file named utpp-report-(date).txt in red4ext\\logs then lists the files to zip and send to the mod author. 'On until switched off' keeps the logs on, also after a game restart; use it only for long test sessions.")
+  @runtimeProperty("ModSettings.description", "For reporting a problem. 'On for 5 minutes' logs 5 minutes of gameplay: repeat the problem, then zip files listed in red4ext\\logs\\utpp-report-(date).txt for the mod author. 'On until switched off' stays on also after a game restart: long tests only.")
   @runtimeProperty("ModSettings.displayValues.Off", "Off")
   @runtimeProperty("ModSettings.displayValues.OnFor5Minutes", "On for 5 minutes")
   @runtimeProperty("ModSettings.displayValues.OnUntilSwitchedOff", "On until switched off")
@@ -230,7 +230,7 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.category.order", "2")
   @runtimeProperty("ModSettings.order", "15")
   @runtimeProperty("ModSettings.displayName", "Walk by default (keyboard)")
-  @runtimeProperty("ModSettings.description", "V walks by default. Hold the sprint key to run; press it twice and hold to sprint; release it to walk again. The walk key (G) switches between walking and running by default. The same applies while aiming. On by default; off = the game's own keys. Keyboard only, on foot in third person; the gamepad and first person are unchanged. No effect with the Game Animations pack.")
+  @runtimeProperty("ModSettings.description", "V walks; hold the sprint key to run, press it twice and hold to sprint. The walk key (G) swaps walk and run. Third person on foot, also aiming; not on a gamepad. On (default); off = the game's keys. No effect with the Game Animations pack.")
   public let mm_walkByDefault: Bool = true;
 
   // mm.walkToggleSpeed
@@ -239,7 +239,7 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.category.order", "2")
   @runtimeProperty("ModSettings.order", "16")
   @runtimeProperty("ModSettings.displayName", "Walk speed (m/s)")
-  @runtimeProperty("ModSettings.description", "Speed of V's walk with the walk toggle (G) or Walk by default, the stick fully pushed (default 1.9). The game's own walk toggle is about 2.7 m/s. 0 = the game's own speed. Only on foot in third person; sprinting, aiming, crouching and jumping are unchanged. No effect with the Game Animations pack.")
+  @runtimeProperty("ModSettings.description", "Walk speed with the walk key (G) or Walk by default, stick fully pushed (default 1.9; the game's is about 2.7 m/s; 0 = the game's). Third person on foot; not sprinting, aiming, crouching or jumping. No effect with the Game Animations pack.")
   @runtimeProperty("ModSettings.min", "0.0")
   @runtimeProperty("ModSettings.max", "3.5")
   @runtimeProperty("ModSettings.step", "0.1")
@@ -251,7 +251,7 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.category.order", "2")
   @runtimeProperty("ModSettings.order", "17")
   @runtimeProperty("ModSettings.displayName", "Stride matching")
-  @runtimeProperty("ModSettings.description", "Shortens V's steps to her movement speed while she walks, runs or moves crouched, so her feet slide less over the ground. Off = the steps of the animations as they are. Starts, stops, turns, jumps and slides are unchanged. No effect with the Game Animations pack.")
+  @runtimeProperty("ModSettings.description", "Shortens V's steps to match her speed when walking, running or moving crouched, so her feet slide less. Starts, stops, turns, jumps and slides are unchanged. Off = the steps as animated. No effect with the Game Animations pack.")
   public let mm_strideWarp: Bool = true;
 
   // mm.firmFeet
@@ -260,7 +260,7 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.category.order", "2")
   @runtimeProperty("ModSettings.order", "18")
   @runtimeProperty("ModSettings.displayName", "Firm feet in turns and stops")
-  @runtimeProperty("ModSettings.description", "Keeps V's planted feet fixed on the ground while she turns at walking pace, turns on the spot or stops, so they slide less. Her legs stretch or bend a little more to reach the planted feet (never beyond what the leg can reach). On (default); off = the feet may slip a little to follow the animations. No effect with the Game Animations pack.")
+  @runtimeProperty("ModSettings.description", "Holds V's planted feet in walking turns, turns on the spot and stops, so they slide less; her legs stretch or bend a bit more, within reach. On (default); off = feet may slip a little with the animation. No effect with the Game Animations pack.")
   public let mm_firmFeet: Bool = true;
 
   // mm.groundFeet
@@ -269,7 +269,7 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.category.order", "2")
   @runtimeProperty("ModSettings.order", "19")
   @runtimeProperty("ModSettings.displayName", "Feet on uneven ground")
-  @runtimeProperty("ModSettings.description", "Places V's feet on the ground under them on slopes, steps, stairs and curbs, and bends the legs and lowers the hips to match; a foot in the air lifts over the step ahead. On (default); off = the feet follow the animations as on flat ground. No effect with the Game Animations pack.")
+  @runtimeProperty("ModSettings.description", "Puts V's feet on slopes, stairs and curbs, bending her legs and lowering her hips to match; a foot in the air lifts over the step ahead. On (default); off = the feet move as on flat ground. No effect with the Game Animations pack.")
   public let mm_groundFeet: Bool = true;
 
   // mm.stairSteps
@@ -278,7 +278,7 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.category.order", "2")
   @runtimeProperty("ModSettings.order", "20")
   @runtimeProperty("ModSettings.displayName", "Fit steps to stairs")
-  @runtimeProperty("ModSettings.description", "On stairs V takes shorter, quicker steps that fit the stairs, so her feet land on the steps instead of across their edges; her speed stays the same. At walking and running pace a step still spans two to four stairs. Needs Feet on uneven ground and Stride matching. Off (default) = the steps of the animations as on flat ground. No effect with the Game Animations pack.")
+  @runtimeProperty("ModSettings.description", "On stairs V takes shorter steps so her feet miss the edges; speed stays the same. Walking or running, a step spans two to four stairs. Needs Feet on uneven ground and Stride matching. Off (default) = flat steps. No effect with the Game Animations pack.")
   public let mm_stairSteps: Bool = false;
 
   // mm.footYawLock
@@ -287,7 +287,7 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.category.order", "2")
   @runtimeProperty("ModSettings.order", "21")
   @runtimeProperty("ModSettings.displayName", "Planted feet keep their direction")
-  @runtimeProperty("ModSettings.description", "Keeps the direction a planted foot points in while V turns her body over it, so the foot does not twist on the ground; after a large turn it follows the animation again and plants anew. On (default); off = planted feet turn with the animations. No effect with the Game Animations pack.")
+  @runtimeProperty("ModSettings.description", "A planted foot keeps its direction while V turns over it, so it does not twist on the ground; after a large turn it plants anew. On (default); off = planted feet turn with the animations. No effect with the Game Animations pack.")
   public let mm_footYawLock: Bool = true;
 
   // mm.turnFootPin
@@ -296,7 +296,7 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.category.order", "2")
   @runtimeProperty("ModSettings.order", "22")
   @runtimeProperty("ModSettings.displayName", "Firm pivot foot in turns on the spot")
-  @runtimeProperty("ModSettings.description", "While V turns on the spot, the foot she pivots on stays fixed on the ground instead of sliding with the animation; her knee may bend a little more to keep it there. Needs Firm feet in turns and stops on. On (default); off = the pivot foot may slide a few centimetres with the animation. No effect with the Game Animations pack.")
+  @runtimeProperty("ModSettings.description", "When V turns on the spot, her pivot foot stays fixed instead of sliding; the knee may bend a bit more. Needs Firm feet in turns and stops. On (default); off = it may slide a few centimetres. No effect with the Game Animations pack.")
   public let mm_turnFootPin: Bool = true;
 
   // mm.aimRootAccumulate
@@ -305,7 +305,7 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.category.order", "2")
   @runtimeProperty("ModSettings.order", "23")
   @runtimeProperty("ModSettings.displayName", "Natural body turn while aiming on the move")
-  @runtimeProperty("ModSettings.description", "While V aims and moves, she first turns to the crosshair as before; then her legs and hips keep their own direction and turn with her steps instead of being turned with the camera at once. Her upper body and the weapon still follow the crosshair, and her hips stay within the turn her upper body can twist; after a very fast camera turn they catch up smoothly. On (default); off = the body turns with the camera at once. No effect with the Game Animations pack.")
+  @runtimeProperty("ModSettings.description", "Aiming on the move, V's legs and hips turn with her steps, not at once with the camera; her upper body and weapon follow the crosshair. After very fast turns the hips catch up. On (default); off = turns at once. No effect with the Game Animations pack.")
   public let mm_aimRootAccumulate: Bool = true;
 
   // mm.leanScale
@@ -338,7 +338,7 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.category.order", "2")
   @runtimeProperty("ModSettings.order", "26")
   @runtimeProperty("ModSettings.displayName", "Quick straighten after turns")
-  @runtimeProperty("ModSettings.description", "When you stop turning with the mouse or stick while V runs, she finishes the turn at once and runs straight right away instead of easing out of the curve. Entering and holding a turn are unchanged (default). Off = she eases out of it. No effect with the Game Animations pack.")
+  @runtimeProperty("ModSettings.description", "When you stop turning the mouse or stick as V runs, she finishes the turn at once and runs straight instead of easing out. Going into a turn is unchanged. On (default); off = she eases out. No effect with the Game Animations pack.")
   public let mm_fastTurnExit: Bool = true;
 
   // mm.steadyAirPicks
@@ -347,7 +347,7 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.category.order", "2")
   @runtimeProperty("ModSettings.order", "27")
   @runtimeProperty("ModSettings.displayName", "Steadier jump and landing animations")
-  @runtimeProperty("ModSettings.description", "V's jump and landing animations change less often: brushing the edge of a ledge plays no landing, a fall does not start a new jump animation, each landing plays once and the move after a vault or climb is not cut short (default). Off = the animations are picked as before. No effect with the Game Animations pack.")
+  @runtimeProperty("ModSettings.description", "Fewer jump and landing changes: brushing a ledge plays no landing, a fall starts no new jump, each landing plays once, vaults and climbs are not cut short. On (default); off = as before. No effect with the Game Animations pack.")
   public let mm_steadyAirPicks: Bool = true;
 
   // mm.keepStanceOnDraw
@@ -365,7 +365,7 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.category.order", "2")
   @runtimeProperty("ModSettings.order", "29")
   @runtimeProperty("ModSettings.displayName", "Straighter posture with a gun")
-  @runtimeProperty("ModSettings.description", "V stands and moves with a straighter back and neck while a two-handed handgun, rifle, shotgun, SMG or other long gun is ready or aimed, and does not fold over the gun when starting to run. With \"Keep leg stance when drawing a gun\" on, the feet of a moving V also stay on the ground with any gun in hand. Crouching and reloading stay as they are. On by default; off = the weapon's own posture, leaning into the gun. No effect with the Game Animations pack.")
+  @runtimeProperty("ModSettings.description", "Straighter back and neck with a two-handed gun ready or aimed, and as V starts running. With Keep leg stance when drawing a gun on, moving feet stay down. Not crouched or reloading. Off = V leans into the gun. No effect with the Game Animations pack.")
   public let mm_uprightPosture: Bool = true;
 
   // mm.naturalStance
@@ -374,7 +374,7 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.category.order", "2")
   @runtimeProperty("ModSettings.order", "30")
   @runtimeProperty("ModSettings.displayName", "Natural standing posture")
-  @runtimeProperty("ModSettings.description", "V stands up straight, with or without a gun: the back is no longer bent, the shoulders are set back instead of hanging forward and the arms rest at the sides. The feet, the look and the aim stay as they are. Off by default = V's old posture. No effect with the Game Animations pack.")
+  @runtimeProperty("ModSettings.description", "V stands up straight, with or without a gun: back not bent, shoulders set back, arms resting at her sides. Feet, look and aim stay as they are. Off (default) = V's old posture. No effect with the Game Animations pack.")
   public let mm_naturalStance: Bool = false;
 
   // body.heightMale
@@ -383,7 +383,7 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.category.order", "2")
   @runtimeProperty("ModSettings.order", "31")
   @runtimeProperty("ModSettings.displayName", "Height of male V (cm)")
-  @runtimeProperty("ModSettings.description", "Makes male V taller or shorter in the third-person view, in centimetres. 0 (default) = the game's height. Steps, hands, aim and camera follow the new height. In vehicles V returns to the game's height, so the head stays under the roof. Doors, cover and hitting enemies work as before. No effect on female V or in first person. No effect with the Game Animations pack.")
+  @runtimeProperty("ModSettings.description", "Male V's height in third person, in centimetres; 0 (default) = the game's. Steps, aim, camera follow. Vehicles use the game's, under the roof. Doors, cover, hits unchanged. No effect on female V or first person. No effect with the Game Animations pack.")
   @runtimeProperty("ModSettings.min", "-10.0")
   @runtimeProperty("ModSettings.max", "10.0")
   @runtimeProperty("ModSettings.step", "0.5")
@@ -395,7 +395,7 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.category.order", "2")
   @runtimeProperty("ModSettings.order", "32")
   @runtimeProperty("ModSettings.displayName", "Height of female V (cm)")
-  @runtimeProperty("ModSettings.description", "Makes female V taller or shorter in the third-person view, in centimetres. 0 (default) = the game's height. Steps, hands, aim and camera follow the new height. In vehicles V returns to the game's height, so the head stays under the roof. Doors, cover and hitting enemies work as before. No effect on male V or in first person. No effect with the Game Animations pack.")
+  @runtimeProperty("ModSettings.description", "Female V's height in third person, in centimetres; 0 (default) = the game's. Steps, aim, camera follow. Vehicles use the game's, under the roof. Doors, cover, hits unchanged. No effect on male V or first person. No effect with the Game Animations pack.")
   @runtimeProperty("ModSettings.min", "-10.0")
   @runtimeProperty("ModSettings.max", "10.0")
   @runtimeProperty("ModSettings.step", "0.5")
@@ -407,7 +407,7 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.category.order", "2")
   @runtimeProperty("ModSettings.order", "33")
   @runtimeProperty("ModSettings.displayName", "Shoulder width (female V, cm)")
-  @runtimeProperty("ModSettings.description", "Width of female V's shoulders (both together) against the default look. 0 (default) = the default look, below 0 = narrower (down to -5), above 0 = wider (+5 = the body's own width). Her hands and weapon stay where the animation puts them; narrower shoulders bend the elbows a little more. No effect on male V. No effect with the Game Animations pack.")
+  @runtimeProperty("ModSettings.description", "Female V's total shoulder width. 0 (default) = the default look; down to -5 narrower, up to +5 wider (the body's own width). Hands and weapon stay put; narrower bends the elbows more. No effect on male V. No effect with the Game Animations pack.")
   @runtimeProperty("ModSettings.min", "-5.0")
   @runtimeProperty("ModSettings.max", "5.0")
   @runtimeProperty("ModSettings.step", "0.5")
@@ -419,7 +419,7 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.category.order", "2")
   @runtimeProperty("ModSettings.order", "34")
   @runtimeProperty("ModSettings.displayName", "Feminine figure (female V)")
-  @runtimeProperty("ModSettings.description", "Female V stands and moves with sloping, set-back shoulders, her arms closer to the body and her head a little lower. With a weapon her hands stay where the animation puts them. Off = the figure of the earlier versions. No effect on male V. No effect with the Game Animations pack.")
+  @runtimeProperty("ModSettings.description", "Female V has sloping, set-back shoulders, arms closer to the body and her head a little lower; her hands stay on the weapon. Off = the figure of earlier versions. No effect on male V. No effect with the Game Animations pack.")
   public let mm_feminineFigure: Bool = true;
 
   // body.rigLengthGuard
@@ -428,7 +428,7 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.category.order", "2")
   @runtimeProperty("ModSettings.order", "35")
   @runtimeProperty("ModSettings.displayName", "Keep V's body proportions")
-  @runtimeProperty("ModSettings.description", "When a game animation pulls V's joints apart (for example a slide or vault the game plays itself), V's waist, neck, legs and arms keep their own length instead of stretching (default). The lengths are taken from V's own animations after loading. Off = the game's animation is shown as it is. No effect with the Game Animations pack.")
+  @runtimeProperty("ModSettings.description", "If a game animation, such as its own slide or vault, pulls V's joints apart, her waist, neck, legs and arms keep their length instead of stretching. On (default); off = the animation as it is. No effect with the Game Animations pack.")
   public let body_rigLengthGuard: Bool = true;
 
   // mm.loadPose
@@ -437,7 +437,7 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.category.order", "2")
   @runtimeProperty("ModSettings.order", "36")
   @runtimeProperty("ModSettings.displayName", "Keep V posed while loading")
-  @runtimeProperty("ModSettings.description", "Right after a save loads, V stands in a relaxed idle pose until the game starts moving her, instead of the empty pose with spread arms the game shows there. When the game adds parts to V's body just after loading, her pose continues without a short drop (default). Off = as in earlier versions. No effect with the Game Animations pack.")
+  @runtimeProperty("ModSettings.description", "Right after a save loads, V stands relaxed, not with spread arms, until the game moves her; her pose also does not drop briefly as body parts load in. On (default); off = as before. No effect with the Game Animations pack.")
   public let mm_loadPose: Bool = true;
 
   // mm.kneeOverFoot
@@ -446,7 +446,7 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.category.order", "2")
   @runtimeProperty("ModSettings.order", "37")
   @runtimeProperty("ModSettings.displayName", "Knees over planted feet")
-  @runtimeProperty("ModSettings.description", "While a foot stands on the ground, V's knee stays over that foot as in the animation instead of turning inwards, so the knees do not wobble when she stops or stands. When a stop animation turns a planted foot on the ground, the foot follows that turn (held at most 6 degrees away) instead of dragging the ankle; in idle and other moves the foot keeps its direction as set by \"Planted feet keep their direction\". On (default); off = the knee direction and stops of the earlier versions. No effect with the Game Animations pack.")
+  @runtimeProperty("ModSettings.description", "Keeps V's knee over a planted foot, so knees do not wobble when she stops or stands. A foot turned by a stop animation follows it (to within 6 degrees) without dragging the ankle. On (default); off = as before. No effect with the Game Animations pack.")
   public let mm_kneeOverFoot: Bool = true;
 
   // body.kneeGuard
@@ -455,7 +455,7 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.category.order", "2")
   @runtimeProperty("ModSettings.order", "38")
   @runtimeProperty("ModSettings.displayName", "Keep V's knees natural")
-  @runtimeProperty("ModSettings.description", "A safeguard for V's legs: whatever the foot and ground adjustments of the mod do, her knees turn only a little beyond the animation and never jump from one frame to the next. Her feet stay where they are placed. On (default); off = no safeguard. No effect with the Game Animations pack.")
+  @runtimeProperty("ModSettings.description", "A safeguard: whatever the mod's foot and ground adjustments do, V's knees turn only a little past the animation and never jump between frames. Feet stay put. On (default); off = no safeguard. No effect with the Game Animations pack.")
   public let body_kneeGuard: Bool = true;
 
   // mm.idleBreaks
@@ -464,7 +464,7 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.category.order", "2")
   @runtimeProperty("ModSettings.order", "39")
   @runtimeProperty("ModSettings.displayName", "Idle animations")
-  @runtimeProperty("ModSettings.description", "After V has stood or crouched still for 3 seconds, she plays a short random idle animation, such as shifting her weight or looking around. Neutral (default) = the neutral set over the usual standing pose. Relaxed = a more relaxed standing pose with its own set. Off = no idle animations. No effect with the Game Animations pack.")
+  @runtimeProperty("ModSettings.description", "After 3 seconds standing or crouching still, V plays a random idle animation, such as looking around. Neutral (default) = over the usual standing pose. Relaxed = a looser pose with its own set. Off = none. No effect with the Game Animations pack.")
   @runtimeProperty("ModSettings.displayValues.Off", "Off")
   @runtimeProperty("ModSettings.displayValues.Neutral", "Neutral")
   @runtimeProperty("ModSettings.displayValues.Relaxed", "Relaxed")
@@ -476,7 +476,7 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.category.order", "2")
   @runtimeProperty("ModSettings.order", "40")
   @runtimeProperty("ModSettings.displayName", "Idle animations with a weapon")
-  @runtimeProperty("ModSettings.description", "Only with empty hands = the idle animations play only while V holds no weapon and no fists are raised. Also with a weapon drawn (default) = they play with a weapon or fists out as well. Put the weapon away first = after V has stood still for 3 seconds with a weapon or fists out, she puts them away (not in combat, in a vehicle or in a scene), then the idle animations play. V never draws the weapon again by herself. No effect with the Game Animations pack.")
+  @runtimeProperty("ModSettings.description", "Only with empty hands: no weapon or fists out. Also with a weapon drawn (default): armed too. Put the weapon away first: after 3 seconds still, V holsters it (not in combat, vehicles or scenes) and never redraws. No effect with the Game Animations pack.")
   @runtimeProperty("ModSettings.displayValues.OnlyWithEmptyHands", "Only with empty hands")
   @runtimeProperty("ModSettings.displayValues.AlsoWithAWeaponDrawn", "Also with a weapon drawn")
   @runtimeProperty("ModSettings.displayValues.PutTheWeaponAwayFirst", "Put the weapon away first")
@@ -506,7 +506,7 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.category.order", "2")
   @runtimeProperty("ModSettings.order", "43")
   @runtimeProperty("ModSettings.displayName", "Camera rise over obstacles (m)")
-  @runtimeProperty("ModSettings.description", "While V jumps over an obstacle at a run or a walk, the camera rises by about this much and keeps looking at her, so the obstacle hides less of her (a vault into a drop: about twice as much); it comes back down shortly after she lands. Walls and ceilings still stop it. 0.6 is the default; 0 = the camera does not move up.")
+  @runtimeProperty("ModSettings.description", "As V jumps an obstacle at a walk or run, the camera rises about this far (twice that for a vault into a drop) to keep her in view, then comes down after landing. Walls and ceilings stop it. 0.6 = default; 0 = no rise.")
   @runtimeProperty("ModSettings.min", "0.0")
   @runtimeProperty("ModSettings.max", "1.2")
   @runtimeProperty("ModSettings.step", "0.1")
@@ -518,7 +518,7 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.category.order", "2")
   @runtimeProperty("ModSettings.order", "44")
   @runtimeProperty("ModSettings.displayName", "Camera moves toward the centre near walls")
-  @runtimeProperty("ModSettings.description", "When a wall or a pillar on the shoulder side would push the camera against V, the camera first moves from her shoulder toward the centre and comes closer only if that is not enough. It goes back once there is room again. Not while aiming or in vehicles. Off: the camera only comes closer.")
+  @runtimeProperty("ModSettings.description", "When a wall or pillar on the shoulder side would push the camera into V, it first moves toward the centre and only then closer; it goes back when there is room. Not while aiming or in vehicles. Off: it only comes closer.")
   public let camera_sideRelief: Bool = true;
 
   // perspective.animate
@@ -556,7 +556,7 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.category.order", "3")
   @runtimeProperty("ModSettings.order", "48")
   @runtimeProperty("ModSettings.displayName", "Perspective while aiming with a scope")
-  @runtimeProperty("ModSettings.description", "Applies to ranged weapons with a long scope installed and to sniper rifles, instead of 'Perspective while aiming' (short scopes: only with 'Short scopes count as scoped (FPP)'). First person: the scope view cannot be shown over the shoulder. Third person: the scope picture is not rendered. Default: third person.")
+  @runtimeProperty("ModSettings.description", "For long scopes and sniper rifles, instead of 'Perspective while aiming' (short scopes: see 'Short scopes count as scoped (FPP)'). First person: the scope view cannot go over the shoulder. Third person (default): no scope picture.")
   @runtimeProperty("ModSettings.displayValues.FirstPerson", "First person")
   @runtimeProperty("ModSettings.displayValues.ThirdPerson", "Third person")
   public let perspective_aimingScoped: UTPPMS_perspective_aimingScoped = UTPPMS_perspective_aimingScoped.ThirdPerson;
@@ -607,7 +607,7 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.category.order", "3")
   @runtimeProperty("ModSettings.order", "53")
   @runtimeProperty("ModSettings.displayName", "Crosshair colour")
-  @runtimeProperty("ModSettings.description", "Colour of the UTPP crosshair's dot and ring. Standard (default): the game's crosshair colour, which also changes over enemies and friends like the game's own crosshair. White, Red, Green, Black: a fixed colour. With Black the shadow and the hit / kill marker turn white so they stay visible.")
+  @runtimeProperty("ModSettings.description", "Colour of the UTPP crosshair dot and ring. Standard (default): the game's crosshair colour, also changing over enemies and friends. White, Red, Green, Black: fixed. With Black, the shadow and hit or kill marker are white.")
   @runtimeProperty("ModSettings.displayValues.Standard", "Standard")
   @runtimeProperty("ModSettings.displayValues.White", "White")
   @runtimeProperty("ModSettings.displayValues.Red", "Red")
@@ -621,7 +621,7 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.category.order", "3")
   @runtimeProperty("ModSettings.order", "54")
   @runtimeProperty("ModSettings.displayName", "Melee full body")
-  @runtimeProperty("ModSettings.description", "Fists only: standing punches, holds and blocks use the whole melee animation, legs included (not arm cyberware). Throws, other melee weapons and arm cyberware keep the game's animation and the locomotion legs. Moving, crouching or in the air the legs keep the locomotion. Off: the legs always keep the locomotion during melee. No effect with the Game Animations pack.")
+  @runtimeProperty("ModSettings.description", "Fists only: standing punches, holds and blocks move the legs too. Moving, crouched or in the air, legs move as usual. Throws, other weapons and arm cyberware keep the game's animation. Off: legs never join melee. No effect with the Game Animations pack.")
   public let melee_fullBody: Bool = true;
 
   // melee.guardFullBody
@@ -630,7 +630,7 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.category.order", "3")
   @runtimeProperty("ModSettings.order", "55")
   @runtimeProperty("ModSettings.displayName", "Melee guard stance")
-  @runtimeProperty("ModSettings.description", "Fists and Gorilla Arms, with Melee full body on: standing in the guard, the legs take the fighting stance too, and standing strikes start and end in it without extra steps. V steps into the stance when the guard begins and back out of it when walking off. Moving keeps the locomotion legs. Off: the legs keep the standing pose while guarding. No effect with the Game Animations pack.")
+  @runtimeProperty("ModSettings.description", "Fists and Gorilla Arms, with Melee full body on: standing guard and strikes use a fighting leg stance, no extra steps. V steps in as the guard begins, out when walking off. Off: standing legs. No effect with the Game Animations pack.")
   public let melee_guardFullBody: Bool = true;
 
   // melee.aimTilt
@@ -639,7 +639,7 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.category.order", "3")
   @runtimeProperty("ModSettings.order", "56")
   @runtimeProperty("ModSettings.displayName", "Melee aim tilt")
-  @runtimeProperty("ModSettings.description", "Melee attacks and blocks (fists and the other melee weapons) lean V's upper body toward where you aim (up to 20 degrees up, 35 down, within natural limits), like the body and rifle while aiming a gun. Off: the melee animations play unchanged. No effect with the Game Animations pack.")
+  @runtimeProperty("ModSettings.description", "Melee attacks and blocks (fists and other weapons) lean V's upper body toward your aim (up to 20 degrees up, 35 down, within natural limits), like aiming a gun. Off: animations unchanged. No effect with the Game Animations pack.")
   public let melee_aimTilt: Bool = true;
 
   // bodyturn.meleeFreeStrike
@@ -648,7 +648,7 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.category.order", "3")
   @runtimeProperty("ModSettings.order", "57")
   @runtimeProperty("ModSettings.displayName", "Fists: punch in your own direction")
-  @runtimeProperty("ModSettings.description", "With no enemy within about 3 m in view, punching does not turn V toward the camera: she keeps facing where she faces or runs. Near an enemy she turns toward them. Holding block works as before. The game's hit still goes where the camera looks. Fists and Gorilla Arms only. Off = every punch turns V toward the camera.")
+  @runtimeProperty("ModSettings.description", "With no enemy within about 3 m, punching does not turn V to the camera: she keeps her direction. Near an enemy she turns to them. Hits still go where the camera looks; blocking is unchanged. Fists and Gorilla Arms only. Off = always turn.")
   public let bodyturn_meleeFreeStrike: Bool = true;
 
   // perspective.shortScopeFpp
@@ -900,7 +900,7 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.category.order", "4")
   @runtimeProperty("ModSettings.order", "83")
   @runtimeProperty("ModSettings.displayName", "Climbing straight after a jump")
-  @runtimeProperty("ModSettings.description", "A climb or vault that starts just after a jump uses the same traversal animations as one started from the ground (default). Off = only the animations made for the air, so the game's own climb may play there more often. No effect with the Game Animations pack.")
+  @runtimeProperty("ModSettings.description", "A climb or vault just after a jump uses the same animations as one from the ground. On (default); off = only the air animations, so the game's own climb may show more often. No effect with the Game Animations pack.")
   public let traversal_jumpStartGround: Bool = true;
 
   // traversal.rejectedFallback
@@ -936,7 +936,7 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.category.order", "4")
   @runtimeProperty("ModSettings.order", "87")
   @runtimeProperty("ModSettings.displayName", "Finish vault and climb animations")
-  @runtimeProperty("ModSettings.description", "The whole vault or climb animation plays until V has landed, also when the game ends the move early; jumping, turning away or using a weapon still ends it at once (default). A climb straight after a jump starts at the height V has reached. Off = the animation stops when the game's move ends. No effect with the Game Animations pack.")
+  @runtimeProperty("ModSettings.description", "Vaults and climbs play until V lands, even if the game ends them early; jumping, turning away or using a weapon still stops them. A climb after a jump starts at V's height. On (default); off = ends with the game. No effect with the Game Animations pack.")
   public let traversal_finishClip: Bool = true;
 
   // traversal.obstacleContact
@@ -954,7 +954,7 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.category.order", "4")
   @runtimeProperty("ModSettings.order", "89")
   @runtimeProperty("ModSettings.displayName", "Vault low blocks the game measures as wide")
-  @runtimeProperty("ModSettings.description", "When V vaults a block that is short in the direction she runs but that the game reports as wide (for example when running at it at an angle), the mod's hurdle animation plays, legs straight over the block (default). Off = the game's own sideways slide plays there. No effect with the Game Animations pack.")
+  @runtimeProperty("ModSettings.description", "If a block is short along V's run but the game reports it as wide (say, run at an angle), the mod's hurdle plays, legs straight over it. On (default); off = the game's sideways slide. No effect with the Game Animations pack.")
   public let traversal_trueDepthVault: Bool = true;
 
   // traversal.dropVaultFinish
@@ -963,7 +963,7 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.category.order", "4")
   @runtimeProperty("ModSettings.order", "90")
   @runtimeProperty("ModSettings.displayName", "Finish the vault before a drop")
-  @runtimeProperty("ModSettings.description", "When V vaults over a low obstacle into a drop, the vault animation plays on until her legs have cleared the obstacle and the fall follows from the same pose, also when the game ends its vault early (default). Needs Finish vault and climb animations. Off = the vault animation stops when the game's vault ends. No effect with the Game Animations pack.")
+  @runtimeProperty("ModSettings.description", "Vaulting a low obstacle into a drop, the animation plays until V's legs clear it, then she falls from that pose. Needs Finish vault and climb animations. On (default); off = ends with the game's vault. No effect with the Game Animations pack.")
   public let traversal_dropVaultFinish: Bool = true;
 
   // traversal.keepFacing
@@ -972,7 +972,7 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.category.order", "4")
   @runtimeProperty("ModSettings.order", "91")
   @runtimeProperty("ModSettings.displayName", "Keep facing direction during vaults")
-  @runtimeProperty("ModSettings.description", "While V vaults or climbs, she keeps facing the way she was running instead of turning toward the camera, for example when you run toward the camera over a low obstacle (default). Off = the game may turn her toward the camera during the move. No effect with the Game Animations pack.")
+  @runtimeProperty("ModSettings.description", "While vaulting or climbing, V keeps facing the way she ran instead of turning to the camera, for example when running toward it. On (default); off = the game may turn her during the move. No effect with the Game Animations pack.")
   public let traversal_keepFacing: Bool = true;
 
   // traversal.exitKeepPace
@@ -990,7 +990,7 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.category.order", "4")
   @runtimeProperty("ModSettings.order", "93")
   @runtimeProperty("ModSettings.displayName", "Vault slide side")
-  @runtimeProperty("ModSettings.description", "Auto (default) = when V slides over an obstacle with the game's own vault, the slide is mirrored if V's legs would swing into a wall beside the obstacle, and over a car hood the legs swing toward the car's front from either side. Any item in hand keeps the game's side. Game = the game's slide as it is. No effect with the Game Animations pack.")
+  @runtimeProperty("ModSettings.description", "Auto (default): the game's vault slide is mirrored if V's legs would hit a wall beside it; over a car hood they swing toward the car's front. With an item in hand, the game's side stays. Game = unchanged. No effect with the Game Animations pack.")
   @runtimeProperty("ModSettings.displayValues.Game", "Game")
   @runtimeProperty("ModSettings.displayValues.Auto", "Auto")
   public let traversal_slideSide: UTPPMS_traversal_slideSide = UTPPMS_traversal_slideSide.Auto;
@@ -1001,7 +1001,7 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.category.order", "4")
   @runtimeProperty("ModSettings.order", "94")
   @runtimeProperty("ModSettings.displayName", "Climb instead of passing through")
-  @runtimeProperty("ModSettings.description", "When no smooth vault or slide over an obstacle fits (for example a block too deep to vault), V climbs onto it instead of the game's own vault, which lets her pass through the obstacle. Cars: see Hood slide by UTPP (off = the game's slide over the hood). On by default. No effect with the Game Animations pack.")
+  @runtimeProperty("ModSettings.description", "If no smooth vault or slide fits (say, a block too deep), V climbs onto it, not using the game's vault that passes through it. Cars: see Hood slide by UTPP (off = the game's slide). On by default. No effect with the Game Animations pack.")
   public let traversal_noClipVault: Bool = true;
 
   // traversal.hoodSlide
@@ -1010,7 +1010,7 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.category.order", "4")
   @runtimeProperty("ModSettings.order", "95")
   @runtimeProperty("ModSettings.displayName", "Hood slide by UTPP")
-  @runtimeProperty("ModSettings.description", "When V vaults over a parked car, the mod decides what she does: its own slide over the hood with the legs toward the car's front from either side (never toward the windshield), a hurdle when the car is low and narrow enough, or otherwise a climb onto the car. Where the mod has no slide of its own (male V, or the mod is paused), the game's slide stays. Off = the game's own slide over the car. On by default. No effect with the Game Animations pack.")
+  @runtimeProperty("ModSettings.description", "Over a parked car the mod picks its hood slide (legs to the front, never the windshield), a hurdle if low and narrow, or a climb. Male V or paused mod: the game's slide. Off = the game's slide. On by default. No effect with the Game Animations pack.")
   public let traversal_hoodSlide: Bool = true;
 
   // perspective.vehicleKeepTpp
@@ -1037,7 +1037,7 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.category.order", "5")
   @runtimeProperty("ModSettings.order", "98")
   @runtimeProperty("ModSettings.displayName", "Ragdoll when hit by a vehicle")
-  @runtimeProperty("ModSettings.description", "When a car or bike hits V, V is thrown as a physics ragdoll and then gets up with a UTPP animation. Needs the ragdoll files of the mod; when they are missing, or this option is off, the game's own knockdown animation plays instead. Turning it off during a fall lets that fall finish and applies from the next hit.")
+  @runtimeProperty("ModSettings.description", "When a car or bike hits V, V flies as a physics ragdoll and gets up with a UTPP animation. If the mod's ragdoll files are missing, or when off, the game's knockdown plays. Switching off mid-fall applies from the next hit.")
   public let ragdoll_enabled: Bool = true;
 
   // vehicle.approachWalk
@@ -1046,7 +1046,7 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.category.order", "5")
   @runtimeProperty("ModSettings.order", "99")
   @runtimeProperty("ModSettings.displayName", "Walk to the car door before getting in")
-  @runtimeProperty("ModSettings.description", "When you enter a car, the character first walks to the spot where the enter animation starts, instead of being pulled there in a fraction of a second. Pressing the interact key again, moving the stick against the walk, taking damage or a moving car cancels it. Off = the game's own quick slide. No effect with the Game Animations pack.")
+  @runtimeProperty("ModSettings.description", "V first walks to where the car entry animation starts instead of being pulled there. Pressing interact again, the stick against the walk, damage or a moving car cancels it. Off = the game's quick slide. No effect with the Game Animations pack.")
   public let vehicle_approachWalk: Bool = true;
 
   // vehicle.jumpOutSidePush
@@ -1098,7 +1098,7 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.category.order", "6")
   @runtimeProperty("ModSettings.order", "104")
   @runtimeProperty("ModSettings.displayName", "Gamepad stick speed")
-  @runtimeProperty("ModSettings.description", "Walk or run (default): pushing the stick less than about two thirds of the way makes V walk at a steady walking pace, pushing it further makes her run at full speed, and crouching always uses the full crouch speed, so her feet match the animations. Follows the stick: her speed changes smoothly with how far the stick is pushed, as in the base game. Only on foot in third person; sprinting, aiming, the walk toggle and slowed scenes are unchanged.")
+  @runtimeProperty("ModSettings.description", "Walk or run (default): under about two thirds of the stick V walks steadily, beyond it runs; crouch is always full speed. Follows the stick: speed varies as in the game. Third person on foot, not sprint, aim or walk toggle.")
   @runtimeProperty("ModSettings.displayValues.WalkOrRun", "Walk or run")
   @runtimeProperty("ModSettings.displayValues.FollowsTheStick", "Follows the stick")
   public let mm_stickSpeed: UTPPMS_mm_stickSpeed = UTPPMS_mm_stickSpeed.WalkOrRun;
