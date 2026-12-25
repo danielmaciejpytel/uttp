@@ -10,7 +10,13 @@
 //   3. a rifle changed for a pistol and back: no joint of the arms jumps further than without the proportions;
 //   4. the height of the body: the stock of the man stays where it is at the height of the pose; from end to end of the slider the support hand
 //      stays on a lowered, a ready and an aimed gun and the stock away from the head;
-//   5. a long gun changed for another one or for a pistol in two hands, and back: no jump of an elbow or a hand.
+//   5. a long gun changed for another one or for a pistol in two hands, and back: no jump of an elbow or a hand;
+//   6. the slide with one foot out in the ready pose, and a gun raised while the body turns to the right: the support hand stays on its place, or
+//      at least much nearer to it than without the proportions;
+//   7. hands that hold nothing: beside the thighs hardly closer than without the proportions, those of the standing woman no closer, and the two
+//      at most 0.5 cm wider apart: the arms make the figure no wider; the left one of a lowered pistol that V carries while she moves swings
+//      about as far ahead as without the proportions, and its elbow makes no jump; with a weapon in it that hand is not solved back: its arm
+//      goes with the shoulder.
 // usage: HeldGunTest woman.utppmm woman.utppov woman_style.txt man.utppmm man.utppov man_style.txt [mutation]
 // Mutations (each takes one rule away and must be reported): 1 = the support shoulder takes the whole turn, 2 = the gun stays in its own line when
 // the shoulder goes inward, 3 = a grip that hangs low is no exception, 4 = the elbow turns without regard to the wrist, 5 = a slide without room is
@@ -20,7 +26,9 @@
 // shoulder goes up, 13 = the stock of an aimed gun comes back to the shoulder, 14 = a gun goes up with the shoulder all the way, 15 = the support arm
 // may use its full length, 16 = the elbow goes out while the hand is still on its way to the gun, 17 = the support shoulder takes no more of its
 // turn with a lowered gun, 18 = the stock keeps its room when the support hand has no reach left, 19 = the support shoulder gives way only when the
-// reach has ended.
+// reach has ended, 20 = 1, 2 and 10 together, 21 = the free arms of the woman hang closer, 22 = the left hand of a lowered pistol goes with its
+// shoulder, 23 = its elbow bends to the side the clip has it on, 24 = a left arm that mirrors the right one is solved back as well. The numbers
+// from 25 on belong to tests/ClavicleAngleTest.cpp.
 namespace utpp::mm
 {
 inline int g_heldGunMutation = 0;
@@ -57,6 +65,7 @@ struct Frame // cm and degrees
     float bend[2] = {}, elbow[2] = {};              // wrists and elbows, left and right
     float reach = 0;                                // left hand from its shoulder joint, share of the length of the arm
     float butt = 0, head = 0;                       // end of the stock ahead of the chest bone; from the head bone
+    float clear[2] = {};                            // hands from the line between hip and knee of their side, body at the height of the pose
     math::Vec3 joint[4];                            // elbows (left, right) and hands in the frame of the chest
 };
 struct Log
@@ -105,6 +114,7 @@ struct Item
     bool twoPistols = false;
     const State* other = nullptr; // a change to this one and back
     int otherGun = 0;             // its grip data, 0 none
+    const State* first = nullptr; // before it, not kept: this one instead of the same pose standing
 };
 
 class Runner
@@ -126,6 +136,10 @@ public:
             const std::string name(b.ovf->BoneName(i));
             if (name == sgrip::kPocketBone)
                 pocket = i;
+            for (int e = 0; e < 2; ++e)
+                for (int k = 0; k < 2; ++k)
+                    if (name == std::string(e ? "Right" : "Left") + (k ? "Leg" : "UpLeg"))
+                        leg[e][k] = i;
             if (i == root)
                 continue;
             at[size_t(i)] = int(names.size());
@@ -137,7 +151,7 @@ public:
             add(F("rest_%zu", names.size()), 0);
         bones = bl::FindBones(names, parents);
         plan = bsh::Resolve(names, parents);
-        return bones.ok && plan.status == bsh::RigStatus::Ready && pocket >= 0;
+        return bones.ok && plan.status == bsh::RigStatus::Ready && std::min({pocket, leg[0][0], leg[0][1], leg[1][0], leg[1][1]}) >= 0;
     }
 
     // aNow: every stage as shipped; else the pose without natural proportions
@@ -176,10 +190,14 @@ public:
         };
         State stand = aItem.s;
         stand.moving = false;
-        if (aItem.start)
+        const char* rest = aItem.first && aItem.s.crouch ? kCrouchIdle : kIdle;
+        if (aItem.first && !aItem.start)
+            play(aItem.first->clip, *aItem.first, 180, true, 0.3f, false), play(aItem.s.clip, aItem.s, 90, false, 0.0f, true);
+        else if (aItem.start)
         {
-            play(kIdle, stand, 180, true, 0.3f, false), play(aItem.start, aItem.s, 0, false, 0.0f, true), play(aItem.s.clip, aItem.s, 60, true, 0.0f, true);
-            play(aItem.stop, stand, 0, false, 0.0f, true), play(kIdle, stand, 60, true, 0.3f, true);
+            aItem.first ? play(aItem.first->clip, *aItem.first, 180, true, 0.3f, false) : play(rest, stand, 180, true, 0.3f, false);
+            play(aItem.start, aItem.s, 0, false, 0.0f, true), play(aItem.s.clip, aItem.s, 60, true, 0.0f, true);
+            play(aItem.stop, stand, 0, false, 0.0f, true), play(rest, stand, 60, true, 0.3f, true);
         }
         else
             play(aItem.s.clip, aItem.s, 180, true, 0.3f, false), play(aItem.s.clip, aItem.s, 72, true, 0.3f, true);
@@ -293,6 +311,11 @@ private:
         const int joints[4] = {g.left.lower, g.right.lower, g.left.hand, g.right.hand};
         for (int k = 0; k < 4; ++k)
             f.joint[k] = math::QuatRotate(toChest, d.p[joints[k]] - d.p[chest]) * 100.0f;
+        for (int e = 0; e < 2; ++e)
+        {
+            const math::Vec3 hip = d.p[leg[e][0]], way = d.p[leg[e][1]] - hip, hand = d.p[(e ? g.right : g.left).hand] - hip;
+            f.clear[e] = gik::Len(hand - way * std::clamp(math::Dot(hand, way) / math::Dot(way, way), 0.0f, 1.0f)) * 100.0f / size;
+        }
         f.armBack = lengths.armBack[0] * 100.0f, f.taken = info.clavicles.taken[0];
         return true;
     }
@@ -308,7 +331,7 @@ private:
     std::unique_ptr<ov::Pose> pose = std::make_unique<ov::Pose>();
     std::unique_ptr<Drawn> drawn = std::make_unique<Drawn>();
     const sgrip::Entry* entry = nullptr;
-    int pocket = -1;
+    int pocket = -1, leg[2][2] = {{-1, -1}, {-1, -1}}; // hips and knees, left and right
     float size = 1.0f;
     bool now = false;
 };
@@ -448,6 +471,75 @@ void SwapChecks(Runner& r, const std::string& aTag)
     }
 }
 
+// The slide with one foot out in the ready pose, which bends the trunk over the gun, and a gun raised while the body still turns to the right
+// to the aim point: the support shoulder gives way before the hand leaves the gun.
+void ReachChecks(Runner& r, bool aMan, const std::string& aTag)
+{
+    static const State sprint{O::Rifle, false, true, false, false, "M_Neutral_Sprint_Loop_F"}, low{O::Rifle};
+    const State slide{O::Rifle, true, true, true, false, "M_Neutral_Slide_FootOut_Loop"};
+    const Item items[] = {{"slide, left foot", slide, 0, "M_Neutral_Slide_FootOut_Into_Lfoot", "M_Neutral_Slide_FootOut_Out_Idle_Crouch", false, nullptr, 0, &sprint},
+                          {"slide, right foot", slide, 0, "M_Neutral_Slide_FootOut_Into_Rfoot", "M_Neutral_Slide_FootOut_Out_Idle_Crouch", false, nullptr, 0, &sprint},
+                          {"raised in a turn to the right", {O::Rifle, false, false, true, true, "M_Neutral_Stand_Turn_090_R"}, 0, nullptr, nullptr, false, nullptr, 0, &low}};
+    // The largest distance in the slide and in the raise (woman, man): the arms are short for the last two guns in the middle of the turn.
+    const struct
+    {
+        int gun;
+        float slide, raise[2];
+    } limits[] = {{12, 0.3f, {0.3f, 0.3f}}, {13, 0.3f, {2.0f, 2.0f}}, {14, 0.3f, {2.0f, 2.0f}}, {15, 0.3f, {4.4f, 5.2f}}, {27, 1.4f, {6.7f, 5.8f}}};
+    for (const auto& [gun, slideMost, raiseMost] : limits)
+        for (const Item& it : items)
+        {
+            const Log a = r.Run(it, gun, false), c = r.Run(it, gun, true);
+            const auto far = [](const Log& l) { return static_cast<int>(std::count_if(l.f.begin(), l.f.end(), [](const Frame& f) { return f.off > 1.0f; })); };
+            const std::string n = F("%s, gun %d %s", aTag.c_str(), gun, it.name);
+            std::printf("[%-46s] hand off %4.1f -> %4.1f, mean %.2f -> %.2f, over 1 cm in %d -> %d frames of %zu, step %.2f -> %.2f\n", n.c_str(), a.Most(COL(off)), c.Most(COL(off)),
+                        a.Mean(COL(off)), c.Mean(COL(off)), far(a), far(c), c.f.size(), a.Step(), c.Step());
+            const float most = it.start ? slideMost : raiseMost[aMan ? 1 : 0], off0 = a.Most(COL(off)), off1 = c.Most(COL(off));
+            Check(off1 <= most && off1 <= off0 + 0.1f && far(c) <= far(a), F("%s: the support hand %.1f cm off its place, at most %.1f, %.1f without the proportions", n.c_str(), off1, most, off0));
+            Check(c.Step() <= a.Step() + 0.5f, F("%s: it moves %.2f cm on the gun in one frame, %.2f without", n.c_str(), c.Step(), a.Step()));
+        }
+}
+
+// Hands that hold nothing: beside the thighs, and the left one of a lowered pistol that V carries while she moves. Lengths at the height of the pose.
+void FreeHandChecks(Runner& r, bool aMan, const std::string& aTag)
+{
+    const Item items[] = {{"free hands", {}}, {"free hands, walk", {O::Default, false, true, false, false, kWalk}},
+                          {"lowered pistol, walk", {O::Pistol2H, false, true, false, false, kWalk}},
+                          {"lowered pistol, run", {O::Pistol2H, false, true, false, false, kRun}},
+                          {"lowered pistol, sprint", {O::Pistol2H, false, true, false, false, "M_Neutral_Sprint_Loop_F"}},
+                          {"lowered pistol, start and stop", {O::Pistol2H, false, true, false, false, kRun}, 0, "M_Neutral_Run_Start_LR_Lfoot", "M_Neutral_Run_Stop_F_Lfoot"},
+                          {"two lowered pistols, walk", {O::Pistol2H, false, true, false, false, kWalk}, 0, nullptr, nullptr, true}};
+    const float size = bodyscale::FactorOf(aMan ? 1 : 0, aMan ? 10.0f : 7.5f); // of the slider at 0
+    for (const Item& it : items)
+    {
+        const Log a = r.Run(it, 0, false), c = r.Run(it, 0, true);
+        const std::string n = aTag + ", " + it.name;
+        const auto apart = [](const Log& l) { return l.Mean([](const Frame& f) { return gik::Len(f.joint[2] - f.joint[3]); }); };
+        const float apart0 = apart(a), apart1 = apart(c) / size, ahead0 = a.Mean(COL(joint[2].y)), ahead1 = c.Mean(COL(joint[2].y)) / size;
+        std::printf("[%-42s] hands %4.1f %4.1f -> %4.1f %4.1f from the thigh, %4.1f -> %4.1f apart, left one %5.1f -> %5.1f ahead, jumps %.2f %.2f -> %.2f %.2f\n", n.c_str(),
+                    a.Mean(COL(clear[0])), a.Mean(COL(clear[1])), c.Mean(COL(clear[0])), c.Mean(COL(clear[1])), apart0, apart1, ahead0, ahead1, a.Jump(0), a.Jump(2), c.Jump(0), c.Jump(2));
+        if (it.s.overlay == O::Default)
+        {
+            for (int e = 0; e < 2; ++e)
+            {
+                const float clear0 = a.Mean([e](const Frame& f) { return f.clear[e]; }), clear1 = c.Mean([e](const Frame& f) { return f.clear[e]; });
+                const float closer = aMan ? 1.6f : it.s.moving ? 1.0f : 0.0f;
+                Check(clear1 >= clear0 - closer, F("%s: the %s %.1f cm from the thigh, %.1f without, at most %.1f less", n.c_str(), kJoint[2 + e], clear1, clear0, closer));
+            }
+            Check(apart1 <= apart0 + 0.5f, F("%s: the hands %.1f cm apart, %.1f without, at most 0.5 more", n.c_str(), apart1, apart0));
+            continue;
+        }
+        if (it.twoPistols)
+        {
+            const float bend0 = a.Mean(COL(elbow[0])), bend1 = c.Mean(COL(elbow[0]));
+            Check(std::fabs(bend1 - bend0) <= 6.0f, F("%s: the left elbow bent by %.1f deg, %.1f without, at most 6 apart", n.c_str(), bend1, bend0));
+            continue;
+        }
+        Check(ahead1 >= ahead0 - 3.0f, F("%s: the left hand swings %.1f cm ahead of the chest, %.1f without", n.c_str(), ahead1, ahead0));
+        Check(c.Jump(0) <= 1.3f && c.Jump(2) <= 1.3f, F("%s: the left elbow jumps by %.2f cm at most, the hand by %.2f", n.c_str(), c.Jump(0), c.Jump(2)));
+    }
+}
+
 void PistolChecks(Runner& r, const std::string& aTag)
 {
     static const State walk2{O::Pistol2H, false, true, false, false, kWalk}, low2{O::Pistol2H}, aim1{O::Pistol1H, false, false, true, true};
@@ -535,7 +627,7 @@ int main(int argc, char** argv)
         Runner r(b);
         Check(r.Init(), b.tag + ": bones of the drawn body");
         const int m = g_heldGunMutation; // a mutation runs only the part it belongs to
-        if (m < 5 || (m > 9 && m != 15 && m != 16 && m != 17))
+        if (m < 5 || (m > 9 && m < 20 && m != 15 && m != 16 && m != 17))
             LongGunChecks(r, b.man, b.tag);
         if (m == 0 || (m >= 5 && m <= 9))
             PistolChecks(r, b.tag);
@@ -543,6 +635,10 @@ int main(int argc, char** argv)
             HeightRangeChecks(r, b.man, b.tag);
         if (m == 0 || m == 15 || m == 16)
             SwapChecks(r, b.tag);
+        if (m == 0 || m == 10 || m == 20)
+            ReachChecks(r, b.man, b.tag);
+        if (m == 0 || m > 20)
+            FreeHandChecks(r, b.man, b.tag);
         if (b.man && (m == 0 || m == 11))
             HeightChecks(r, b.tag);
         Check(r.ok, b.tag + ": every pose drawn");

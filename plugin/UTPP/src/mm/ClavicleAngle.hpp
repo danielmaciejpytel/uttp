@@ -13,9 +13,12 @@
 //      Under a grip that hangs low the arm lies across the chest, where the gun may hardly come closer: the left shoulder stays, the right one
 //      nearly. The arms of an aimed pistol never reach with turned shoulders, so there the turn goes with the crossfade of the pose already and
 //      not in the last centimetres of the raise. The share of the turn itself moves at a limited speed, and a hand that swings away from the
-//      gun is a free hand;
+//      gun takes nothing from it;
 //   5. turns the clavicles; free arms go with the shoulders and hang a little closer to the body, held hands are solved back onto the gun,
-//      which keeps its direction and its place at the shoulder.
+//      which keeps its direction and its place at the shoulder. The left hand that swings away from a lowered pistol is solved back to its
+//      own place: its shoulder starts so far ahead that the arm would swing behind the body. That arm is straight at times, so its elbow
+//      bends about its own hinge and never to the other side, and a nearly straight one is not stretched further than the clip has it.
+//      While its place is too far away from the turned shoulder, as in a landing to the side, the shoulder gives back what is missing.
 // The weight is own x the share of the pose that comes from the clips of the motion set. Weight 0 = the pose is not touched.
 #pragma once
 
@@ -37,7 +40,7 @@ namespace utpp::mm::clavangle
 {
 inline constexpr float kForwardDeg = 19.8f;                         // the constant angle in the clips
 inline constexpr float kSlopeDeg = 12.0f, kSlopeAimDeg = 6.0f;      // slope of the woman's shoulders; while aiming
-inline constexpr float kArmInDeg = 3.5f;                            // the woman's free arms hang this much closer to the body
+inline constexpr float kArmInDeg = 1.1f;                            // the woman's free arms hang this much closer to the body
 inline constexpr float kAverageSeconds = 0.4f, kChangeSeconds = 0.1f; // time constant of the slow average; half way from one weapon pose to another
 inline constexpr float kLeashDeg = 12.0f;                           // the average never stays further behind than this
 inline constexpr float kRestartSeconds = 0.25f;                     // a larger step of the time starts a new average
@@ -59,6 +62,9 @@ inline constexpr float kGunSeconds = 0.15f;                         // the whole
 inline constexpr float kAimYield = 0.7f;                            // share of an aimed pistol that takes the whole turn from its arms
 inline constexpr float kTurnBackSeconds = 0.25f, kTurnAwaySeconds = 0.15f; // the turn of a holding arm comes back / gives way in no less
 inline constexpr float kHandNearM = 0.20f, kHandFarM = 0.35f, kHandSeconds = 0.15f; // left hand to a pistol: on it / swinging free; from one to the other
+inline constexpr float kSwingReach[2] = {0.95f, 0.99f};              // an arm that swings free, shares of its length: straightens softly from the first on, never past the second
+inline constexpr float kSwingRoom = 0.97f;                          // ... and its shoulder gives its turn back for what is missing beyond this one
+inline constexpr float kSwingEarly = 4.0f;                          // ... and is all the way back from a quarter of the turn and of the way off the pistol on
 inline constexpr float kElbowOutDeg = 25.0f, kElbowRoomM = 0.05f, kElbowSeconds = 0.25f; // elbow of the support arm under a long gun held down; its bend for that; there or back
 inline constexpr float kMuzzleDown = -0.45f, kMuzzleLevel = -0.05f; // sine of the barrel against the trunk: the whole way out, none
 inline constexpr float kFadeSeconds = 0.25f;                        // onto and off a pose that is not from the clips of the motion set
@@ -73,7 +79,7 @@ inline constexpr Band kBackMan[2] = {{21.0f, 25.0f}, {21.0f, 25.0f}};
 
 struct Params
 {
-    float weight = 0.0f; // own x share of the converted clips
+    float weight = 0.0f; // own x share of the clips of the motion set
     bool woman = false;
     float armDistanceDeg = 0.0f; // slider: + = the free arms further away from the body
     float freeShare = 0.0f, aim = 0.0f, pistolAim = 0.0f, longHeld = 0.0f, longGun = 0.0f, holdL = 0.0f, holdR = 0.0f; // see Composition
@@ -86,7 +92,7 @@ struct Params
     float dt = 0.0f;
 };
 // Slow averages of the corrected angles, the shares of the turn (0 left, 1 right) and of the left hand on a pistol; give: share of its turn
-// that the shoulder of the support arm gives back; low: share of a grip that hangs low.
+// that the shoulder of the support arm or of a hand that swings free gives back; low: share of a grip that hangs low.
 struct State
 {
     bool have = false;
@@ -264,6 +270,40 @@ inline void ElbowOut(const ov::Skeleton& aSk, const standing::Bones& aB, const g
     aPose.b[aArm.hand].r = handAt(angle);
 }
 
+// The hand of an arm that swings free goes to aTarget with the rotation aHand, as far as the arm reaches without a straight elbow (aReach: the
+// share of its length it used before). The elbow bends about the axis of its joint, z of the upper arm, and the arm turns to the target by the
+// shortest way: the bend plane of an arm that is straight, or bent a little to the wrong side, does not tell where its elbow belongs.
+inline void SwingBack(const ov::Skeleton& aSk, const gik::ArmChain& aArm, const math::Vec3& aTarget, const math::Quat& aHand, float aReach,
+                      float aWeight, ov::Pose& aPose)
+{
+    math::Quat parent, upper, lower;
+    math::Vec3 joint, unused;
+    gik::ModelOf(aSk, aPose, aSk.parent[aArm.upper], parent, unused);
+    gik::ModelOf(aSk, aPose, aArm.upper, upper, joint);
+    gik::ModelOf(aSk, aPose, aArm.lower, lower, unused);
+    const math::Vec3 to = aTarget - joint, first = math::QuatRotate(upper, aPose.b[aArm.lower].t), second = math::QuatRotate(lower, aPose.b[aArm.hand].t);
+    const float a = legik::Len(first), b = legik::Len(second), full = a + b;
+    if (!(a > 1e-4f) || !(b > 1e-4f) || !(legik::Len(to) > 1e-4f) || !math::IsFinite(aTarget))
+        return;
+    gik::Params limits;
+    limits.softStart = std::fmax(kSwingReach[0], aReach);
+    limits.maxReach = std::fmax(kSwingReach[1], aReach);
+    // An arm that was straighter than the bounds has no soft part left, and a straight one has no side for its elbow: the bound holds for both.
+    const float most = full * (UTPP_HELD_GUN_MUTATION == 25 ? 1.0f : limits.maxReach);
+    const float d = std::fmin(gik::SoftReach(legik::Len(to), full, limits, std::fabs(a - b) + 1e-4f * full), most);
+    const float cosine = std::clamp((d * d - a * a - b * b) / (2.0f * a * b), -1.0f, 1.0f);
+    const math::Vec3 u = first * (1.0f / a), axis = UTPP_HELD_GUN_MUTATION == 23 ? math::Cross(first, second) : math::QuatRotate(upper, math::Vec3{0.0f, 0.0f, -1.0f});
+    const math::Vec3 fore = u * cosine + legik::Norm(math::Cross(axis, u)) * std::sqrt(1.0f - cosine * cosine);
+    const math::Quat turn = legik::FromTo(u * a + fore * b, to);
+    const math::Quat upperNow = math::QuatNormalize(math::QuatMul(turn, upper));
+    const math::Quat lowerNow = math::QuatNormalize(math::QuatMul(turn, math::QuatMul(legik::FromTo(second, fore), lower)));
+    const math::Quat want[3] = {math::QuatMul(math::QuatInv(parent), upperNow), math::QuatMul(math::QuatInv(upperNow), lowerNow),
+                                UTPP_HELD_GUN_MUTATION == 27 ? aPose.b[aArm.hand].r : math::QuatMul(math::QuatInv(lowerNow), aHand)};
+    const int bone[3] = {aArm.upper, aArm.lower, aArm.hand};
+    for (int i = 0; i < 3; ++i)
+        aPose.b[bone[i]].r = ov::Nlerp(aPose.b[bone[i]].r, math::QuatNormalize(want[i]), aWeight);
+}
+
 // False = aPose untouched.
 inline bool Apply(const ov::Skeleton& aSk, const standing::Bones& aB, const gik::Rig& aRig, const Params& aParams, State& aState,
                   ov::Pose& aPose, Result& aOut)
@@ -291,6 +331,8 @@ inline bool Apply(const ov::Skeleton& aSk, const standing::Bones& aB, const gik:
     const float longGun = std::fmin(share(aParams.longGun), share(aParams.holdL));
     aOut.holdL = longGun + (share(aParams.holdL) - longGun) * aState.handOn;
     // the weights of a crossfade run at a constant speed; shoulders, arms and gun start and stop softly
+    const float loose = share(aParams.holdL) > 0.0f && UTPP_HELD_GUN_MUTATION != 22 ? 1.0f - aOut.holdL / share(aParams.holdL) : 0.0f; // of the left hand: away from its pistol
+    const float swing = Smooth(aParams.holdL) * Smooth(kSwingEarly * loose) * (UTPP_HELD_GUN_MUTATION == 24 ? 1.0f : 1.0f - share(aParams.leftAsRight)); // its share that goes back to its own place
     const float free = Smooth(aParams.freeShare), hold[2] = {Smooth(aOut.holdL), Smooth(aParams.holdR)}, longHeld = Smooth(aParams.longHeld);
     const int body = aParams.woman ? 0 : 1;
     // how much of the turn a long gun leaves to each shoulder
@@ -298,7 +340,7 @@ inline bool Apply(const ov::Skeleton& aSk, const standing::Bones& aB, const gik:
     aState.low = Limited(aState.low, below, aState.have, dt, kTurnBackSeconds, kTurnBackSeconds);
     const float stay = Smooth(longGun) * aState.low;
     const float lowered = UTPP_HELD_GUN_MUTATION == 17 ? kSupportTurn[body] : kSupportTurnLow[body];
-    const float support = UTPP_HELD_GUN_MUTATION == 1 ? 1.0f : lowered + (kSupportTurn[body] - lowered) * longHeld;
+    const float support = UTPP_HELD_GUN_MUTATION == 1 || UTPP_HELD_GUN_MUTATION == 20 ? 1.0f : lowered + (kSupportTurn[body] - lowered) * longHeld;
     const float part[2] = {(1.0f - stay) * (1.0f - (1.0f - support) * Smooth(longGun)), 1.0f - (1.0f - kGripLowTurn) * stay};
 
     // --- the wanted direction of both clavicles
@@ -430,7 +472,24 @@ inline bool Apply(const ov::Skeleton& aSk, const standing::Bones& aB, const gik:
         {
             const float reach = side[0].full * aParams.supportReach, before = legik::Len(aParams.support - p0[aB.arm[0]]);
             const float lack = legik::Len(aParams.support + back * gun + rise - side[0].joint1) - std::clamp(before, reach, reach + kSupportSlideM);
-            give = UTPP_HELD_GUN_MUTATION == 10 ? 0.0f : hold[0] * share(aParams.supportW) * Smooth((lack + (UTPP_HELD_GUN_MUTATION == 19 ? 0.0f : kGiveEarlyM)) / kGiveM);
+            give = UTPP_HELD_GUN_MUTATION == 10 || UTPP_HELD_GUN_MUTATION == 20 ? 0.0f : hold[0] * share(aParams.supportW) * Smooth((lack + (UTPP_HELD_GUN_MUTATION == 19 ? 0.0f : kGiveEarlyM)) / kGiveM);
+        }
+        if (swing > 1e-3f && side[0].turn > 1e-3f && UTPP_HELD_GUN_MUTATION != 25 && UTPP_HELD_GUN_MUTATION != 26)
+        {
+            // The same for the hand that swings free: the largest part of the turn from which its arm reaches it.
+            const Side& c = side[0];
+            const float limit = c.full * std::fmax(kSwingRoom, c.reach);
+            const auto away = [&](float aTurn) { return legik::Len(c.hand - c.root - legik::Norm(c.d0 + (c.d1 - c.d0) * aTurn) * c.length); };
+            if (away(c.turn) > limit)
+            {
+                float lo = 0.0f, hi = c.turn;
+                for (int i = 0; i < 12; ++i)
+                {
+                    const float mid = 0.5f * (lo + hi);
+                    (away(mid) > limit ? hi : lo) = mid;
+                }
+                give = std::fmax(give, swing * (1.0f - lo / c.turn));
+            }
         }
         aState.give = Limited(aState.give, give, old, dt, kTurnBackSeconds, UTPP_HELD_GUN_MUTATION == 19 ? kTurnAwaySeconds : kGiveSeconds);
         const float pistolPart = UTPP_HELD_GUN_MUTATION == 7 ? 0.0f : std::clamp(aOut.holdL - longGun, 0.0f, 1.0f);
@@ -441,7 +500,7 @@ inline bool Apply(const ov::Skeleton& aSk, const standing::Bones& aB, const gik:
     aOut.gunBackM = gun;
     aOut.gunUpM = rise.z * k;
     aOut.stockAheadM = ahead * k;
-    if (longHeld > 0.0f && UTPP_HELD_GUN_MUTATION != 2)
+    if (longHeld > 0.0f && UTPP_HELD_GUN_MUTATION != 2 && UTPP_HELD_GUN_MUTATION != 20)
     {
         // the stock stays beside the shoulder: its way across the barrel, on the level
         const Side& c = side[1];
@@ -456,7 +515,7 @@ inline bool Apply(const ov::Skeleton& aSk, const standing::Bones& aB, const gik:
     }
 
     // --- the pose
-    const float armIn = ((aParams.woman ? kArmInDeg : 0.0f) - (std::isfinite(aParams.armDistanceDeg) ? aParams.armDistanceDeg : 0.0f)) * free * k;
+    const float armIn = ((aParams.woman ? (UTPP_HELD_GUN_MUTATION == 21 ? 3.5f : kArmInDeg) : 0.0f) - (std::isfinite(aParams.armDistanceDeg) ? aParams.armDistanceDeg : 0.0f)) * free * k;
     const math::Vec3 chestFwd = math::QuatRotate(chest, math::Vec3{0.0f, 1.0f, 0.0f});
     for (int s = 0; s < 2; ++s)
     {
@@ -477,6 +536,8 @@ inline bool Apply(const ov::Skeleton& aSk, const standing::Bones& aB, const gik:
             aPose.b[aB.arm[s]].r = math::QuatNormalize(math::QuatMul(math::QuatInv(clav), upper));
             aOut.applied = true;
         }
+        if (const float w = s == 0 ? swing * Smooth(kSwingEarly * c.turn) : 0.0f; w > 1e-3f)
+            SwingBack(aSk, *arm[s], c.hand, q0[arm[s]->hand], c.reach, w, aPose);
         if (hold[s] > 1e-3f && (c.turn > 0.0f || gun > 0.0f))
         {
             gik::Params params; // an arm that was straighter than the bounds before keeps its length

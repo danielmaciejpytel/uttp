@@ -12,9 +12,14 @@
 //   8. starts, turns, landings and weapon changes in real time: no joint of an arm makes a step that neither the frames beside it have nor
 //      the same frames without the turn, and the shoulders are not pinched on the way;
 //   9. the left hand on its way to a drawn long gun and on its place at the gun: no further off than without the turn; the elbow of that arm;
-//  10. the poses at share 1 as a digest per body.
+//  10. the left hand of a lowered pistol that has swung away from it: on the place and in the rotation of the clip in every gait, start, stop,
+//      turn, landing and change of pose, and its elbow moves without a jump and as fast at 25 and 144 fps as at 60, also when the pistol is
+//      aimed for a moment in a run that ends; a nearly straight arm is not stretched further;
+//  11. the poses at share 1 as a digest per body.
 // Mutations UTPP_CLAVANGLE_MUTATION: 1 = the turn never gives way to the arms of a held gun (3 fails), 2 = it gives way by just as much as is
-// missing (2 fails), 3 = no average (4 fails), 4 = the turn stays over a traversal clip (6 fails).
+// missing (2 fails), 3 = no average (4 fails), 4 = the turn stays over a traversal clip (6 fails), 5 = the hand that has swung away goes with its
+// shoulder (10 fails), 6 = its elbow bends to the side the clip has it on (10 fails), 7 = its arm may end straight (10 fails), 8 = its shoulder
+// gives nothing back for the reach (10 fails), 9 = the hand keeps its angle to the forearm instead of its rotation (10 fails).
 // Built with UTPP_MOTION_DRIVER_TEST_TRAV the file is another test, on the real host and driver: the shares of mm/BodyFigure.hpp reach the
 // published pose, the poses that are not from the clips of the motion set take the turn back or hold it, and the snapshot tells what the
 // hands hold.
@@ -485,6 +490,9 @@ int main(int argc, char** argv)
     return g_fail ? 1 : 0;
 }
 #else
+#if defined(UTPP_CLAVANGLE_MUTATION) && UTPP_CLAVANGLE_MUTATION > 4 // the rules the held gun test takes away under these numbers
+#define UTPP_HELD_GUN_MUTATION (UTPP_CLAVANGLE_MUTATION + (UTPP_CLAVANGLE_MUTATION > 6 ? 18 : 17))
+#endif
 #define main UnusedStandingMain
 #include "StandingPostureTest.cpp"
 #undef main
@@ -623,7 +631,7 @@ void UntouchedShareChecks(Body& aB)
 }
 
 uint64_t g_digest = 0;
-constexpr uint64_t kDigestWoman = 0xd43e0711be912ee1ull, kDigestMan = 0xf5ea195e6c907f86ull; // recorded with share 1, every state above, standing posture off and on
+constexpr uint64_t kDigestWoman = 0x6a1c4f269b030153ull, kDigestMan = 0xf5ea195e6c907f86ull; // recorded with share 1, every state above, standing posture off and on
 void SteadyChecks(Body& aB)
 {
     const char* t = aB.tag.c_str();
@@ -763,7 +771,7 @@ void ArmDistanceChecks(Body& aB)
         bool ok = true;
         for (int e = 0; e < 2; ++e)
             ok = ok && std::fabs(lift(*o, e) - lift(*z, e) - 5.0f) < 0.1f && std::fabs(lift(*z, e) - lift(*n, e) - 5.0f) < 0.1f &&
-                 std::fabs(lift(*u, e) - lift(*z, e) - (aB.man ? 0.0f : 3.5f)) < 0.1f;
+                 std::fabs(lift(*u, e) - lift(*z, e) - (aB.man ? 0.0f : clavangle::kArmInDeg)) < 0.1f;
         Check(ok && std::fabs(o->width - z->width) < 0.01f,
               F("%s %s: arms at %.1f %.1f deg as they come, %.1f %.1f / %.1f %.1f / %.1f %.1f at -5 / 0 / +5", aB.tag.c_str(), s.moving ? "walk" : "idle", lift(*u, 0),
                 lift(*u, 1), lift(*n, 0), lift(*n, 1), lift(*z, 0), lift(*z, 1), lift(*o, 0), lift(*o, 1)));
@@ -878,6 +886,7 @@ struct Leg
 struct Played
 {
     std::vector<std::array<math::Vec3, 6>> at;
+    std::vector<math::Quat> hand; // left hand
     std::vector<float> width;
     size_t second = 0; // first frame of the second leg
 };
@@ -915,6 +924,7 @@ Played Play(Body& aB, std::initializer_list<Leg> aLegs, const Setup& aSet, float
             auto& at = t.at.emplace_back();
             for (int j = 0; j < 6; ++j)
                 at[j] = math::QuatRotate(toChest, pose->p[bone[j]] - pose->p[aB.b.spine[3]]) * 100.0f;
+            t.hand.push_back(math::QuatNormalize(math::QuatMul(toChest, pose->q[rig.left.hand])));
             t.width.push_back(gik::Len(at[0] - at[1]));
         }
     }
@@ -999,6 +1009,106 @@ void RealTimeChecks(Body& aB)
         Check(j.step < kJump && j.speed[0] < std::max(220.0f, 1.25f * j.speed[1]) && (!still || least > rest - 2.8f),
               F("%s %s and back: the shoulders run at up to %.0f (without the turn %.0f) cm/s, largest jump %.2f cm (%s at %.2f s), joints %.1f cm at rest, %.1f in between",
                 aB.tag.c_str(), s.name, j.speed[0], j.speed[1], j.step, kJoint[j.joint], j.time, rest, least));
+    }
+}
+
+// The left hand of a lowered pistol that V carries while she moves: against the same frames without the turn.
+void SwungHandChecks(Body& aB)
+{
+    const auto low = [](const char* aClip, bool aMoving = true, bool aCrouch = false) { return State{O::Pistol2H, aCrouch, aMoving, false, false, aClip}; };
+    const State idle = low(kIdle, false), run = low(kRun), aim{O::Pistol2H, false, true, true, true, kRun}, one{O::Pistol1H, false, true, false, false, kRun};
+    const struct
+    {
+        const char* name;
+        State a, b;
+        float off = 0.5f; // cm; the shoulder needs a moment to give way when a turn, a landing or a raise throws the arm out straight
+        float seconds = 1.5f;
+    } plays[] = {{"walk", idle, low(kWalk)}, {"run", idle, run}, {"sprint", run, low(kSprint)}, {"start", idle, low("M_Neutral_Run_Start_LR_Lfoot")},
+                 {"start to the right", idle, low("M_Neutral_Run_Start_RL_Rfoot")}, {"stop", run, low("M_Neutral_Run_Stop_F_Lfoot")},
+                 {"pivot", idle, low("M_Neutral_Run_Pivot_FL_BR_Rfoot"), 1.0f}, {"landing", idle, low("M_Neutral_Jump_F_Land_Run_Light_Lfoot"), 1.5f},
+                 {"landing to the side", idle, low("M_Neutral_Jump_LL_Land_Walk_Heavy"), 1.5f, 3.0f},
+                 {"crouch in a walk", low(kWalk), low(kCrouch, false, true), 1.2f}, {"aim in a run", run, aim, 1.0f}, {"one hand in a run", run, one, 0.0f}};
+    Setup held;
+    held.melee = true;
+    for (const auto& p : plays)
+    {
+        float speed[3] = {}, off = 0.0f, mean = 0.0f, rest = 0.0f, lone = 0.0f, turned = 0.0f;
+        constexpr float kRates[3] = {60.0f, 25.0f, 144.0f};
+        for (int k = 0; k < 3; ++k)
+        {
+            const float fps = kRates[k];
+            const auto on = Play(aB, {{p.a, 1.5f}, {p.b, p.seconds}, {p.a, 1.0f}}, Setup{}, fps), ref = Play(aB, {{p.a, 1.5f}, {p.b, p.seconds}, {p.a, 1.0f}}, held, fps);
+            float sum = 0.0f;
+            for (size_t i = on.second; i < on.at.size(); ++i)
+            {
+                const float d = gik::Len(on.at[i][4] - ref.at[i][4]);
+                off = std::max(off, d), sum += d / static_cast<float>(on.at.size() - on.second);
+                turned = std::max(turned, math::QuatAngleBetween(on.hand[i], ref.hand[i]) * kDeg);
+                speed[k] = std::max(speed[k], gik::Len(on.at[i][2] - on.at[i - 1][2]) * fps);
+            }
+            mean = std::max(mean, sum), rest = std::max(rest, gik::Len(on.at.back()[4] - ref.at.back()[4]));
+            const Jump j = LargestJump(on, ref, fps);
+            lone = fps < 60.0f ? lone : std::max(lone, j.step);
+        }
+        const bool free = p.off <= 0.0f; // a hand without a gun goes with its shoulder
+        Check(rest < 0.5f && (free || (off < p.off && mean < 0.35f)), F("%s lowered pistol, %s: the left hand %.2f cm off the place of the clip at most, %.2f on average, %.2f in the end",
+                                                                       aB.tag.c_str(), p.name, off, mean, rest));
+        Check(turned < 1.0f, F("%s lowered pistol, %s: the left hand turned by %.2f deg against the clip at most", aB.tag.c_str(), p.name, turned));
+        Check(lone < 2.0f && speed[1] < 1.15f * speed[0] && speed[2] < 1.15f * speed[0],
+              F("%s lowered pistol, %s: largest jump %.2f cm, the elbow runs at up to %.0f / %.0f / %.0f cm/s at 25 / 60 / 144 fps", aB.tag.c_str(), p.name, lone, speed[1], speed[0], speed[2]));
+    }
+}
+
+// A pistol aimed for a moment in a run that ends: the clips of the stop have the left arm nearly straight while the hand leaves the pistol.
+void ShortAimChecks(Body& aB)
+{
+    const State run{O::Pistol2H, false, true, false, false, kRun}, aim{O::Pistol2H, false, true, true, true, kRun};
+    Setup held;
+    held.melee = true;
+    for (const char* clip : {"M_Neutral_Run_Stop_F_Lfoot", "M_Neutral_Run_Stop_F_Rfoot", "M_Neutral_Sprint_Stop_F_Lfoot", "M_Neutral_Sprint_Stop_F_Rfoot"})
+    {
+        const State stop{O::Pistol2H, false, false, false, false, clip};
+        Jump most;
+        float rate = 0.0f, aimed = 0.0f;
+        for (const float seconds : {0.16f, 0.32f, 0.48f, 0.64f})
+            for (const float fps : {25.0f, 60.0f, 144.0f})
+            {
+                const auto on = Play(aB, {{run, 1.2f}, {aim, seconds}, {stop, 1.2f}}, Setup{}, fps), ref = Play(aB, {{run, 1.2f}, {aim, seconds}, {stop, 1.2f}}, held, fps);
+                if (const Jump j = LargestJump(on, ref, fps); j.step >= most.step)
+                    most = j, rate = fps, aimed = seconds;
+            }
+        Check(most.step < 2.0f, F("%s lowered pistol, aimed for a moment in a run, %s: largest jump %.2f cm (%s, %.2f s after an aim of %.2f s, %.0f fps)", aB.tag.c_str(), clip,
+                                  most.step, kJoint[most.joint], most.time - aimed, aimed, rate));
+    }
+}
+
+// The solve of a hand that swings free, alone: a target out of reach never makes the arm straighter than the bound or than it was.
+void StraightArmChecks(Body& aB)
+{
+    const ov::Skeleton& sk = aB.ev->Skel();
+    const gik::ArmChain& arm = aB.ev->GripRig().left;
+    Steady(aB, kStates[0], Setup{});
+    auto from = std::make_unique<ov::Pose>();
+    aB.ev->ToOv(aB.out.data(), *from);
+    const float full = gik::Len(from->b[arm.lower].t) + gik::Len(from->b[arm.hand].t);
+    for (const float was : {0.9f, 0.98f, 0.992f, 0.997f})
+    {
+        auto pose = std::make_unique<ov::Pose>(*from);
+        const auto reach = [&](math::Vec3& aJoint, math::Vec3& aHand, math::Quat& aTurn) {
+            math::Quat unused;
+            gik::ModelOf(sk, *pose, arm.upper, unused, aJoint);
+            gik::ModelOf(sk, *pose, arm.hand, aTurn, aHand);
+            return gik::Len(aHand - aJoint) / full;
+        };
+        math::Vec3 joint, hand;
+        math::Quat turn;
+        reach(joint, hand, turn);
+        const math::Vec3 way = (hand - joint) * (1.0f / gik::Len(hand - joint));
+        clavangle::SwingBack(sk, arm, joint + way * (was * full), turn, was, 1.0f, *pose); // an arm of this length
+        const float got = reach(joint, hand, turn);
+        clavangle::SwingBack(sk, arm, joint + way * (1.05f * full), turn, was, 1.0f, *pose); // ... for a hand out of its reach
+        const float now = reach(joint, hand, turn), most = std::max(was, clavangle::kSwingReach[1]);
+        Check(std::fabs(got - was) < 0.002f && now <= most + 0.0005f, F("%s: an arm at %.3f of its length ends at %.4f for a target out of reach, at most %.3f", aB.tag.c_str(), got, now, most));
     }
 }
 
@@ -1197,6 +1307,9 @@ int main(int argc, char** argv)
         OtherPoseChecks(b);
         ChangeChecks(b);
         RealTimeChecks(b);
+        SwungHandChecks(b);
+        ShortAimChecks(b);
+        StraightArmChecks(b);
         DrawChecks(b);
         SupportHandChecks(b);
     }
