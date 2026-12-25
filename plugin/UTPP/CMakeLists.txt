@@ -1292,5 +1292,7 @@ add_test(NAME utpp_sdk_hashes_listed COMMAND "${UTPP_PYTHON}" -I -B "${CMAKE_CUR
          --dll "$<TARGET_FILE:UTPPTestHost>"
          --list "${CMAKE_CURRENT_SOURCE_DIR}/src/SdkPreflight.hpp")
 
+include(${CMAKE_CURRENT_SOURCE_DIR}/tests/body_figure.cmake) # body figure: shares and sliders, bone lengths, clavicle angle
+
 # ---- ctest labels (area / mutation / base / slow); keep this LAST so every test above is labelled ----
 include(${CMAKE_CURRENT_SOURCE_DIR}/tests/labels.cmake)

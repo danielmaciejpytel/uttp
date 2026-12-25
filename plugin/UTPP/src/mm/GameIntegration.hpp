@@ -647,6 +647,13 @@ struct PoseSnapshot
     // Melee reference pose guard (mm/MeleePoseGuard.hpp GuardEngineWeight): the upper-body mask weight while the melee upper body is
     // shown from the game pose (melee mask reason, fists guard wanted or its tail); 0 (default) otherwise.
     float meleeGuardMaskWeight = 0.0f;
+    // What the hands of the motion pose hold, for the late length stage (mm/BodyLengths.hpp): 0..1, eased with the overlay and the contact.
+    // longGun + pistol = the right hand holds a gun, twoHand = the left hand is on it, ledgeHand = the hand (0 left, 1 right) is on an
+    // obstacle. Written only by the motion driver; 0 (default) = the hands follow the arms.
+    float longGunWeight = 0.0f;
+    float pistolWeight = 0.0f;
+    float twoHandWeight = 0.0f;
+    float ledgeHand[2] = {};
 };
 static_assert(std::is_trivially_copyable_v<PoseSnapshot>);
 static_assert(sizeof(PoseSnapshot) % 4 == 0);
@@ -661,7 +668,7 @@ inline void SetKnownBody(int32_t aBody) noexcept
 inline int32_t KnownBody() noexcept { return g_knownBody.load(std::memory_order_acquire); }
 
 // Identity of a host publish (the reused snapshot must not keep the identity of an earlier publish): the reported body and the host
-// as the source, and no weapon action, clip or reload correction (a frozen one would hold the arms at the game's reload hands for as
+// as the source, and no weapon action, clip, held weapon or reload correction (a frozen one would hold the arms at the game's reload hands for as
 // long as the driver yields). The motion driver replaces all of them when it supplies the pose. The weapon overlay stays the last one
 // the driver published: the layers that ask it only want to know whether the hands hold a ranged weapon.
 inline void StampHostIdentity(PoseSnapshot& aSnap) noexcept
@@ -674,6 +681,7 @@ inline void StampHostIdentity(PoseSnapshot& aSnap) noexcept
     aSnap.reloadContactsEligible = false;
     aSnap.reloadAuthoredClip = false;
     aSnap.reloadContactsWeight = 0.0f;
+    aSnap.longGunWeight = aSnap.pistolWeight = aSnap.twoHandWeight = aSnap.ledgeHand[0] = aSnap.ledgeHand[1] = 0.0f;
 }
 
 // Two slots, each protected by a sequence counter; the payload is stored as relaxed atomic 32-bit words so there is
