@@ -2959,6 +2959,58 @@ static void TestBarrelPitch(const char* aTag, motionpose::PoseEvaluator& ev, con
         Check(worst <= 1.0f, F("%s 10d: WeaponRight rotation step with the loop <= loop disabled + 1 deg [P] (worst %+.3f deg, "
                                "frame %d)", aTag, worst, worstFrame));
     }
+    // 10f) steep slow aim with two hands on a pistol and the clavicle angle in full: past the reach of the left arm the gun comes back to it
+    //   (GripIK.hpp, coupled shift). At the limit of that shift the gun must not step and the hand must not leave it.
+    {
+        const uint32_t n = ev.NumBones();
+        const ov::Skeleton& sk = ev.Skel();
+        const gik::Rig& rig = ev.GripRig();
+        std::vector<BoneTransform> out(n);
+        auto pose = std::make_unique<ov::Pose>();
+        float jump = 0.0f, jumpAt = 0.0f, off = 0.0f, back = 0.0f;
+        for (const float toward : {-75.0f, 85.0f})
+        {
+            ev.Reset();
+            motionpose::OverlayFrameInputs in;
+            in.machine.overlay = ov::PoseOverlay::Pistol2H;
+            in.machine.style = aMan ? ov::Style::Masculine : ov::Style::Feminine;
+            in.bodyWoman = !aMan;
+            in.machine.wantsToAim = true;
+            in.authoredTwoHandGrip = true;
+            in.haveAim = true;
+            in.ownFigure = 1.0f;
+            motion::MatchResult r;
+            r.clip = aIdle;
+            r.clipTime = 0.5f;
+            const float start = std::copysign(40.0f, toward), step = std::copysign(12.0f * aDt, toward);
+            const int settle = 120, frames = settle + static_cast<int>((toward - start) / step);
+            math::Vec3 before;
+            for (int f = 0; f < frames; ++f)
+            {
+                const float pitch = start + step * static_cast<float>(std::max(0, f - settle));
+                in.aimPitchDeg = pitch;
+                motionpose::FrameInfo info;
+                ev.Evaluate(aDt, r, in, out.data(), n, &info);
+                ev.ToOv(out.data(), *pose);
+                math::Quat wq, lq;
+                math::Vec3 wt, lt;
+                gik::ModelOf(sk, *pose, rig.weaponRight, wq, wt);
+                gik::ModelOf(sk, *pose, rig.left.hand, lq, lt);
+                if (f >= settle)
+                {
+                    if (gik::Len(wt - before) > jump)
+                        jump = gik::Len(wt - before), jumpAt = pitch;
+                    back = std::max(back, info.grip.weaponShift);
+                    if (std::fabs(pitch) <= 60.0f)
+                        off = std::max(off, gik::Len(lt - (wt + math::QuatRotate(wq, info.gripTarget.t))));
+                }
+                before = wt;
+            }
+        }
+        Check(back > 0.04f, F("%s 10f: the sweep reaches the limit of the shift (gun back %.2f cm)", aTag, 100.0f * back));
+        Check(jump < 0.01f, F("%s 10f: the gun moves without a step (%.2f cm in one frame at %.1f deg)", aTag, 100.0f * jump, jumpAt));
+        Check(off < 0.02f, F("%s 10f: the left hand stays on the gun to 60 deg (%.2f cm off)", aTag, 100.0f * off));
+    }
     // 10e) saturated sweep: P 30 deg above the barrel's level aim (Rifle stand, aim angles of pitch 0, d = 10 m). The bias pins at
     //   the clamp and the residual (RightArm + Spine2 / Spine3 above 3 deg) takes the rest: it reduces the error by ~its angle,
     //   finite pose, 2H contact <= 1 cm.

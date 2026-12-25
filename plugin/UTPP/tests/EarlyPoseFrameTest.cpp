@@ -21,6 +21,7 @@
 #include "../src/mm/BodyHeightRuntime.hpp"
 #include "../src/mm/CoreWriteRecord.hpp"
 #include "../src/mm/GameIntegration.hpp"
+#include "../src/mm/HeadLookRuntime.hpp"
 #include "../src/mm/NativeReloadContactsRuntime.hpp"
 #include "../src/mm/RigLengthGuard.hpp"
 #include "../src/mm/VaultTorso.hpp"
@@ -31,6 +32,8 @@
 #include <Windows.h>
 #include <algorithm>
 #include <array>
+#include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -48,6 +51,12 @@ namespace utpp::ragdollslot
 ragdoll::RdKeep& Keep() { static ragdoll::RdKeep keep; return keep; }
 void OnPlayerFk(const uint8_t*, void*, int64_t) {}
 } // namespace utpp::ragdollslot
+
+// The performance counter of this whole program, hooks included: it goes on by one tick per reading and by the time the test waits, so a
+// picture comes at its set time however busy the machine is. The definition of the import slot takes the place of the system's.
+std::atomic<int64_t> g_counter{1'000'000'000};
+BOOL WINAPI ReadCounter(LARGE_INTEGER* aOut) { aOut->QuadPart = g_counter.fetch_add(1) + 1; return TRUE; }
+extern "C" decltype(&ReadCounter) __imp_QueryPerformanceCounter = &ReadCounter;
 
 using namespace utpp;
 namespace fs = std::filesystem;
@@ -67,6 +76,8 @@ void check(bool ok, const std::string& label)
 }
 int64_t Now() { LARGE_INTEGER q{}; QueryPerformanceCounter(&q); return q.QuadPart; }
 int64_t Hz() { LARGE_INTEGER q{}; QueryPerformanceFrequency(&q); return q.QuadPart; }
+void WaitMs(double aMs) { g_counter.fetch_add(int64_t(aMs * double(Hz()) / 1e3)); }
+double RealUs() { return std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now().time_since_epoch()).count(); } // for costs
 
 // ---- fixture: recorded merged woman rig (names, parents) + one recorded frame (12 floats per bone) + the helper bundle files
 struct Fixture
@@ -775,6 +786,43 @@ int main(int argc, char** argv)
         shadowcopy::Disarm();
     }
 
+    // ---- head look through both hooks: its held turn and its target age with the kinematics calls (mm/HeadLookRuntime.hpp). A long picture
+    // keeps the turn; pictures without the motion pose, or without a target, end it.
+    for (const er::Owner owner : {er::Owner::Mapping, er::Owner::FK})
+    {
+        namespace hl = utpp::headlook;
+        const std::string L = owner == er::Owner::Mapping ? "head look (Mapping): " : "head look (FK): ";
+        check(Arm(owner, work), L + "armed");
+        hl::OnArmed(g_metaRig, g_fx.names, g_fx.parents);
+        check(hl::RigOk(), L + "the rig has the neck and the head");
+        RunFrame({});
+        const std::vector<float> plain = g_atFk;
+        const size_t head = size_t(FindIn(g_fx, "Head")) * 12 + 4;
+        const auto picture = [&](double aMs, bool aSend = true, const FrameSpec& f = {}) { // -> turn of the head bone in its parent, degrees
+            WaitMs(aMs);
+            const float target[3] = {-4.f, 0.5f, 1.6f};
+            if (aSend) hl::SetTarget(true, true, target, 1.f, 0, 0.5f, 100.f);
+            RunFrame(f);
+            double way = 0;
+            for (size_t c = 0; c < 4; ++c) way += std::pow(double(g_atFk[head + c]) - plain[head + c], 2);
+            return 229.183118 * std::asin(std::fmin(1.0, std::sqrt(way) / 2));
+        };
+        const auto look = [&] { double d = 0; for (int i = 0; i < 90; ++i) d = picture(16); return d; };
+        const double held = look();
+        double off = 0;
+        for (const double ms : {240., 300., 16., 1200., 600., 600., 16.}) off = std::fmax(off, std::fabs(picture(ms) - held));
+        check(held > 15 && off < 0.5, L + "long pictures keep the turn (" + std::to_string(held) + " deg, at most " + std::to_string(off) + " off)");
+        FrameSpec none; none.weight = 0.f; none.mmActive = false;
+        for (int i = 0; i < 20; ++i) picture(16, true, none);
+        const double after = picture(16);
+        check(after < 0.25 * held, L + "0.3 s without the motion pose: the head starts from rest (" + std::to_string(after) + " deg)");
+        look();
+        for (int i = 0; i < 120; ++i) picture(16, false);
+        check(picture(16, false) < 0.05, L + "a target that is no longer sent ends");
+        hl::OnDisarmed();
+        g_hot.armed.store(false);
+    }
+
     // ---- bone lengths of the drawn body (BodyLengthsRuntime.hpp) through the real hooks: after every layer that writes core bones, before the
     // shadow copy, the helper recompute and the kinematics. The fixture of the woman only: the helper data of the lengths is hers.
     if (g_body == 0)
@@ -838,7 +886,6 @@ int main(int argc, char** argv)
         const auto served = [](const FrameOut& o) { return o.outcome[size_t(br::Outcome::Committed)] + o.outcome[size_t(br::Outcome::Fade)] > 0; };
         constexpr uint32_t kBit = cw::Bit(cw::kBodyLengths);
         const auto status = [] { char l[640]; lr::Describe(l, sizeof l); return std::string(l); };
-        const auto waitMs = [](double ms) { const int64_t t = Now(); while (double(Now() - t) * 1e3 / double(Hz()) < ms) Sleep(ms > 3 ? 1 : 0); };
         const auto helpersMoved = [&](const std::vector<float>& a, const std::vector<float>& b) { // the stage itself never writes them
             size_t n = 0;
             for (uint64_t h : g_catalog) n += RecordDiff(a, Find(h), b, Find(h)) > 1e-5;
@@ -1014,7 +1061,7 @@ int main(int argc, char** argv)
                 vt::SetVehicleCapture(true, rig); vt::SetMountTpp(true);
                 RunFrame(f);
                 vt::SetVehicleCapture(false, 0); vt::SetMountTpp(false);
-                waitMs(130);
+                WaitMs(130);
                 RunFrame(f);
                 check(armsAre(g_atFk, bl::kRig), L + "... for 0.1 s at most");
             }
@@ -1195,7 +1242,7 @@ int main(int argc, char** argv)
             const double grip = turnLeft(true);
             RunFrame(own);
             const auto past = status();
-            for (int i = 0; i < 45; ++i) { waitMs(10); RunFrame(own); }
+            for (int i = 0; i < 45; ++i) { WaitMs(10); RunFrame(own); }
             const auto rests = status();
             std::printf("body lengths: left hand of the game's pose %.0f cm from the right one: at once%s, after 0.45 s%s\n", grip, hands(past).c_str(), hands(rests).c_str());
             check(grip < 25 && has(past, "hands=0.00/1.00/0.0") && has(rests, "hands=0.00/1.00/1.00"), L + "a left hand holds the weapon of the game's pose only when it rests there");
@@ -1213,17 +1260,17 @@ int main(int argc, char** argv)
             refill();
             FrameSpec f; f.weight = 0.f; f.mmActive = false;
             step(false);
-            for (int i = 0; i < 30; ++i) { RunFrame(f); waitMs(8); }
+            for (int i = 0; i < 30; ++i) { RunFrame(f); WaitMs(8); }
             const double guard = BoneLength(g_atFk, bones.fore[0]);
             step(true);
-            for (int i = 0; i < 30; ++i) { RunFrame(f); waitMs(8); }
+            for (int i = 0; i < 30; ++i) { RunFrame(f); WaitMs(8); }
             const double with = BoneLength(g_atFk, bones.fore[0]), want = bl::kWoman.fore[0] + std::fmax(0.0, guard - bl::kRig.fore[0] * 1.12);
             check(rl::rt::g_learned.load() && guard < 0.34 && std::fabs(with - want) < 2e-4,
                   "body lengths, order: the stage works on the pose the rig length guard leaves (" + std::to_string(100 * guard) + " -> " + std::to_string(100 * with) + " cm)");
             g_fx.bones = pose; refill();
             rl::rt::OnDisarmed();
         }
-        // calls whose helpers are not computed, on foot and in a seat; real time
+        // calls whose helpers are not computed, on foot and in a seat
         for (const bool seat : {false, true})
         {
             const std::string L = seat ? "body lengths, unserved in a seat: " : "body lengths, unserved on foot: ";
@@ -1231,7 +1278,7 @@ int main(int argc, char** argv)
             if (seat) { vt::SetVehicleCapture(true, rig); vt::SetMountTpp(true); }
             check(arm(er::Owner::Mapping), L + "armed");
             step(true, seat);
-            for (int i = 0; i < 20; ++i) { RunFrame(f); waitMs(10); }
+            for (int i = 0; i < 20; ++i) { RunFrame(f); WaitMs(10); }
             const std::vector<float> good = g_atFk;
             check(armsAre(good, bl::kWoman), L + "drawn with her arms while the helpers are computed");
             const auto hers = [&](const std::vector<float>& b) { return (bl::kRig.fore[0] - BoneLength(b, bones.fore[0])) / (bl::kRig.fore[0] - bl::kWoman.fore[0]); };
@@ -1251,7 +1298,7 @@ int main(int argc, char** argv)
             std::vector<At> at;
             const int64_t t0 = Now();
             const auto run = [&](double aUntilMs) {
-                for (double ms = 0; (ms = double(Now() - t0) * 1e3 / double(Hz())) < aUntilMs;) { RunFrame(f); at.push_back({ms, hers(g_atFk), helperError(g_atFk)}); waitMs(8); }
+                for (double ms = 0; (ms = double(Now() - t0) * 1e3 / double(Hz())) < aUntilMs;) { RunFrame(f); at.push_back({ms, hers(g_atFk), helperError(g_atFk)}); WaitMs(8); }
             };
             run(900);
             const double whole = at.back().helpers;
@@ -1265,12 +1312,12 @@ int main(int argc, char** argv)
             if (!seat)
             {
                 // a pause in between: the first pictures afterwards are drawn whole, also while the helpers are still missing
-                waitMs(300);
+                WaitMs(300);
                 double least = 1;
-                for (int i = 0; i < 6; ++i) { RunFrame(f); least = std::fmin(least, hers(g_atFk)); waitMs(10); }
+                for (int i = 0; i < 6; ++i) { RunFrame(f); least = std::fmin(least, hers(g_atFk)); WaitMs(10); }
                 check(least > 0.9999, L + "after a pause the next view starts with her arms (" + std::to_string(least) + ")");
                 const int64_t t1 = Now();
-                while (double(Now() - t1) < 0.7 * double(Hz())) { RunFrame(f); waitMs(8); }
+                while (double(Now() - t1) < 0.7 * double(Hz())) { RunFrame(f); WaitMs(8); }
             }
             const int64_t t2 = Now();
             g_helper.pairs = pairs; g_helper.Wire();
@@ -1279,7 +1326,7 @@ int main(int argc, char** argv)
             const size_t before = at.size();
             while (double(Now() - t2) < 0.6 * double(Hz()))
             {
-                waitMs(8);
+                WaitMs(8);
                 RunFrame(f);
                 at.push_back({double(Now() - t0) * 1e3 / double(Hz()), hers(g_atFk), helperError(g_atFk)});
                 jump = std::fmax(jump, at.back().arms - was), was = at.back().arms;
@@ -1295,7 +1342,7 @@ int main(int argc, char** argv)
         {
             check(arm(er::Owner::Mapping), "body lengths, ragdoll: armed");
             step(true);
-            for (int i = 0; i < 5; ++i) { RunFrame({}); waitMs(8); }
+            for (int i = 0; i < 5; ++i) { RunFrame({}); WaitMs(8); }
             const bool drawnBefore = armsAre(g_atFk, bl::kWoman);
             ragdoll::g_episode.Begin(0.0); ragdoll::g_episode.Tick(true, 0.1);
             const FrameOut fallen = RunFrame({});
@@ -1307,7 +1354,7 @@ int main(int argc, char** argv)
                 lr::Stage(g_desc, g_metaRig, Now());
             };
             const int64_t t = Now();
-            while (double(Now() - t) < 0.06 * double(Hz())) { stage(); waitMs(8); }
+            while (double(Now() - t) < 0.06 * double(Hz())) { stage(); WaitMs(8); }
             stage();
             check(armsAre(g_bones, bl::kRig), "body lengths, ragdoll: a call in the stage gives them back within 0.06 s (" + status() + ")");
             ragdoll::g_episode.Abort(5.0);
@@ -1326,17 +1373,18 @@ int main(int argc, char** argv)
             {
                 std::copy(pose.begin(), pose.end(), g_bones.begin());
                 cw::Begin();
-                const int64_t t0 = Now();
-                draws += lr::Stage(g_desc, g_metaRig, t0);
-                us.push_back(double(Now() - t0) * 1e6 / double(Hz()));
+                const double t0 = RealUs();
+                draws += lr::Stage(g_desc, g_metaRig, Now());
+                us.push_back(RealUs() - t0);
             }
             std::sort(us.begin(), us.end());
             check(draws == us.size(), "body lengths cost: every call wrote");
             std::printf("body lengths: whole stage p50 %.2f us, p99 %.2f us, max %.2f us\n", us[us.size() / 2], us[us.size() * 99 / 100], us.back());
             step(false);
-            int64_t t0 = Now();
-            for (int i = 0; i < 1000000; ++i) draws += lr::Stage(g_desc, g_metaRig, t0);
-            std::printf("body lengths: nothing to do %.1f ns\n", double(Now() - t0) * 1e3 / double(Hz()));
+            const int64_t now = Now();
+            const double t0 = RealUs();
+            for (int i = 0; i < 1000000; ++i) draws += lr::Stage(g_desc, g_metaRig, now);
+            std::printf("body lengths: nothing to do %.1f ns\n", (RealUs() - t0) * 1e-3);
             char line[640];
             lr::Describe(line, sizeof line);
             check(std::string(line).find("stage=on") != std::string::npos && std::string(line).find("helpers=ready") != std::string::npos, std::string("body lengths: status line (") + line + ")");
@@ -1532,10 +1580,10 @@ int main(int argc, char** argv)
             {
                 std::copy(g_fx.bones.begin(), g_fx.bones.end(), g_bones.begin());
                 float root = 1.f;
-                const int64_t t0 = Now();
+                const double t0 = RealUs();
                 if (sh::Active()) // as the kinematics hook asks
-                    sh::Draw(g_desc, g_metaRig, t0, root);
-                us.push_back(double(Now() - t0) * 1e6 / double(Hz()));
+                    sh::Draw(g_desc, g_metaRig, Now(), root);
+                us.push_back(RealUs() - t0);
             }
             std::sort(us.begin(), us.end());
             std::printf("body shape, %s: whole stage p50 %.2f us, p99 %.2f us, max %.2f us\n", what, us[us.size() / 2], us[us.size() * 99 / 100], us.back());

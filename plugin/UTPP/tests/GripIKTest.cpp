@@ -435,6 +435,58 @@ static void TestData(const char* aPath, uint64_t aHash, const char* aTag)
                                     std::memcmp(&p2->b[rig.right.hand], &solved->b[rig.right.hand], sizeof(Xf)) == 0;
         Check(rightUnchanged && !bounded.right.ok && bounded.weaponShift == 0.0f && bounded.left.clamped,
               std::string(aTag) + ": coupled grip refuses a large unrelated correction without moving the right arm");
+        // the place of the support hand goes out of reach along the line from its shoulder: the gun comes back at most a tenth of the arm
+        // and never steps, also where the shift reaches that limit and where it ends (an unrelated place)
+        {
+            Quat gunRot, shoulderRot;
+            Vec3 gunPos, shoulder;
+            ModelOf(sk, *p2, rig.weaponRight, gunRot, gunPos);
+            ModelOf(sk, *p2, rig.left.upper, shoulderRot, shoulder);
+            const float full = Len(p2->b[rig.left.lower].t) + Len(p2->b[rig.left.hand].t), most = 0.10f * full, step = 0.0005f;
+            const Vec3 place = gunPos + math::QuatRotate(gunRot, g2.t) - shoulder;
+            const Vec3 way = place * (1.0f / Len(place));
+            float before = 0.0f, jump = 0.0f, edge = 0.0f, largest = 0.0f, off = 0.0f;
+            bool moving = false;
+            Vec3 gunBefore = gunPos;
+            bool ended = true;
+            for (float out = -0.01f; out < 4.0f * most; out += step)
+            {
+                Grip g = g2;
+                g.t = math::QuatRotate(math::QuatInv(gunRot), shoulder + way * (Params{}.softStart * full + out) - gunPos);
+                inputs.leftGrip = &g; *solved = *p2;
+                GripResult r;
+                ApplyGripIK(sk, *solved, rig, inputs, Params{}, r);
+                Quat rot;
+                Vec3 gun;
+                ModelOf(sk, *solved, rig.weaponRight, rot, gun);
+                // where the shift starts and ends the right arm goes through its own soft reach, which takes a stretched arm back a little
+                float& worst = r.right.ok != moving ? edge : jump;
+                worst = std::fmax(worst, std::fmax(std::fabs(r.weaponShift - before), Len(gun - gunBefore)));
+                moving = r.right.ok;
+                before = r.weaponShift; gunBefore = gun;
+                largest = std::fmax(largest, r.weaponShift);
+                if (out < 0.95f * most) off = std::fmax(off, r.left.handErr);
+                if (out > 3.0f * most + step) ended = ended && r.weaponShift == 0.0f && !r.right.ok;
+            }
+            std::printf("[%s] support hand out of reach, aim=%d: gun back at most %.2f cm (limit %.2f), largest step %.3f cm per %.2f cm, %.3f cm at its start and end\n",
+                        aTag, static_cast<int>(aim), 100 * largest, 100 * most, 100 * jump, 100 * step, 100 * edge);
+            Check(jump < 0.001f && edge < 0.006f, std::string(aTag) + ": the gun comes back without a step while the place of the support hand goes out of reach");
+            Check(largest > 0.95f * most && largest < most + 0.0005f && off < 0.001f,
+                  std::string(aTag) + ": the gun comes back as far as the hand needs, at most a tenth of the arm");
+            Check(ended, std::string(aTag) + ": from three such shifts on the gun stays");
+            const auto back = [&](float aOut, float aShare) {
+                Grip g = g2;
+                g.t = math::QuatRotate(math::QuatInv(gunRot), shoulder + way * (Params{}.softStart * full + aOut * most) - gunPos);
+                inputs.leftGrip = &g; inputs.shiftPastLimit = aShare; *solved = *p2;
+                GripResult r;
+                ApplyGripIK(sk, *solved, rig, inputs, Params{}, r);
+                inputs.shiftPastLimit = 1.0f;
+                return r.weaponShift;
+            };
+            Check(back(0.99f, 0.0f) == back(0.99f, 1.0f) && back(0.99f, 0.0f) > 0.9f * most && back(1.01f, 0.0f) == 0.0f &&
+                      std::fabs(back(1.5f, 0.5f) - 0.5f * most) < 0.0005f,
+                  std::string(aTag) + ": the share past the limit scales the shift there only");
+        }
     }
     const int pi = file->FindOverlayPose(ov::PoseOverlay::Rifle, ov::AimState::Aiming, false, false);
     Check(pi >= 0, std::string(aTag) + ": Rifle Stand Aim pose found");

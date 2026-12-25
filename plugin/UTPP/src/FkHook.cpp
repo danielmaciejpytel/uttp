@@ -726,6 +726,7 @@ void ApplyUnguarded(uint8_t* aDesc, void* aRig, int64_t aNow)
     g_hot.matchedCalls.value.fetch_add(1, std::memory_order_relaxed);
     g_hot.lastMatchedCount.store(count, std::memory_order_relaxed);
     mm::corewrite::MarkPlayerCall();
+    utpp::headlook::NoteHookCall(aNow); // before every early return below: the head look counts skipped calls
 
     // Motion matching first; the Test A rotation below (if enabled) applies on top of it.
     // Explicit helper capture also works with MM disabled; this is not pose ownership.

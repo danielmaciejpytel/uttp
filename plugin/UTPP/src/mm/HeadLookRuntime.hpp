@@ -4,7 +4,8 @@
 //
 // Data flow:
 //   utpp_core (CET, every tick while its head look is on) -> Game.UTPPSetHeadLook(target, weight, mode, chest, maxYaw) -> Main.cpp:
-//   the world point in the player's model space -> SetTarget() (seqlock; the tick is the heartbeat: older than 0.25 s = no target);
+//   the world point in the player's model space -> SetTarget() (seqlock; the tick is the heartbeat: older than 0.25 s = no target,
+//   counted on the clock that NoteHookCall() drives);
 //   FK detour -> ApplyPoseSnapshot -> BlendIntoRecords -> aimofs::Apply -> meleeaim::Apply -> Apply() here on the local records.
 
 #include <cstddef>
@@ -27,6 +28,10 @@ bool RigOk();
 // own look-at request meanwhile.
 bool CanAct();
 std::string Status();
+
+// FK detour (animation thread), every kinematics call of the player, also when no pose layer runs in it: drives the clock on which targets
+// and held angles age. The time since the call before counts at most 0.1 s, so one long picture neither drops the target nor the turn.
+void NoteHookCall(int64_t aNowTicks);
 
 // FK detour (animation thread), after the MM blend, the gun aim offset and the melee tilt. aMMWeight / aUpperScale / aMeleeWeight /
 // aOverlay (PoseOverlay as int) from the same snapshot. No allocation, no locks (a try-flag owns the layer state; a concurrent call

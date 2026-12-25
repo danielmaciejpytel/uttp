@@ -1443,6 +1443,7 @@ private:
                 info.gripFromOverlay = authored && authoredGrip.valid;
                 gik::GripInputs gi = gik::InputsFromCurves(m_handCurves, left, aIn.rightTarget);
                 gi.coupleWeaponHands = info.gripFromOverlay;
+                gi.shiftPastLimit = own; // 0 = the poses of before the clavicle angle, bit for bit
                 if (oneHandShoot) gi.handIkL = 0;
                 ov::Xf gripBefore[kPoseDiagnosticBoneNames.size()];
                 if (aIn.capturePoseDiagnostics)

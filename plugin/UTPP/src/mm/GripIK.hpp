@@ -396,6 +396,7 @@ struct GripInputs
     float handIkL = 0.0f, handIkR = 0.0f; // Enable_HandIK_L / R (ov::kHandIKL / kHandIKR of the layered curves)
     bool skip = false;                   // DefaultSlot montage active or previous frame in air
     bool coupleWeaponHands = false;      // authored two-hand contact: preserve weapon rotation, fit within both arm reaches
+    float shiftPastLimit = 1.0f;         // ... share 0..1 of the weapon shift that stays when the grip needs more than its limit (0 = none)
 };
 struct GripResult
 {
@@ -434,9 +435,12 @@ inline bool ApplyGripIK(const Skeleton& aSk, Pose& aIo, const Rig& aRig, const G
             const float distance = Len(delta), safe = full * aP.softStart;
             if (std::isfinite(distance) && distance > safe && safe > 0.0f)
             {
-                const Vec3 shift = delta * ((safe - distance) / distance);
-                // Refuse large corrections from an unrelated target. No limb stretching or unbounded iteration.
-                if (Len(shift) <= full * 0.10f)
+                // At most a tenth of the arm, without a step at that limit; less again for a target more than two such shifts out of
+                // reach and none from three on (an unrelated target). No limb stretching or unbounded iteration.
+                const float need = distance - safe, most = full * 0.10f;
+                const float part = need <= most ? 1.0f : aIn.shiftPastLimit * (most / need) * std::fmin(1.0f, std::fmax(0.0f, 3.0f - need / most));
+                const Vec3 shift = delta * (-need * part / distance);
+                if (part > 0.0f)
                 {
                     SolveArm(aSk, aIo, aRig.right, handPos + shift, &handRot,
                              ov::Clamp01(aIn.handIkL), aP, aOut.right);

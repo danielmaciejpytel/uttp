@@ -19,6 +19,7 @@
 #include "../src/mm/HeadLookRuntime.hpp"
 
 extern "C" __declspec(dllimport) int __stdcall QueryPerformanceCounter(long long* aCount);
+extern "C" __declspec(dllimport) int __stdcall QueryPerformanceFrequency(long long* aCount);
 extern "C" __declspec(dllimport) void __stdcall Sleep(unsigned long aMs);
 
 using namespace utpp::mm;
@@ -1114,6 +1115,111 @@ static void TestGlue()
     Expect("glue: disarmed -> rig not ok", !utpp::headlook::RigOk());
 }
 
+// The same glue on picture times the test sets: a long picture (hitch, pause) keeps the turn of the head, also when the target of that
+// picture comes after the pose; a layer that is skipped while the pictures go on starts from rest; a target that is no longer sent ends.
+static void TestLongPicture()
+{
+    namespace glue = utpp::headlook;
+    std::vector<uint64_t> h;
+    for (const char* n : kNames)
+        h.push_back(integ::CNameHash(n));
+    const std::vector<int16_t> par(kParents, kParents + kN);
+    int rigTag = 0;
+    glue::OnArmed(&rigTag, h, par);
+    long long hz = 0, now = 0;
+    QueryPerformanceFrequency(&hz);
+    QueryPerformanceCounter(&now);
+    const float target[3] = {-4.0f, 0.0f, 1.6f}; // 90 deg to one side
+    const Pose base = MakePose();
+    const float rest = HeadYawDeg(base);
+    enum Target { None, Before, After };
+    float yaw = 0.0f; // of the last picture whose pose went through the layer
+    const auto picture = [&](double aMs, Target aTarget = Before, bool aLayer = true) {
+        now += static_cast<long long>(aMs * 1e-3 * double(hz));
+        if (aTarget == Before)
+            glue::SetTarget(true, true, target, 1.0f, 0, 0.5f, 100.0f);
+        glue::NoteHookCall(now);
+        if (aLayer)
+        {
+            Pose p = base;
+            glue::Apply(p.bytes.data(), kN, &rigTag, 1.0f, 1.0f, 0.0f, 0, now);
+            yaw = HeadYawDeg(p) - rest;
+        }
+        glue::NoteHookCall(now + hz / 1000); // a second kinematics call of the same picture
+        if (aTarget == After)
+            glue::SetTarget(true, true, target, 1.0f, 0, 0.5f, 100.0f);
+    };
+    for (const Target order : {Before, After})
+    {
+        const std::string label = order == Before ? "long picture, target before the pose: " : "long picture, target after the pose: ";
+        for (int i = 0; i < 90; ++i)
+            picture(16, order);
+        const float held = yaw;
+        double worst = 0;
+        for (const double ms : {100.0, 240.0, 260.0, 400.0, 1200.0, 10000.0})
+        {
+            picture(ms, order);
+            worst = std::fmax(worst, std::fabs(yaw - held));
+            for (int i = 0; i < 3; ++i)
+            {
+                picture(16, order);
+                worst = std::fmax(worst, std::fabs(yaw - held));
+            }
+        }
+        for (int i = 0; i < 5; ++i) // one after another
+        {
+            picture(600, order);
+            worst = std::fmax(worst, std::fabs(yaw - held));
+        }
+        Expect((label + "the head stays where it looks").c_str(), std::fabs(held) > 60.0f && worst < 1.0, Fmt("turned %g deg, at most %g deg off", held, worst));
+    }
+    // a hitch in the middle of the turn: one step of at most 0.1 s, no more
+    for (int i = 0; i < 120; ++i)
+        picture(16, None);
+    Expect("long picture: without a target the head is back", yaw == 0.0f, Fmt("%g deg", yaw));
+    for (int i = 0; i < 6; ++i)
+        picture(16);
+    const float early = yaw;
+    picture(500);
+    const float later = yaw;
+    for (int i = 0; i < 6; ++i)
+        picture(16, None);
+    Expect("long picture: in the middle of a turn it counts 0.1 s", std::fabs(later) > std::fabs(early) + 5.0f && std::fabs(later) < 45.0f,
+           Fmt("%g -> %g deg", early, later));
+    // the hook goes on, the layer does not
+    for (int i = 0; i < 90; ++i)
+        picture(16);
+    const float before = yaw;
+    for (int i = 0; i < 10; ++i)
+        picture(16, Before, false);
+    picture(16);
+    const float shortGap = yaw;
+    for (int i = 0; i < 20; ++i)
+        picture(16, Before, false);
+    picture(16);
+    Expect("skipped layer: 0.16 s keep the turn, 0.32 s start from rest", std::fabs(shortGap - before) < 1.0f && std::fabs(yaw) < 10.0f,
+           Fmt("%g -> %g -> %g deg", before, shortGap, yaw));
+    // a target that is no longer sent: it counts for 0.25 s of pictures
+    for (int i = 0; i < 90; ++i)
+        picture(16);
+    for (int i = 0; i < 12; ++i)
+        picture(16, None);
+    const float still = yaw;
+    for (int i = 0; i < 120; ++i)
+        picture(16, None);
+    Expect("lost target: held for 0.19 s, back at rest after 2 s", std::fabs(still - before) < 1.0f && yaw == 0.0f, Fmt("%g -> %g deg", still, yaw));
+    // another player: nothing of the last one
+    for (int i = 0; i < 90; ++i)
+        picture(16);
+    glue::OnDisarmed();
+    glue::OnArmed(&rigTag, h, par);
+    picture(16);
+    Expect("a new player starts from rest", std::fabs(yaw) < 10.0f, Fmt("%g deg", yaw));
+    for (int i = 0; i < 120; ++i)
+        picture(16, None);
+    glue::OnDisarmed();
+}
+
 int main()
 {
     TestRig();
@@ -1136,6 +1242,7 @@ int main()
     TestFailClosed();
     TestWalkingSway();
     TestGlue();
+    TestLongPicture();
     std::printf("%d passed, %d failed\n", g_pass, g_fail);
     return g_fail == 0 ? 0 : 1;
 }

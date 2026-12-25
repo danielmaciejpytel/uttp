@@ -36,6 +36,7 @@ struct TargetMsg
     uint32_t on = 0;
     uint32_t valid = 0;
     int64_t ticks = 0;
+    int64_t hookTicks = 0; // hook clock when it was sent
     uint64_t seq = 0;
 };
 static_assert(sizeof(TargetMsg) % 4 == 0);
@@ -55,16 +56,22 @@ std::atomic<uint32_t> g_rigFk{0};
 std::atomic<bool> g_targetOn{false}; // the last SetTarget asked for a look (quick idle check of the hot path)
 std::atomic<int64_t> g_gateClosedTicks{0}; // last FK call with a fresh target and a closed gate (the game owns the head)
 
+// Hook clock (QPC units): runs with the player's kinematics calls and counts at most kMaxDt from one call to the next. One long picture
+// (a hitch, a pause) is a short time on it; a layer that is skipped, or a target that is no longer sent, while the pictures go on ages in
+// full. Every "too old" of this layer is measured on it.
+std::atomic<int64_t> g_hookCall{0}, g_hookClock{1};
+
 // detour-side state (single entrant via g_busy)
 std::atomic_flag g_busy = ATOMIC_FLAG_INIT;
 core::Layer g_layer;
 int64_t g_lastStep = 0;
+int64_t g_lastStepHook = 0; // hook clock of that step
 std::atomic<bool> g_dirty{false}; // the layer is not at rest
 
 // last applied output (radians) for a concurrent animation job, plus diagnostics
 std::atomic<float> g_outChest{0}, g_outYaw{0}, g_outPitch{0}, g_outEyeYaw{0}, g_outEyePitch{0};
 std::atomic<float> g_gazeYaw{0}, g_gazePitch{0}, g_headYaw{0}, g_headPitch{0}, g_gate{0};
-std::atomic<int64_t> g_outTicks{0};
+std::atomic<int64_t> g_outHook{0}; // hook clock of that output, 0 = none
 std::atomic<uint32_t> g_flags{0};
 std::atomic<int32_t> g_mode{0}, g_why{0};
 std::atomic<uint64_t> g_calls{0}, g_applied{0}, g_busySkips{0}, g_busyReapplied{0}, g_fails{0}, g_targetCalls{0}, g_targetInvalid{0},
@@ -121,6 +128,8 @@ float Age(int64_t aNow, int64_t aThen)
     return static_cast<float>(static_cast<double>(aNow - aThen) / Freq());
 }
 
+int64_t HookClock() { return g_hookClock.load(std::memory_order_relaxed); }
+
 // Caller owns g_busy.
 void ResetLocked()
 {
@@ -131,7 +140,7 @@ void ResetLocked()
     g_outPitch.store(0.0f, std::memory_order_relaxed);
     g_outEyeYaw.store(0.0f, std::memory_order_relaxed);
     g_outEyePitch.store(0.0f, std::memory_order_relaxed);
-    g_outTicks.store(0, std::memory_order_relaxed);
+    g_outHook.store(0, std::memory_order_relaxed);
     g_dirty.store(false, std::memory_order_relaxed);
 }
 
@@ -159,6 +168,15 @@ void OnDisarmed()
     g_rig.Publish(m);
     g_rigOk.store(false, std::memory_order_release);
     g_rigFk.store(0, std::memory_order_relaxed);
+    g_hookClock.fetch_add(static_cast<int64_t>(Freq()), std::memory_order_relaxed); // no player: nothing held or sent before counts for the next one
+}
+
+void NoteHookCall(int64_t aNowTicks)
+{
+    static const int64_t most = static_cast<int64_t>(static_cast<double>(core::kMaxDt) * Freq());
+    const int64_t before = g_hookCall.exchange(aNowTicks, std::memory_order_relaxed);
+    if (before != 0 && aNowTicks > before)
+        g_hookClock.fetch_add(aNowTicks - before < most ? aNowTicks - before : most, std::memory_order_relaxed);
 }
 
 bool RigOk() { return g_rigOk.load(std::memory_order_acquire); }
@@ -194,6 +212,7 @@ bool SetTarget(bool aOn, bool aValid, const float aTargetModel[3], float aWeight
     else if (m.on)
         g_targetInvalid.fetch_add(1, std::memory_order_relaxed);
     m.ticks = Now();
+    m.hookTicks = HookClock();
     m.seq = ++g_targetSeq;
     g_target.Publish(m);
     g_targetOn.store(m.on != 0, std::memory_order_release);
@@ -214,12 +233,13 @@ void Apply(uint8_t* aBones, uint32_t aCount, void* aRig, float aMMWeight, float 
         g_why.store(kWhyRig, std::memory_order_relaxed);
         return;
     }
+    const int64_t hookNow = HookClock();
     if (g_busy.test_and_set(std::memory_order_acquire))
     {
         // another animation job owns the layer state: the same (fresh) output as its last call, no step
         g_busySkips.fetch_add(1, std::memory_order_relaxed);
-        const int64_t at = g_outTicks.load(std::memory_order_relaxed);
-        if (at != 0 && Age(aNowTicks, at) <= core::kMaxTargetAge)
+        const int64_t at = g_outHook.load(std::memory_order_relaxed);
+        if (at != 0 && Age(hookNow, at) <= core::kMaxTargetAge)
         {
             core::Output out;
             out.chestYaw = g_outChest.load(std::memory_order_relaxed);
@@ -236,10 +256,10 @@ void Apply(uint8_t* aBones, uint32_t aCount, void* aRig, float aMMWeight, float 
     TargetMsg t;
     const bool haveTarget = g_target.Read(t);
     const float gate = core::LayerGate(aMMWeight, aUpperScale, aMeleeWeight);
-    const bool fresh = haveTarget && t.on != 0 && Age(aNowTicks, t.ticks) <= core::kMaxTargetAge;
-    // a gap longer than the target age since the last step (the FK detour skipped this layer: early return of the snapshot apply,
-    // perspective denial, MM weight 0 ...) starts from rest instead of resuming old angles
-    if (g_lastStep != 0 && !(Age(aNowTicks, g_lastStep) <= core::kMaxTargetAge))
+    const bool fresh = haveTarget && t.on != 0 && Age(hookNow, t.hookTicks) <= core::kMaxTargetAge;
+    // the FK detour skipped this layer for longer than the target age (early return of the snapshot apply, perspective denial, MM weight 0
+    // ...): start from rest instead of resuming old angles. One long picture is no such gap: the angles stay, with one step of kMaxDt.
+    if (g_lastStep != 0 && !(Age(hookNow, g_lastStepHook) <= core::kMaxTargetAge))
     {
         ResetLocked();
         g_gapResets.fetch_add(1, std::memory_order_relaxed);
@@ -261,6 +281,7 @@ void Apply(uint8_t* aBones, uint32_t aCount, void* aRig, float aMMWeight, float 
     in.chestAllowed = ChestAllowedFor(aOverlay);
     in.dt = g_lastStep != 0 ? Age(aNowTicks, g_lastStep) : 0.0f;
     g_lastStep = aNowTicks;
+    g_lastStepHook = hookNow;
     core::Output out;
     const bool ok = g_layer.Run(aBones, aCount, rm.rig, in, out);
     if (!ok)
@@ -272,7 +293,7 @@ void Apply(uint8_t* aBones, uint32_t aCount, void* aRig, float aMMWeight, float 
     g_outPitch.store(ok ? out.pitch : 0.0f, std::memory_order_relaxed);
     g_outEyeYaw.store(ok ? out.eyeYaw : 0.0f, std::memory_order_relaxed);
     g_outEyePitch.store(ok ? out.eyePitch : 0.0f, std::memory_order_relaxed);
-    g_outTicks.store(aNowTicks, std::memory_order_relaxed);
+    g_outHook.store(hookNow, std::memory_order_relaxed);
     g_gazeYaw.store(out.gazeYaw * kRadToDeg, std::memory_order_relaxed);
     g_gazePitch.store(out.gazePitch * kRadToDeg, std::memory_order_relaxed);
     g_headYaw.store(out.headYaw * kRadToDeg, std::memory_order_relaxed);
