@@ -564,7 +564,7 @@ Updating from 0.1.x: at the first start the settings of the mod are reset to the
 on the screen says so (a new installation shows no message). Updating from 0.2.0, 0.2.5 or 0.2.51 keeps your settings; coming
 from 0.2.0, the options that were new in 0.2.5 start at their defaults and the ragdoll switch is turned on once even if it
 was saved as off. New defaults since 0.2.51: V walks by default on the keyboard (hold Shift to run, press it twice and hold to
-sprint) and stands straighter with a gun. New defaults since 0.2.0: aiming with a scope in third person, instant perspective switches, idle
+sprint), stands with a straight back and the shoulders further back, and holds a gun more upright. New defaults since 0.2.0: aiming with a scope in third person, instant perspective switches, idle
 animations also with a weapon drawn, and body lean only without a weapon. They are switched once where your saved value is still the
 old default; any other value you chose stays. The shoulder-switch key and controller button are not changed.
 Logs: red4ext\\logs\\utpp-*.log. The mod always writes a small basic log there; the detailed "Diagnostic logs" are off
@@ -620,7 +620,7 @@ player_ranged.animgraph and weapon.animgraph, so it conflicts with other mods th
 own reload, delete all of these files/folders together. Or choose the Game Animations pack, which also uses the game's own reload.
 """
 # M.DEFAULTS_REVISION of utpp_core that the "Updating from" paragraph of README_TXT describes: raise it together with that text.
-README_DEFAULTS_REVISION = 13
+README_DEFAULTS_REVISION = 14
 
 NOTICES_HEAD = """\
 UTPP {version} - third-party notices
