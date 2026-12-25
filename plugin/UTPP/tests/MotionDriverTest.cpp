@@ -892,6 +892,7 @@ int main(int argc, char** argv)
         // the script reports a change of the action only: arming the same rig again in the middle of a reload keeps it
         const size_t armTraces = LogCount("UTPP MOTION ");
         motiondriver::OnArmed(kRigPtr, rw.hashes, rw.parents);
+        motiondriver::SetTrace(true); // the next step writes a line even when the re-arm picks the same clip again
         n = RunFrames(3, kRigPtr, rw, 0, 0, finite, mapOk);
         Check(n == 3 && LogCount("UTPP MOTION ") > armTraces && lastWith("UTPP MOTION ").find(" act=2 reloadUpper=") != std::string::npos, "8h a re-arm of the same rig keeps the reported weapon action",
               lastWith("UTPP MOTION "));
