@@ -36,12 +36,17 @@ struct Table
 // One consistent table per read (a kinematics call on another thread may run while the arm path replaces it).
 mm::integ::SeqlockBuffer<Table> g_table;
 
-std::atomic<float> g_angle[2]{};
+struct Shoes
+{
+    st::Shoe of[2];
+};
+mm::integ::SeqlockBuffer<Shoes> g_shoes; // the numbers of one shoe belong together
+Shoes g_sent;                            // game thread: the last ones published
 std::atomic<bool> g_on{true};
 // Bit 0: there is something to do. The bits above count the changes: the pose thread takes bit 0 back only from the value it worked with.
 std::atomic<uint32_t> g_work{0};
 std::atomic<int64_t> g_touched{0}; // clock of the last change that came while the body was in view, 0 = it came at another time
-std::atomic<int32_t> g_sentBody{-1}; // body of the last angle
+std::atomic<int32_t> g_sentBody{-1}; // body of the last shoes, -1 = none were sent
 bool Permitted(int64_t aNow) { return g_hot.perspectiveWrite.Allows(aNow, g_hot.perspectiveWriteMaxAge.load(std::memory_order_relaxed)); }
 bool Mounted() { return mm::vehtrans::Wanted() && mm::vehtrans::g_mountTpp.load(std::memory_order_acquire); }
 void Touch()
@@ -58,6 +63,7 @@ void Touch()
 struct State
 {
     st::Memory memory;
+    Shoes shoes;         // the last ones read
     int64_t last = 0;    // last call that was allowed to write
     int64_t mounted = 0; // last call on a vehicle
     int32_t body = -1;
@@ -77,9 +83,10 @@ struct Status
 mm::integ::SeqlockBuffer<Status> g_status;
 std::atomic<uint64_t> g_written{0}, g_refused{0};
 
-st::Plane PlaneOf(const mm::groundfeet::rt::Underfoot::Foot& f) { return {f.known, f.x, f.y, f.h, f.nx, f.ny, f.nz}; }
+constexpr float kSeatReachCm = 3.0f; // in a seat the ground counts for a foot this near to it, the others are on the vehicle
+st::Plane PlaneOf(const mm::groundfeet::rt::Underfoot::Foot& f, float aReachCm) { return {f.known, f.x, f.y, f.h, f.nx, f.ny, f.nz, aReachCm}; }
 
-void StageLocked(uint8_t* aDesc, int64_t aNow, const Table& aTable, uint32_t aWork)
+void StageLocked(uint8_t* aDesc, int64_t aNow, const Table& aTable, uint32_t aWork, Place aPlace)
 {
     State& s = g_state;
     const int64_t second = util::QpcFrequency();
@@ -114,17 +121,24 @@ void StageLocked(uint8_t* aDesc, int64_t aNow, const Table& aTable, uint32_t aWo
 
     mm::groundfeet::rt::Underfoot under;
     st::Plane planes[2];
-    const bool fresh = mm::groundfeet::rt::g_underfoot.Read(under) && mm::TicksFresh(aNow, under.ticks, int64_t(st::kGroundMaxAgeSeconds * double(second)));
-    if (fresh)
-        planes[0] = PlaneOf(under.foot[0]), planes[1] = PlaneOf(under.foot[1]);
+    const bool seat = mounted || !allowed;
+    float place[7] = {};
+    const bool seated = seat && aPlace && aPlace(place) &&
+                        mm::groundfeet::rt::UnderfootInSeat(aNow, second, {place[0], place[1], place[2]}, {place[3], place[4], place[5], place[6]}, under);
+    const bool fresh = seated || (mm::groundfeet::rt::g_underfoot.Read(under) && mm::TicksFresh(aNow, under.ticks, int64_t(st::kGroundMaxAgeSeconds * double(second))));
+    for (int f = 0; f < 2 && fresh; ++f)
+        planes[f] = PlaneOf(under.foot[f], seated ? kSeatReachCm : 0.0f);
 
     float* const records = *reinterpret_cast<float* const*>(aDesc + kDescBonesOff);
     const uint32_t count = *reinterpret_cast<const uint32_t*>(aDesc + kDescCountOff);
     const bool on = g_on.load(std::memory_order_relaxed);
-    const float angle = on ? g_angle[body].load(std::memory_order_relaxed) : 0.0f;
-    const st::Result r = st::Apply(records, count, aTable.bones, body, angle, fresh ? planes : nullptr, static_cast<float>(since), s.memory);
+    const bool read = g_shoes.Read(s.shoes);
+    const st::Shoe shoe = on ? s.shoes.of[body] : st::Shoe{};
+    const st::Result r = st::Apply(records, count, aTable.bones, body, shoe, fresh ? planes : nullptr, static_cast<float>(since), s.memory);
     g_written.fetch_add(r.written ? 1 : 0, std::memory_order_relaxed);
     g_refused.fetch_add(r.refused ? 1 : 0, std::memory_order_relaxed);
+    if (seat && !r.refused && shoe.angle > 0.0f) // the ground under these feet is traced for the next frames
+        mm::groundfeet::rt::PublishSeatFeet(r.ball[0], r.ball[1]);
 
     Status status;
     status.body = body;
@@ -133,23 +147,24 @@ void StageLocked(uint8_t* aDesc, int64_t aNow, const Table& aTable, uint32_t aWo
         status.turn[f] = s.memory.turn[f];
         status.pitch[f] = r.reading[f].pitch;
         status.ballCm[f] = r.reading[f].ballCm;
-        status.ground[f] = fresh && st::Known(planes[f]) ? 1u : 0u;
+        status.ground[f] = r.traced[f] ? 1u : 0u;
     }
     g_status.Publish(status);
 
     // Nothing left of the last turn and no shoes that ask for one: the next calls stop at the first load.
-    const bool asked = on && (g_angle[0].load(std::memory_order_relaxed) > 0.0f || g_angle[1].load(std::memory_order_relaxed) > 0.0f);
-    if (!asked && !r.refused && s.memory.angle == 0.0f)
+    const bool unread = !read && g_sentBody.load(std::memory_order_relaxed) >= 0; // sent, but written just now
+    const bool asked = on && (unread || s.shoes.of[0].angle > 0.0f || s.shoes.of[1].angle > 0.0f);
+    if (!asked && !r.refused && s.memory.angle.now == 0.0f)
         s.idle = g_work.compare_exchange_strong(aWork, aWork & ~1u, std::memory_order_acq_rel);
 }
 
-void StageUnguarded(uint8_t* aDesc, void* aRig, int64_t aNow, uint32_t aWork)
+void StageUnguarded(uint8_t* aDesc, void* aRig, int64_t aNow, uint32_t aWork, Place aPlace)
 {
     Table table;
     const uint64_t rig = reinterpret_cast<uint64_t>(aRig);
     if (!g_table.Read(table) || !table.rig || rig != table.rig || g_busy.test_and_set(std::memory_order_acquire))
         return;
-    StageLocked(aDesc, aNow, table, aWork);
+    StageLocked(aDesc, aNow, table, aWork, aPlace);
     g_busy.clear(std::memory_order_release);
 }
 } // namespace
@@ -175,18 +190,28 @@ void OnDisarmed()
         g_off.store(OffReason::NotArmed, std::memory_order_release);
 }
 
-Set SetAngle(int32_t aBody, float aDegrees)
+Set SetShoe(int32_t aBody, const st::Shoe& aShoe)
 {
-    if ((aBody != 0 && aBody != 1) || !std::isfinite(aDegrees))
+    if ((aBody != 0 && aBody != 1) || !std::isfinite(aShoe.angle) || !std::isfinite(aShoe.flat) || !std::isfinite(aShoe.tipCm))
         return Set::Refused;
     g_sentBody.store(aBody, std::memory_order_relaxed);
-    const float angle = std::clamp(aDegrees, 0.0f, st::kMaxAngleDeg);
-    if (g_angle[aBody].exchange(angle, std::memory_order_acq_rel) == angle)
+    st::Shoe shoe;
+    shoe.angle = std::clamp(aShoe.angle, 0.0f, st::kMaxAngleDeg);
+    shoe.flat = std::clamp(aShoe.flat, shoe.angle, st::kMaxAngleDeg);
+    shoe.tipCm = std::max(aShoe.tipCm, 0.0f);
+    st::Shoe& last = g_sent.of[aBody];
+    if (last.angle == shoe.angle && last.flat == shoe.flat && last.tipCm == shoe.tipCm)
         return Set::Same;
+    last = shoe;
+    g_shoes.Publish(g_sent);
     Touch();
     return Set::Changed;
 }
-float Angle(int32_t aBody) { return aBody == 0 || aBody == 1 ? g_angle[aBody].load(std::memory_order_relaxed) : 0.0f; }
+st::Shoe ShoeOf(int32_t aBody)
+{
+    Shoes shoes;
+    return (aBody == 0 || aBody == 1) && g_shoes.Read(shoes) ? shoes.of[aBody] : st::Shoe{};
+}
 
 bool SetOn(bool aOn)
 {
@@ -197,7 +222,7 @@ bool SetOn(bool aOn)
 }
 bool On() { return g_on.load(std::memory_order_relaxed); }
 
-__declspec(noinline) void Stage(void* aDesc, void* aRig, int64_t aNow) noexcept
+__declspec(noinline) void Stage(void* aDesc, void* aRig, int64_t aNow, Place aPlace) noexcept
 {
     const uint32_t work = g_work.load(std::memory_order_relaxed);
     if (!(work & 1u) || Off() != OffReason::None)
@@ -206,7 +231,7 @@ __declspec(noinline) void Stage(void* aDesc, void* aRig, int64_t aNow) noexcept
     faultreport::Enter(faultreport::Layer::SoleTurn);
     __try
     {
-        StageUnguarded(static_cast<uint8_t*>(aDesc), aRig, aNow, work);
+        StageUnguarded(static_cast<uint8_t*>(aDesc), aRig, aNow, work, aPlace);
     }
     __except (faultreport::Filter(GetExceptionInformation(), faultreport::Stage::FK, faultreport::g_soleTurnSlot))
     {
@@ -225,8 +250,9 @@ void Describe(char* aOut, size_t aSize)
         return;
     Status s;
     g_status.Read(s);
-    std::snprintf(aOut, aSize, "on=%d angle=%.2f/%.2f body=%d stage=%s turn=%.1f/%.1f pitch=%.1f/%.1f ball=%.2f/%.2f ground=%u/%u written=%llu refused=%llu",
-                  On() ? 1 : 0, Angle(0), Angle(1), s.body, kStageNames[static_cast<uint32_t>(Off())], s.turn[0], s.turn[1], s.pitch[0], s.pitch[1],
+    const st::Shoe woman = ShoeOf(0), man = ShoeOf(1);
+    std::snprintf(aOut, aSize, "on=%d angle=%.2f/%.2f flat=%.2f/%.2f tip=%.2f/%.2f body=%d stage=%s turn=%.1f/%.1f pitch=%.1f/%.1f ball=%.2f/%.2f ground=%u/%u written=%llu refused=%llu",
+                  On() ? 1 : 0, woman.angle, man.angle, woman.flat, man.flat, woman.tipCm, man.tipCm, s.body, kStageNames[static_cast<uint32_t>(Off())], s.turn[0], s.turn[1], s.pitch[0], s.pitch[1],
                   s.ballCm[0], s.ballCm[1], s.ground[0], s.ground[1], static_cast<unsigned long long>(g_written.load(std::memory_order_relaxed)),
                   static_cast<unsigned long long>(g_refused.load(std::memory_order_relaxed)));
 }

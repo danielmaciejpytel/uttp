@@ -3,9 +3,11 @@
 // of the player, on the finished pose of whoever owns it (motion pose, game animation, ragdoll, seat) and before the skin helpers are
 // computed and the pose is recorded.
 //
-// The script says how far the toes of the shoes of the moment go down (SetAngle, one angle per body, 0 = nothing to turn). The stage writes
+// The script says how far the toes of the shoes of the moment go down (SetShoe, one shoe per body, angle 0 = nothing to turn). The stage writes
 // only where the third-person body is drawn: with the camera's permission or in a vehicle with the third-person body. The ground is the one
 // the ground feet stage has traced under the feet, while it is fresh, by its age alone; without it the level of the capsule stands in.
+// In a vehicle seat, on the way in and on the way out that stage is closed: there this one names the drawn feet and has the ground traced
+// under them.
 // The body is the one the motion pose reports; while nothing reports one, the body of the last angle.
 // With nothing to do the pose thread does one relaxed load. An exception switches only this stage off, for the session.
 
@@ -35,13 +37,16 @@ inline OffReason Off() noexcept { return g_off.load(std::memory_order_acquire); 
 bool OnArmed(uint64_t aRig, std::span<const uint64_t> aNameHashes, std::span<const int16_t> aParents);
 void OnDisarmed();
 enum class Set : uint32_t { Refused, Same, Changed };
-Set SetAngle(int32_t aBody, float aDegrees); // 0 woman, 1 man; clamped to 0..kMaxAngleDeg; another body or no number: refused, nothing changes
-float Angle(int32_t aBody);
+// 0 woman, 1 man; the angles are held within 0..kMaxAngleDeg, the flat one is at least the other; another body or no number: refused, nothing
+// changes. One caller at a time.
+Set SetShoe(int32_t aBody, const mm::soleturn::Shoe& aShoe);
+mm::soleturn::Shoe ShoeOf(int32_t aBody);
 bool SetOn(bool aOn); // true = the state changed; on by default, not saved
 bool On();
 // One line: switch, angles, turn, pitch, height of the balls over the ground and (ground=) whether that was traced, of the last call.
 void Describe(char* aOut, size_t aSize);
 
 // ---- pose thread: the player's pose before the skin helper recompute
-void Stage(void* aDesc, void* aRig, int64_t aNow) noexcept;
+using Place = bool (*)(float* aOut); // where the player is drawn: world position x y z, rotation x y z w; false = not known now
+void Stage(void* aDesc, void* aRig, int64_t aNow, Place aPlace = nullptr) noexcept;
 } // namespace utpp::soleturnruntime

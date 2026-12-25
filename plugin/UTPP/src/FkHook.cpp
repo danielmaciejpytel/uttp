@@ -94,6 +94,7 @@ namespace
 constexpr uint32_t kEntityTransformOff = 0xB0;   // entEntity transformComponent (SDK entEntity.hpp; input/GameLook.cpp)
 constexpr uint32_t kPlacedWorldPosZOff = 0xE8;   // IPlacedComponent worldTransform (0xE0) position z, FixedPoint (bits / 131072)
 constexpr uint32_t kPlacedWorldPosXOff = 0xE0;   // position x, y (same format)
+constexpr uint32_t kPlacedWorldRotOff = 0xF0;    // rotation x y z w, floats
 
 // No C++ objects with destructors in the SEH helpers.
 bool SehReadWorldZ(uintptr_t aComponent, float* aOut)
@@ -117,6 +118,20 @@ bool SehReadWorldPos(uintptr_t aComponent, float* aOut)
         aOut[0] = static_cast<float>(v[0]) / 131072.0f;
         aOut[1] = static_cast<float>(v[1]) / 131072.0f;
         aOut[2] = static_cast<float>(v[2]) / 131072.0f;
+        return true;
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER)
+    {
+        return false;
+    }
+}
+bool SehReadWorldRot(uintptr_t aComponent, float* aOut)
+{
+    __try
+    {
+        const auto* v = reinterpret_cast<const volatile float*>(aComponent + kPlacedWorldRotOff);
+        for (int i = 0; i < 4; ++i)
+            aOut[i] = v[i];
         return true;
     }
     __except (EXCEPTION_EXECUTE_HANDLER)
@@ -171,6 +186,11 @@ uintptr_t SehTransformComponent(void* aPlayer)
 
 namespace
 {
+bool DrawnPlace(float* aOut) // for the soles in a seat: position, rotation
+{
+    const uintptr_t comp = mm::bodyheight::rt::TransformSource();
+    return comp != 0 && SehReadWorldPos(comp, aOut) && SehReadWorldRot(comp, aOut + 3);
+}
 void ApplyBodyHeightStages(mm::integ::PoseSnapshot& aSnapshot, int64_t aNow)
 {
     const bool bodyHeight = mm::bodyheight::rt::Enabled();
@@ -741,7 +761,7 @@ void ApplyUnguarded(uint8_t* aDesc, void* aRig, int64_t aNow)
         const bool helperCaptured = mm::bodytrace::g_capture.Begin(helperFrame, helperBones, count,
             reinterpret_cast<uint64_t>(aRig), reinterpret_cast<uint64_t>(aDesc), aNow, GetCurrentThreadId());
         ApplyMotionMatching(aDesc, aRig, count, aNow);
-        soleturnruntime::Stage(aDesc, aRig, aNow); // the recording holds the pose as it is drawn
+        soleturnruntime::Stage(aDesc, aRig, aNow, &DrawnPlace); // the recording holds the pose as it is drawn
         faultreport::Enter(faultreport::Layer::BodyTrace);
         if (helperCaptured)
             mm::bodytrace::g_capture.End(helperFrame, helperBones, count,
@@ -750,7 +770,7 @@ void ApplyUnguarded(uint8_t* aDesc, void* aRig, int64_t aNow)
     else
     {
         ApplyMotionMatching(aDesc, aRig, count, aNow);
-        soleturnruntime::Stage(aDesc, aRig, aNow); // soles on the ground, whoever owns the pose
+        soleturnruntime::Stage(aDesc, aRig, aNow, &DrawnPlace); // soles on the ground, whoever owns the pose
     }
 
     faultreport::Enter(faultreport::Layer::TestRotation);

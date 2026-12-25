@@ -1138,7 +1138,8 @@ void Native_SetMMGroundFeetBias(RED4ext::IScriptable*, RED4ext::CStackFrame* aFr
     pluginlog::LogInfo("UTPPSetMMGroundFeetBias(%.4f)", double(v));
 }
 // True when the script should trace this frame: the stage is on with its gate open, or the recorder is on; and a published pose
-// gives the points.
+// gives the points. In a vehicle seat and on the way in and out the gate of the stage is closed and tracing goes on: the points are
+// the drawn balls of the feet then, for the turn of the toes.
 void Native_GroundWantsTrace(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, bool* aOut, int64_t)
 {
     aFrame->code++;

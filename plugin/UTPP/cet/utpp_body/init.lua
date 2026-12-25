@@ -2179,10 +2179,11 @@ function M.SetHairShadowProxyOff(v)
 end
 
 -- ================================================================ soles of the footwear
--- Many shoe meshes are modelled with a raised tip. UTPP.dll turns the toes of V down by one angle per shoe; the angle comes
--- from shoe_soles.lua (made by the offline generator gen_shoe_soles.py), keyed by the path hash of the drawn mesh. Item records
+-- Many shoe meshes are modelled with a raised tip. UTPP.dll turns the toes of V down by the angle of the shoe (a larger one while the
+-- foot stands flat) and needs the height of its tip to know when it would go into the ground; the three numbers come from
+-- shoe_soles.lua (made by the offline generator gen_shoe_soles.py), keyed by the path hash of the drawn mesh. Item records
 -- and slots do not tell which shoe is drawn (wardrobe sets, transmog), the mesh does.
--- The angle is sent once per change (another shoe, another body, a new player entity), never per frame.
+-- They are sent once per change (another shoe, another body, a new player entity), never per frame.
 M.SOLE_RANK = { outfit = 3, shoe = 2, foot = 1 } -- a suit with its own boots before shoes before bare feet
 M.SOLE_OPT = {
   every = 0.5,       -- s between two looks
@@ -2197,16 +2198,17 @@ M.SOLE_OPT = {
 M.FOOT_CHUNK = { ["4386203188796562796"] = 2, ["10998646327038800579"] = 7, ["3781668235714414901"] = 7 }
 -- a part with one of these words in its name (or in the file name of its mesh) is footwear, whatever else its name says
 M.FOOTWEAR_WORDS = { "shoe", "boot", "heel", "sneaker", "sandal", "slipper", "stiletto", "feet" }
-M.soles = nil -- gender -> path hash -> { angle, kind }
+M.soles = nil -- gender -> path hash -> { angle, flat, tip, kind }: deg, deg with the foot flat, cm (0 = height not known)
 
 function M.LoadSoles(tbl)
   if type(tbl) ~= "table" or type(tbl.soles) ~= "table" then return false, "no soles table" end
   local out = { female = {}, male = {} }
   for hash, row in pairs(tbl.soles) do
-    if type(row) ~= "table" or out[row.body] == nil or type(row.angle) ~= "number" or M.SOLE_RANK[row.kind] == nil then
+    if type(row) ~= "table" or out[row.body] == nil or type(row.angle) ~= "number" or M.SOLE_RANK[row.kind] == nil
+        or type(row.flat or 0) ~= "number" or type(row.tip or 0) ~= "number" then
       return false, "bad row " .. tostring(hash)
     end
-    out[row.body][hash] = { angle = row.angle, kind = row.kind }
+    out[row.body][hash] = { angle = row.angle, flat = row.flat or row.angle, tip = row.tip or 0, kind = row.kind }
   end
   M.soles = out
   return true
@@ -2242,7 +2244,7 @@ function M.MaskBit(mask, k)
   return tonumber(string.sub(digits, -(k + 1))) % 2 ^ (k + 1) >= 2 ^ k
 end
 
--- comps: component list of the adapter -> { name, angle, kind } of the footwear drawn on this body | nil, and the enabled footwear
+-- comps: component list of the adapter -> { name, angle, flat, tip, kind } of the footwear drawn on this body | nil, and the enabled footwear
 -- the table does not hold for it. Two rows of one kind: the larger angle. A bare foot counts only when it is drawn (foot(c, hash)
 -- ~= false) and is not the foot a body mod draws inside shoes ("..._flat_shoes").
 function M.PickSole(gender, comps, foot)
@@ -2255,7 +2257,7 @@ function M.PickSole(gender, comps, foot)
         local more = best == nil and 1 or M.SOLE_RANK[row.kind] - M.SOLE_RANK[best.kind]
         if (more > 0 or (more == 0 and row.angle > best.angle))
             and (row.kind ~= "foot" or not (saysFootwear(name) or (foot and foot(c, hash) == false))) then
-          best = { name = tostring(c.name), angle = row.angle, kind = row.kind }
+          best = { name = tostring(c.name), angle = row.angle, flat = row.flat, tip = row.tip, kind = row.kind }
         end
       else
         local prefix, file = string.sub(name, 1, 3), type(c.path) == "string" and string.lower(string.match(c.path, "[^\\/]*$")) or ""
@@ -2348,13 +2350,14 @@ function M.StepSoles(now)
   s.shod = shod or item ~= nil
   logUnknownShoe(b, unknown)
 
-  local index, angle = gender == "male" and 1 or 0, best and best.angle or 0
-  local label = best and string.format("%s angle %.2f (%s)", best.name, angle, best.kind)
+  local index, angle, flat, tip = gender == "male" and 1 or 0, 0, 0, 0
+  if best then angle, flat, tip = best.angle, best.flat, best.tip end
+  local label = best and string.format("%s angle %.2f%s (%s)", best.name, angle, flat > angle and string.format(", flat %.2f", flat) or "", best.kind)
     or (shod and "unknown shoe") or (item and "no known footwear for " .. item .. ", angle 0.00") or "no footwear found, angle 0.00"
   if s.label ~= label and label ~= "unknown shoe" then b:Log("sole: " .. label) end
   s.label = label
-  if s.body == index and s.angle == angle then return end
-  local ok, taken = pcall(api.soleAngle, index, angle)
+  if s.body == index and s.angle == angle and s.flat == flat and s.tip == tip then return end
+  local ok, taken = pcall(api.soleAngle, index, angle, flat, tip)
   if not ok then
     if string.find(tostring(taken), "nil value", 1, true) then
       M.soleOff = true -- an older UTPP.dll without the function: no further tries
@@ -2365,7 +2368,7 @@ function M.StepSoles(now)
     end
     return
   end
-  s.body, s.angle, s.failed = index, angle, nil
+  s.body, s.angle, s.flat, s.tip, s.failed = index, angle, flat, tip, nil
   if taken == false then b:LogOnce("solerefused|" .. label, "sole: angle refused by UTPP.dll: " .. label) end
 end
 
@@ -2892,7 +2895,7 @@ function M.GameApi()
   end
   api.setEnabled = function(comp, on) comp.ref:Toggle(on and true or false); return true end
   -- body 0 = woman, 1 = man; degrees, tip of the shoe down (M.StepSoles)
-  api.soleAngle = function(body, angle) return Game.UTPPSetSoleAngle(body, angle) end
+  api.soleAngle = function(body, angle, flat, tip) return Game.UTPPSetSoleAngle(body, angle, flat or angle, tip or 0.0) end
   -- drawn parts of a component as a 64-bit mask, bit = number of the part
   api.chunkMask = function(c) return c.ref.chunkMask end
   -- record of the item in a feet slot (the second one exists only with an outfit manager), nil = empty or its look is switched off

@@ -134,7 +134,7 @@ struct Samples
     FootSample foot[2];
     FootSample heel[2];
     stairsteps::Flight stair; // the stair flight under V (option mm.stairSteps; valid 0 = none): the swing over it (Stage)
-    float capX = 0.0f, capY = 0.0f; // world position of the trace capsule (set with a stair flight only)
+    float capX = 0.0f, capY = 0.0f; // world position of the capsule the traces were taken with (filled with every trace, like capZ)
 };
 static_assert(std::is_trivially_copyable_v<Samples> && sizeof(Samples) % 4 == 0);
 

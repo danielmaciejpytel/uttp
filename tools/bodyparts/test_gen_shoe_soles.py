@@ -35,7 +35,8 @@ class RepositoryFiles(unittest.TestCase):
     def test_every_table_row_comes_from_the_csv(self):
         text = gs.DEFAULT_OUT.read_text(encoding="ascii")
         for r in gs.read_rows(gs.DEFAULT_CSV):
-            self.assertIn('["%s"] = { body = "%s", angle = %s,' % (r["path_hash"], gs.GENDER[r["body"]], r["angle_deg"]), text)
+            self.assertIn('["%s"] = { body = "%s", angle = %s, flat = %s, tip = %s, kind' % (
+                r["path_hash"], gs.GENDER[r["body"]], r["angle_deg"], r["flat_deg"], r["tip_before_cm"] or "0.00"), text)
 
 
 class BrokenFiles(unittest.TestCase):
@@ -74,6 +75,12 @@ class BrokenFiles(unittest.TestCase):
             "no number": (dict(angle_deg="nan"), "outside 0..20"),
             "above the judged angle": (dict(eye_deg="1.00"), "is above eye_deg"),
             "above the limit of the movement": (dict(max_deg="1.00"), "is above eye_deg"),
+            "flat foot below the other angle": (dict(flat_deg="1.00"), "is outside angle_deg..20"),
+            "flat foot above the judged angle": (dict(eye_deg="19.00", flat_max_deg="20.00", flat_deg="19.50"), "is above eye_deg '19.00' or flat_max_deg"),
+            "flat foot above its limit": (dict(eye_deg="19.00", flat_max_deg="18.00", flat_deg="18.50"), "or flat_max_deg '18.00'"),
+            "flat limit below the other one": (dict(eye_deg="19.00", max_deg="18.50", flat_max_deg="18.25", flat_deg="18.00"), "or that is below max_deg"),
+            "no angle but a flat one": (dict(angle_deg="0.00"), "or the shoe turns nothing else"),
+            "no tip height": (dict(tip_before_cm=""), "its tip has no height"),
             "unknown body": (dict(body="cat"), "is not man or woman"),
             "slashes": (dict(mesh_path="base/x/s1_001_pma_shoe.mesh"), "is not a depot path"),
             "no footwear": (dict(mesh_path=r"base\x\h1_001_pma_hat.mesh"), "neither outfit, shoe nor foot"),
@@ -180,10 +187,10 @@ class DepthRule(unittest.TestCase):
         write_rig(self.dir / "rig.json")
         self.rigs = {"man": gs.rest_pose(self.dir / "rig.json")}
 
-    def measure(self, eye, limit=None, rise=RISE, drop=0.0, rows=FINE):
+    def measure(self, eye, limit=None, rise=RISE, drop=0.0, rows=FINE, flat=None):
         write_glb(self.dir / "base" / (NAME + ".glb"), rise, drop, rows)
         return gs.measured({"body": "man", "id": "test", "eye_deg": str(eye), "max_deg": str(eye if limit is None else limit),
-                            "mesh_path": "base\\x\\%s.mesh" % NAME}, self.dir, self.rigs)
+                            "flat_max_deg": "" if flat is None else str(flat), "mesh_path": "base\\x\\%s.mesh" % NAME}, self.dir, self.rigs)
 
     def test_judged_angle_lays_the_tip_down(self):
         r = self.measure(RISE)
@@ -227,6 +234,16 @@ class DepthRule(unittest.TestCase):
         self.assertEqual((r["angle_deg"], r["cut_by"]), ("0.00", "under 1.5 deg"))
         self.assertEqual(r["tip_before_cm"], r["tip_after_cm"])
 
+    def test_a_flat_foot_has_a_limit_of_its_own(self):
+        whole, plain, both = self.measure(12), self.measure(12, limit=7.5), self.measure(12, limit=7.5, flat=12)
+        self.assertEqual((plain["angle_deg"], plain["flat_deg"], plain["flat_max_deg"]), ("7.50", "7.50", "7.50"))
+        self.assertEqual((both["angle_deg"], both["flat_deg"], both["flat_max_deg"], both["cut_by"]), ("7.50", "12.00", "12.00", ""))
+        self.assertEqual([both[c] for c in gs.CM_COLUMNS], [whole[c] for c in gs.CM_COLUMNS])   # the rest pose is a flat foot
+        r = self.measure(18, limit=7.5, flat=18)
+        self.assertEqual((r["angle_deg"], r["flat_deg"], r["cut_by"]), ("7.50", self.measure(18)["angle_deg"], ""))
+        r = self.measure(12, limit=1.25, flat=12)
+        self.assertEqual((r["angle_deg"], r["flat_deg"]), ("0.00", "0.00"))
+
     def test_nothing_to_turn_needs_no_mesh(self):
         r = gs.measured({"body": "man", "id": "x", "eye_deg": "0", "max_deg": "0", "mesh_path": r"base\x\s1_901_pma_none.mesh"}, self.dir, {})
         self.assertEqual((r["angle_deg"], r["tip_before_cm"], r["path_hash"]), ("0.00", "", str(gs.fnv1a64(r"base\x\s1_901_pma_none.mesh"))))
@@ -242,7 +259,7 @@ class DepthRule(unittest.TestCase):
         self.assertEqual((table.read_bytes(), lua.exists()), (before, False))   # a check writes nothing
         self.assertEqual(run(*args)[0], 0)
         self.assertEqual(run(*args, "--check")[0], 0)
-        self.assertIn('body = "male", angle = 12.00, kind = "shoe"', lua.read_text())
+        self.assertIn('body = "male", angle = 12.00, flat = 12.00, tip = %s, kind = "shoe"' % gs.read_rows(table)[0]["tip_before_cm"], lua.read_text())
 
 
 if __name__ == "__main__":

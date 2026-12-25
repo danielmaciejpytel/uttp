@@ -3,6 +3,8 @@
 //   - game thread (feed / script / setting): SetEnabled, PublishGate, ProbeFromPose (at every publish: the balls and heels of the
 //     published feet, the points the script traces under next), ProbePoint / HeelPoint (model -> world for the script), SetHeelSamples
 //     and PublishSamples (the traces);
+//   - in a vehicle seat, on the way in and on the way out the stage is closed and the published pose is not the drawn one: the stage of
+//     the soles gives the drawn balls (PublishSeatFeet), the script traces under those and UnderfootInSeat hands the ground back;
 //   - animation thread: StepAndApply (one stage update per frame, reused by every other call of the same frame; one leg solve for the
 //     body height offset and the ground plan). An inactive plan returns false and the caller runs the body height stage alone, so the
 //     pose is bit for bit what it was without this stage.
@@ -80,6 +82,18 @@ inline Underfoot UnderfootOf(const Samples& aSamples, const float (&aDrawn)[3], 
     return u;
 }
 
+// The balls of the drawn body in a seat: model space, metres of the unscaled body.
+struct SeatFeet
+{
+    float ball[2][3] = {};
+    uint32_t count = 0; // of the drawn frames in a seat
+};
+inline integ::SeqlockBuffer<SeatFeet> g_seatFeet;
+inline constexpr float kSeatMaxAge = 0.1f;   // s without a drawn frame in a seat: it is over
+inline constexpr float kSeatMaxAside = 0.2f; // m, a trace further from the drawn ball belongs to another pose
+inline constexpr float kSeatMaxRise = 0.05f; // m, the player's place further from the capsule of the trace belongs to another way in or out ...
+inline constexpr float kSeatMaxSpeed = 3.0f; // m/s ... but the body goes on after the trace, at most this fast on the way out
+
 struct Stepper
 {
     Stage stage;
@@ -132,7 +146,7 @@ inline void PublishGate(bool aAllowed, bool aReset, bool aPlatform = false)
     const uint32_t serial = (cur >> 8) + (aReset ? 1u : 0u);
     g_gate.store((serial << 8) | (aAllowed ? 1u : 0u) | (aPlatform ? 2u : 0u), std::memory_order_release);
 }
-inline bool GateOpen() { return (g_gate.load(std::memory_order_acquire) & 3u) == 1u; }
+inline bool StageOpen() { return (g_gate.load(std::memory_order_acquire) & 3u) == 1u; }
 
 // ------------------------------------------------------------------------------------------------ probe points (game thread only)
 struct Probe
@@ -147,15 +161,24 @@ struct Probe
     bool haveWorld[2] = {false, false};
     float heelPoint[2][2] = {}; // the heel trace point of the last ProbePoint per foot (world x, y)
     bool haveHeel[2] = {false, false};
+    bool seat = false;          // the balls are those of the drawn body in a seat
+    uint32_t seatCount = 0;     // the last drawn frame in a seat and the time since it came
+    float seatAge = 1.0f;
 };
 inline Probe g_probe;
+inline bool GateOpen() { return StageOpen() || g_probe.seat; } // the script traces: for the stage, or for the soles in a seat
 
 // Game thread, at a publish (after PublishGate): the balls of the published feet. aDt: time step of the feed (s).
 inline void ProbeFromPose(const float* aPose, uint32_t aNumBones, float aDt = 1.0f / 60.0f)
 {
     g_probe.dt = std::isfinite(aDt) && aDt > 0.0f ? std::clamp(aDt, 1.0f / 300.0f, 1.0f / 20.0f) : 1.0f / 60.0f;
-    if (!GateOpen())
+    if (!StageOpen())
         g_probe.haveWorld[0] = g_probe.haveWorld[1] = false; // no points while closed: the first one after it has no motion to lead by
+    SeatFeet seat;
+    const bool drawn = g_seatFeet.Read(seat);
+    g_probe.seatAge = drawn && seat.count != g_probe.seatCount ? 0.0f : std::fmin(g_probe.seatAge + g_probe.dt, 1.0f);
+    g_probe.seatCount = seat.count;
+    g_probe.seat = Enabled() && !StageOpen() && g_probe.seatAge <= kSeatMaxAge;
     bodyheight::LegRig rig;
     PoseFrame f;
     if (!WantsProbe() || !bodyheight::rt::g_rig.Read(rig) || !Gather(rig, aPose, aNumBones, f))
@@ -172,6 +195,8 @@ inline void ProbeFromPose(const float* aPose, uint32_t aNumBones, float aDt = 1.
     const float low = std::fmin(f.leg[0].ball.z, f.leg[1].ball.z);
     g_probe.floor = g_probe.haveFloor && std::isfinite(g_probe.floor) ? std::fmin(low, g_probe.floor + kProbeFloorRise * g_probe.dt) : low;
     g_probe.haveFloor = std::isfinite(g_probe.floor);
+    for (int s = 0; s < 2 && g_probe.seat; ++s)
+        g_probe.ball[s] = {seat.ball[s][0], seat.ball[s][1], seat.ball[s][2]};
 }
 
 // World point (x, y) to trace under for foot aSide with the capsule the pose will be drawn with (aCap, aYaw rad: world = cap + Rz(yaw)
@@ -179,7 +204,8 @@ inline void ProbeFromPose(const float* aPose, uint32_t aNumBones, float aDt = 1.
 // kProbeToe further along it (full from kProbeToeSpeed, none below kProbeMinSpeed) while it is high in the swing (the ball between
 // Config::swingLow and swingHigh above the clip's floor: the share the stage keeps only clearance for), so a swinging foot sees a step
 // riser under its toe before the ball reaches it. A foot at rest or about to land is traced under its ball. The heel trace point of the
-// same foot (HeelPoint) is its published heel led by the same step (without the toe lead).
+// same foot (HeelPoint) is its published heel led by the same step (without the toe lead). In a seat the point is the drawn ball itself,
+// without a heel: only the soles use it.
 inline constexpr float kProbeToe = 0.08f;     // m
 inline constexpr float kProbeToeSpeed = 3.0f; // m/s
 inline constexpr float kProbeMinSpeed = 0.6f; // m/s
@@ -197,6 +223,11 @@ inline bool ProbePoint(int aSide, float aCapX, float aCapY, float aYaw, float& a
         wx *= scale, wy *= scale;
     wx += aCapX;
     wy += aCapY;
+    if (g_probe.seat)
+    {
+        aOutX = wx, aOutY = wy;
+        return true;
+    }
     float lx = 0.0f, ly = 0.0f, hx = 0.0f, hy = 0.0f;
     if (g_probe.haveWorld[aSide])
     {
@@ -464,6 +495,60 @@ inline bool StepAndApply(integ::PoseSnapshot& aSnap, int64_t aNow, int64_t aTick
         g_tilt[k].store(r.tilt[k], std::memory_order_relaxed);
     }
     return true;
+}
+
+// ---- the soles in a seat
+inline void PublishSeatFeet(const math::Vec3& aLeft, const math::Vec3& aRight)
+{
+    static uint32_t count = 0; // one drawn frame after another
+    g_seatFeet.Publish({{{aLeft.x, aLeft.y, aLeft.z}, {aRight.x, aRight.y, aRight.z}}, ++count});
+}
+
+// The same ground seen from a body that leans (aRot: model -> world rotation it is drawn with, a unit quaternion). Its heading is that of the
+// traces, only the lean counts: an upright body gets back what it gave.
+inline void Lean(Underfoot& aUnder, const math::Quat& aRot, float aYaw)
+{
+    // aRot = lean * heading; the lean axis is level in the world, turned back by the yaw it is level in the frame of the traces
+    const float length = std::sqrt(aRot.z * aRot.z + aRot.w * aRot.w);
+    if (!(length > 0.5f)) // more than upside down: no way a body sits
+    {
+        aUnder.foot[0].known = aUnder.foot[1].known = 0;
+        return;
+    }
+    const math::Quat heading{0.0f, 0.0f, aRot.z / length, aRot.w / length};
+    math::Quat lean = math::QuatMul(aRot, math::QuatInv(heading));
+    math::Rot2(-aYaw, lean.x, lean.y, lean.x, lean.y);
+    const math::Quat back = math::QuatInv({lean.x, lean.y, 0.0f, lean.w});
+    for (Underfoot::Foot& f : aUnder.foot)
+    {
+        const math::Vec3 at = math::QuatRotate(back, {f.x, f.y, f.h}), n = math::QuatRotate(back, {f.nx, f.ny, f.nz});
+        f.x = at.x, f.y = at.y, f.h = at.z;
+        f.nx = n.x, f.ny = n.y, f.nz = n.z;
+    }
+}
+
+// The ground under the drawn feet in a seat (aDrawn, aRot: where the player is drawn in the world and how he is turned there; a vehicle on
+// a slope tilts him). False = none was traced for them.
+inline bool UnderfootInSeat(int64_t aNow, int64_t aTicksPerSecond, const float (&aDrawn)[3], const math::Quat& aRot, Underfoot& aOut)
+{
+    Samples smp;
+    SeatFeet feet;
+    if (!Enabled() || StageOpen() || aTicksPerSecond <= 0 || !g_seatFeet.Read(feet) || !g_samples.Read(smp) || smp.ticks == 0)
+        return false;
+    const double age = double(aNow - smp.ticks) / double(aTicksPerSecond);
+    if (!(age <= kUnderfootMaxAge) || !(std::fabs(aDrawn[2] - smp.capZ) < kSeatMaxRise + kSeatMaxSpeed * std::fmax(float(age), 0.0f)) ||
+        !(std::fabs(math::QuatDot(aRot, aRot) - 1.0f) < 0.01f))
+        return false;
+    aOut = UnderfootOf(smp, aDrawn, true, g_bias.load(std::memory_order_relaxed), bodyscale::Applied(), aNow);
+    Lean(aOut, aRot, smp.yaw);
+    for (int s = 0; s < 2; ++s)
+    {
+        Underfoot::Foot& f = aOut.foot[s];
+        const float x = f.x - feet.ball[s][0], y = f.y - feet.ball[s][1];
+        if (!(x * x + y * y < kSeatMaxAside * kSeatMaxAside))
+            f.known = 0;
+    }
+    return aOut.foot[0].known != 0 || aOut.foot[1].known != 0;
 }
 
 } // namespace utpp::mm::groundfeet::rt

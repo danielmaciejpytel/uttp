@@ -4,8 +4,9 @@
 //
 // Checked: the same turn under both owners, also while the ragdoll owns the pose, in a seat and in a recording of the pose; the shadow toes
 // follow; one buffer seen twice is turned once; first person, another skeleton and the switch leave every bit alone; the ground traced under
-// each foot counts by its age, without it the level of the capsule; the figure, the height and the bone lengths of the mod change nothing in
-// the turn; an exception ends only this stage.
+// each foot counts by its age, without it the level of the capsule; in a seat it is traced under the drawn feet and counts for a foot that
+// reaches it, while V moves, sinks, leans with the vehicle and has another size; the angle of a flat foot and the height of the tip arrive;
+// the figure, the height and the bone lengths of the mod change nothing in the turn; an exception ends only this stage.
 // usage: SoleTurnFrameTest <helper fixture dir> woman|man
 #include "../src/BodyHelperRuntime.hpp"
 #include "../src/BodyLengthsRuntime.hpp"
@@ -18,6 +19,7 @@
 #include "../src/State.hpp"
 #include "../src/mm/BodyDeformerTrace.hpp"
 #include "../src/mm/BodyHeightRuntime.hpp"
+#include "../src/mm/BodyScale.hpp"
 #include "../src/mm/GameIntegration.hpp"
 #include "../src/mm/GroundFeetRuntime.hpp"
 #include "../src/mm/VehicleTransition.hpp"
@@ -139,8 +141,15 @@ template <class T> void Put(uint8_t* aBase, size_t aOff, T aValue) { std::memcpy
 void PutNames(uint8_t* aBase, size_t aOff, const std::vector<uint64_t>& aNames) { Put(aBase, aOff, NameArray{aNames.data(), uint32_t(aNames.size()), uint32_t(aNames.size())}); }
 alignas(16) uint8_t g_metaRig[0x40]{};      // names @0x20
 alignas(16) uint8_t g_desc[0x40]{};         // bones @0x00, count @0x0C, tag @0x18
-alignas(16) uint8_t g_component[0x1000]{};  // the player's transform: at the origin of the world
+alignas(16) uint8_t g_component[0x1000]{};  // the player's transform, see Place
 constexpr uint64_t kTag = 0xABCDEF01ull;
+void Place(const Vec3& aAt = {}, const Quat& aRot = {}) // world place @0xE0 (1/131072 m), rotation @0xF0; without arguments upright at the origin
+{
+    const float at[3] = {aAt.x, aAt.y, aAt.z};
+    for (size_t i = 0; i < 3; ++i)
+        Put(g_component, 0xE0 + 4 * i, int32_t(std::lround(double(at[i]) * 131072.0)));
+    Put(g_component, 0xF0, aRot);
+}
 std::vector<float> g_bones, g_atFk;         // the descriptor's bone buffer; the records as the kinematics receive them
 struct Job
 {
@@ -270,6 +279,8 @@ bool Arm(er::Owner aOwner, const fs::path& aWork)
     return ok;
 }
 
+rt::Set Wear(int aBody, float aAngle, float aFlat = 0.f, float aTipCm = 0.f) { return rt::SetShoe(aBody, {aAngle, aFlat, aTipCm}); }
+
 // ---- frames
 struct FrameSpec
 {
@@ -349,11 +360,15 @@ ToeState StateOf(const std::vector<float>& b, int aSide, const Floor& g = {})
     const auto along = [&](const Vec3& v) { return nz * (v.z - g.hx * v.x - g.hy * v.y); };
     return {std::asin(std::clamp(along(f), -1.0, 1.0)) * 180.0 / 3.14159265358979, std::fabs(along(z)), 100.0 * (along(p) - nz * g.c), p};
 }
-// The turn a toe in this state gets, written down independently of the code under test (a foot near the ground, not on its edge).
-double WantOf(const ToeState& t, double aAngle)
+// The turn a toe in this state gets, written down independently of the code under test (a foot near the ground, not on its edge): of a foot
+// that has just come down, or of one that stands.
+double WantOf(const ToeState& t, double aAngle, bool aStands = false, double aFlat = 0.0, double aTipCm = 0.0)
 {
-    const double over = t.ballCm - (g_body == 1 ? 2.32 : 1.76), back = std::min(t.pitch, 0.0) + std::max(t.pitch - 1.0, 0.0) + 57.29578 / 5.75 * std::min(over - 5.0 * t.roll, 0.0);
-    return std::clamp(aAngle + std::min(back, 0.0), 0.0, aAngle);
+    const double under = (g_body == 1 ? 2.32 : 1.76) - t.ballCm, sole = 57.29578 * std::clamp(under + 7.0 * t.roll, 0.0, 1.2) / (aStands ? 8.5 : 5.75);
+    const double tip = (under + 2.5 * t.roll - 0.1) * (aTipCm > 0.0 ? aAngle / std::max(aTipCm - 0.1, 0.3) : 57.29578 / 7.0), sunk = std::max(sole, tip);
+    const double angle = aAngle + (aStands ? std::max(aFlat - aAngle, 0.0) * std::clamp(1.0 - (sunk + std::max(-t.pitch, 0.0)) / 3.0, 0.0, 1.0) : 0.0);
+    const double back = std::min(t.pitch, 0.0) + std::max(t.pitch - 0.5, 0.0) - sunk, more = aStands ? 1.0 : 0.0;
+    return std::clamp(angle + std::min(back, more), 0.0, angle + more);
 }
 // Turn of a drawn toe against the same toe in another pose, deg about its own z, down positive.
 double TurnOf(const std::vector<float>& aDrawn, const std::vector<float>& aPlain, int aSide)
@@ -372,7 +387,7 @@ bool ShadowFollows(const std::vector<float>& b)
     }
     return most < 1e-6f;
 }
-std::string Status() { char s[320]; rt::Describe(s, sizeof s); return s; }
+std::string Status() { char s[400]; rt::Describe(s, sizeof s); return s; }
 uint64_t Written() { const std::string s = Status(); return std::strtoull(s.c_str() + s.find("written=") + 8, nullptr, 10); }
 
 struct Owner
@@ -554,21 +569,277 @@ void Traced(const std::string& L, const Owner& o)
     Frame();
 }
 
+// The three numbers of the shoes on their way to the toe: a standing foot that lies flat, one that is a little too deep, one with its tip low.
+void Shoes(const std::string& L, const Owner& o)
+{
+    const FrameSpec game{.motion = false};
+    g_traced = false;
+    std::string got;
+    bool same = true;
+    double apart = 0.0;
+    for (const auto& [flat, tip] : {std::pair{16.f, 1.9f}, std::pair{16.f, 0.6f}, std::pair{0.f, 0.f}})
+    {
+        Floor floors[2]; // the left foot flat, the right one so deep that the tip decides
+        for (int s = 0; s < 2; ++s)
+        {
+            const ToeState z = StateOf(o.gamePlain, s);
+            floors[s].hy = std::tan(z.pitch * st::kDegToRad), floors[s].c = 0.0;
+            const double nz = 1.0 / std::sqrt(1.0 + floors[s].hy * floors[s].hy);
+            floors[s].c = 0.01 * (StateOf(o.gamePlain, s, floors[s]).ballCm - st::kBodies[g_body].ballCm + (s ? 0.75 : -0.2)) / nz;
+        }
+        Wear(g_body, 12.f, flat, tip);
+        NewView();
+        const int64_t start = Now();
+        while (double(Now() - start) < 0.7 * double(Hz()))
+            PutGround(floors, Now()), Frame(game), Sleep(5);
+        for (int s = 0; s < 2; ++s)
+        {
+            const double is = TurnOf(g_atFk, o.gamePlain, s), want = WantOf(StateOf(o.gamePlain, s, floors[s]), 12.0, true, flat, tip);
+            same = same && std::fabs(is - want) < 0.05;
+            apart = std::max(apart, std::fabs(want - WantOf(StateOf(o.gamePlain, s, floors[s]), 12.0, true)));
+            got += " " + Num(is) + "/" + Num(want);
+        }
+    }
+    Check(same && apart > 2.0, L + "shoes of 12 deg with flat angle and tip height 16/1.9, 16/0.6 and without, feet that stand (turn/wanted, deg):" + got);
+    Wear(g_body, kShoes);
+    g_traced = true;
+    NewView();
+    Frame();
+}
+
+// A vehicle seat: the ground stage is closed and the published pose stands elsewhere. The script traces the street under the drawn feet.
+// The body sits 15 cm lower than the player's place, so nothing here can come from the level of the capsule.
+void SinkPose(float aMetres) // the hips of the game's pose, straight down in the model
+{
+    static float held[3];
+    const int32_t hips = Find(std::string("Hips"));
+    float* const own = &g_fx.bones[size_t(hips) * 12];
+    if (aMetres > 0.f)
+    {
+        Quat q{};
+        std::vector<int32_t> way;
+        for (int32_t i = g_fx.parents[size_t(hips)]; i >= 0; i = g_fx.parents[size_t(i)])
+            way.push_back(i);
+        for (size_t k = way.size(); k-- > 0;)
+            q = mm::math::QuatMul(q, Rot(g_fx.bones, way[k]));
+        const Vec3 d = mm::math::QuatRotate(mm::math::QuatInv(q), Vec3{0.f, 0.f, -aMetres});
+        std::memcpy(held, own, 12);
+        own[0] += d.x, own[1] += d.y, own[2] += d.z;
+    }
+    else
+        std::memcpy(own, held, 12);
+    for (size_t i = 0; i + 1 < g_main.pairs.size(); i += 2) // the game's mapping writes the same record
+        if (int32_t(g_main.pairs[i + 1]) == hips)
+            std::memcpy(&g_main.source[size_t(g_main.pairs[i]) * 12], own, 12);
+}
+void Seated(const std::string& L)
+{
+    namespace bs = mm::bodyscale;
+    const FrameSpec seat{.motion = false, .permission = false}, foot{.motion = false};
+    const uint64_t rig = reinterpret_cast<uint64_t>(g_metaRig);
+    const float rest = st::kBodies[g_body].ballCm;
+    g_traced = false;
+    mm::bodyheight::LegRig legs;
+    const bool rigged = legs.Init(CoreDb{});
+    mm::bodyheight::rt::PublishRig(legs), mm::bodyheight::rt::SetTransformSource(reinterpret_cast<uintptr_t>(g_component));
+    gf::rt::SetEnabled(true), gf::rt::PublishGate(false, false);
+    SinkPose(0.15f);
+    rt::OnDisarmed();
+    const std::vector<float> plain = Frame(foot);
+    rt::OnArmed(rig, g_fx.names, g_fx.parents);
+
+    // the world of a frame: where and how the player is drawn, where the capsule was when the script traced, how long ago
+    struct Scene
+    {
+        Vec3 at{12.f, -7.f, 3.f}, traceAt{12.f, -7.f, 3.f}, axis{1.f, 0.f, 0.f}; // axis, leanDeg: how the body leans with the vehicle
+        float yaw = 0.7f, leanDeg = 0.f, size = 1.f, bias = 0.f;
+        double age = 0.0;
+        float aside = 0.f;    // m, a trace of the left foot so far beside the point asked for
+        Floor street[2];      // as the drawn body sees it, under each foot
+        Quat Rotation() const
+        {
+            const float h = 0.5f * leanDeg * st::kDegToRad, y = 0.5f * yaw;
+            return mm::math::QuatMul(Quat{axis.x * std::sin(h), axis.y * std::sin(h), 0.f, std::cos(h)}, Quat{0.f, 0.f, std::sin(y), std::cos(y)});
+        }
+    };
+    const auto under = [&](Scene& c, double aLeftCm, double aRightCm, double aFall = 0.0) { // the balls so far over their rest height above the street
+        for (int s = 0; s < 2; ++s)
+        {
+            Floor& g = c.street[s];
+            g = {0.0, aFall, 0.0};
+            const double nz = 1.0 / std::sqrt(1.0 + aFall * aFall);
+            g.c = 0.01 * (StateOf(plain, s, g).ballCm - rest - (s ? aRightCm : aLeftCm)) / nz;
+        }
+    };
+    double beside = 0.0;
+    bool heels = false, published = false;
+    const auto script = [&](const Scene& c) { // the script's part of a frame; false = it is not asked to trace
+        bs::SetArmed(c.size != 1.f), bs::g_applied.store(c.size), bs::g_heightOnly.store(c.size), bs::g_stepTicks.store(Now());
+        gf::rt::SetBias(c.bias);
+        mm::integ::PoseSnapshot pose = MotionPose(0.f, Now());
+        pose.pose[0] += 0.4f;
+        gf::rt::ProbeFromPose(pose.pose, pose.numBones, 1.0f / 60.0f);
+        published = gf::rt::g_probe.valid && !gf::rt::g_probe.seat;
+        if (!gf::rt::g_probe.valid || !gf::rt::GateOpen())
+            return false;
+        bool hit[2];
+        float at[2][3], n[2][3], unused[2];
+        const Quat q = c.Rotation();
+        for (int s = 0; s < 2; ++s)
+        {
+            hit[s] = gf::rt::ProbePoint(s, c.traceAt.x, c.traceAt.y, c.yaw, at[s][0], at[s][1]);
+            const Vec3 b = Turned(c.yaw, StateOf(plain, s).ball) * c.size;
+            beside = std::max({beside, std::fabs(double(at[s][0] - c.traceAt.x - b.x)), std::fabs(double(at[s][1] - c.traceAt.y - b.y))});
+            heels = heels || gf::rt::HeelPoint(s, unused[0], unused[1]);
+            at[s][0] += s == 0 ? c.aside : 0.f;
+            // the street of this foot in the world, straight under the point
+            const Floor& g = c.street[s];
+            const Vec3 on = c.at + mm::math::QuatRotate(q, Vec3{0.f, 0.f, float(g.c)} * c.size), up = mm::math::QuatRotate(q, mm::math::Vec3{float(-g.hx), float(-g.hy), 1.f} * float(1.0 / std::sqrt(1.0 + g.hx * g.hx + g.hy * g.hy)));
+            at[s][2] = on.z - (up.x * (at[s][0] - on.x) + up.y * (at[s][1] - on.y)) / up.z + c.bias;
+            n[s][0] = up.x, n[s][1] = up.y, n[s][2] = up.z;
+        }
+        gf::rt::PublishSamples(hit, at, n, c.traceAt.x, c.traceAt.y, c.traceAt.z, c.yaw, Now() - int64_t(c.age * double(Hz())));
+        return true;
+    };
+    const auto ground = [&] { const std::string line = Status(); return line.substr(line.find("ground=") + 7, 3); };
+    const auto once = [&](const Scene& c, const FrameSpec& aFrame) { Place(c.at, c.Rotation()), Frame(aFrame); return ground(); };
+    const auto run = [&](const Scene& c, const FrameSpec& aFrame, bool aScript) { // a third of a second: the feet stand
+        const int64_t t = Now();
+        do
+        {
+            if (aScript)
+                script(c);
+            once(c, aFrame), Sleep(5);
+        } while (double(Now() - t) < 0.33 * double(Hz()));
+        return std::array<double, 2>{TurnOf(g_atFk, plain, 0), TurnOf(g_atFk, plain, 1)};
+    };
+    Scene still;
+    for (int i = 0; i < 10; ++i)
+        script(still); // whatever a seat before this one left is over
+    const bool asked = script(still);
+    vt::Abort();
+    vt::SetVehicleCapture(true, rig), vt::SetMountTpp(true);
+    under(still, -0.4, -1.0);
+    const auto blind = run(still, seat, false);
+    const auto counts = [&](const std::string& aWhat, const Scene& c, const FrameSpec& aFrame = {.motion = false, .permission = false}) {
+        NewView();
+        const auto turn = run(c, aFrame, true);
+        const std::string traced = ground();
+        double off = 0.0, gained = 0.0;
+        std::string got;
+        for (int s = 0; s < 2; ++s)
+        {
+            const double want = WantOf(StateOf(plain, s, c.street[s]), kShoes, true);
+            off = std::max(off, std::fabs(turn[size_t(s)] - want)), gained = std::max(gained, std::fabs(want - blind[size_t(s)]));
+            got += std::string(s ? ", right " : "left ") + Num(turn[size_t(s)]) + " deg (wanted " + Num(want) + ", without it " + Num(blind[size_t(s)]) + ")";
+        }
+        Check(rigged && traced == "1/1" && off < 0.06 && gained > 0.5, L + aWhat + ": " + got + ", traced " + traced);
+        return turn;
+    };
+    const auto low = counts("seat, the street under the feet counts", still);
+    Check(!asked && beside < 1e-4 && !heels, L + "seat: traced under the drawn balls (off by " + Num(100.0 * beside, "%.4f") + " cm), no heels; not before the seat");
+    counts("... also with the camera's permission", still, foot);
+    Scene c = still;
+    c.size = 1.05f;
+    under(c, -0.4, -1.0);
+    counts("... for a taller V", c);
+    Check(beside < 1e-4, L + "seat, taller V: traced under the drawn balls (off by " + Num(100.0 * beside, "%.4f") + " cm)");
+    c = still, c.bias = 0.012f;
+    counts("... with the traces 1.2 cm too high, as their calibration says", c);
+    c = still, under(c, -0.4, -0.6, 0.1), c.traceAt = c.at + Vec3{0.09f, -0.07f, 0.01f};
+    counts("... on a slope, V 11 cm further than the traces", c);
+    c = still, c.traceAt.z += 1.4f * 0.04f, c.age = 0.04;
+    counts("... while V sinks at 1.4 m/s on the way out, the traces 0.04 s old", c);
+    c = still, c.leanDeg = 7.f;
+    counts("... with the vehicle 7 deg nose up on a street that rises the same", c);
+    c.axis = {0.6f, 0.8f, 0.f}, c.leanDeg = -9.f;
+    counts("... with the vehicle 9 deg over to a side", c);
+
+    // what is no ground of these feet
+    c = still, under(c, 4.0, 2.5);
+    NewView(); // high over the level the turn opens slowly: compared without that
+    const auto peg = run(c, seat, true);
+    const std::string one = ground();
+    Check(one == "0/1" && std::fabs(peg[0] - blind[0]) < 0.05, L + "seat, one foot 4 cm over the street, the other 2.5: only that one has traced ground (" + one + "), the first " + Num(peg[0]) + " deg as without");
+    script(still);
+    const std::string again = once(still, seat);
+    Sleep(110);
+    const std::string old = once(still, seat);
+    c = still, c.aside = 0.3f, script(c);
+    const std::string elsewhere = once(still, seat);
+    c = still, c.traceAt.z += 0.4f, script(c);
+    const std::string other = once(still, seat);
+    script(still), Place(still.at, Quat{0.f, 0.f, 0.f, 0.f}), Frame(seat);
+    const std::string noTurn = ground();
+    mm::bodyheight::rt::SetTransformSource(0), script(still);
+    const std::string nowhere = once(still, seat);
+    mm::bodyheight::rt::SetTransformSource(reinterpret_cast<uintptr_t>(g_component));
+    gf::rt::SetEnabled(false);
+    const bool off_ = script(still);
+    const std::string disabled = once(still, seat);
+    gf::rt::SetEnabled(true);
+    Check(again == "1/1" && old == "0/0" && elsewhere == "0/1" && other == "0/0" && noTurn == "0/0" && nowhere == "0/0" && !off_ && disabled == "0/0",
+          L + "seat, no traced ground: 0.11 s old " + old + ", 0.3 m beside the left foot " + elsewhere + ", a capsule 0.4 m higher " + other + ", a rotation of length 0 " + noTurn +
+              ", no place of the player " + nowhere + ", the ground stage switched off " + disabled);
+    script(still), once(still, seat), script(still);
+    gf::rt::PublishGate(true, false); // V is back on foot for the ground stage, the traces are those of the seat
+    const std::string open = once(still, seat);
+    script(still);
+    Check(open == "0/0" && published, L + "seat with the ground stage open: the traces of the seat do not count (" + open + "), the published feet are traced again");
+    gf::rt::PublishGate(false, false);
+
+    // a recording of the pose changes nothing
+    {
+        mm::bodytrace::Map map;
+        map.rig = rig, map.rigCount = uint32_t(g_fx.names.size());
+        for (uint32_t n = 0; n < mm::bodytrace::kMaxBones; ++n)
+            map.index[n] = Find(std::string(mm::bodytrace::kNames[n]));
+        run(still, seat, true);
+        const bool armed = mm::bodytrace::g_capture.Arm(map, 1);
+        script(still);
+        const std::string recorded = once(still, seat);
+        auto frame = std::make_unique<mm::bodytrace::Frame>();
+        Check(armed && mm::bodytrace::g_capture.Pop(*frame) && recorded == "1/1" && std::fabs(TurnOf(g_atFk, plain, 1) - low[1]) < 0.05, L + "seat, a frame that is recorded: the same ground (" + recorded + ")");
+    }
+    // the way out: the vehicle is gone, the permission of the camera not there yet
+    vt::SetMountTpp(false);
+    script(still);
+    const std::string left_ = once(still, seat);
+    script(still);
+    const std::string leftAgain = once(still, seat);
+    Check(left_ == "1/1" && leftAgain == "1/1" && std::fabs(TurnOf(g_atFk, plain, 1) - low[1]) < 0.05, L + "seat left, before the camera's permission: the street still counts (" + left_ + ")");
+    // on foot with the ground stage closed (a climb, the air): nothing changes, and the script is not asked any more
+    vt::SetVehicleCapture(false, 0), vt::Abort();
+    script(still);
+    const std::string climb = once(still, foot);
+    int left = 0;
+    while (left < 20 && script(still))
+        ++left;
+    Check(climb == "0/0" && left <= 7, L + "on foot with the ground stage closed: traces of the seat do not count (" + climb + "), the script stops after " + std::to_string(left) + " frames");
+    SinkPose(0.f), Place();
+    bs::SetArmed(false), bs::g_applied.store(1.f), bs::g_heightOnly.store(1.f);
+    gf::rt::SetBias(0.f), gf::rt::SetEnabled(false);
+    mm::bodyheight::rt::PublishRig({}), mm::bodyheight::rt::SetTransformSource(0);
+    g_traced = true;
+    NewView();
+    Frame();
+}
+
 Owner RunOwner(er::Owner aOwner, const fs::path& aWork)
 {
     Owner o;
     const std::string L = aOwner == er::Owner::Mapping ? "early owner: " : "late owner: ";
     std::string why;
-    rt::SetAngle(g_body, 0.f), rt::SetOn(true);
+    Wear(g_body, 0.f), rt::SetOn(true);
     Check(Arm(aOwner, aWork) && er::CurrentOwner() == aOwner && Status().find("stage=ready") != std::string::npos, L + "armed, " + Status());
 
     // shoes that are found before the first frame of a view: at once
     Frames(0.05);
     Frame({.permission = false});
-    rt::SetAngle(g_body, kShoes);
+    Wear(g_body, kShoes);
     Sleep(50);
     const auto firstFrame = Frame();
-    rt::SetAngle(g_body, 0.f);
+    Wear(g_body, 0.f);
     Frames(0.3);
     CheckTurned(firstFrame, g_atFk, L + "shoes found 0.05 s before the first frame of a view: the whole turn in that frame");
 
@@ -583,7 +854,7 @@ Owner RunOwner(er::Owner aOwner, const fs::path& aWork)
     Check(std::fabs(TurnOf(o.plain, o.gamePlain, 0) - kMotionToeDeg) < 0.05, L + "the motion pose brings toes of its own (" + Num(TurnOf(o.plain, o.gamePlain, 0)) + " deg)");
 
     // shoes: eased in, then the turn the pose of each toe allows
-    rt::SetAngle(g_body, kShoes);
+    Wear(g_body, kShoes);
     const double early = std::max(TurnOf(Frame(), o.plain, 0), TurnOf(g_atFk, o.plain, 1));
     Check(early < 2.0, L + "other shoes on the drawn body start from nothing (" + Num(early) + " deg in the first frame)");
     Frames(0.35);
@@ -652,10 +923,10 @@ Owner RunOwner(er::Owner aOwner, const fs::path& aWork)
     Check(bare, L + "first person: every bit as without the stage");
     NewView();
     CheckTurned(Frame(), o.plain, L + "back in third person, the first frame");
-    rt::SetAngle(g_body, 8.f);
+    Wear(g_body, 8.f);
     Frames(0.25);
     Frame({.permission = false});
-    rt::SetAngle(g_body, kShoes);
+    Wear(g_body, kShoes);
     NewView();
     CheckTurned(Frame(), o.plain, L + "other shoes put on in first person, the first frame of the next view");
 
@@ -681,6 +952,8 @@ Owner RunOwner(er::Owner aOwner, const fs::path& aWork)
     ragdoll::g_episode.Abort(5.0);
 
     Traced(L, o);
+    Shoes(L, o);
+    Seated(L);
 
     // an unknown body, another skeleton
     const std::vector<float> plainNow = [&] { rt::OnDisarmed(); return Frame(); }();
@@ -688,10 +961,10 @@ Owner RunOwner(er::Owner aOwner, const fs::path& aWork)
     mm::integ::SetKnownBody(-1); // the game's own animations drive V: the motion pose, which names the body, is off
     NewView();
     const bool named = Expected(Frame(), plainNow, why);
-    rt::SetAngle(1 - g_body, 0.f);
+    Wear(1 - g_body, 0.f);
     NewView();
     const std::vector<float> other = Frame();
-    rt::SetAngle(g_body, kShoes); // the angle is not new, the body is
+    Wear(g_body, kShoes); // the angle is not new, the body is
     NewView();
     std::string again;
     const bool back = Expected(Frame(), plainNow, again);
@@ -726,14 +999,20 @@ Owner RunOwner(er::Owner aOwner, const fs::path& aWork)
 void Settings()
 {
     using rt::Set;
-    Check(rt::SetAngle(1, 14.f) == Set::Changed && rt::SetAngle(1, 14.f) == Set::Same && rt::Angle(1) == 14.f && rt::Angle(0) == 0.f, "angle: kept per body, the same again changes nothing");
-    Check(rt::SetAngle(0, 33.f) == Set::Changed && rt::Angle(0) == 20.f && rt::SetAngle(0, -2.f) == Set::Changed && rt::Angle(0) == 0.f, "angle: kept between 0 and 20");
-    Check(rt::SetAngle(3, 14.f) == Set::Refused && rt::SetAngle(-1, 14.f) == Set::Refused && rt::SetAngle(1, NAN) == Set::Refused &&
-              rt::SetAngle(1, INFINITY) == Set::Refused && rt::Angle(1) == 14.f, "angle: another body or no number is refused, nothing changes");
+    Check(Wear(1, 14.f) == Set::Changed && Wear(1, 14.f) == Set::Same && rt::ShoeOf(1).angle == 14.f && rt::ShoeOf(0).angle == 0.f, "angle: kept per body, the same again changes nothing");
+    Check(Wear(0, 33.f) == Set::Changed && rt::ShoeOf(0).angle == 20.f && Wear(0, -2.f) == Set::Changed && rt::ShoeOf(0).angle == 0.f, "angle: kept between 0 and 20");
+    Check(Wear(3, 14.f) == Set::Refused && Wear(-1, 14.f) == Set::Refused && Wear(1, NAN) == Set::Refused &&
+              Wear(1, INFINITY) == Set::Refused && rt::ShoeOf(1).angle == 14.f, "angle: another body or no number is refused, nothing changes");
+    const auto is = [](float aAngle, float aFlat, float aTip) { const st::Shoe s = rt::ShoeOf(0); return s.angle == aAngle && s.flat == aFlat && s.tipCm == aTip; };
+    Check(Wear(0, 12.f, 16.f, 1.5f) == Set::Changed && is(12.f, 16.f, 1.5f) && Wear(0, 12.f, 16.f, 1.5f) == Set::Same && Wear(0, 12.f, 16.f, 1.4f) == Set::Changed && is(12.f, 16.f, 1.4f) &&
+              Wear(0, 12.f, 15.f, 1.4f) == Set::Changed && is(12.f, 15.f, 1.4f), "flat angle and tip height: kept with the angle, a change of one of them is a change");
+    Check(Wear(0, 12.f, 9.f, -1.f) == Set::Changed && is(12.f, 12.f, 0.f) && Wear(0, 12.f, 25.f, 1.f) == Set::Changed && is(12.f, 20.f, 1.f), "flat angle: at least the angle, at most 20; no tip under the ground");
+    Check(Wear(0, 12.f, NAN, 1.f) == Set::Refused && Wear(0, 12.f, 14.f, INFINITY) == Set::Refused && is(12.f, 20.f, 1.f) && Wear(0, 0.f) == Set::Changed && is(0.f, 0.f, 0.f),
+          "flat angle or tip height no number: refused, nothing changes");
     Check(rt::On(), "on by default");
-    Check(Status().rfind("on=1 angle=0.00/14.00 body=-1 stage=not-armed turn=0.0/0.0 pitch=0.0/0.0 ball=0.00/0.00 ground=0/0 written=0 refused=0", 0) == 0,
+    Check(Status().rfind("on=1 angle=0.00/14.00 flat=0.00/14.00 tip=0.00/0.00 body=-1 stage=not-armed turn=0.0/0.0 pitch=0.0/0.0 ball=0.00/0.00 ground=0/0 written=0 refused=0", 0) == 0,
           "status before arming: " + Status());
-    rt::SetAngle(1, 0.f);
+    Wear(1, 0.f);
 }
 
 // The other stages of the drawn body around the turn: bone lengths and the first copy to the shadow skeleton before it, width, depth, waist,
@@ -747,7 +1026,7 @@ void Together(er::Owner aOwner, const fs::path& aWork)
     namespace sh = bodyshaperuntime;
     const uint64_t rig = reinterpret_cast<uint64_t>(g_metaRig);
     const std::string L = aOwner == er::Owner::Mapping ? "early owner, " : "late owner, ";
-    rt::SetAngle(g_body, 0.f), rt::SetOn(true);
+    Wear(g_body, 0.f), rt::SetOn(true);
     bool ok = Arm(aOwner, aWork);
     bf::g_meshReady.store(br::MeshLengthsArmed());
     ok = bodylengthsruntime::OnArmed(rig, g_fx.names, g_fx.parents) && ok;
@@ -792,9 +1071,9 @@ void Together(er::Owner aOwner, const fs::path& aWork)
     for (const auto& [name, tall] : {std::pair{"the game's body", 1.f}, std::pair{"figure and height x1.056", 1.056f}})
     {
         size = tall, slim = tall != 1.f;
-        rt::SetAngle(g_body, 0.f);
+        Wear(g_body, 0.f);
         const std::vector<float> plain = run(0.5);
-        rt::SetAngle(g_body, kShoes);
+        Wear(g_body, kShoes);
         const std::vector<float> turned = run(0.35);
         std::string why;
         bool others = true;
@@ -857,10 +1136,10 @@ void Cost()
     };
     g_hot.perspectiveWrite.Publish(true, Now());
     run("turning both toes");
-    rt::SetAngle(g_body, 0.f);
+    Wear(g_body, 0.f);
     Frames(0.25);
     run("nothing to do");
-    rt::SetAngle(g_body, kShoes);
+    Wear(g_body, kShoes);
 }
 
 void Fault(const fs::path& aWork)

@@ -23,16 +23,19 @@ for hash, r in pairs(T.soles) do
   rows = rows + 1
   if not (type(hash) == "string" and string.find(hash, "^%d+$") and M.NormHash(hash) == hash
       and (r.body == "male" or r.body == "female") and type(r.angle) == "number" and r.angle >= 0 and r.angle <= 20
+      and type(r.flat) == "number" and r.flat >= r.angle and r.flat <= 20 and type(r.tip) == "number" and (r.tip > 0) == (r.angle > 0)
       and M.SOLE_RANK[r.kind] ~= nil) then bad[#bad + 1] = tostring(hash) end
   kinds[r.kind], top = (kinds[r.kind] or 0) + 1, math.max(top, r.angle)
 end
-check("table: version 1, 66 meshes, every row has a body, an angle 0..20 and a kind", T.version == 1 and rows == 66 and #bad == 0,
+check("table: version 1, 66 meshes, every row has a body, an angle 0..20, a flat one not below it, a tip height and a kind", T.version == 1 and rows == 66 and #bad == 0,
   rows .. " rows, bad: " .. table.concat(bad, " "))
 check("table: outfits, shoes and feet, some of them turned", (kinds.outfit or 0) > 0 and (kinds.shoe or 0) > 0 and (kinds.foot or 0) > 0 and top > 0)
 check("table: loaded by the module", M.solesError == nil and M.soles ~= nil and M.soles.male["6432505443445988078"].angle == 14.00
   and M.soles.female["6432505443445988078"] == nil)
 check("a table with a broken row is refused, the loaded one stays", M.LoadSoles({ soles = { ["1"] = { body = "male", angle = "9", kind = "shoe" } } }) == false
   and M.LoadSoles({ soles = { ["1"] = { body = "cat", angle = 9, kind = "shoe" } } }) == false and M.LoadSoles(nil) == false
+  and M.LoadSoles({ soles = { ["1"] = { body = "male", angle = 9, flat = "10", kind = "shoe" } } }) == false
+  and M.LoadSoles({ soles = { ["1"] = { body = "male", angle = 9, tip = true, kind = "shoe" } } }) == false
   and M.soles.male["6432505443445988078"] ~= nil)
 
 -- ---------------------------------------------------------------- mock game; own small table so that the numbers are plain
@@ -41,6 +44,8 @@ local SOLES = { soles = {
   ["103"] = { body = "male", angle = 0, kind = "foot" }, ["104"] = { body = "male", angle = 6, kind = "outfit" },
   ["105"] = { body = "male", angle = 0, kind = "shoe" }, ["201"] = { body = "female", angle = 12, kind = "shoe" },
   ["203"] = { body = "female", angle = 2, kind = "foot" },
+  ["106"] = { body = "male", angle = 12, flat = 16, tip = 1.9, kind = "shoe" }, ["107"] = { body = "male", angle = 12, flat = 16, tip = 1.4, kind = "shoe" },
+  ["108"] = { body = "male", angle = 12, flat = 14, tip = 1.4, kind = "shoe" },
 } }
 local BODY = { name = "t0_000_pma_base__full", hash = "103", enabled = true } -- the man's body mesh with his bare feet
 local function shoe(hash, name, enabled) return { name = name or ("s1_shoe_" .. hash), hash = hash, enabled = enabled ~= false } end
@@ -55,7 +60,8 @@ local function setup(gender, comps)
     playerKey = function() return g.key end,
     frozen = function() return g.frozen end,
     components = function() g.reads = g.reads + 1; if g.noList then error("no list") end; return g.comps end,
-    soleAngle = function(body, angle)
+    soleAngle = function(body, angle, flat, tip)
+      g.whole = (g.whole or "") .. string.format("%d:%.2f:%.2f:%.2f ", body, angle, flat, tip)
       if g.missing then error("attempt to call a nil value") end
       if g.fail then g.fails = (g.fails or 0) + 1; error(g.fail) end
       g.sent[#g.sent + 1] = body .. ":" .. angle
@@ -98,6 +104,19 @@ g.key = "p2"
 check("a new player entity -> sent again", g.run(2) == "1:14 1:9 1:0 1:0")
 g.gender, g.comps, g.key = "female", { shoe("201") }, "p3"
 check("the other body -> body 0 and her angle", g.run(2) == "1:14 1:9 1:0 1:0 0:12")
+
+g = setup("male", { BODY, shoe("106") })
+g.run(2)
+g.comps = { BODY, shoe("107") }
+g.run(2)
+g.comps = { BODY, shoe("108") }
+g.run(2)
+g.comps = { BODY, shoe("101") }
+g.run(2)
+g.comps = { BODY }
+check("flat angle and tip height go along, a change of one of them alone is sent; a row without them: the angle and 0, no shoe: 0",
+  g.run(5) == "1:12 1:12 1:12 1:14 1:0" and g.whole == "1:12.00:16.00:1.90 1:12.00:16.00:1.40 1:12.00:14.00:1.40 1:14.00:14.00:0.00 1:0.00:0.00:0.00 "
+  and g.count("sole: s1_shoe_106 angle 12.00, flat 16.00 (shoe)") == 1, g.whole)
 
 g = setup("male", { BODY, shoe("101") })
 g.b.footIntent = false
@@ -315,8 +334,10 @@ do
 end
 
 -- ---------------------------------------------------------------- in-game adapter
-Game = { UTPPSetSoleAngle = function(body, angle) return body == 1 and angle == 14.0 end }
-check("adapter: hands body and angle to the native", M.GameApi().soleAngle(1, 14.0) == true and M.GameApi().soleAngle(0, 14.0) == false)
+Game = { UTPPSetSoleAngle = function(body, angle, flat, tip, more) return body == 1 and angle == 14.0 and flat == 15.0 and tip == 1.5 and more == nil end }
+check("adapter: hands body, both angles and the tip height to the native", M.GameApi().soleAngle(1, 14.0, 15.0, 1.5) == true and M.GameApi().soleAngle(0, 14.0, 15.0, 1.5) == false)
+Game = { UTPPSetSoleAngle = function(body, angle, flat, tip) return flat == angle and tip == 0.0 end }
+check("adapter: the native always gets all four numbers", M.GameApi().soleAngle(1, 14.0) == true)
 check("adapter: the part mask of the component", M.GameApi().chunkMask({ ref = { chunkMask = 255 } }) == 255)
 do
   local savedT, savedI, savedR, savedN, slots = TweakDBID, ItemID, RegisterGameObject, TDBID, {}

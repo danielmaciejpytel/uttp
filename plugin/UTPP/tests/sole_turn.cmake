@@ -3,8 +3,12 @@
 utpp_test_exe(utpp_body_sole_turn_test tests/SoleTurnTest.cpp src/mm/SoleTurn.hpp)
 add_test(NAME utpp_body_sole_turn_test COMMAND utpp_body_sole_turn_test)
 # 1 no pitch part, 2 no height part, 3 no roll part, 4 no opening limit, 5 other sign, 6 lost ground stays as it was, 7 a raised toe pays for
-# nothing, 8 the turn opens in the air as on the ground, 9 the level of the capsule counts like traced ground, 10 no edge
-foreach(_mut 1 2 3 4 5 6 7 8 9 10)
+# nothing, 8 the turn opens in the air as on the ground, 9 the level of the capsule counts like traced ground, 10 no edge, 11 a standing foot
+# counts like one that lands, 12 a standing foot gives its turn back at once, 13 ground far over the ball counts like any other, 14 the
+# closing has no limit, 15 a deeper ball always takes back more at the same rate, 16 the ground of a seat counts for every foot, 17 the ground
+# of a seat fades like any other that is lost, 18 a ball that leaves the ground for a moment has never stood, 19 the tips of all shoes count as
+# equally high, 20 no angle for a flat foot, 21 every foot on the ground gets the angle of a flat one
+foreach(_mut 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21)
   utpp_test_exe(utpp_body_sole_turn_test_mut${_mut} tests/SoleTurnTest.cpp DEFS UTPP_SOLE_TURN_MUTATION=${_mut})
   add_test(NAME utpp_body_sole_turn_test_mut${_mut} COMMAND utpp_body_sole_turn_test_mut${_mut})
   set_tests_properties(utpp_body_sole_turn_test_mut${_mut} PROPERTIES PASS_REGULAR_EXPRESSION "\\[FAIL\\]")

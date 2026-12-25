@@ -108,8 +108,9 @@ public native func UTPPFeedAir(onGround: Bool, distToGround: Float, fallState: I
 // there when the ground contact drops; the DLL reads that feed in the platform frame (in contact, no vertical velocity).
 public native func UTPPFeedMovingPlatform(onPlatform: Bool) -> Void
 // Feet on uneven ground (option mm.groundFeet) and the ground recorder (mm.trace): one downward trace per foot under the points the
-// DLL gives (the published feet), sent right before the feed. UTPPGroundWantsTrace: false while both are off or the stage gate is
-// closed (no trace). UTPPGroundProbePoint: w = 1 valid. UTPPGroundTraceBegin/End: cost of the trace block in microseconds.
+// DLL gives (the published feet; in a vehicle seat and on the way in and out the drawn balls of the feet), sent right before the feed.
+// UTPPGroundWantsTrace: false while both are off, or while the stage gate is closed and no feet in a seat ask for the ground (no trace).
+// UTPPGroundProbePoint: w = 1 valid. UTPPGroundTraceBegin/End: cost of the trace block in microseconds.
 public native func UTPPGroundWantsTrace() -> Bool
 public native func UTPPGroundProbePoint(side: Int32, capsule: Vector4, yawDeg: Float) -> Vector4
 // the heel trace point of the last UTPPGroundProbePoint of that side (w = 1 valid) and the heel traces, sent right before UTPPFeedGround

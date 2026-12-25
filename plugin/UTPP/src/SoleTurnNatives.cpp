@@ -18,16 +18,18 @@ namespace rt = soleturnruntime;
 void Native_SetAngle(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, bool* aOut, int64_t)
 {
     int32_t body = -1;
-    float angle = 0.0f;
+    mm::soleturn::Shoe shoe;
     RED4ext::GetParameter(aFrame, &body);
-    RED4ext::GetParameter(aFrame, &angle);
+    RED4ext::GetParameter(aFrame, &shoe.angle);
+    RED4ext::GetParameter(aFrame, &shoe.flat);
+    RED4ext::GetParameter(aFrame, &shoe.tipCm);
     aFrame->code++;
-    const rt::Set set = rt::SetAngle(body, angle);
+    const rt::Set set = rt::SetShoe(body, shoe);
     static std::atomic<bool> s_refused{false};
     if (set == rt::Set::Changed)
-        pluginlog::LogInfo("UTPPSetSoleAngle(%d, %.2f) -> 1", body, rt::Angle(body));
-    else if (set == rt::Set::Refused && !s_refused.exchange(true, std::memory_order_relaxed)) // once per session
-        pluginlog::LogInfo("UTPPSetSoleAngle(%d, %.2f) -> 0", body, angle);
+        shoe = rt::ShoeOf(body);
+    if (set == rt::Set::Changed || (set == rt::Set::Refused && !s_refused.exchange(true, std::memory_order_relaxed))) // refused: once per session
+        pluginlog::LogInfo("UTPPSetSoleAngle(%d, %.2f, %.2f, %.2f) -> %d", body, shoe.angle, shoe.flat, shoe.tipCm, set == rt::Set::Changed ? 1 : 0);
     if (aOut)
         *aOut = set != rt::Set::Refused;
 }
@@ -61,6 +63,8 @@ void RegisterNatives()
     f0->flags = flags;
     f0->AddParam("Int32", "body");
     f0->AddParam("Float", "angleDeg");
+    f0->AddParam("Float", "flatDeg");
+    f0->AddParam("Float", "tipCm");
     f0->SetReturnType("Bool");
     rtti->RegisterFunction(f0);
     auto* f1 = utpp::sdk::CreateGlobal("UTPPSetSoleTurn", "UTPPSetSoleTurn", &Native_SetOn);

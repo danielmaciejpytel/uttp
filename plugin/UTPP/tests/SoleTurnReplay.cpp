@@ -1,7 +1,7 @@
 #define _CRT_SECURE_NO_WARNINGS
 // Runs the law of the soles (src/mm/SoleTurn.hpp) over recorded toes and prints the turns; nothing is judged here.
 //
-// usage: SoleTurnReplay <body 0|1> <angle> <ground 0|1> <rows in> <turns out>
+// usage: SoleTurnReplay <body 0|1> <angle[/flat angle/tip cm]> <ground 0|1> <rows in> <turns out>
 //   ground 1 = the flat level z = 0 is traced under both feet in every frame, 0 = no trace
 //   rows: seconds, then per foot (left, right) the model rotation x y z w and place x y z (m) of the toe, 15 numbers per line
 //   turns: per row the turn of the left and of the right toe, deg
@@ -21,11 +21,12 @@ int main(int argc, char** argv)
     std::FILE* const out = in ? std::fopen(argv[5], "w") : nullptr;
     if (!out)
     {
-        std::printf("usage: SoleTurnReplay <body 0|1> <angle> <ground 0|1> <rows in> <turns out>\n");
+        std::printf("usage: SoleTurnReplay <body 0|1> <angle[/flat angle/tip cm]> <ground 0|1> <rows in> <turns out>\n");
         return 2;
     }
     const int body = std::atoi(argv[1]) == 1 ? 1 : 0;
-    const float angle = float(std::atof(argv[2]));
+    st::Shoe shoe;
+    std::sscanf(argv[2], "%f/%f/%f", &shoe.angle, &shoe.flat, &shoe.tipCm);
     const bool ground = std::atoi(argv[3]) == 1;
     // a leg of three bones per foot: the foot and the heel lie in the origin, the toe has the recorded place
     st::Bones bones;
@@ -65,7 +66,7 @@ int main(int argc, char** argv)
         if (rows == 0 || !(gap >= 0.0 && gap <= st::kNewViewSeconds))
             memory = {}, ++views;
         const bool first = !memory.started;
-        const st::Result result = st::Apply(records, 6, bones, body, angle, ground ? level : nullptr, first ? 0.0f : float(gap), memory);
+        const st::Result result = st::Apply(records, 6, bones, body, shoe, ground ? level : nullptr, first ? 0.0f : float(gap), memory);
         refused += result.refused ? 1 : 0;
         for (int s = 0; s < 2; ++s)
         {
