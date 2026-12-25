@@ -76,6 +76,15 @@ assert(M.BootPoseMode({ vehicle = 2 }, false) == 0 and M.BootPoseMode({ workspot
 assert(M.BootPoseMode({ high = 3 }, false) == 0 and M.BootPoseMode({ high = 6 }, false) == 0, "scene / swimming")
 assert(M.BootPoseMode({ high = 1 }, false) == 1 and M.BootPoseMode({ high = 2 }, false) == 1, "scene tiers 1-2 move freely")
 assert(M.BootPoseMode({ device = true, loco = 3 }, false) == 0, "controlling a device")
+do -- the script behind the signal: the permission goes first (it could open the view again), then V's own size and figure end
+  local file = assert(io.open(UTPP_CAMERA_DIR .. "/../../scripts/utpp.reds", "rb"))
+  local source = file:read("*a"):gsub("\r", ""):gsub("//[^\n]*", "")
+  file:close()
+  local off = source:match("public func SetTppOverride%(active: Bool%) %-> Bool {%s*if !active {(.-)}")
+  local revoke = off and off:find("UTPPSetPoseWriteTpp(false);", 1, true)
+  local ended = off and off:find("UTPPThirdPersonEnded();", 1, true)
+  assert(revoke and ended and revoke < ended, "end of third person: revoke the permission, then end the own size and figure")
+end
 Game.UTPPSetPoseWriteTpp = function() error("native unavailable") end
 assert(not M.PoseWriteTpp(true), "missing native fails closed")
 print("strict TPP camera targeted stub PASS")

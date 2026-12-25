@@ -1748,6 +1748,13 @@ void Native_MMMountEventKind(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame
     motionhost::MountEvent(isCar);
 }
 
+// The view went back to first person (utpp.reds SetTppOverride): the size and the figure of the third-person body end in this frame.
+void Native_ThirdPersonEnded(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, void*, int64_t)
+{
+    aFrame->code++;
+    motionhost::ThirdPersonEnded();
+}
+
 // ---- 0.6.2 (default on; off = 0.6.1)
 void Native_SetMMUpperMask(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, void*, int64_t)
 {
@@ -2689,7 +2696,7 @@ void Native_SetBodyGirth(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, bo
 }
 
 // ---- body figure of the third-person player (mm/BodyFigure.hpp)
-// Natural body proportions: the clavicle angle of both bodies and the bone lengths of the female body. Off until the scripts send it.
+// Natural body proportions: the clavicle angle and the slimmer base figure of both bodies and the bone lengths of the female body. Off until the scripts send it.
 void Native_SetOwnProportions(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, bool* aOut, int64_t)
 {
     bool on = false;
@@ -4042,6 +4049,9 @@ void PostRegisterTypes()
         f060bk->flags = flags;
         f060bk->AddParam("Bool", "isCar");
         rtti->RegisterFunction(f060bk);
+        auto* thirdPersonEnded = utpp::sdk::CreateGlobal("UTPPThirdPersonEnded", "UTPPThirdPersonEnded", &Native_ThirdPersonEnded);
+        thirdPersonEnded->flags = flags;
+        rtti->RegisterFunction(thirdPersonEnded);
     }
 
     // 0.6.2

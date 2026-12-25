@@ -434,7 +434,7 @@ void Shapes(const Rig& aRig, const std::vector<Named>& aPoses, const bsh::Plan& 
     bool gunAndEyes = true;
     for (const char* n : {"WeaponLeft", "WeaponRight", "LeftEye", "RightEye"})
         gunAndEyes = gunAndEyes && aRig.Find(n) >= 0 && end[size_t(aRig.Find(n))] >= 0;
-    double place = 0, turn = 0, size = 0, chest = 0, heldSize = 0, scale = 0, helper = 0, joint = 0, elbow = 0, length = 0, wide = 0, tall = 0;
+    double limbs = 0, place = 0, turn = 0, size = 0, chest = 0, heldSize = 0, scale = 0, helper = 0, joint = 0, elbow = 0, length = 0, wide = 0, tall = 0;
     bool written = true, untouched = true, root = true;
     int runs = 0;
     std::vector<int> live;
@@ -483,6 +483,20 @@ void Shapes(const Rig& aRig, const std::vector<Named>& aPoses, const bsh::Plan& 
             for (const int k : {int(bsh::kHips), int(bsh::kSpine3)})
                 scale = std::max(scale, Off(seg(k).s, {big, big * f.depth, big * f.width}));
             scale = std::max(scale, Off(seg(bsh::kSpine1).s, {big, big * f.depth * f.waistDepth, big * f.width * f.waistWidth}));
+            // the thickness of every other segment (the table at the top of BodyShape.hpp)
+            const double g = std::sqrt(double(f.width) * f.depth);
+            const auto half = [](double x) { return 1 + (x - 1) / 2; };
+            const auto thick = [&](int k, double d, double w) { limbs = std::max({limbs, std::fabs(seg(k).s[1] / (big * d) - 1), std::fabs(seg(k).s[2] / (big * w) - 1)}); };
+            thick(bsh::kSpine, f.depth * (1 + (f.waistDepth - 1) * 0.8), f.width * (1 + (f.waistWidth - 1) * 0.8));
+            thick(bsh::kSpine2, f.depth * f.waistDepth, f.width * f.waistWidth);
+            for (const int k : {int(bsh::kNeck), int(bsh::kNeck1), int(bsh::kLCalf), int(bsh::kRCalf)})
+                thick(k, half(f.depth), half(f.width));
+            for (const int k : {int(bsh::kLThigh), int(bsh::kRThigh)})
+                thick(k, f.depth, f.width);
+            for (const int k : {int(bsh::kLClavicle), int(bsh::kRClavicle), int(bsh::kLUpperArm), int(bsh::kRUpperArm)})
+                thick(k, g, g);
+            for (const int k : {int(bsh::kLForearm), int(bsh::kRForearm)})
+                thick(k, half(g), half(g));
             // shoulder and hip joints: the trunk's scale on their place in the chest / hips
             for (const auto& [owner, j] : {std::pair{int(bsh::kSpine3), int(bsh::kLUpperArm)}, {int(bsh::kSpine3), int(bsh::kRUpperArm)}, {int(bsh::kHips), int(bsh::kLThigh)}, {int(bsh::kHips), int(bsh::kRThigh)}})
             {
@@ -524,6 +538,7 @@ void Shapes(const Rig& aRig, const std::vector<Named>& aPoses, const bsh::Plan& 
     Check(size < 1e-5 && heldSize < 1e-5, n + "... and their size, like everything else that is held", Text("%.1e, held %.1e", size, heldSize));
     Check(chest * 100 < 0.01, n + "the hand control chain under the chest stays in place", Text("%.6f cm", chest * 100));
     Check(scale < 1e-5, n + "trunk and waist have the wanted scale in their own axes", Text("%.1e", scale));
+    Check(limbs < 1e-5, n + "waist, neck and limbs have the wanted thickness", Text("%.1e", limbs));
     Check(joint * 100 < 0.01, n + "shoulder and hip joints move with the trunk", Text("%.6f cm", joint * 100));
     Check(helper < 1e-5, n + "skin helpers take the scale into their own axes, a live scale stays", Text("%.1e", helper));
     Check(untouched && root, n + "Root, the fourth floats and bones outside the plan stay byte for byte");

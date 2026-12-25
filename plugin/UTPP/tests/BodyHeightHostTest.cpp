@@ -770,6 +770,37 @@ int main(int argc, char** argv)
         motionhost::MountEvent(true);
         ticks(1.2f, false, jump);
         Check(bs::Applied() == 1.0f && jump > 0.0f && jump < 0.03f, "a mount without another feed: a smooth way to the game's size", std::to_string(jump));
+        // a scene takes the view: the last feed says third person, no other follows, the camera's permission is gone
+        {
+            namespace sh = utpp::bodyshaperuntime;
+            namespace bf = mm::bodyfigure;
+            bf::g_own.store(true);
+            bf::g_meshReady.store(true);
+            bf::SetFigure(-1.0f, -1.0f, 0.0f, 0.0f); // the man's figure has only the shoulder slider
+            sh::g_usable.store(true);
+            sh::SetSliders({}, {});
+            start(true);
+            g_hot.perspectiveWrite.Reset();
+            ticks(0.3f, false, jump);
+            const bool kept = bs::Applied() == own && sh::Active() && bf::g_active.load();
+            motionhost::ThirdPersonEnded();
+            Check(kept && bs::Applied() == 1.0f && !sh::Active() && !bf::g_active.load(), "a scene in first person without another feed: the game's size, shape and figure at once",
+                  std::to_string(bs::Applied()));
+            ticks(1.2f, false, jump);
+            Check(jump == 0.0f && bs::Applied() == 1.0f && !sh::Active() && !bf::g_active.load(), "... for as long as the scene has the view");
+            ticks(0.05f, true, jump);
+            Check(bs::Applied() == own && sh::Active() && bf::g_active.load(), "third person after the scene: V's own size, shape and figure at once", std::to_string(bs::Applied()));
+            start(true);
+            motionhost::MountEvent(true);
+            motionhost::ThirdPersonEnded();
+            const float mounting = bs::Applied();
+            ticks(1.2f, false, jump);
+            Check(mounting == own && bs::Applied() == 1.0f && jump > 0.0f && jump < 0.03f, "the signal ends while V gets into a vehicle: the smooth way goes on", std::to_string(jump));
+            bf::SetFigure(0.0f, 0.0f, 0.0f, 0.0f);
+            bf::g_meshReady.store(false);
+            bf::g_own.store(false);
+            sh::g_usable.store(false);
+        }
         start(false);
         motionhost::SetBootPose(1);
         ticks(0.3f, true, jump);

@@ -15,6 +15,8 @@ public native func UTPPGetStatus() -> String
 // true = current QPC, false = 0; stale/unknown permission forbids MM and AO.
 // Positive permission is sent by the rendering camera after a successful TPP frame.
 public native func UTPPSetPoseWriteTpp(active: Bool) -> Bool
+// The view is first person from this frame on: V's own size and figure end at once, also when no locomotion update follows (a scene).
+public native func UTPPThirdPersonEnded() -> Void
 // Explicit helper trace, also with MM off. Arm while reproducing the pose, then Flush after ~4 s.
 // Captures at most 200 MAIN-rig FK calls; does not modify transforms or start automatically.
 public native func UTPPBodyPoseTraceArm(frames: Int32) -> Bool
@@ -38,8 +40,8 @@ public native func UTPPSetBodyHeight(femaleCm: Float, maleCm: Float) -> Bool
 // game's body, and width, depth and waist above 6 stay at 6. Values outside are limited; feet, hands and head keep their place and size.
 // Returns false for a broken value (nothing changes then).
 public native func UTPPSetBodyGirth(widthF: Float, depthF: Float, waistF: Float, lengthF: Float, widthM: Float, depthM: Float, waistM: Float, lengthM: Float) -> Bool
-// Natural body proportions of the third-person V (CET setting body.ownProportions): the shoulders sit where V's own body has them, and the
-// female V's bones get the lengths of her body. Off until the settings are sent. Always returns true.
+// Natural body proportions of the third-person V (CET setting body.ownProportions): the shoulders sit where V's own body has them, the
+// female V's bones get the lengths of her body, and the figure of both bodies is slimmer. Off until the settings are sent. Always returns true.
 public native func UTPPSetOwnProportions(on: Bool) -> Bool
 // Shoulder width in centimetres (female -3 .. 5, male -4 .. 2) and arm distance in degrees (female -1 .. 7, male -2 .. 5; above 0 = the free
 // arms hang further away); 0 = default. Values outside are limited. Returns false for a broken value (nothing changes then).
@@ -252,6 +254,7 @@ public class UTPPPerspectiveState extends ScriptableSystem {
     // already false. A true override alone cannot establish rendering-camera ownership.
     if !active {
       UTPPSetPoseWriteTpp(false);
+      UTPPThirdPersonEnded();
     }
     this.m_calls += 1;
     if Equals(this.m_tppOverride, active) {

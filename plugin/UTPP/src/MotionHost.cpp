@@ -4240,8 +4240,9 @@ void PlatformLogLocked(const FeedInput& aRawIn, bool aConditioned)
 }
 
 // Body height (mm/BodyScale.hpp): the factor of this frame, from the state this feed reports. Vehicles (from the mount event on), a ragdoll
-// and the get-up show V at the game's size. The body shape goes the same ways; its length is a part of the factor. The figure (bone lengths,
-// clavicles, shoulder and arm sliders) takes the same state; while the late length stage is off the female body keeps the older figure.
+// and the get-up show V at the game's size; the flight after a jump out of a vehicle does not. The body shape goes the same ways; its
+// length is a part of the factor. The figure (bone lengths, clavicles, shoulder and arm sliders) takes the same state; while the late
+// length stage is off the female body keeps the older figure.
 void BodyScalePublishLocked(float aDt, bool aStamp = true)
 {
     const bool wasShown = g_bodyScale.Shown();
@@ -4274,7 +4275,8 @@ void BodyScaleStepLocked(const FeedInput& aIn)
     bodyscale::Inputs& in = g_bodyScaleIn;
     in.shown = aIn.tppActive;
     in.quick = ragdoll::g_episode.State() != ragdoll::EpState::Idle || ragdoll::GetUpOwns();
-    in.rest = in.quick || (aIn.psmBlock & kPsmVehicle) != 0 || g_mountEventLeft > 0.0f;
+    // The vehicle state outlives a jump out by most of the flight; the latch (of the last feed) releases it here as it does for the pose.
+    in.rest = in.quick || ((aIn.psmBlock & kPsmVehicle) != 0 && !g_jumpOut.Active()) || g_mountEventLeft > 0.0f;
     BodyScalePublishLocked(aIn.dt);
 }
 // Without feeds (the load pose, a scene, a workspot, a mount, the mod's animations switched off) the factor goes on from here. The camera's
@@ -8998,6 +9000,15 @@ void MountEvent(bool aIsCar)
     g_weight.Cut();
     g_mountEventLeft = kMountEventHold;
     PublishLocked(0.0f); // the FK hook blends the game pose from now on (before the next locomotion feed)
+}
+
+void ThirdPersonEnded()
+{
+    std::lock_guard lock(g_mutex);
+    if (g_bodyScaleIn.rest)
+        return; // a vehicle camera may show V: the way to the game's size goes on
+    g_bodyScaleIn.shown = false;
+    BodyScalePublishLocked(0.0f);
 }
 
 void SetVehicleEntryHoldCap(float aSeconds)

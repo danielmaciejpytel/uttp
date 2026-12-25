@@ -6,7 +6,7 @@
 //   - starts and stops: the offset goes out in a third of a second, comes in smoothly and never stretches a leg;
 //   - the offset keeps its world direction while the character turns, does not depend on the frame rate, starts at once when nothing was
 //     shown, and a reset drops it;
-//   - a step over uneven ground releases the offset, one on level ground keeps it;
+//   - a step over uneven ground releases the offset, one on level ground keeps it; what the limit of a leg took comes back over time;
 //   - slopes and a step with the ground feet stage behind it: the feet still reach the ground, its fold limit stays the one of the pose
 //     before the raise.
 #define main StandingPostureMain
@@ -341,6 +341,25 @@ void RestChecks(Fixture& aF)
         step(0.0f, level[0], level[1]), step(-0.06f, slope[0], slope[1]);
         Check(level[0] > 0.99f && level[1] > 0.99f && slope[0] < 0.12f && slope[1] > 0.95f, F("%s: a foot up for a third of a second leaves %.0f %% of the offset on level ground and %.0f %% over 6 cm; both feet down again %.0f and %.0f %%", t,
                                                                                                level[0] * 100.0f, slope[0] * 100.0f, level[1] * 100.0f, slope[1] * 100.0f));
+    }
+    // a leg that was nearly straight for a few frames takes a part of the raise; it comes back over time, not in one frame
+    {
+        sl::Stage s;
+        sl::Input in{true, true, true, 0.0f, 1.0f / 60.0f};
+        for (int i = 0; i < 240; ++i)
+            update(s, in);
+        const float full = s.Shift(0.0f).z;
+        std::vector<BoneTransform> high(pose.size());
+        const bool ok = sl::Raise(aF.rig, aF.Legs(pose), pose.data(), b.n, s.Shift(0.0f) * 0.8f, high.data());
+        for (int i = 0; i < 10; ++i) // a foot up: the goal is held
+            in.planted = false, s.Update(aF.rig, high.data(), b.n, in, aF.raised.data());
+        const float low = s.Shift(0.0f).z;
+        float back[60];
+        for (int i = 0; i < 60; ++i)
+            update(s, in), back[i] = (s.Shift(0.0f).z - low) / (full - low);
+        Check(ok && low < 0.6f * full && back[0] < 0.12f && back[14] > 0.5f && back[14] < 0.75f && back[59] > 0.95f,
+              F("%s: the limit of a leg takes the raise down to %.2f of %.2f cm; of that %.0f %% are back after one frame, %.0f %% after a quarter of a second, %.0f %% after a second", t, low * 100.0f,
+                full * 100.0f, back[0] * 100.0f, back[14] * 100.0f, back[59] * 100.0f));
     }
     // the bend taken from the knees is handed on, and the ground feet stage folds a leg as far as it did without the raise
     {

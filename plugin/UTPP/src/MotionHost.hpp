@@ -253,6 +253,9 @@ void SetMountCut(bool aOn);
 // aIsCar: the mounted vehicle is a car (utpp.reds UTPPMMMountEventKind): the mount transition may blend a large root yaw
 // (vehtrans YAW ALIGN). Default / UTPPMMMountEvent = not a car = the cumulative hold only.
 void MountEvent(bool aIsCar = false);
+// The view is first person from this frame on. When a scene takes it, the last feed still says third person and no other follows: the size and
+// the figure of the third-person body end here, not when that feed is too old. In a vehicle state their own way to the game's size goes on.
+void ThirdPersonEnded();
 // Per-mount hold cap of the standing-entry root offset (vehtrans HOLD CAP; utpp_vehicle_door.reds UTPPSetVehicleEntryHoldCap): seconds
 // after the mount cut by which the visible root must be released onto the entity path; < 0 = none. May run just before or up to ~0.1 s
 // after the mount cut.

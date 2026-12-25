@@ -9,6 +9,7 @@
 //   - aimed: the barrel line meets the target as without the stage, with and without the drawn root offset; control: the lift alone would
 //     carry it off; aimed turns in place: the hips do not hop;
 //   - the injured pose keeps its bent knees: the same poses to the last bit; hurt while V stands, the lift goes without a hop;
+//   - V stands while the view is closed: it opens on the raised hips;
 //   - with the ground feet stage behind the feed: stops on stairs leave the planted feet on their treads, stops up a slope let the rear foot
 //     down at most 0.2 s later than without the stage and hold it less than 1 cm higher.
 #define main UnusedIntegrationMain
@@ -103,6 +104,7 @@ struct Play
     bool offsetRoot = true;
     std::function<void(int, float&, float&)> drive; // feed -> wanted speed (m/s), yaw (deg)
     std::function<float(float)> ground;             // height over the way ahead (m); the stages of the animation thread then follow each feed
+    std::function<bool(int)> view;                  // feed -> third person (none = always)
 };
 struct Mark // one stretch of the course
 {
@@ -241,6 +243,7 @@ std::vector<Rec> Run(const Body& b, bool aPosture, bool aStage, const Weapon& w,
         f.move[1] = want > 0.0f ? (want > 3.0f ? 1.0f : 0.5f) : 0.0f;
         f.playerYawDeg = f.cameraYawDeg = f.targetYawDeg = yaw;
         f.haveTarget = want > 0.0f;
+        f.tppActive = !p.view || p.view(i);
         if (p.ground)
         {
             const float was = cap[2];
@@ -379,6 +382,18 @@ void Injured(const Body& b, const std::string& aName)
     const float up = Added(d, e, from, from + 120, 60);
     Check(e[from - 1].lift > 0.008f && up <= 0.2f && e.back().shown == d.back().shown, aName + ": hurt while V stands, the lift goes without a hop",
           F("%.2f cm before, after half a second %.2f; at most %.3f m/s added", e[from - 1].lift * 100, e[from + 30].lift * 100, up));
+}
+
+// Nobody sees the hips rise when third person opens on a V who stands: the raise is there in the first feed.
+void ViewOpens(const Body& b, const std::string& aName)
+{
+    const int closed = 90, open = closed + 120;
+    Play p;
+    p.drive = [](int, float&, float&) {};
+    p.view = [=](int i) { return i < closed || i >= open; };
+    const auto c = Run(b, true, true, Weapon{"free hands", 0, 0, false}, open + 210, {}, p);
+    Check(c[open].stepped && c[open].lift > 0.008f && c.back().lift > 0.008f, aName + ": the view opens on the raised hips",
+          F("%.2f cm in its first feed, %.2f in the second, %.2f at the end", c[open].lift * 100, c[open + 1].lift * 100, c.back().lift * 100));
 }
 
 // Stops with the ground feet stage behind the feed. A run has aStops of them, each a stretch of walking followed by a rest.
@@ -617,6 +632,7 @@ int main(int argc, char** argv)
         }
     AimedTurns(b, name);
     Injured(b, name);
+    ViewOpens(b, name);
     StairStops(b, name);
     SlopeStops(b, name);
     std::printf("standing legs host, %s: %d passed, %d failed\n", name.c_str(), g_pass, g_fail);
