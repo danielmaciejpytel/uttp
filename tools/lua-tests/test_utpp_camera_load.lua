@@ -2314,6 +2314,32 @@ do
   frames(W, 0.2)
   check("T: Locomotion off 0.2 s keeps the free camera, 0.6 s -> follow, back on -> free", freeShort == true and followLong
         and cam.S.look.free == true and count(W.lines, "follow: UTPP Locomotion inactive") == 2)
+  -- a climb / vault pauses Locomotion for longer than decoupleHold s: a camera that was free when it began stays free and keeps its yaw
+  -- (V turned 80 deg away from the view); one that already followed, and a ladder, follow as before
+  frames(W, 0.4, 60, function() W.yaw = CM.wrapDeg(W.yaw + 80 / 24) end)
+  frames(W, 0.5)
+  local yaw0 = cam.vh.last.yaw
+  local function shownTurn() return math.abs(CM.wrapDeg(cam.vh.last.yaw - yaw0)) end
+  for name, det in pairs({ climb = 8, vault = 9 }) do
+    freeMove, W.psm.LocomotionDetailed = false, det
+    local mx, free = 0, true
+    frames(W, 1.6, 60, function() mx = math.max(mx, shownTurn()); free = free and cam.S.look.free == true end)
+    W.psm.LocomotionDetailed = 1
+    frames(W, 0.2, 60, function() mx = math.max(mx, shownTurn()); free = free and cam.S.look.free == true end)
+    freeMove = true
+    frames(W, 0.3)
+    check("T: a " .. name .. " of 1.6 s keeps the free camera and its yaw", free and mx < 0.05 and shownTurn() < 0.05,
+          string.format("free %s, turned %.2f deg", tostring(free), mx))
+  end
+  freeMove, W.psm.LocomotionDetailed = false, 10
+  frames(W, 1.2)
+  check("T: a ladder follows V as before", cam.S.look.free == false and cam.G.travFree == nil and shownTurn() > 20, shownTurn())
+  W.psm.LocomotionDetailed = 8
+  frames(W, 0.5)
+  check("T: a climb that begins with a following camera keeps following", cam.S.look.free == false and cam.G.travFree == nil)
+  freeMove, W.psm.LocomotionDetailed = true, 1
+  frames(W, 0.4)
+  check("T: free again after it", cam.S.look.free == true)
   -- the game turns the entity 6 deg per frame in its tick, after the CET frame (perFrame = the tick of the last frame)
   -- present = false: utpp_bodyturn not loaded (GetMod returns nil; the camera's cached handle is dropped so it looks
   -- again) -> nothing to predict from, the compensation has no input (negative control of the measurement)

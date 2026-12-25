@@ -35,7 +35,8 @@
 --        pitch and align onto the game's look direction (FPP camera world yaw, fallback body yaw; FPP pitch) at <= 300 deg/s
 --        (camera_math CM.alignStep) instead of snapping onto the body yaw within the 0.12 s pose tween (the body faces the
 --        movement direction under Locomotion and is turned by the game when the heading lock ends); (2) Locomotion inactive for
---        < camera cfg decoupleHold 0.35 s keeps the free camera (no free/follow flips on flickers); (3) free camera: the
+--        < camera cfg decoupleHold 0.35 s keeps the free camera (no free/follow flips on flickers), and so does a climb or vault
+--        of any length (G.travFree); (3) free camera: the
 --        entity yaw step of the coming game tick (utpp_bodyturn executor turning V) is predicted from the last body step
 --        and taken out of the local transform (always on; the CET frame runs before the game tick, the camera
 --        component lives in the entity space); (4) mouse scale calibration: no samples while aiming / zooming / free and
@@ -4582,6 +4583,12 @@ if type(registerForEvent) == "function" then
         local cfgC = M.cfg
         local hold = cfgC.ownPitchHold or 0.5
         local trav = LOCK_GAME_DETAILED[det] == "climb" or LOCK_GAME_DETAILED[det] == "vault" or LOCK_GAME_DETAILED[det] == "ladder"
+        -- climb / vault: Locomotion pauses for as long as it lasts, often longer than decoupleHold s. A camera that was free when it
+        -- began stays free through it: following V would swing the view behind her back, and the held move stick, which counts from
+        -- the view, would send V off to the side after the obstacle
+        G.travFree = (LOCK_GAME_DETAILED[det] == "climb" or LOCK_GAME_DETAILED[det] == "vault")
+          and (G.travFree == true or G.freeMoveHold == true) or nil
+        if G.travFree then G.freeMoveHold, G.freeMoveSeen = true, G.clock end
         -- (passenger exit without a hold): the camera was not held at the exit, so nothing started the
         -- own pitch and the follow pitch took the game's exit look pitch (-60 at the unmount: V seen from straight above for
         -- 8 s). A mounted camera that is not held keeps its own pitch (mouse only), and the unmount starts the same after-hold
