@@ -18,6 +18,13 @@ if(TARGET utpp_melee_pose_test)
              "${CMAKE_CURRENT_SOURCE_DIR}/../../../Build/test-data/melee_pose"
              "${CMAKE_CURRENT_SOURCE_DIR}/../../../Build/test-data/melee_pose/melee_pose_knee_return_female.bin")
     set_tests_properties(utpp_melee_pose_mut_knee_return PROPERTIES PASS_REGULAR_EXPRESSION "FAIL knee return .recorded.: knees within 15 deg")
+    # height of a held foot (MeleePose.hpp HeldHeight, tests/MeleePoseTest.cpp TestHeldFootHeightSynthetic): UTPP_MELEE_LEGS_MUTATION=4 keeps
+    # a landing foot at the height it was planted at; the run must print the SF-1 FAIL line.
+    utpp_test_exe(utpp_melee_pose_mut_held_foot tests/MeleePoseTest.cpp src/mm/MeleePose.hpp src/mm/MeleeBase.hpp src/mm/MeleeBaseData.hpp
+                   src/mm/AimOffset.hpp src/mm/GameIntegration.hpp src/mm/MMMath.hpp DEFS UTPP_MELEE_LEGS_MUTATION=4)
+    add_test(NAME utpp_melee_pose_mut_held_foot COMMAND utpp_melee_pose_mut_held_foot
+             "${CMAKE_CURRENT_SOURCE_DIR}/../../../Build/test-data/melee_pose")
+    set_tests_properties(utpp_melee_pose_mut_held_foot PROPERTIES PASS_REGULAR_EXPRESSION "FAIL SF-1 held foot comes to rest")
     # first-person girdle hold (MeleePoseGuard.hpp GirdleStep, tests/MeleePoseTest.cpp TestGirdleHold): UTPP_MELEE_EDGES_MUTATION=2 never
     # allows the hold; the run must print the GH-1 FAIL line (the recorded first-person frames reach the output).
     utpp_test_exe(utpp_melee_pose_mut_girdle_hold tests/MeleePoseTest.cpp src/mm/MeleePose.hpp src/mm/MeleePoseGuard.hpp src/mm/MeleeBase.hpp

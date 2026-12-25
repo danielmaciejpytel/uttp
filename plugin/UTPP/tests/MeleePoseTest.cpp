@@ -5,6 +5,7 @@
 // usage: utpp_melee_pose_test <dir with utpp_melee_pose_female.bin / utpp_melee_pose_male.bin / melee_pose_guard_female.bin> [<fixture> ...]
 // (further fixtures by their magic: "MPG1" reference pose guard, "MPB1" borders and clip choice on recorded frames)
 #define _CRT_SECURE_NO_WARNINGS
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -947,6 +948,390 @@ void TestStrikeInHandBackSynthetic()
     Check(atFull <= 6.0f, "strike in the hand-back: the kept foot does not drop when the next strike reaches the full weight (deg)", atFull);
     Check(worst <= 25.0f, "strike in the hand-back: the feet turn over with the rising fade (deg per call)", worst);
     Check(ankle <= 0.002f, "strike in the hand-back: the ankles stay on their plants (m)", ankle);
+}
+
+// ------------------------------------------------------------------------------------------------ height of a held foot (synthetic)
+//
+// BorderStep on the two-leg rig of the knee hinge tests, clip at full weight, both knees bent, at 25 / 60 / 144 calls per second. The left
+// foot of the written pose rises 8 cm, lands in 0.3 s, rests for a second and rises again fast. A landing foot is planted on its way down, up to
+// kLiftHeight above the ground. SF-1 it comes to rest where the written foot rests; SF-2 calmly; SF-3 it does not slide; SF-4 the next lift
+// counts from the plant height as before. SF-5 a strike that dips its ankles under the ground does not pull the held feet under it. SF-6
+// Hips that leave the reach of a held leg take the foot up with them, not along the ground.
+namespace heldfoot
+{
+using namespace kneehinge;
+
+// moves the ankle of leg aSide of the records by aBy (model space); the foot keeps its rotation
+void MoveAnkle(std::vector<uint8_t>& aB, const meleepose::LowerRig& aRig, int aSide, math::Vec3 aBy)
+{
+    meleepose::LowerModel m;
+    meleepose::ComputeLowerModel(aB.data(), uint32_t(kBones), aRig, m);
+    const auto& l = m.leg[aSide];
+    const legik::TwoBoneSolution s = legik::SolveTwoBone(m.hips, l[0], l[1], l[2], l[2].p + aBy, l[2].p + math::Vec3{0.0f, 0.1f, 0.0f}, 0.9999f,
+                                                         0.9998f, true, true);
+    Check(s.status == legik::TwoBoneStatus::kOk, "held foot: the written pose of the setup");
+    for (int j = 0; j < 3; ++j)
+        aim::WriteLocalRot(aB.data(), uint32_t(aRig.bone[2 + j + 3 * aSide]), s.local[j]);
+}
+// one call of a played setup: how far the written ankles stand off the ground pose, the lift of the Hips and what the layer does
+struct Call
+{
+    math::Vec3 by[2]{};
+    float hipsUp = 0.0f, weight = 1.0f;
+    bool writing = true, capsule = false;
+};
+
+struct Track
+{
+    float dt = 0.0f;
+    std::vector<math::Vec3> ankle[2]; // shown, off the ground pose
+    std::vector<meleepose::FootMode> mode[2];
+
+    size_t At(float aT) const { return std::min(size_t(aT / dt + 0.5f), mode[0].size() - 1); }
+    // largest height (up) of a foot and its largest height change per call from aT0 to aT1
+    float Top(int aSide, float aT0, float aT1) const
+    {
+        float r = -1.0f;
+        for (size_t i = At(aT0); i <= At(aT1); ++i)
+            r = std::fmax(r, ankle[aSide][i].z);
+        return r;
+    }
+    float Change(int aSide, float aT0, float aT1) const
+    {
+        float r = 0.0f;
+        for (size_t i = At(aT0) + 1; i <= At(aT1); ++i)
+            r = std::fmax(r, std::fabs(ankle[aSide][i].z - ankle[aSide][i - 1].z));
+        return r;
+    }
+};
+
+// plays aSeconds of BorderStep on the ground pose; aPre = how far the ankles stand off it before the first call
+template <typename F>
+Track Play(const std::vector<uint8_t>& aBase, const meleepose::LowerRig& aRig, math::Vec3 aPreL, math::Vec3 aPreR, float aDt, float aSeconds, F&& aCallAt)
+{
+    meleepose::LowerModel ground, pre;
+    meleepose::ComputeLowerModel(aBase.data(), uint32_t(kBones), aRig, ground);
+    std::vector<uint8_t> p = aBase;
+    MoveAnkle(p, aRig, 0, aPreL);
+    MoveAnkle(p, aRig, 1, aPreR);
+    meleepose::ComputeLowerModel(p.data(), uint32_t(kBones), aRig, pre);
+    meleepose::BorderState bs;
+    Track o;
+    o.dt = aDt;
+    for (int f = 0; float(f) * aDt < aSeconds; ++f)
+    {
+        const Call c = aCallAt(float(f) * aDt);
+        std::vector<uint8_t> b = aBase;
+        const aim::Xf h = aim::ReadLocal(b.data(), 1);
+        SetRec(b, 1, h.p + math::Vec3{0.0f, 0.0f, c.hipsUp}, h.q);
+        for (int s = 0; s < 2; ++s)
+            MoveAnkle(b, aRig, s, c.by[s] - math::Vec3{0.0f, 0.0f, c.hipsUp});
+        meleepose::BorderStep(bs, b.data(), uint32_t(kBones), aRig, f == 0 ? &pre : nullptr, c.writing, c.writing ? c.weight : 0.0f, aDt, nullptr, c.capsule);
+        meleepose::LowerModel m;
+        meleepose::ComputeLowerModel(b.data(), uint32_t(kBones), aRig, m);
+        for (int s = 0; s < 2; ++s)
+        {
+            o.ankle[s].push_back(m.leg[s][2].p - ground.leg[s][2].p);
+            o.mode[s].push_back(bs.foot[s].mode);
+        }
+    }
+    return o;
+}
+} // namespace heldfoot
+
+void TestHeldFootHeightSynthetic()
+{
+    using namespace heldfoot;
+    std::vector<uint64_t> hashes(kBones);
+    for (int i = 0; i < kBones; ++i)
+        hashes[size_t(i)] = integ::CNameHash(kNames[i]);
+    const meleepose::LowerRig rig = meleepose::ResolveLowerRig(hashes, std::span<const int16_t>(kParents, kBones));
+    const std::vector<uint8_t> base = MakePose(LegPose{0.88f, 20.0f, 40.0f, 0.0f});
+    meleepose::LowerModel ground;
+    Check(meleepose::ComputeLowerModel(base.data(), uint32_t(kBones), rig, ground), "held foot: setup");
+    const float rest = ground.leg[0][2].p.z;
+    const auto flat = [](math::Vec3 aA, math::Vec3 aB) { return std::sqrt((aA.x - aB.x) * (aA.x - aB.x) + (aA.y - aB.y) * (aA.y - aB.y)); };
+    for (const float hz : {25.0f, 60.0f, 144.0f})
+    {
+        const float dt = 1.0f / hz;
+        // the landing
+        {
+            meleepose::BorderState bs;
+            float plant = 0.0f, landed = -1.0f, late = 0.0f, speed = 0.0f, slide = 0.0f;
+            bool lifted = false, planted = false, relift = false, asBefore = true;
+            math::Vec3 prev{};
+            for (int f = 0; float(f) * dt < 2.0f; ++f)
+            {
+                const float t = float(f) * dt;
+                const float up = 0.08f * (t < 0.2f ? 0.0f
+                                                   : (t < 0.35f ? (t - 0.2f) / 0.15f
+                                                                : (t < 0.65f ? (0.65f - t) / 0.3f : (t < 1.65f ? 0.0f : std::fmin((t - 1.65f) / 0.05f, 1.0f)))));
+                std::vector<uint8_t> b = base;
+                MoveAnkle(b, rig, 0, math::Vec3{0.0f, 0.0f, up});
+                meleepose::BorderStep(bs, b.data(), uint32_t(kBones), rig, f == 0 ? &ground : nullptr, true, 1.0f, dt);
+                meleepose::LowerModel m;
+                meleepose::ComputeLowerModel(b.data(), uint32_t(kBones), rig, m);
+                const math::Vec3 a = m.leg[0][2].p;
+                const bool held = bs.foot[0].mode == meleepose::FootMode::Planted;
+                lifted = lifted || !held;
+                if (lifted && held && !planted)
+                {
+                    planted = true;
+                    landed = t;
+                    plant = bs.foot[0].lock.z;
+                }
+                else if (planted && !relift)
+                {
+                    const bool over = rest + up > plant + meleepose::kLiftHeight;
+                    asBefore = asBefore && held == !over && (!held || bs.foot[0].lock.z == plant);
+                    relift = !held;
+                    if (held)
+                    {
+                        speed = std::fmax(speed, (prev.z - a.z) / dt);
+                        slide = std::fmax(slide, flat(a, prev));
+                        if (t >= landed + 0.5f && t < 1.65f)
+                            late = std::fmax(late, a.z - rest);
+                    }
+                }
+                prev = a;
+            }
+            std::printf("held foot, %3.0f calls per second: planted %.2f cm over the ground, %.2f cm from 0.5 s after it on, down at %.3f m/s, slides "
+                        "%.2f mm per call\n",
+                        hz, (plant - rest) * 100.0f, late * 100.0f, speed, slide * 1000.0f);
+            Check(planted && plant - rest > 0.01f, "held foot: the setup plants the landing foot above the ground (m)", plant - rest);
+            Check(late <= 0.003f, "SF-1 held foot comes to rest on the ground (m)", late);
+            Check(speed <= meleepose::kSettleSpeed + 0.002f, "SF-2 held foot comes down calmly (m/s)", speed);
+            Check(slide <= 0.0005f, "SF-3 held foot does not slide (m per call)", slide);
+            Check(relift && asBefore, "SF-4 the next lift counts from the plant height");
+        }
+        // both written ankles dip 2 cm under the ground for half a second
+        {
+            meleepose::BorderState bs;
+            float low = 0.0f, written = 0.0f;
+            for (int f = 0; float(f) * dt < 1.0f; ++f)
+            {
+                const float t = float(f) * dt;
+                std::vector<uint8_t> b = base;
+                for (int s = 0; s < 2; ++s)
+                    MoveAnkle(b, rig, s, math::Vec3{0.0f, 0.0f, t < 0.2f || t > 0.7f ? 0.0f : -0.02f});
+                meleepose::LowerModel m;
+                meleepose::ComputeLowerModel(b.data(), uint32_t(kBones), rig, m);
+                written = std::fmin(written, m.leg[0][2].p.z - rest);
+                meleepose::BorderStep(bs, b.data(), uint32_t(kBones), rig, f == 0 ? &ground : nullptr, true, 1.0f, dt);
+                meleepose::ComputeLowerModel(b.data(), uint32_t(kBones), rig, m);
+                for (int s = 0; s < 2; ++s)
+                    low = std::fmin(low, m.leg[s][2].p.z - rest);
+            }
+            Check(written < -0.015f, "held foot: the setup dips the written ankles (m)", written);
+            Check(low >= -0.0005f, "SF-5 held feet stay on the ground when the written ankles dip under it (m)", low);
+        }
+        // the left foot planted 2.5 cm over the ground, then the Hips 25 cm forward and 3 cm up, the written feet 9 cm forward on the ground
+        {
+            meleepose::BorderState bs;
+            std::vector<uint8_t> first = base;
+            MoveAnkle(first, rig, 0, math::Vec3{0.0f, 0.0f, 0.025f});
+            meleepose::LowerModel pre;
+            meleepose::ComputeLowerModel(first.data(), uint32_t(kBones), rig, pre);
+            float slide = 0.0f, reach = 0.0f;
+            bool held = true;
+            for (int f = 0; float(f) * dt < 1.2f; ++f)
+            {
+                const float k = std::fmin(float(f) * dt / 0.4f, 1.0f);
+                std::vector<uint8_t> b = first;
+                const aim::Xf h = aim::ReadLocal(b.data(), 1);
+                SetRec(b, 1, h.p + math::Vec3{0.0f, 0.25f * k, 0.03f * k}, h.q);
+                for (int s = 0; s < 2; ++s)
+                    MoveAnkle(b, rig, s, math::Vec3{0.0f, -0.16f * k, (s == 0 ? -0.055f : -0.03f) * k});
+                meleepose::BorderStep(bs, b.data(), uint32_t(kBones), rig, f == 0 ? &pre : nullptr, true, 1.0f, dt);
+                meleepose::LowerModel m;
+                meleepose::ComputeLowerModel(b.data(), uint32_t(kBones), rig, m);
+                held = held && bs.foot[0].mode == meleepose::FootMode::Planted;
+                slide = std::fmax(slide, flat(m.leg[0][2].p, pre.leg[0][2].p));
+                const math::Vec3 l = math::Vec3{pre.leg[0][2].p.x, pre.leg[0][2].p.y, rest} - m.leg[0][0].p;
+                reach = std::fmax(reach, std::sqrt(math::Dot(l, l)) / 0.9f);
+            }
+            std::printf("held foot out of reach: the ground under it at %.3f of the leg's length, slides %.2f mm\n", reach, slide * 1000.0f);
+            Check(held && reach > 1.0f, "held foot: the setup takes the ground out of the reach of the held leg", reach);
+            Check(slide <= 0.001f, "SF-6 a held foot at the reach of its leg is not pulled along the ground (m)", slide);
+        }
+    }
+}
+
+// The height of a foot between its states, at 25 / 60 / 144 calls per second. The left foot is planted 2.5 cm over the ground and has come down
+// to it. SF-7 a written ankle that rises less than a lift leaves it there; SF-8 a layer that starts with both feet above the ground sets them
+// on the ground of its clip, at the start and with the next step; SF-9 a leg at the end of its reach takes its foot up over several calls;
+// SF-10 a step, a lift, a moving capsule and the end of the writes change the height no faster than they move the foot; SF-11 below full weight a
+// held foot keeps its height; SF-12 a first pose off the ground is no ground, SF-13 one
+// a little over the start of the layer is.
+void TestHeldFootMotionSynthetic()
+{
+    using namespace heldfoot;
+    using meleepose::FootMode;
+    std::vector<uint64_t> hashes(kBones);
+    for (int i = 0; i < kBones; ++i)
+        hashes[size_t(i)] = integ::CNameHash(kNames[i]);
+    const meleepose::LowerRig rig = meleepose::ResolveLowerRig(hashes, std::span<const int16_t>(kParents, kBones));
+    const std::vector<uint8_t> base = MakePose(LegPose{0.88f, 20.0f, 40.0f, 0.0f});
+    const math::Vec3 none{}, plant{0.0f, 0.0f, 0.025f}, high{0.0f, 0.0f, 0.015f};
+    const auto ramp = [](float aT, float aT0, float aT1) { return aim::Clampf((aT - aT0) / (aT1 - aT0), 0.0f, 1.0f); };
+    for (const float hz : {25.0f, 60.0f, 144.0f})
+    {
+        const float dt = 1.0f / hz;
+        // the written ankle rises 5 cm for half a second, 5.5 cm would be a lift
+        {
+            const Track t = Play(base, rig, plant, none, dt, 2.2f, [&](float aT) {
+                Call c;
+                c.by[0].z = 0.05f * (ramp(aT, 1.0f, 1.2f) - ramp(aT, 1.7f, 1.9f));
+                return c;
+            });
+            bool held = true;
+            for (const FootMode m : t.mode[0])
+                held = held && m == FootMode::Planted;
+            const float up = t.Top(0, 1.0f, 2.1f);
+            std::printf("held foot, %3.0f calls per second: written ankle up 5 cm, the foot %.2f mm over the ground\n", hz, up * 1000.0f);
+            Check(held, "held foot: the setup keeps the written ankle under the height of a lift");
+            Check(up <= 0.0005f, "SF-7 a held foot does not rise with the written ankle (m)", up);
+        }
+        // both feet 1.5 cm over the ground of the clip before the first call, the clip at full weight at once or after 0.13 s
+        for (const float fade : {0.0f, 0.13f})
+        {
+            const Track t = Play(base, rig, high, high, dt, 1.2f, [&](float aT) {
+                Call c;
+                c.weight = fade > 0.0f ? ramp(aT, 0.0f, fade) : 1.0f;
+                c.by[0].z = c.by[1].z = 0.015f * (1.0f - c.weight);
+                return c;
+            });
+            const float up = std::fmax(t.Top(0, 0.7f, 1.1f), t.Top(1, 0.7f, 1.1f));
+            Check(up <= 0.003f, "SF-8 feet that start above the ground of the clip come down to it (m)", up);
+        }
+        // the first pose of the clip stands 1.5 cm over the ground as well: the first step onto the ground takes the other foot along
+        {
+            const Track t = Play(base, rig, high, high, dt, 2.0f, [&](float aT) {
+                Call c;
+                c.by[0].z = c.by[1].z = 0.015f * (1.0f - ramp(aT, 0.2f, 0.3f));
+                c.by[0].y = 0.2f * ramp(aT, 0.4f, 0.6f);
+                return c;
+            });
+            const float before = t.Top(1, 0.35f, 0.45f), up = std::fmax(t.Top(0, 1.6f, 1.9f), t.Top(1, 1.6f, 1.9f));
+            Check(before > 0.01f, "held foot: the setup starts above the ground (m)", before);
+            Check(up <= 0.003f, "SF-8b a step onto the ground lowers the standing height of both feet (m)", up);
+        }
+        // the Hips rise 3.8 cm in one call: the ground under the held foot leaves the soft reach of its leg
+        {
+            const Track t = Play(base, rig, plant, none, dt, 1.4f, [&](float aT) {
+                Call c;
+                c.hipsUp = aT < 0.9f ? 0.0f : 0.038f;
+                c.by[0].z = c.by[1].z = c.hipsUp;
+                return c;
+            });
+            const float speed = t.Change(0, 0.8f, 1.3f) / dt, up = t.Top(0, 1.2f, 1.3f);
+            std::printf("held foot, %3.0f calls per second: the Hips take it %.2f cm up at %.2f m/s\n", hz, up * 100.0f, speed);
+            Check(up > 0.008f, "held foot: the setup takes the ground out of the soft reach of the leg (m)", up);
+            // (the soft end of the leg solve adds a little to the height the layer asks for)
+            Check(speed <= meleepose::kReachRiseSpeed * 1.5f, "SF-9 a leg at the end of its reach takes its foot up calmly (m/s)", speed);
+        }
+        // what may happen to a foot that has come down 2.5 cm from its plant, from 0.8 s on
+        struct Event
+        {
+            const char* name;
+            float speed; // m/s, the height speed of the movement itself (0 = the foot stands where the written ankle stands)
+        };
+        const float step = meleepose::kStepSpeed;
+        const float arc = 0.05f * 3.14159265f / meleepose::kReleaseSeconds; // a released step: over an arc of its lift
+        const Event events[] = {{"a step along the ground", step},
+                                {"the capsule moves", 0.0f},
+                                {"the capsule moves during a step", arc},
+                                {"the writes end", 0.0f},
+                                {"the writes end beside the foot", step},
+                                {"a lift of the clip", step + 0.4f},                 // joins a written ankle that rises at 0.4 m/s
+                                {"a step to a foot in the air", step * 1.41421356f}, // the rise and the way to the height of the written ankle
+                                {"a short step to a foot in the air", step * 1.41421356f}};
+        for (int e = 0; e < int(std::size(events)); ++e)
+        {
+            const Track t = Play(base, rig, plant, none, dt, 2.2f, [&](float aT) {
+                Call c;
+                const bool on = aT >= 0.8f - 0.25f * dt;
+                if (!on)
+                    return c;
+                if (e == 0 || e == 2 || e == 6)
+                    c.by[0].y = 0.2f;
+                if (e == 1 || (e == 2 && aT >= 0.9f))
+                    c.capsule = true;
+                if (e == 2 && aT >= 0.9f)
+                    c.weight = 0.5f;
+                if (e == 3 || e == 4)
+                    c.writing = false;
+                if (e == 4)
+                    c.by[0].y = 0.15f;
+                if (e == 5)
+                    c.by[0].z = 0.08f * (ramp(aT, 0.8f, 1.0f) - ramp(aT, 1.3f, 1.5f));
+                if (e == 7)
+                    c.by[0].y = 0.04f;
+                if (e == 6 || e == 7)
+                    c.by[0].z = 0.06f * (1.0f - ramp(aT, 1.1f, 1.2f));
+                return c;
+            });
+            const size_t at = t.At(0.8f);
+            const float before = t.ankle[0][at - 1].z, change = t.Change(0, 0.7f, 2.1f), end = t.Top(0, 2.05f, 2.1f);
+            const float limit = events[e].speed > 0.0f ? (events[e].speed + meleepose::kSettleSpeed) * dt + 0.0003f : 0.0005f;
+            std::printf("held foot, %3.0f calls per second, %s: height changes at most %.2f cm per call (%.2f), %.2f cm at the end\n", hz, events[e].name,
+                        change * 100.0f, limit * 100.0f, end * 100.0f);
+            Check(before <= 0.0005f, "held foot: the setup has the foot on the ground (m)", before);
+            Check(change <= limit, "SF-10 the height of a foot does not jump between its states (m per call)", change);
+            Check(end <= 0.003f, "SF-10b the foot stands on the ground again (m)", end);
+            if (e == 5)
+                Check(t.Top(0, 1.2f, 1.3f) >= 0.078f, "SF-10c a lifted foot reaches the height of the written ankle (m)", t.Top(0, 1.2f, 1.3f));
+        }
+        // a short lift: the foot lands before the distance it had come down is closed; it does not go up again on its way down
+        {
+            const Track t = Play(base, rig, plant, none, dt, 1.4f, [&](float aT) {
+                Call c;
+                c.by[0].z = 0.08f * (ramp(aT, 0.8f, 0.9f) - ramp(aT, 0.95f, 1.05f));
+                return c;
+            });
+            float rise = 0.0f;
+            for (size_t i = t.At(0.98f) + 1; i <= t.At(1.3f); ++i)
+                rise = std::fmax(rise, t.ankle[0][i].z - t.ankle[0][i - 1].z);
+            Check(t.Top(0, 0.8f, 1.0f) > 0.04f, "held foot: the setup lifts the foot shortly (m)", t.Top(0, 0.8f, 1.0f));
+            Check(rise <= 0.0005f, "SF-10d a landing foot does not go up again (m per call)", rise);
+        }
+        // half way down the weight falls to 0.6 for 0.3 s
+        {
+            const Track t = Play(base, rig, plant, none, dt, 1.4f, [&](float aT) {
+                Call c;
+                c.weight = aT >= 0.15f && aT < 0.45f ? 0.6f : 1.0f;
+                return c;
+            });
+            const float kept = t.Change(0, 0.2f, 0.4f), again = t.Change(0, 0.4f, 0.6f), from = t.Top(0, 0.3f, 0.3f), end = t.Top(0, 1.2f, 1.3f);
+            Check(from > 0.005f, "held foot: the setup lowers the weight half way down (m)", from);
+            Check(kept <= 0.0001f, "SF-11 below full weight a held foot keeps its height (m per call)", kept);
+            Check(again <= (meleepose::kSettleSpeed + 0.01f) * dt && end <= 0.003f, "SF-11b it goes on coming down at full weight (m per call)", again);
+        }
+        // the clip starts 5 cm in the air and lands
+        {
+            const Track t = Play(base, rig, none, none, dt, 1.6f, [&](float aT) {
+                Call c;
+                c.by[0].z = c.by[1].z = 0.05f * (1.0f - ramp(aT, 0.2f, 0.4f));
+                return c;
+            });
+            const float up = std::fmax(t.Top(0, 1.2f, 1.5f), t.Top(1, 1.2f, 1.5f));
+            Check(up <= 0.003f, "SF-12 a first pose off the ground is not taken for the ground (m)", up);
+        }
+        // the first call finds both feet 0.8 cm under the ground of the clip; the left one steps, then both written ankles dip 2 cm
+        {
+            const math::Vec3 under{0.0f, 0.0f, -0.008f};
+            const Track t = Play(base, rig, under, under, dt, 1.8f, [&](float aT) {
+                Call c;
+                c.by[0].y = 0.2f * ramp(aT, 0.2f, 0.3f);
+                c.by[0].z = c.by[1].z = aT >= 1.0f && aT < 1.5f ? -0.02f : 0.0f;
+                return c;
+            });
+            float low = 0.0f;
+            for (size_t i = t.At(0.95f); i <= t.At(1.7f); ++i)
+                low = std::fmin(low, t.ankle[0][i].z);
+            Check(low >= -0.0005f, "SF-13 a foot that stepped onto the ground of the clip stays on it when the written ankle dips (m)", low);
+        }
+    }
 }
 
 // ------------------------------------------------------------------------------------------------ knee guard of the borders (synthetic)
@@ -2879,6 +3264,8 @@ int main(int aArgc, char** aArgv)
     TestSwitchBlendSynthetic();
     TestKneeHingeSynthetic();
     TestStrikeInHandBackSynthetic();
+    TestHeldFootHeightSynthetic();
+    TestHeldFootMotionSynthetic();
     TestBorderKneeGuardSynthetic();
     TestGuardRecorded(dir + "/melee_pose_guard_female.bin");
     // further recordings by magic: guard fixtures (e.g. a whole run cut with --all; reported, judged only for frames that must not change)

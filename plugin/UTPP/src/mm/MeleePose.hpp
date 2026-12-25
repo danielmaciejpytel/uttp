@@ -736,6 +736,11 @@ inline bool WriteLower(uint8_t* aBones, uint32_t aCount, const LowerRig& aRig, c
 //     writing, a planted foot more than kSlideTolerance from the incoming pose steps there; a closer one is released over
 //     kReleaseSeconds. The plants live in the character frame: while the capsule moves (an attack that carries V forward) no foot is
 //     held, the written pose is shown as it is (a release fades over kReleaseSeconds) and the feet are planted again when it stands.
+//   * Height of the feet: a plant may lie above the ground, a landing counts from kLiftHeight above it on and the layer may start out of
+//     a run. A held foot comes down from its plant calmly (HeldHeight), to the height of a standing foot (restZ: where the first
+//     full-weight pose stands, lower as soon as a full-weight plant lands lower). FootState::settled is the distance it has come down; a
+//     step or a lift starts from the shown height and closes that distance at kSettleSpeed. The plant height stays the reference of
+//     every step, only the shown height differs from it: no step starts, ends or moves otherwise.
 //   * Return (aClipLegs): once the layer has written at full weight, the full-body fade falling again (the hand-back) or the end of
 //     the writes hands the legs back. A held foot then keeps the knee plane and the foot rotation of the last full-weight write (the knee stays
 //     over the toes of the planted foot while the Hips turn back), and it steps toward the incoming pose as soon as the written ankle
@@ -754,6 +759,12 @@ inline constexpr float kStepUpSeconds = 0.06f;   // a step rises to its height i
 inline constexpr float kReleaseSeconds = 0.1f;   // a released foot reaches the written ankle in this time
 inline constexpr float kExitReleaseSeconds = 0.15f; // a plant released into locomotion during the hand-back joins the incoming pose over
                                                     // this time, lifted along an arc (see BorderStep)
+inline constexpr float kSettleSpeed = 0.1f;      // m/s, a held foot above the ground of the written ankle comes down no faster than this
+inline constexpr float kSettleSeconds = 0.08f;   // and slower over the last centimetre: its distance to that ground in this time,
+inline constexpr float kSettleSpeedMin = 0.02f;  // m/s, but no slower than this
+inline constexpr float kReachRiseSpeed = 0.4f;   // m/s, a leg at the end of its reach takes its held foot up no faster than this
+inline constexpr float kStandingRise = 0.01f;    // m, a first pose of the clip this much above the start of the layer has both feet off the ground
+inline constexpr float kStandingSlack = 0.005f;  // m, standing heights of two poses this close are the same ground (see LowerRest)
 inline constexpr float kClipKneeRate = 3.1416f;  // rad/s (180 deg/s), the return hands the knee plane back no faster than this
 inline constexpr float kTailSeconds = 0.6f;      // after the last write: the borders end at the latest after this time
 inline constexpr float kCapsuleMoveSpeed = 0.3f; // m/s, planar capsule speed above which no foot is held (the plants are in the character frame)
@@ -773,6 +784,7 @@ struct FootState
     float lift = 0.0f, h = 0.0f; // Stepping: step height, current height above 'from'
     uint8_t phase = 0;           // Stepping: 0 rise, 1 move, 2 set down; Free: 3 a released step, 4 a released plant on the way out
     float release = 1.0f;  // Free: progress of the release from 'from' (1 = done)
+    float settled = 0.0f;  // m, the ankle is shown this far under the plant, the step or the lift: what a held foot has come down (HeldHeight)
     Vec3 prevIn{};         // written ankle of the previous call
     bool havePrev = false;
     // the leg of the last full-weight write (aClipLegs): the knee's offset from the hip-ankle line in the frame of the foot's model
@@ -792,8 +804,9 @@ struct BorderState
     float tail = 0.0f;      // seconds since the layer stopped writing
     float hipsOut = 0.0f;   // Hips height (local z) shown on the previous call
     float hipsOffset = 0.0f; // shown - written
-    float floorZ = 0.0f;    // lowest plant height (the ground in the parent frame of Hips)
-    bool sawFull = false;   // the layer wrote at full weight since the borders started (aClipLegs)
+    float floorZ = 0.0f;    // lowest plant height (the ground in the parent frame of Hips); lifts and landings count from it
+    float restZ = 0.0f;     // ankle height of a standing foot, the ground of the shown heights (see BorderStep)
+    bool sawFull = false;   // the layer wrote at full weight since the borders started
     bool returning = false; // this call hands the legs back (aClipLegs: after a full-weight write, the weight below full or no write)
     float prevFade = -1.0f; // full-body fade of the previous call (0 = no write, -1 = no call yet)
     FootState foot[2];
@@ -862,6 +875,58 @@ inline float MoveToward(float aFrom, float aTo, float aMaxStep)
 {
     const float d = aTo - aFrom;
     return d > aMaxStep ? aFrom + aMaxStep : (d < -aMaxStep ? aFrom - aMaxStep : aTo);
+}
+
+// Ankle height of a held foot for this call. aGroundZ = the height it comes down to (the written ankle, but no lower than a standing
+// foot: a strike may dip its ankles into the ground), aReachZ = the lowest height the leg reaches over the plant, aFull = the clip is
+// written at full weight. It comes down at kSettleSpeed and slower over the last part (the clip sets a nearly straight leg down hard, a
+// knee held bent until then would snap) and then stays down: a written ankle that rises less than a lift moves no held foot. Only a leg
+// at the end of its reach takes the foot up again, at most to its plant height (it would pull it along the ground otherwise). Below full
+// weight the written ankle is a mix of two poses, no height of the ground: the foot stays where it is.
+inline float HeldHeight(const FootState& aF, float aGroundZ, float aReachZ, bool aFull, float aDt)
+{
+    const float z0 = aF.lock.z - aF.settled;
+    if (!aFull)
+        return z0;
+#if defined(UTPP_MELEE_LEGS_MUTATION) && UTPP_MELEE_LEGS_MUTATION == 4
+    aGroundZ = aF.lock.z; // mutation: a held foot keeps the height it was planted at
+#endif
+    const float over = std::fmax(z0 - aGroundZ, 0.0f);
+    const float z = z0 - std::fmin(over, aim::Clampf(over / kSettleSeconds, kSettleSpeedMin, kSettleSpeed) * aDt);
+    return std::fmax(z, std::fmin(std::fmin(aF.lock.z, aReachZ), z0 + kReachRiseSpeed * aDt));
+}
+
+// Lowest ankle height over aAt the leg reaches without the soft end of its reach (see SolveHingeLeg; the leg's own length always counts).
+inline float ReachHeight(const mm::BoneTransform aLeg[3], Vec3 aAt)
+{
+    const Vec3 hip = aLeg[0].p;
+    const float full = legik::Len(aLeg[1].p - hip) + legik::Len(aLeg[2].p - aLeg[1].p);
+    const float reach = std::fmax(full * kLegSoftExtension, legik::Len(aLeg[2].p - hip));
+    const float d2 = reach * reach - (aAt.x - hip.x) * (aAt.x - hip.x) - (aAt.y - hip.y) * (aAt.y - hip.y);
+    return hip.z - std::sqrt(std::fmax(d2, 0.0f));
+}
+
+// Height aZ of a step or a lift less what the foot had come down before it, but not under a standing foot (aRestZ).
+inline float SettledHeight(float aZ, float aSettled, float aRestZ) { return std::fmax(aZ - aSettled, std::fmin(aZ, aRestZ)); }
+
+// A foot stands at aZ: lowers the height of a standing foot. A clip whose own standing height lies within kStandingSlack under it does not:
+// the strikes of some weapons stand that much inside the ground.
+inline void LowerRest(BorderState& aS, float aZ)
+{
+    if (aZ < aS.restZ - kStandingSlack)
+        aS.restZ = aZ;
+}
+
+// Where a held foot is shown.
+inline Vec3 PlantedAt(const FootState& aF) { return Vec3{aF.lock.x, aF.lock.y, aF.lock.z - aF.settled}; }
+
+// A held foot is let go: it joins the written ankle from where it is shown.
+inline void ReleasePlant(FootState& aF)
+{
+    aF.mode = FootMode::Free;
+    aF.from = PlantedAt(aF);
+    aF.settled = 0.0f;
+    aF.release = 0.0f;
 }
 
 inline float Horizontal(Vec3 aA, Vec3 aB) { return std::sqrt((aA.x - aB.x) * (aA.x - aB.x) + (aA.y - aB.y) * (aA.y - aB.y)); }
@@ -1058,6 +1123,7 @@ inline bool BorderStep(BorderState& aS, uint8_t* aBones, uint32_t aCount, const 
             aS.foot[s].lock = p.leg[s][2].p;
         }
         aS.floorZ = std::fmin(aS.foot[0].lock.z, aS.foot[1].lock.z);
+        aS.restZ = aS.floorZ;
         aS.hipsOut = p.hipsLocalZ;
         aS.hipsOffset = aS.hipsOut - writtenZ;
     }
@@ -1089,6 +1155,16 @@ inline bool BorderStep(BorderState& aS, uint8_t* aBones, uint32_t aCount, const 
             f.clipK = 1.0f;
             f.clipTh = 0.0f;
         }
+    }
+    if (full && !aS.sawFull)
+    {
+        // the pose the layer started from may have both ankles above their standing height (a start out of a run) or a little under it (a
+        // strike that fades in): the first pose of the clip itself stands on its lower foot. Every later plant lowers the height further
+        // where it lands lower
+        const float z = std::fmin(inAnkle[0].z, inAnkle[1].z);
+        LowerRest(aS, z);
+        if (z < aS.restZ + kStandingRise)
+            aS.restZ = std::fmax(aS.restZ, z);
         aS.sawFull = true;
     }
     aS.returning = aClipLegs && aS.sawFull && (!aWriting || !((aFade >= 0.0f ? aFade : aWeight) >= 0.999f));
@@ -1121,6 +1197,7 @@ inline bool BorderStep(BorderState& aS, uint8_t* aBones, uint32_t aCount, const 
     {
         FootState& f = aS.foot[s];
         const Vec3 w = inAnkle[s];
+        const float groundZ = std::fmax(w.z, aS.restZ);
         f.prevIn = w;
         f.havePrev = true;
         if (ending && f.mode == FootMode::Planted)
@@ -1132,17 +1209,11 @@ inline bool BorderStep(BorderState& aS, uint8_t* aBones, uint32_t aCount, const 
                 ++info.corrSteps;
             }
             else
-            {
-                f.mode = FootMode::Free;
-                f.from = f.lock;
-                f.release = 0.0f;
-            }
+                ReleasePlant(f);
         }
         if (aCapsuleMoving && f.mode == FootMode::Planted)
         {
-            f.mode = FootMode::Free;
-            f.from = f.lock;
-            f.release = 0.0f;
+            ReleasePlant(f);
             // released into locomotion while the layer hands the legs back (a run / walk start out of the guard stance): the incoming
             // pose moves on with the fade, and the guard's rear foot was the start's stance foot ~30 cm ahead (in game 2026-12-03 it
             // was dragged there along the ground in ~0.13 s at up to 4 m/s). The foot joins it over kExitReleaseSeconds along an arc
@@ -1166,6 +1237,8 @@ inline bool BorderStep(BorderState& aS, uint8_t* aBones, uint32_t aCount, const 
             f.mode = FootMode::Free;
             f.phase = 3;
             f.release = 0.0f;
+            f.from.z = SettledHeight(f.from.z + f.h, f.settled, aS.restZ) - f.h;
+            f.settled = 0.0f;
         }
         Vec3 target = w;
         switch (f.mode)
@@ -1198,7 +1271,8 @@ inline bool BorderStep(BorderState& aS, uint8_t* aBones, uint32_t aCount, const 
             }
             else
             {
-                target = f.lock;
+                f.settled = f.lock.z - HeldHeight(f, groundZ, ReachHeight(cur.leg[s], f.lock), full, dt);
+                target = PlantedAt(f);
                 ++info.planted;
             }
             break;
@@ -1208,7 +1282,10 @@ inline bool BorderStep(BorderState& aS, uint8_t* aBones, uint32_t aCount, const 
                 f.mode = FootMode::Planted;
                 f.lock = w;
                 aS.floorZ = std::fmin(aS.floorZ, w.z);
-                target = w;
+                if (full)
+                    LowerRest(aS, w.z);
+                f.settled = w.z - SettledHeight(w.z, f.settled, aS.restZ);
+                target = PlantedAt(f);
                 ++info.planted;
             }
             break;
@@ -1252,8 +1329,9 @@ inline bool BorderStep(BorderState& aS, uint8_t* aBones, uint32_t aCount, const 
                 const float rest = maxStep * maxStep - used * used;
                 f.from.z = MoveToward(f.from.z, w.z, rest > 0.0f ? std::sqrt(rest) : 0.0f);
             }
-            target = f.from;
-            target.z += f.h;
+            // what the foot had come down closes calmly on the way to the written ankle
+            f.settled = MoveToward(f.settled, std::fmax(f.from.z - groundZ, 0.0f), kSettleSpeed * dt);
+            target = Vec3{f.from.x, f.from.y, SettledHeight(f.from.z + f.h, f.settled, aS.restZ)};
             if (f.phase == 2 && f.h <= 0.0f)
             {
                 // set down: planted where it landed (while the layer writes), else released toward the incoming pose
@@ -1261,13 +1339,17 @@ inline bool BorderStep(BorderState& aS, uint8_t* aBones, uint32_t aCount, const 
                 {
                     f.mode = FootMode::Planted;
                     f.lock = f.from;
+                    f.settled = f.from.z - target.z;
+                    if (full)
+                        LowerRest(aS, f.lock.z);
                 }
                 else
                 {
                     f.mode = FootMode::Free;
+                    f.from = target;
+                    f.settled = 0.0f;
                     f.release = 0.0f;
                 }
-                target = f.from;
             }
         }
         else if (f.mode == FootMode::Free && f.release < 1.0f)
@@ -1295,6 +1377,12 @@ inline bool BorderStep(BorderState& aS, uint8_t* aBones, uint32_t aCount, const 
                     f.h = 0.0f;
                 }
             }
+        }
+        if (f.mode == FootMode::Free && f.settled > 0.0f)
+        {
+            // lifted by the clip: what the foot had come down closes on the way
+            f.settled = std::fmax(0.0f, f.settled - kSettleSpeed * dt);
+            target.z = SettledHeight(target.z, f.settled, aS.restZ);
         }
         // return: the share of the clip's leg only falls, along the step (its progress) or the release (its fade)
         const bool clipLeg = aS.returning && f.haveClip;
