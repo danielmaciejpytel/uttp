@@ -653,6 +653,47 @@ void GunChecks(Body& aB)
                 ankle, grip, ShouldersAhead(aB, *p0), ShouldersAhead(aB, *p1)));
     }
 }
+
+// The shares of the clavicle amounts (standing::Apply, last parameters, left and right): 1 = the pass as it is, bit for bit; 0 = the
+// clavicles stay on the chest as they come and everything else of the posture is there.
+void GirdleShareChecks(Body& aB)
+{
+    const ov::Skeleton& sk = aB.ev->Skel();
+    auto pose = std::make_unique<Pose3>();
+    bool same = true, kept = true, rest = true, each = true;
+    float turned = 1e9f;
+    for (const State& s : {State{}, State{O::Default, false, true, false, false, kWalk}, State{O::Pistol2H, false, false, true}, State{O::Rifle, false, false, true, true}})
+    {
+        motionpose::FrameInfo info;
+        const bool ok = Settle(aB, s, false, *pose, info);
+        auto from = std::make_unique<ov::Pose>();
+        aB.ev->ToOv(aB.out.data(), *from);
+        std::unique_ptr<ov::Pose> to[4]; // the default, share 1, share 0, share 0 on the left and 1 on the right
+        standing::Result r[4];
+        bool ran = ok;
+        for (int k = 0; k < 4; ++k)
+        {
+            to[k] = std::make_unique<ov::Pose>(*from);
+            const ov::OverlayMachine& m = aB.ev->FadeMachine();
+            const standing::Amounts* t = aB.man ? standing::kMan : standing::kWoman;
+            ran = (k == 0 ? standing::Apply(sk, aB.b, aB.ev->GripRig(), m, t, 1.0f, 0.0f, *to[k], r[k])
+                          : standing::Apply(sk, aB.b, aB.ev->GripRig(), m, t, 1.0f, 0.0f, *to[k], r[k], k == 1 ? 1.0f : 0.0f, k == 2 ? 0.0f : 1.0f)) && ran;
+        }
+        same = same && ran && std::memcmp(to[0]->b, to[1]->b, sizeof(to[0]->b[0]) * sk.n) == 0;
+        for (int e = 0; e < 2; ++e)
+        {
+            const int c = aB.b.clav[e];
+            kept = kept && ov::AngleDeg(from->b[c].r, to[2]->b[c].r) < 0.05f;
+            turned = std::min(turned, ov::AngleDeg(from->b[c].r, to[1]->b[c].r));
+            each = each && std::memcmp(&to[3]->b[c], &to[e ? 1 : 2]->b[c], sizeof(to[3]->b[c])) == 0;
+        }
+        for (const int b : {aB.b.hips, aB.b.spine[0], aB.b.spine[1], aB.b.spine[2], aB.b.spine[3], aB.b.neck, aB.b.neck1, aB.b.head})
+            rest = rest && std::memcmp(&to[1]->b[b], &to[2]->b[b], sizeof(to[1]->b[b])) == 0;
+    }
+    Check(same, aB.tag + ": share 1 of the clavicle amounts is the pass as it is, bit for bit");
+    Check(kept && rest && turned > 3.0f, F("%s: share 0 leaves the clavicles on the chest (share 1 turns them %.1f deg or more) and keeps the rest", aB.tag.c_str(), turned));
+    Check(each, aB.tag + ": each clavicle has its own share");
+}
 } // namespace
 
 int main(int argc, char** argv)
@@ -676,6 +717,7 @@ int main(int argc, char** argv)
         TransitionChecks(b);
         ClipChecks(b);
         GunChecks(b);
+        GirdleShareChecks(b);
     }
     std::printf("natural standing posture: %d passed, %d failed\n", g_pass, g_fail);
     return g_fail == 0 ? 0 : 1;

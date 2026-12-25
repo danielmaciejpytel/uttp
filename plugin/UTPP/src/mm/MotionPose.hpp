@@ -43,6 +43,7 @@
 #include "SupportGrip.hpp"
 #include "UprightPosture.hpp"
 #include "StandingPosture.hpp"
+#include "ClavicleAngle.hpp"
 
 namespace utpp::mm::motionpose
 {
@@ -98,6 +99,14 @@ struct OverlayFrameInputs
     float bodyScale = 1.0f;
     // Shape the body is drawn with after this pose (mm/BodyShape.hpp): the stock of a long gun goes to the drawn shoulder. All 1 = no change.
     bodyshape::Factors bodyShape;
+    // Clavicle angle (ClavicleAngle.hpp; BodyFigure.hpp g_ownShare / g_armDegNow): the share 0..1 with which that pass takes the place of
+    // the shoulder width pass, the figure pass and the clavicle amounts of the natural standing posture, and the distance of the free arms
+    // from the body (deg, + = further away). 0 = the poses of before that pass, bit for bit.
+    float ownFigure = 0.0f;
+    float armDistanceDeg = 0.0f;
+    float leftAsRight = 0.0f; // weight with which the left arm is shown as the mirror image of the right one afterwards (two weapons)
+    bool upperHeld = false;   // the clip keeps the upper body of an earlier frame (ground dodge): the turn of the clavicles stays as it is, too
+    bool upperMasked = false; // the upper body shown is the game's melee clip (mask over this pose): the clavicle angle fades out under it
     float overlayWeight = 1.0f;           // 0 = output is the inertialized base pose exactly
     const gik::Grip* leftGrip = nullptr;  // WeaponRight-space left grip (cache or table); nullptr = no left IK
     const ov::Xf* rightTarget = nullptr;  // model-space RightHand target; nullptr = no right IK
@@ -300,6 +309,7 @@ struct FrameInfo
     float uprightWeight = 0.0f; // its option fade
     standing::Result standing;  // natural standing posture of this frame (mm.naturalStance)
     float standingWeight = 0.0f; // its option fade
+    clavangle::Result clavicles; // clavicle angle of this frame (OverlayFrameInputs::ownFigure)
     ov::ClavicleLimitResult clavicleLimit; // mesh-space arm clavicle deviation of this frame before the limit
     ov::ClavicleTransientResult clavicleTransient; // transient bound of the clavicles (gate 1 = free, pose untouched)
     ov::SupportHandKeepResult supportKeep;         // support hand re-solved onto the weapon after the clavicle bounds
@@ -580,6 +590,8 @@ public:
         m_uprightHave = false;
         m_uprightTurns = upright::State{};
         m_standingHave = false;
+        m_clavAngleHave = false;
+        m_clavAngle.Reset();
         m_ready = true;
         return true;
     }
@@ -661,6 +673,8 @@ public:
         m_uprightHave = false;
         m_uprightTurns = upright::State{};
         m_standingHave = false;
+        m_clavAngleHave = false;
+        m_clavAngle.Reset();
         m_supportGate.Reset();
         m_reachShift = 0.0f;
         m_reachShiftHave = false;
@@ -983,6 +997,19 @@ private:
                 m_standingHave = true;
                 info.standingWeight = m_standingW;
             }
+            // Clavicle angle: the older passes give their place by the same share (0 = none of this runs). The angle itself belongs to the
+            // clips of the motion set: it fades out over a traversal clip and under the game's melee upper body.
+            const float own = std::isfinite(aIn.ownFigure) ? ov::Clamp01(aIn.ownFigure) : 0.0f;
+            {
+#if defined(UTPP_CLAVANGLE_MUTATION) && UTPP_CLAVANGLE_MUTATION == 4
+                const float target = 1.0f; // mutation 4: the turn stays over a traversal clip
+#else
+                const float target = !aIn.montageBase && !aIn.upperMasked ? 1.0f : 0.0f;
+#endif
+                const float step = std::isfinite(aDt) && aDt > 0.0f ? std::fmin(aDt, 0.1f) / clavangle::kFadeSeconds : 0.0f;
+                m_clavAngleW = m_clavAngleHave ? std::fmin(m_clavAngleW + step, std::fmax(m_clavAngleW - step, target)) : target;
+                m_clavAngleHave = true;
+            }
             // Contact-preserving feminine posture, before authored grip/AO/action bases.
             // Both hands and weapon attachments must survive the complete bilateral solve.
             if (aIn.bodyWoman && m_rig.Valid(sk))
@@ -1034,6 +1061,8 @@ private:
                         for (int side = 0; side < 2; ++side) limit[side] = m_femPrev[side] + step;
                     femshoulder::Options options;
                     options.amount = std::fmax(m_femAmount - standing::kNarrowLessM * m_standingW, std::fmin(m_femAmount, 0.0f));
+                    if (own > 0.0f)
+                        options.amount *= 1.0f - own;
                     options.maxWeight = limit;
                     options.hold = &m_femHold; // RETURN HOLD (amount > 2.5 cm per side only; dll-shoulder-brake 2026-11-09)
                     options.dt = std::isfinite(aDt) && aDt > 0.0f ? std::fmin(aDt, 0.1f) : 0.0f;
@@ -1071,7 +1100,9 @@ private:
                 if (m_neck >= 0)
                 {
                     const float freeShare = composedSum > 0.0f ? 1.0f - ov::Clamp01(composedOther / composedSum) : 0.0f;
-                    const float target = (m_figureOn && !aIn.montageBase) ? requested * freeShare : 0.0f;
+                    float target = (m_figureOn && !aIn.montageBase) ? requested * freeShare : 0.0f;
+                    if (own > 0.0f)
+                        target *= 1.0f - own;
                     const float step = std::isfinite(aDt) && aDt > 0.0f ? std::fmin(aDt, 0.1f) / kFigureSeconds : 0.0f;
                     m_figureW = m_figureHave ? std::fmin(m_figureW + step, std::fmax(m_figureW - step, target)) : target;
                     m_figureHave = true;
@@ -1227,22 +1258,62 @@ private:
                                    m_uprightTurns, *m_lay,
                                    info.upright))
                     UTPP_STAGE_TRACE(Upright);
-                if (standing::Apply(sk, m_standingBones, m_rig, fm, aIn.bodyWoman ? standing::kWoman : standing::kMan,
-                                    m_standingW * w * reloadShare, aIn.machine.airW, *m_lay, info.standing))
-                {
+                const clavangle::Composition held = own > 0.0f ? clavangle::Of(fm) : clavangle::Composition{};
+                // The arms of an aimed pistol keep the shoulders of the pose without that pass, so they keep these amounts, too.
+                const auto girdle = [&](float aHold) { return own > 0.0f ? 1.0f - own * (1.0f - aHold * clavangle::AimYield(held.pistolAim)) : 1.0f; };
+                const bool standingMoved =
+                    standing::Apply(sk, m_standingBones, m_rig, fm, aIn.bodyWoman ? standing::kWoman : standing::kMan,
+                                    m_standingW * w * reloadShare, aIn.machine.airW, *m_lay, info.standing, girdle(held.holdL),
+                                    girdle(held.holdR));
+                if (standingMoved)
                     UTPP_STAGE_TRACE(Standing);
-                    // While the hold of the support hand fades in or out, the grip IK gets the contact of the moved pose for the open
-                    // share: the captured contact alone would take the hand to the gun in one frame.
-                    if (authoredGrip.valid && info.standing.holdL < 1.0f)
+                float holdL = info.standing.holdL;
+                bool claviclesMoved = false;
+                if (own > 0.0f)
+                {
+                    clavangle::Params cp;
+                    cp.weight = own * m_clavAngleW * (1.0f - held.game);
+                    cp.woman = aIn.bodyWoman;
+                    cp.armDistanceDeg = aIn.armDistanceDeg;
+                    cp.freeShare = held.freeShare;
+                    cp.aim = held.aim;
+                    cp.longHeld = held.longHeld;
+                    cp.longGun = held.longGun;
+                    cp.holdL = held.holdL;
+                    cp.holdR = held.holdR;
+                    cp.pistolAim = held.pistolAim;
+                    cp.leftAsRight = aIn.leftAsRight;
+#if !(defined(UTPP_SUPPORTGRIP_MUTATION) && UTPP_SUPPORTGRIP_MUTATION == 1)
+                    if (sgEntry && !sgRelease && authored && authoredGrip.valid && supportW > ov::kZeroWeight)
                     {
-                        gik::Grip now = gik::CacheGripFromGamePose(sk, *m_lay, m_rig);
-                        if (aIn.bodyScale != 1.0f)
-                            now.t = now.t * (1.0f / aIn.bodyScale);
-                        if (now.valid)
-                        {
-                            authoredGrip.t = now.t + (authoredGrip.t - now.t) * info.standing.holdL;
-                            authoredGrip.r = math::QuatNlerpShortest(now.r, authoredGrip.r, info.standing.holdL);
-                        }
+                        math::Quat gunR;
+                        math::Vec3 gunAt;
+                        gik::ModelOf(sk, *m_lay, m_rig.weaponRight, gunR, gunAt);
+                        cp.support = gunAt + math::QuatRotate(gunR, sgrip::BlendGrip(authoredGrip, *sgEntry, supportW).t);
+                        cp.supportW = supportW;
+                        cp.supportReach = m_gripParams.softStart;
+                    }
+#endif
+                    cp.dt = aIn.upperHeld ? 0.0f : aDt;
+                    claviclesMoved = clavangle::Apply(sk, m_standingBones, m_rig, cp, m_clavAngle, *m_lay, info.clavicles);
+                    if (!standingMoved)
+                        holdL = held.holdL;
+                    holdL += (info.clavicles.holdL - holdL) * cp.weight;
+                    info.clavicles.elbowDeg *= reloadShare; // in a reload the hand is not on the gun
+                }
+                else
+                    m_clavAngle.Reset();
+                // While the hold of the support hand fades in or out, the grip IK gets the contact of the moved pose for the open
+                // share: the captured contact alone would take the hand to the gun in one frame.
+                if ((standingMoved || claviclesMoved) && authoredGrip.valid && holdL < 1.0f)
+                {
+                    gik::Grip now = gik::CacheGripFromGamePose(sk, *m_lay, m_rig);
+                    if (aIn.bodyScale != 1.0f)
+                        now.t = now.t * (1.0f / aIn.bodyScale);
+                    if (now.valid)
+                    {
+                        authoredGrip.t = now.t + (authoredGrip.t - now.t) * holdL;
+                        authoredGrip.r = math::QuatNlerpShortest(now.r, authoredGrip.r, holdL);
                     }
                 }
             }
@@ -1556,6 +1627,8 @@ private:
             }
 #endif
 #endif
+            if (info.clavicles.elbowDeg > 0.0f)
+                clavangle::ElbowOut(sk, m_standingBones, m_rig.left, info.clavicles.elbowDeg, m_clavAngle, *m_lay);
             FromOv(*m_lay, aOut);
             info.layered = true;
             if (m_rig.left.hand >= 0 && m_rig.weaponRight >= 0)
@@ -2661,6 +2734,9 @@ private:
     standing::Bones m_standingBones; // mm.naturalStance: bones and the fade of the option (no history: the target at once)
     bool m_standingHave = false;
     float m_standingW = 0.0f;
+    clavangle::State m_clavAngle; // clavicle angle: its slow averages and the fade off the poses it is not made for
+    bool m_clavAngleHave = false;
+    float m_clavAngleW = 0.0f;
     ov::OverlayMachine m_machine;
     ov::OverlayMachine m_machineFade; // SetOverlayInertialSwitch: the crossfades of m_machine (FadeMachine)
     ov::Curves m_handCurves;          // the curves of this evaluation with the hand weights of FadeMachine (HandCurvesOfFade)

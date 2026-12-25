@@ -5,6 +5,7 @@
 #include "CommonUtil.hpp"
 #include "mm/AirState.hpp" // step-down constants shared with the chooser mapping (static_assert at the MapConfig setup)
 #include "mm/AuthoredRecoil.hpp"
+#include "mm/BodyFigure.hpp"
 #include "mm/BodyScale.hpp"
 #include "mm/MeleeBodyId.hpp"
 #include "mm/MotionRootFrame.hpp"
@@ -3998,6 +3999,10 @@ motionpose::OverlayFrameInputs FrameInputsLocked(const Bundle& b, const motion::
     in.naturalStance = g_naturalStance && !g_meleeMasked; // the game's melee upper body was made for the hips of the clip
     in.bodyScale = bodyscale::Applied();
     in.bodyShape = bodyshaperuntime::Drawn();
+    in.ownFigure = bodyfigure::g_ownShare.load(std::memory_order_relaxed);
+    in.armDistanceDeg = bodyfigure::g_armDegNow.load(std::memory_order_relaxed);
+    in.upperMasked = g_meleeMasked;
+    in.leftAsRight = g_dualMirrorW; // two weapons: DualWieldMirrorStepLocked draws the left arm after the pose
     in.keepStanceOnDraw = g_keepStanceOnDraw; // Pistol1H / Pistol2H / Rifle standing idle (Relaxed / Ready / Aim) keeps the locomotion lower body (both bodies)
     // Pistol1H / Relax / standing idle scope and movement/aim continuity use existing pose weights.
     const float *actorTarget =
@@ -7679,6 +7684,7 @@ bool StepLocked(const motionhost::FeedInput& aRaw, uint32_t aEffGate, float aDt)
             }
             dodge::KeepUpperBody(b.dodgeUpper, reinterpret_cast<const float*>(b.dodgeHeld.data()), reinterpret_cast<float*>(b.dodgeRaw.data()),
                                  live ? target : nullptr, release);
+            in.upperHeld = !(release > 0.0f);
         }
 #endif
         motion::MatchResult mr = r;
@@ -7991,7 +7997,36 @@ bool BlendFromHeldSpan(integ::PoseSnapshot& aSnap, const integ::PoseSnapshot& aH
         for (int k = 0; k < 4; ++k)
             d[3 + k] = q[k] * inv;
     }
+    // what the hands hold goes over with the bones
+    const auto over = [s](float& aNow, float aHeldW) { aNow = aHeldW + (aNow - aHeldW) * s; };
+    over(aSnap.longGunWeight, aHeld.longGunWeight);
+    over(aSnap.pistolWeight, aHeld.pistolWeight);
+    over(aSnap.twoHandWeight, aHeld.twoHandWeight);
+    for (int side = 0; side < 2; ++side)
+        over(aSnap.ledgeHand[side], aHeld.ledgeHand[side]);
     return true;
+}
+
+// PoseSnapshot::longGunWeight .. ledgeHand of the motion pose: the weights of the composed weapon poses, a reload included, and of the hands
+// on an obstacle. The latter fall with the turn of the arms when a montage is left with a hand still on it (TravLimbFadeLocked).
+void HeldHandsLocked(const Bundle& b, integ::PoseSnapshot& aSnap)
+{
+    const clavangle::Composition held = clavangle::Of(b.eval.FadeMachine());
+    aSnap.longGunWeight = held.longGun;
+    aSnap.pistolWeight = held.pistol;
+    aSnap.twoHandWeight = held.twoHand;
+    float contact = g_trav.frame ? 1.0f : 0.0f;
+    if (!g_trav.frame && g_trav.limbFadeT >= 0.0f)
+    {
+        const float u = std::fmin(1.0f, g_trav.limbFadeT / kTravBlendOut);
+        contact = 1.0f - u * u * (3.0f - 2.0f * u);
+    }
+    for (int side = 0; side < 2; ++side)
+        aSnap.ledgeHand[side] = std::clamp(g_travProbe.contactHandW[side], 0.0f, 1.0f) * contact;
+}
+void EmptyHands(integ::PoseSnapshot& aSnap) // a pose of the ragdoll or the get-up holds nothing
+{
+    aSnap.longGunWeight = aSnap.pistolWeight = aSnap.twoHandWeight = aSnap.ledgeHand[0] = aSnap.ledgeHand[1] = 0.0f;
 }
 
 bool BlendFromHeld(integ::PoseSnapshot& aSnap, const integ::PoseSnapshot& aHeld, float aLeft)
@@ -8054,6 +8089,7 @@ void ProbeApplyLocked(const Bundle& b, integ::PoseSnapshot& aSnap)
     aSnap.reloadContactsEligible = false;
     aSnap.reloadAuthoredClip = false;
     aSnap.reloadContactsWeight = 0.0f;
+    EmptyHands(aSnap);
     g_probeHeld = aSnap;
     g_probeHeldValid = true;
     ++g_probeFrames;
@@ -8169,6 +8205,7 @@ void GetUpApplyLocked(const Bundle& b, integ::PoseSnapshot& aSnap)
     aSnap.reloadContactsEligible = false;
     aSnap.reloadAuthoredClip = false;
     aSnap.reloadContactsWeight = 0.0f;
+    EmptyHands(aSnap);
     g_guHeld = aSnap;
     g_guHeldValid = true;
     ++g_guFrames;
@@ -8441,6 +8478,7 @@ bool ApplyLocked(integ::PoseSnapshot& aSnap)
                          !reloadCorrectionTail && !hipFireNativeFallback && aSnap.upperScale >= 1.0f && g_hiLeft <= 0.0f &&
                          g_hoLeft <= 0.0f && !g_release) ? 1u : 0u;
 #endif
+    HeldHandsLocked(b, aSnap);
     aSnap.numBones = n;
     aSnap.firstBone = kFirstBone;
     for (uint32_t i = 0; i < integ::kMaxMMBones; ++i)

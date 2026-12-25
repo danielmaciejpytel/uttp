@@ -294,19 +294,21 @@ int main(int argc, char** argv)
     {
         namespace sh = utpp::bodyshaperuntime;
         namespace bsh = mm::bodyshape;
+        // the natural proportions also turn the clavicles in the pose, so the run without the shape has them on, too
+        mm::bodyfigure::g_own.store(true);
         const Out base = Run(rig, *db, toe, cases[0], body, 10.0f, 0.0f);
         const float height = bs::Applied();
+        const bool sleeps = !sh::Active();
         const bsh::Factors want = bsh::FactorsOf(bsh::kBaseFigure, 1.0f);
         const auto drawn = [&] {
             sh::State s;
             sh::g_state.Read(s);
             return sh::Active() && s.body == body && s.root == bs::Applied() && std::memcmp(&s.factors, &want, sizeof want) == 0;
         };
-        mm::bodyfigure::g_own.store(true);
         sh::g_usable.store(true);
         const Out figure = Run(rig, *db, toe, cases[0], body, 10.0f, 0.0f);
         Check(figure.ok && drawn() && bs::Applied() == height, "base figure: on with every slider at 0, the height factor stays");
-        Check(figure.hash == base.hash && figure.slideCm == base.slideCm, "base figure: the published poses and the planted foot are the ones of before");
+        Check(sleeps && figure.hash == base.hash && figure.slideCm == base.slideCm, "base figure: the published poses and the planted foot are the ones of before");
         const bsh::Sliders game{-bsh::kBaseFigure.width, -bsh::kBaseFigure.depth, -bsh::kBaseFigure.waist, 0.0f};
         sh::SetSliders(game, game);
         const Out as = Run(rig, *db, toe, cases[0], body, 10.0f, 0.0f);
@@ -382,14 +384,17 @@ int main(int argc, char** argv)
         sh::g_usable.store(true);
         const bsh::Sliders narrow{bsh::kSliderRanges.width.min, bsh::kSliderRanges.depth.min, bsh::kSliderRanges.waist.min, 0.0f};
         const float base = gap({}, bsh::FactorsOf(bsh::kBaseFigure, 1.0f)), slim = gap(narrow, bsh::FactorsOf(bsh::Total(narrow, true), 1.0f));
-        const float missed = gap(narrow, {});
+        const bsh::Sliders full{bsh::kSliderRanges.width.max, bsh::kSliderRanges.depth.max, bsh::kSliderRanges.waist.max, 0.0f};
+        const float wide = gap(full, bsh::FactorsOf(bsh::Total(full, true), 1.0f)), missed = std::fmax(std::fabs(gap(full, {})), std::fabs(gap(narrow, {})));
         sh::g_usable.store(false); // the stage sleeps with the narrow shape as its last one
         const float plain = gap(narrow, {});
         char d[160];
-        std::snprintf(d, sizeof d, "game's body %.2f cm, base figure %.2f, narrow end %.2f (against the shoulder before the shape %.2f)", plain, base, slim, missed);
+        std::snprintf(d, sizeof d, "game's body %.2f cm, base figure %.2f, narrow end %.2f, wide end %.2f (against the shoulder before the shape %.2f)", plain, base, slim,
+                      wide, missed);
         std::printf("INFO %s stock on the drawn shoulder: %s\n", bodyName.c_str(), d);
-        const auto held = [](float aGap) { return std::fabs(aGap) <= 100.0f * sg::kStockGapTolerance; };
-        Check(held(plain) && held(base) && held(slim) && !held(missed), "aiming a long gun: the stock is on the drawn shoulder with every shape", d);
+        // the way to the drawn shoulder is a few millimetres only, so the limit is a fifth of the grip's own tolerance
+        const auto held = [](float aGap) { return std::fabs(aGap) <= 20.0f * sg::kStockGapTolerance; };
+        Check(held(plain) && held(base) && held(slim) && held(wide) && missed > 40.0f * sg::kStockGapTolerance, "aiming a long gun: the stock is on the drawn shoulder with every shape", d);
         motiondriver::SetRecoilProfile(0, 0);
         mm::bodyfigure::g_own.store(false);
         sh::SetSliders({}, {});

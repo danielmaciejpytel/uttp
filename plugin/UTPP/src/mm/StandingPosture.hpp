@@ -130,9 +130,10 @@ inline math::Vec3 Lateral(const math::Quat& aQ, const math::Quat& aBind) // the 
 }
 
 // aWeight 0..1: option fade x overlay weight x reload share. aMachine: composed weapon poses (weights of the crossfade). aAirW: weight of a
-// jump or a fall. False = aPose untouched.
+// jump or a fall. aGirdleL, aGirdleR: share of the clavicle amounts on each side, 1 - the share of the pass that sets the angle itself
+// (ClavicleAngle.hpp). False = aPose untouched.
 inline bool Apply(const ov::Skeleton& aSk, const Bones& aB, const gik::Rig& aRig, const ov::OverlayMachine& aMachine, const Amounts* aTable,
-                  float aWeight, float aAirW, ov::Pose& aPose, Result& aOut)
+                  float aWeight, float aAirW, ov::Pose& aPose, Result& aOut, float aGirdleL = 1.0f, float aGirdleR = 1.0f)
 {
     aOut = Result{};
     const float u = std::isfinite(aWeight) ? std::clamp(aWeight, 0.0f, 1.0f) : 0.0f;
@@ -235,8 +236,9 @@ inline bool Apply(const ov::Skeleton& aSk, const Bones& aB, const gik::Rig& aRig
     const math::Vec3 chestFwd = math::QuatRotate(chestFromBind, math::Vec3{0.0f, 1.0f, 0.0f});
     for (int s = 0; s < 2; ++s)
     {
-        const float side = s == 0 ? 1.0f : -1.0f, back = (s == 0 ? m.clavBackL : m.clavBackR) * u;
-        const math::Quat d = math::QuatMul(legik::AxisAngle(chestUp, side * back * kRad), legik::AxisAngle(chestFwd, side * m.clavUp * u * kRad));
+        const float side = s == 0 ? 1.0f : -1.0f, girdle = std::clamp(s == 0 ? aGirdleL : aGirdleR, 0.0f, 1.0f);
+        const float back = (s == 0 ? m.clavBackL : m.clavBackR) * girdle * u, rise = m.clavUp * girdle * u;
+        const math::Quat d = math::QuatMul(legik::AxisAngle(chestUp, side * back * kRad), legik::AxisAngle(chestFwd, side * rise * kRad));
         n[aB.clav[s]] = turned(d, turned(chestTurn, q0[aB.clav[s]]));
         setMesh(aB.clav[s], n[aB.clav[s]], n[aB.spine[3]]);
         const float swing = (s == 0 ? m.armBackL : m.armBackR) * st;
