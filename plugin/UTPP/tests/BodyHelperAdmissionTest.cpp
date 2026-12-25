@@ -15,9 +15,10 @@ int main()
 {
     int checks=0,failures=0;
     auto check=[&](bool ok,const char* label){++checks;if(!ok){++failures;std::printf("FAIL %s\n",label);}};
-    static_assert(a::kApproved.size()==2,"one approved bundle per body");
+    static_assert(a::kApproved.size()==3,"one approved bundle per body and one more for the woman's mesh bone lengths");
     const auto& man=a::kApproved[0];
     const auto& woman=a::kApproved[1];
+    const auto& mesh=a::kApproved[2];
     const std::string manProgram(man.programSha256),manBinding(man.bindingSha256);
     const std::string womanBundleProgram(woman.programSha256),womanBundleBinding(woman.bindingSha256);
     // first (woman-rig, NPC-derived) candidate bundle: hashes of its exact program.ir / binding.dat files
@@ -36,6 +37,14 @@ int main()
         const auto probe=a::Admit(a::Mode::Probe,manProgram,manBinding,man.owned,man.children);
         check(probe.decision==a::Decision::LoadProbe&&probe.approved,"PROBE of the approved bundle loads and is marked approved");
         check(a::Admit(a::Mode::Off,"","",0,0).decision==a::Decision::LoadOff,"OFF needs no bundle");
+        // the woman's bundle for the bone lengths of her mesh: same body, same bones, its own variant
+        const auto m=a::Admit(a::Mode::Apply,mesh.programSha256,mesh.bindingSha256,mesh.owned,mesh.children);
+        check(m.decision==a::Decision::LoadApply&&m.approved&&m.body==a::kBodyWoman&&m.variant==a::Variant::MeshLengths,"mesh-length woman bundle is admitted for APPLY under its own variant");
+        check(v.variant==a::Variant::RigLengths&&w.variant==a::Variant::RigLengths,"the man and the woman bundle are the rig-length variant");
+        check(mesh.owned==woman.owned&&mesh.children==woman.children&&mesh.baseMinBones==woman.baseMinBones&&mesh.closureBones==woman.closureBones&&
+              mesh.closureFingerprint==woman.closureFingerprint,"both woman bundles write the same number of helpers on the same rig layout");
+        check(a::Admit(a::Mode::Apply,mesh.programSha256,woman.bindingSha256,76,0).decision==a::Decision::RefuseApply&&
+              a::Admit(a::Mode::Apply,woman.programSha256,mesh.bindingSha256,76,0).decision==a::Decision::RefuseApply,"program and binding of different variants: APPLY refused");
     }
     // --- negative controls: the old NPC bundle and any modified bundle never write
     {
@@ -60,9 +69,14 @@ int main()
         check(wm.body==a::kBodyMan&&!a::BodyMatches(wm.approved,wm.body,a::kBodyWoman),"man bundle is never accepted for the woman body");
         const auto ww=a::Admit(a::Mode::Apply,womanBundleProgram,womanBundleBinding,76,0);
         check(ww.body==a::kBodyWoman&&!a::BodyMatches(ww.approved,ww.body,a::kBodyMan),"woman bundle is never accepted for the man body");
-        // the compiled-in table has exactly one entry per body
-        int men=0,women=0;for(const auto& e:a::kApproved){if(e.body==a::kBodyMan)++men;if(e.body==a::kBodyWoman)++women;}
-        check(men==1&&women==1,"the compiled-in table has exactly one man and one woman entry");
+        // the compiled-in table has exactly one entry per body and variant
+        int men=0,women=0,womenMesh=0,other=0;
+        for(const auto& e:a::kApproved)
+        {
+            const bool rig=e.variant==a::Variant::RigLengths;
+            if(e.body==a::kBodyMan&&rig)++men;else if(e.body==a::kBodyWoman&&rig)++women;else if(e.body==a::kBodyWoman)++womenMesh;else ++other;
+        }
+        check(men==1&&women==1&&womenMesh==1&&other==0,"the compiled-in table has exactly one man, one woman and one mesh-length woman entry");
     }
     // --- rig signature: an approved bundle is valid for a rig that has the base and the bundle's bones in the approved layout
     {

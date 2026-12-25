@@ -12,7 +12,7 @@ What it does
     first any file of the pinned size under the project's Data folder, then the same package path in the game folder (a game
     that already has this layout), then the game's red4ext\\plugins\\UTPP and archive\\pc\\mod folders (only read), whose
     SHA-256 equals the pin. A file whose hash is not the pinned one is never used;
-  * skin helper data (skin_helpers\\mode.txt + man/woman program.ir and binding.dat) is copied from Build\\test-data\\body_helper_<body>
+  * skin helper data (skin_helpers\\mode.txt + man/woman/woman_mesh program.ir and binding.dat) is copied from Build\\test-data\\body_helper_<bundle>
     (--skin-data-root); its hashes are not pinned here: the audit compares them with the table kApproved parsed from
     <code-tree>\\plugin\\UTPP\\src\\mm\\BodyHelperAdmission.hpp and checks that the shipped DLL contains those hash strings;
   * code files (.lua, .reds, .xl) come from --code-tree (plugin\\UTPP\\...), the DLL from --dll; their hashes are
@@ -111,17 +111,19 @@ SCRIPTS_MARKER = b"UTPP scripts: red4ext"   # log text of the DLL code that adds
 P_INPUT = "r6/input/"
 P_CET = "bin/x64/plugins/cyber_engine_tweaks/mods/"
 P_ARC = "archive/pc/mod/"
-# Skin helper data: the DLL recomputes the helper bones of the player body from these files (one bundle per body). The bytes of each
+# Skin helper data: the DLL recomputes the helper bones of the player body from these files (one bundle per body, and one more
+# for the woman's own bone lengths: woman_mesh). The bytes of each
 # bundle file are NOT pinned here: the approved SHA-256 values are compiled into the DLL from BodyHelperAdmission.hpp (table kApproved)
 # and the audit (check_skin_helpers) compares the shipped files with the table parsed from the code tree at packaging time.
 P_SKIN = P_DLL + "skin_helpers/"
 SKIN_MODE_REL = P_SKIN + "mode.txt"
 SKIN_MODE_BYTES = b"APPLY\n"
-SKIN_BODIES = ("man", "woman")
+SKIN_BUNDLES = ("man", "woman", "woman_mesh")
+SKIN_VARIANT_SUFFIX = {"RigLengths": "", "MeshLengths": "_mesh"}   # Variant of a kApproved entry -> suffix of its bundle folder
 SKIN_BUNDLE_FILES = ("program.ir", "binding.dat")
 SKIN_HEADER_SUB = "src/mm/BodyHelperAdmission.hpp"   # under <code-tree>\plugin\UTPP
-SKIN_SOURCE_DIR = {b: "body_helper_" + b for b in SKIN_BODIES}   # under <skin data root> (default <project>\Build\test-data)
-SKIN_RELS = [SKIN_MODE_REL] + [P_SKIN + b + "/" + f for b in SKIN_BODIES for f in SKIN_BUNDLE_FILES]
+SKIN_SOURCE_DIR = {b: "body_helper_" + b for b in SKIN_BUNDLES}   # under <skin data root> (default <project>\Build\test-data)
+SKIN_RELS = [SKIN_MODE_REL] + [P_SKIN + b + "/" + f for b in SKIN_BUNDLES for f in SKIN_BUNDLE_FILES]
 OLD_SKIN_FOLDER = "helper_candidate"   # test-install name of the folder; refused everywhere in the package
 
 # ---------------------------------------------------------------------------------------------- ship list: data
@@ -606,7 +608,7 @@ animation data is in red4ext\\plugins\\UTPP\\data (utpp_getup_man.utpptrav, utpp
 Animation data. The motion-matching databases, overlays, traversal and lean tables shipped with UTPP are original work. They are based on licensed GASPALS 1.2 content by Polygon Hive, then heavily modified, extended, tuned and blended with the game's own animations for Cyberpunk 2077. The GASPALS content was used under a purchased license.
 Some animation, recoil and skin helper data is derived from Cyberpunk 2077 content (CD PROJEKT RED) and only works with a copy of the game.
 Skin helper data: red4ext\\plugins\\UTPP\\skin_helpers holds the data with which the plugin recomputes the muscle and shoulder helper bones
-of the player body (one set per body, produced by the mod's tools from the game's own deformation data). The plugin uses a set only when it
+of the player body (one set per body and one for the woman's own bone lengths, produced by the mod's tools from the game's own deformation data). The plugin uses a set only when it
 is exactly the one built into UTPP.dll. mode.txt in that folder contains APPLY; write OFF into it to switch the recomputation off.
 Licence: see LICENSE.txt. Third-party code and notices: see THIRD_PARTY_NOTICES.txt.
 Not affiliated with or endorsed by CD PROJEKT RED, Epic Games, Polygon Hive{nvidia_unaffiliated}.
@@ -920,12 +922,12 @@ def build_plan(args, errors):
                                          note="game folder (read only), modified copy of the game's player_melee.animgraph "
                                               "(needed by the shipped melee pack)"))
     skin_root = Path(getattr(args, "skin_data_root", None) or ROOT / "Build" / "test-data")
-    for body in SKIN_BODIES:
+    for bundle in SKIN_BUNDLES:
         for name in SKIN_BUNDLE_FILES:
-            p = skin_root / SKIN_SOURCE_DIR[body] / name
+            p = skin_root / SKIN_SOURCE_DIR[bundle] / name
             need(p, "skin helper data file")
-            entries.append(Entry(P_SKIN + body + "/" + name, "skin", src=p,
-                                 note="copy of %s\\%s\\%s (approved hash = BodyHelperAdmission.hpp)" % (skin_root.name, SKIN_SOURCE_DIR[body], name)))
+            entries.append(Entry(P_SKIN + bundle + "/" + name, "skin", src=p,
+                                 note="copy of %s\\%s\\%s (approved hash = BodyHelperAdmission.hpp)" % (skin_root.name, SKIN_SOURCE_DIR[bundle], name)))
     mode = Entry(SKIN_MODE_REL, "gen", note="generated: APPLY + LF")
     mode.data = SKIN_MODE_BYTES
     entries.append(mode)
@@ -1477,26 +1479,29 @@ HEX64 = r"[0-9a-f]{64}"
 
 
 def parse_approved_table(text):
-    """Parse the table kApproved of BodyHelperAdmission.hpp -> ({body: (programSha256, bindingSha256)}, error or None).
-    Exactly one entry per body (man, woman); anything else (missing block, malformed entry, duplicate or missing body) is an error."""
+    """Parse the table kApproved of BodyHelperAdmission.hpp -> ({bundle: (programSha256, bindingSha256)}, error or None).
+    Exactly one entry per bundle (man, woman, woman_mesh = body + bone length variant, RigLengths when the entry names none); anything
+    else (missing block, malformed entry, duplicate or missing bundle) is an error."""
     m = re.search(r"\bkApproved\s*\{\{(.*?)\}\}\s*;", text, re.S)
     if not m:
         return {}, "table kApproved not found"
     block = re.sub(r"//[^\n]*", "", m.group(1))
-    found = re.findall(r'\{\s*kBody(\w+)\s*,\s*"(%s)"\s*,\s*"(%s)"' % (HEX64, HEX64), block)
+    found = re.findall(r'\{\s*kBody(\w+)\s*,\s*"(%s)"\s*,\s*"(%s)"([^{}]*)\}' % (HEX64, HEX64), block)
     if len(found) != len(re.findall(r"\bkBody\w+", block)):
         return {}, "an entry of kApproved is not {kBody<Name>, \"<64 hex>\", \"<64 hex>\", ...}"
     table = {}
-    for name, prog, bind in found:
-        body = name.lower()
-        if body not in SKIN_BODIES:
-            return {}, "kApproved has an entry for an unknown body kBody%s" % name
-        if body in table:
-            return {}, "kApproved has more than one entry for body %s" % body
-        table[body] = (prog, bind)
-    missing = [b for b in SKIN_BODIES if b not in table]
+    for name, prog, bind, rest in found:
+        variant = re.search(r"\bVariant::(\w+)", rest)
+        variant = variant.group(1) if variant else "RigLengths"
+        bundle = name.lower() + SKIN_VARIANT_SUFFIX.get(variant, "?")
+        if bundle not in SKIN_BUNDLES:
+            return {}, "kApproved has an entry for an unknown bundle (kBody%s, %s)" % (name, variant)
+        if bundle in table:
+            return {}, "kApproved has more than one entry for bundle %s" % bundle
+        table[bundle] = (prog, bind)
+    missing = [b for b in SKIN_BUNDLES if b not in table]
     if missing:
-        return {}, "kApproved has no entry for body %s" % ", ".join(missing)
+        return {}, "kApproved has no entry for bundle %s" % ", ".join(missing)
     return table, None
 
 
@@ -1512,34 +1517,34 @@ def load_approved_table(code_tree):
 def check_skin_helpers(shipped, mode_bytes, table, table_err, dll_bytes, F):
     """Audit of the skin helper data of the package. shipped: {rel: sha256} of every file of the package; mode_bytes: content of
     skin_helpers/mode.txt (None when absent); table/table_err: parse_approved_table of the code tree header; dll_bytes: the DLL to ship.
-    (a) exactly the five files under skin_helpers; (b) mode.txt is exactly APPLY + LF; (c) the SHA-256 of each bundle file equals the
-    entry of its body in the table; (d) the DLL contains the four approved hash strings (a DLL older than the header lacks them)."""
+    (a) exactly the seven files under skin_helpers; (b) mode.txt is exactly APPLY + LF; (c) the SHA-256 of each bundle file equals the
+    entry of its bundle in the table; (d) the DLL contains the six approved hash strings (a DLL older than the header lacks them)."""
     under = {r for r in shipped if r.lower().startswith(P_SKIN.lower())}
     want = set(SKIN_RELS)
     for r in sorted(want - under):
         F.add("FAIL", "skin-helpers-set", r, "required skin helper file is missing from the package")
     for r in sorted(under - want):
-        F.add("FAIL", "skin-helpers-set", r, "unexpected file under skin_helpers (only mode.txt and man/woman program.ir + binding.dat ship)")
+        F.add("FAIL", "skin-helpers-set", r, "unexpected file under skin_helpers (only mode.txt and man/woman/woman_mesh program.ir + binding.dat ship)")
     if mode_bytes is not None and mode_bytes != SKIN_MODE_BYTES:
         F.add("FAIL", "skin-helpers-mode", SKIN_MODE_REL, "mode.txt must be exactly %r, found %r" % (SKIN_MODE_BYTES, mode_bytes[:20]))
     if table_err:
         F.add("FAIL", "skin-helpers-hash", SKIN_HEADER_SUB, "cannot read the approved hashes: %s" % table_err)
         return
-    for body in SKIN_BODIES:
-        for name, approved in zip(SKIN_BUNDLE_FILES, table[body]):
-            rel = P_SKIN + body + "/" + name
+    for bundle in SKIN_BUNDLES:
+        for name, approved in zip(SKIN_BUNDLE_FILES, table[bundle]):
+            rel = P_SKIN + bundle + "/" + name
             have = shipped.get(rel)
             if have is not None and have != approved:
                 F.add("FAIL", "skin-helpers-hash", rel, "SHA-256 %s differs from the approved %s entry of BodyHelperAdmission.hpp (%s)"
-                      % (have, body, approved))
+                      % (have, bundle, approved))
     if dll_bytes is None:
         F.add("FAIL", "skin-helpers-dll", DLL_REL, "no DLL to check the approved hash strings against")
         return
-    for body in SKIN_BODIES:
-        for name, approved in zip(SKIN_BUNDLE_FILES, table[body]):
+    for bundle in SKIN_BUNDLES:
+        for name, approved in zip(SKIN_BUNDLE_FILES, table[bundle]):
             if approved.encode("ascii") not in dll_bytes:
                 F.add("FAIL", "skin-helpers-dll", DLL_REL, "the DLL does not contain the approved %s %s hash %s (DLL older than the "
-                      "header or the bundles: rebuild it)" % (body, name, approved))
+                      "header or the bundles: rebuild it)" % (bundle, name, approved))
 
 
 # ---------------------------------------------------------------------------------------------- manifest guard
@@ -1814,8 +1819,8 @@ def main():
             d["pinnedSha256"] = e.expect_sha
         if e.kind == "skin":  # the hash is not pinned in this tool: it is the DLL's approved entry (checked above)
             d["sourceSha256"] = e.src_sha
-            body, fname = e.rel.split("/")[-2:]
-            d["approvedSha256"] = None if approved_err else approved[body][SKIN_BUNDLE_FILES.index(fname)]
+            bundle, fname = e.rel.split("/")[-2:]
+            d["approvedSha256"] = None if approved_err else approved[bundle][SKIN_BUNDLE_FILES.index(fname)]
             d["approvedIn"] = SKIN_HEADER_SUB
         files.append(d)
     manifest = {

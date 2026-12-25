@@ -207,11 +207,13 @@ inline Result Prepare(const d::Program& program,
 
 // Hot, allocation-free candidate construction. Inputs are merged LOCAL 48-byte
 // records and explicit availability. Output is an offline proposal only.
-inline Result Build(const Plan& plan,std::span<const float> actualRecords,
+// `program` is the program the plan was prepared with or one of the same wiring (mm/BodyHelperBlend.hpp MakePlan): the plan holds only
+// node indices, so programs that differ in their constants share it.
+inline Result Build(const Plan& plan,const d::Program& program,std::span<const float> actualRecords,
     std::span<const uint8_t> available,Scratch& scratch,h::Patch& out)
 {
     using namespace d::detail;
-    if(!plan.valid||!plan.program||!plan.mergedCount||
+    if(!plan.valid||!plan.program||program.nodeCount!=plan.program->nodeCount||!plan.mergedCount||
        actualRecords.size()<size_t(plan.mergedCount)*h::kRecordFloats||
        available.size()!=plan.mergedCount)return {Error::Bounds};
     scratch.actualReady.fill(false);scratch.virtualReady.fill(false);
@@ -235,7 +237,6 @@ inline Result Build(const Plan& plan,std::span<const float> actualRecords,
     // values are virtual MODEL transforms composed from named actual LOCALs;
     // Reference nodes use program refLocal; raw actual Core transforms are
     // never copied directly into evaluator inputs.
-    const d::Program& program=*plan.program;
     for(uint32_t i=0;i<program.nodeCount;++i)
     {
         const d::Node& node=program.nodes[i];
@@ -276,5 +277,12 @@ inline Result Build(const Plan& plan,std::span<const float> actualRecords,
                                           {scratch.actualReady.data(),plan.mergedCount},{scratch.targets.data(),plan.outputCount},scratch.helper,out);
     if(!patchResult)return {Error::HelperPatch,uint32_t(patchResult.bone<0?0:patchResult.bone)};
     return {};
+}
+// The same with the program the plan was prepared with.
+inline Result Build(const Plan& plan,std::span<const float> actualRecords,
+    std::span<const uint8_t> available,Scratch& scratch,h::Patch& out)
+{
+    if(!plan.program)return {Error::Bounds};
+    return Build(plan,*plan.program,actualRecords,available,scratch,out);
 }
 } // namespace utpp::mm::bodyhelpercandidate

@@ -606,6 +606,83 @@ void TestSourceAndBody()
     rt::OnDisarmed();
     rt::SetEnabled(false);
 }
+
+// Bone lengths changed on purpose (rt::SetReferenceScale): the spine of the mesh is not a stretch, a real stretch still is.
+void TestReferenceScale()
+{
+    namespace rt = rl::rt;
+    constexpr int64_t kTps = 10000000;
+    int64_t now = 4000 * kTps;
+    int dummyRig = 0;
+    void* rig = &dummyRig;
+    float mesh[rl::kBones]; // share of the rig length: Spine shorter, Spine1 .. Spine3 longer, forearms and hands shorter
+    for (float& v : mesh) v = 1.0f;
+    mesh[0] = 0.0707f / 0.0860f; mesh[1] = 0.0788f / 0.0595f; mesh[2] = 0.0868f / 0.0781f; mesh[3] = 0.1210f / 0.1029f;
+    mesh[14] = mesh[15] = 0.2707f / 0.2904f; mesh[16] = mesh[17] = 0.2568f / 0.2753f;
+    auto call = [&](std::vector<uint8_t>& aB, bool aFull, int32_t aBody = kLiveBody) {
+        now += kTps / 60;
+        return rt::FkPass(aB.data(), kCount, rig, now, kTps, true, aFull, aFull, 0, aBody);
+    };
+    auto learn = [&](const float* aPose) {
+        for (uint32_t i = 0; i < rl::kLearnMinSamples + 20; ++i) { std::vector<uint8_t> b = Pose(aPose); call(b, true); }
+    };
+    auto refError = [&] {
+        float e = 0.0f;
+        for (int k = 0; k < rl::kBones; ++k) e = std::fmax(e, std::fabs(rt::g_state.learn.bone[k].ref - kRef[k]));
+        return e;
+    };
+    rt::ClearReferenceScale();
+    rt::SetEnabled(true);
+    rt::OnArmed(rig, RigHashes());
+    learn(nullptr);
+    Check(rt::g_learned.load() && refError() < 1e-5f, "scale: setup, V's own lengths learned", refError());
+    // without the scale the guard takes the longer Spine1 and Spine3 for a stretch (the reason for the scale)
+    {
+        std::vector<uint8_t> b = Pose(mesh);
+        Check(call(b, true) && Len(b, Slot(1)) < 0.0700f, "scale: without it the longer Spine1 is cut", Len(b, Slot(1)));
+    }
+    Check(rt::SetReferenceScale(mesh, kLiveBody), "scale: accepted");
+    {
+        std::vector<uint8_t> b = Pose(mesh), copy = b;
+        Check(!call(b, true) && b == copy, "scale: the lengths it names are left bit for bit");
+        // the game's vault release on top of it is limited against the lengths in force
+        float stretched[rl::kBones];
+        for (int k = 0; k < rl::kBones; ++k) stretched[k] = mesh[k] * (k == 1 ? 1.8f : 1.0f);
+        b = Pose(stretched);
+        const float want = kRef[1] * mesh[1] * rl::LimitRatio(1.8f);
+        Check(call(b, false) && std::fabs(Len(b, Slot(1)) - want) < 1e-5f, "scale: a stretch is limited against the changed length", Len(b, Slot(1)));
+    }
+    // it belongs to one body and one arm; another live body learns without it
+    {
+        Check(rt::SetReferenceScale(mesh, 1), "scale: set for the other body");
+        std::vector<uint8_t> b = Pose(mesh);
+        Check(call(b, true), "scale: a scale for the other body is ignored (cut as without it)");
+    }
+    rt::SetReferenceScale(mesh, kLiveBody);
+    rt::OnArmed(rig, RigHashes());
+    learn(nullptr);
+    Check(rt::g_learned.load() && refError() < 1e-5f, "scale: an arm ends it (learned as measured)", refError());
+    // learning while the lengths are changed ends at V's own lengths, so ClearReferenceScale needs no new learning
+    rt::OnArmed(rig, RigHashes());
+    rt::SetReferenceScale(mesh, kLiveBody);
+    learn(mesh);
+    Check(rt::g_learned.load() && refError() < 1e-5f, "scale: learning under it gives V's own lengths", refError());
+    rt::ClearReferenceScale();
+    {
+        std::vector<uint8_t> b = Pose(), copy = b;
+        Check(!call(b, true) && b == copy, "scale: cleared, V's own lengths bit for bit");
+    }
+    // a value that is no length refuses the whole scale and leaves none in force
+    rt::SetReferenceScale(mesh, kLiveBody);
+    float bad[rl::kBones];
+    for (int k = 0; k < rl::kBones; ++k) bad[k] = mesh[k];
+    bad[7] = 0.0f;
+    Check(!rt::SetReferenceScale(bad, kLiveBody) && !rt::g_scaled.load(), "scale: a zero is refused");
+    bad[7] = std::nanf("");
+    Check(!rt::SetReferenceScale(bad, kLiveBody) && !rt::g_scaled.load(), "scale: a value that is not a number is refused");
+    rt::OnDisarmed();
+    rt::SetEnabled(false);
+}
 } // namespace
 
 int main()
@@ -616,6 +693,7 @@ int main()
     TestApply();
     TestRuntime();
     TestSourceAndBody();
+    TestReferenceScale();
     if (g_fail)
     {
         std::printf("RigLengthGuardTest: %d FAIL\n", g_fail);

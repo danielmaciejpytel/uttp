@@ -15,6 +15,7 @@
 #include "mm/BodyDeformerProgramFile.hpp"
 #include "mm/BodyHelperBindingFile.hpp"
 #include "mm/BodyHelperAdmission.hpp"
+#include "mm/BodyHelperBlend.hpp"
 #include "mm/BodyHelperCarry.hpp"
 #include "mm/BodyHelperCommit.hpp"
 #include "mm/BodyDeformerTrace.hpp"
@@ -38,6 +39,19 @@ namespace
 {
 constexpr size_t kMaxBundleFile=2u*1024u*1024u;
 enum class Mode:uint32_t { Off,Probe,Apply };
+struct Bundle;
+// The mesh-length bundle of a body, attached to its rig-length bundle, and the one program with constants in between. Made once at Load and
+// shared by every arm. The program is about 750 KB, so it lives here and not per thread; whoever holds `busy` may change and read it.
+struct LengthPair
+{
+    std::shared_ptr<const Bundle> mesh;
+    mm::helperblend::Plan plan;
+    mm::helperblend::Lengths lengths;
+    std::array<uint32_t,mm::helperblend::kWeightBones> nodes{}; // program node of each weight bone
+    std::unique_ptr<mm::deformoffline::Program> mixed;
+    float mixedShare=-1.0f;                                     // share `mixed` was made for (-1 = none)
+    std::atomic_flag busy=ATOMIC_FLAG_INIT;
+};
 struct Bundle
 {
     std::unique_ptr<mm::deformoffline::Program> program;
@@ -48,15 +62,18 @@ struct Bundle
     int32_t body=mm::helperadmission::kBodyNone;
     mm::helperadmission::Verdict verdict;  // also carries the rig requirement (minimum bones + closure signature) of the approval
     std::vector<uint64_t> bones;       // every bone the plan reads or writes by name (binding CORE, OWNED, CHILD, ANCHOR): the rig signature roots
-    const char* label="";              // folder the bundle was loaded from ("man" / "woman")
+    const char* label="";              // folder the bundle was loaded from ("man" / "woman" / "woman_mesh")
+    std::shared_ptr<LengthPair> lengths; // rig-length bundle only: its mesh-length partner (null = none)
 };
-// One bundle per body (skin_helpers\man, skin_helpers\woman), each admitted on its own.
+// One rig-length bundle per body (skin_helpers\man, skin_helpers\woman), each admitted on its own. A mesh-length bundle is no slot.
 constexpr size_t kMaxBundles=2;
 struct Slot
 {
     std::shared_ptr<const Bundle> bundle;
     mm::bodyhelpercandidate::Plan plan;
     const mm::helperadmission::Layout* layout=nullptr; // rig layout in force (null = the approved base layout)
+    std::array<int32_t,mm::helperblend::kWeightBones> lengthBones{}; // merged-rig index of each weight bone
+    bool lengthsReady=false;                           // bundle->lengths may be used on this rig
 };
 struct Active
 {
@@ -96,6 +113,13 @@ void Tally(uint32_t record,Outcome outcome) noexcept
     for(uint32_t w=0;writers;++w,writers>>=1)
         if(writers&1u)g_cov[w][size_t(outcome)].fetch_add(1,std::memory_order_relaxed);
 }
+// The previous player FK call for a published pose committed the helpers: its slot and time (QueryMeshLengths). Cleared by every other outcome.
+std::atomic<const Slot*> g_committedSlot{nullptr};
+std::atomic<int64_t> g_committedAt{0};
+void NoteCommitted(const Slot* slot,int64_t now) noexcept
+{
+    g_committedAt.store(now,std::memory_order_relaxed);g_committedSlot.store(slot,std::memory_order_release);
+}
 thread_local mm::bodyhelpercandidate::Scratch g_scratch;
 thread_local mm::helperpatch::Patch g_patch;
 
@@ -127,6 +151,35 @@ void CarryNoteGraphShown(const Active* active,const Slot* slot,uint32_t count,in
     g_carry.active=active;g_carry.slot=slot;g_carry.count=count;g_carry.updated=now;g_carry.lastWritten=0;
     g_carry.valid=true;g_carry.offsetIdentity=true;g_carry.carriedIdentity=true;
 }
+
+// Share of the mesh lengths in the records of this call (0 without a mesh-length bundle).
+float MeshShare(const Slot& slot,std::span<const float> records) noexcept
+{
+    return slot.lengthsReady?mm::helperblend::WeightFromRecords(slot.bundle->lengths->lengths,slot.lengthBones,records,mm::helperpatch::kRecordFloats):0.0f;
+}
+// The helper program for one call. At share 0 and 1 the loaded programs themselves; in between the pair's mixed program, made again only
+// when the share changed and held until this object is gone (Build reads it). When another call holds it, the nearer loaded program is used.
+struct ProgramChoice
+{
+    const mm::deformoffline::Program* program;
+    LengthPair* held=nullptr;
+    ProgramChoice(const Slot& slot,float share) noexcept:program(slot.bundle->program.get())
+    {
+        if(!(share>0.0f))return;
+        LengthPair& pair=*slot.bundle->lengths;
+        const auto& mesh=*pair.mesh->program;
+        if(share<1.0f&&!pair.busy.test_and_set(std::memory_order_acquire))
+        {
+            held=&pair;
+            if(pair.mixedShare!=share)
+                pair.mixedShare=mm::helperblend::Blend(pair.plan,*slot.bundle->program,mesh,share,*pair.mixed)?share:-1.0f;
+            if(pair.mixedShare==share){program=pair.mixed.get();return;}
+        }
+        if(share>=0.5f)program=&mesh;
+    }
+    ~ProgramChoice(){if(held)held->busy.clear(std::memory_order_release);}
+    ProgramChoice(const ProgramChoice&)=delete;ProgramChoice& operator=(const ProgramChoice&)=delete;
+};
 
 bool ReadBounded(const std::filesystem::path& path,std::vector<uint8_t>& bytes)
 {
@@ -174,14 +227,15 @@ bool ApplyEnabled() noexcept
 
 namespace
 {
-struct BodyFolder { const wchar_t* dir; const char* label; int32_t body; };
+struct BodyFolder { const wchar_t* dir; const char* label; int32_t body; mm::helperadmission::Variant variant=mm::helperadmission::Variant::RigLengths; };
 constexpr std::array<BodyFolder,kMaxBundles> kBodyFolders{{
     {L"man","man",mm::helperadmission::kBodyMan},{L"woman","woman",mm::helperadmission::kBodyWoman}}};
+constexpr BodyFolder kMeshFolder{L"woman_mesh","woman_mesh",mm::helperadmission::kBodyWoman,mm::helperadmission::Variant::MeshLengths};
 
 // One bundle folder. Returns null with `why` set when the folder has no usable bundle for this mode. The folder decides nothing by
 // itself: APPLY needs the exact approved bytes (mm/BodyHelperAdmission.hpp: SHA-256 of both files + declared counts), the
 // structural/hash checks below prove identity, not anatomical validity, and an approved bundle must sit in the folder of its body.
-std::shared_ptr<const Bundle> LoadBundleFolder(const std::filesystem::path& folder,Mode mode,const BodyFolder& which,std::string& why)
+std::shared_ptr<Bundle> LoadBundleFolder(const std::filesystem::path& folder,Mode mode,const BodyFolder& which,std::string& why)
 {
     std::vector<uint8_t> programBytes,bindingBytes;
     std::error_code ec;
@@ -206,12 +260,45 @@ std::shared_ptr<const Bundle> LoadBundleFolder(const std::filesystem::path& fold
     { why="APPLY blocked: bundle is not an approved helper bundle for runtime writes; use OFF or PROBE";return nullptr; }
     if(verdict.approved&&verdict.body!=which.body)
     { why="bundle is approved for the other body, wrong folder";return nullptr; }
+    if(verdict.approved&&verdict.variant!=which.variant)
+    { why="bundle is approved for other bone lengths, wrong folder";return nullptr; }
+    if(!verdict.approved&&which.variant!=mm::helperadmission::Variant::RigLengths)
+    { why="bundle for the mesh bone lengths is not approved";return nullptr; }
     next->approved=verdict.approved;next->body=verdict.body;next->verdict=verdict;
     const auto& b=next->binding;
     next->bones=b.physicalCore;
     for(const auto* group:{&b.programCore,&b.owned,&b.children})next->bones.insert(next->bones.end(),group->begin(),group->end());
     next->bones.push_back(b.anchor);
     return next;
+}
+
+bool SameBinding(const mm::helperbinding::Data& a,const mm::helperbinding::Data& b)
+{
+    return a.anchor==b.anchor&&a.anchorNode==b.anchorNode&&a.physicalCore==b.physicalCore&&a.owned==b.owned&&a.children==b.children&&
+        a.programCore==b.programCore&&
+        std::equal(a.locals.begin(),a.locals.end(),b.locals.begin(),b.locals.end(),[](const auto& x,const auto& y)
+            {return x.nameHash==y.nameHash&&x.replaceTranslation==y.replaceTranslation&&x.translation.x==y.translation.x&&
+                    x.translation.y==y.translation.y&&x.translation.z==y.translation.z;})&&
+        std::equal(a.outputs.begin(),a.outputs.end(),b.outputs.begin(),b.outputs.end(),[](const auto& x,const auto& y)
+            {return x.nameHash==y.nameHash&&x.programIndex==y.programIndex;});
+}
+
+// Joins the mesh-length bundle to the rig-length bundle of the same body. One plan serves both programs, so they must read and write the
+// same bones through the same nodes. Null with `why` set when they do not.
+std::shared_ptr<LengthPair> MakePair(const Bundle& rig,std::shared_ptr<const Bundle> mesh,std::string& why)
+{
+    if(!rig.approved||rig.body!=mesh->body){why="the rig-length bundle is not the approved one of this body";return nullptr;}
+    if(rig.programNames!=mesh->programNames||!SameBinding(rig.binding,mesh->binding))
+    { why="bones differ from the rig-length bundle";return nullptr; }
+    auto pair=std::make_shared<LengthPair>();
+    pair->plan=mm::helperblend::MakePlan(*rig.program,*mesh->program);
+    if(!pair->plan.valid){why="wiring differs from the rig-length bundle";return nullptr;}
+    pair->lengths=mm::helperblend::ReadLengths(*rig.program,*mesh->program,{rig.programNames.data(),rig.program->nodeCount},
+        [](std::string_view name){return mm::integ::CNameHash(name);},pair->nodes);
+    if(!pair->lengths.valid){why="forearm and hand lengths do not tell the two bundles apart";return nullptr;}
+    pair->mixed=std::make_unique<mm::deformoffline::Program>(*rig.program);
+    pair->mesh=std::move(mesh);
+    return pair;
 }
 } // namespace
 
@@ -237,11 +324,18 @@ bool Load(const std::wstring& directoryDll)
         // skin_helpers/man and skin_helpers/woman are admitted independently: a missing, broken or unapproved bundle
         // of one body never disables the other. mode.txt only selects the mode and can never promote an unapproved bundle.
         std::vector<std::shared_ptr<const Bundle>> loaded;
-        std::string loadedText,skippedText;
+        std::string loadedText,skippedText,meshText;
         for(const auto& which:kBodyFolders)
         {
             std::string why;
             auto bundle=LoadBundleFolder(root/which.dir,mode,which,why);
+            if(bundle&&which.body==kMeshFolder.body)
+            {
+                std::string meshWhy;
+                if(auto mesh=LoadBundleFolder(root/kMeshFolder.dir,mode,kMeshFolder,meshWhy))
+                    bundle->lengths=MakePair(*bundle,std::move(mesh),meshWhy);
+                meshText=std::string("; mesh bone lengths of ")+which.label+(bundle->lengths?": loaded":": not available - "+meshWhy);
+            }
             if(bundle)
             {
                 loadedText+=std::string(loadedText.empty()?"":", ")+which.label+(bundle->approved?" (body "+std::to_string(bundle->body)+")":" (not approved)");
@@ -253,7 +347,7 @@ bool Load(const std::wstring& directoryDll)
         g_bundles=std::move(loaded);g_mode.store(mode,std::memory_order_release);
         g_loaded.store(true,std::memory_order_release);
         g_status=(mode==Mode::Apply?"APPLY approved helper bundles loaded: "+loadedText:"PROBE bundles loaded: "+loadedText+"; writes disabled")+
-                 (skippedText.empty()?"":"; skipped - "+skippedText);
+                 (skippedText.empty()?"":"; skipped - "+skippedText)+meshText;
         return true;
     }
     catch(...)
@@ -350,6 +444,16 @@ bool PrepareArm(uint64_t rig,std::span<const int16_t> parents,
             for(uint32_t k=0;k<slot.plan.helperPlan.outputCount;++k)
                 if(!Contains(requiredHelpers,names[slot.plan.helperPlan.outputs[k]]))catalogOk=false;
             if(!catalogOk){skip("skin helper output is absent from mapping-cycle required helper catalog");continue;}
+            if(bundle->lengths)
+            {
+                slot.lengthsReady=true;
+                for(uint32_t k=0;k<mm::helperblend::kWeightBones;++k)
+                {
+                    const auto at=std::find(names.begin(),names.end(),bundle->programNames[bundle->lengths->nodes[k]]);
+                    if(at==names.end()){slot.lengthsReady=false;break;}
+                    slot.lengthBones[k]=static_cast<int32_t>(at-names.begin());
+                }
+            }
             slot.bundle=bundle;slot.layout=layout;++active->slotCount;
             if(bundle->approved)active->anyApproved=true;
         }
@@ -357,7 +461,8 @@ bool PrepareArm(uint64_t rig,std::span<const int16_t> parents,
         std::string armed;
         for(uint32_t i=0;i<active->slotCount;++i)
             armed+=std::string(i?", ":"")+active->slots[i].bundle->label+" (body "+std::to_string(active->slots[i].bundle->body)+", rig layout "+
-                (active->slots[i].layout?std::string(active->slots[i].layout->label):std::string("base"))+")";
+                (active->slots[i].layout?std::string(active->slots[i].layout->label):std::string("base"))+
+                (active->slots[i].lengthsReady?", mesh bone lengths":"")+")";
         auto* published=active.get();g_retained.push_back(std::move(active));
         g_active.store(published,std::memory_order_release);
         g_status="arm plan prepared: "+armed+(notes.empty()?"":"; skipped - "+notes);return true;
@@ -373,7 +478,11 @@ bool Evaluate(uint8_t* desc,uint8_t* bones,uint32_t count,uint64_t rig,
     const uint32_t record=mm::corewrite::Current(); // which layers wrote core bones in this FK call
     mm::corewrite::MarkEvaluated();
     namespace ha=mm::helperadmission;
-    auto reject=[record](ha::Reject why){g_rejected.fetch_add(1,std::memory_order_relaxed);g_rejectReason[size_t(why)].fetch_add(1,std::memory_order_relaxed);
+    // Only a commit for a published pose sets this again. A call for another descriptor says nothing about the player's helpers.
+    const Slot* const committedBefore=g_committedSlot.exchange(nullptr,std::memory_order_relaxed);
+    auto reject=[record,committedBefore](ha::Reject why){
+        if(why==ha::Reject::Identity)g_committedSlot.store(committedBefore,std::memory_order_release);
+        g_rejected.fetch_add(1,std::memory_order_relaxed);g_rejectReason[size_t(why)].fetch_add(1,std::memory_order_relaxed);
         Tally(record,Outcome(uint32_t(why)));return false;};
     Active* active=g_active.load(std::memory_order_acquire);
     const bool approved=active&&active->anyApproved;
@@ -418,7 +527,10 @@ bool Evaluate(uint8_t* desc,uint8_t* bones,uint32_t count,uint64_t rig,
     if(!ha::OwnerAllows(owner==earlyruntime::Owner::Mapping,owner==earlyruntime::Owner::FK,slot->bundle->approved))return reject(ha::Reject::Gate);
     const std::span<const float> records(reinterpret_cast<const float*>(bones),
         size_t(count)*mm::helperpatch::kRecordFloats);
-    const auto result=mm::bodyhelpercandidate::Build(slot->plan,records,
+    // The constants follow the bone lengths of the records. With the rig's lengths this is the bundle's own program.
+    const float meshShare=MeshShare(*slot,records);
+    const ProgramChoice choice(*slot,meshShare);
+    const auto result=mm::bodyhelpercandidate::Build(slot->plan,*choice.program,records,
         {active->available.data(),count},g_scratch,g_patch);
     if(!result){g_buildFailed.fetch_add(1,std::memory_order_relaxed);Tally(record,Outcome::Build);return false;}
     g_proposed.fetch_add(1,std::memory_order_relaxed);
@@ -427,9 +539,22 @@ bool Evaluate(uint8_t* desc,uint8_t* bones,uint32_t count,uint64_t rig,
     // Weight-0 writer routes (mm/BodyHelperCarry.hpp): the graph records of the patch get the engine's deviation before the commit.
     // Written call: the offset shown on the previous call is carried. Reference call: the engine's live deviation is measured; while it
     // fades back after a written run the call is written with the blend, otherwise the engine's values stay and the live offset is kept.
+    // Neither route expects mesh lengths (QueryMeshLengths refuses them there). When a record has them all the same, the engine's helpers
+    // are wrong by up to 2.5 cm, because its constants are always the rig's: they are neither measured nor left in place. Both routes
+    // then write the graph for the lengths of the record with the last offset that was shown, or the plain graph when there is none, and
+    // the first reference call with the rig's lengths fades back from there.
     CarryLock carry(zeroRoute);
     Outcome zeroOutcome=Outcome::Committed;
-    if(zeroRoute)
+    const bool zeroMesh=zeroRoute&&meshShare>0.0f;
+    bool zeroCarried=false;
+    if(zeroMesh)
+    {
+        zeroCarried=carry.held&&ha::ReferenceUsable(g_carry.valid,g_carry.active==active&&g_carry.slot==slot&&g_carry.count==g_patch.count,
+            g_carry.updated,now,maxAge);
+        if(zeroCarried&&!mm::helpercarry::Apply(g_patch,g_carry.offset,g_carry.offsetIdentity))
+        { g_buildFailed.fetch_add(1,std::memory_order_relaxed);Tally(record,Outcome::Build);return false; }
+    }
+    else if(zeroRoute)
     {
         if(!carry.held){Tally(record,route==ha::Route::ZeroWritten?Outcome::NoReference:Outcome::Reference);return route!=ha::Route::ZeroWritten;}
         const bool samePlan=g_carry.active==active&&g_carry.slot==slot&&g_carry.count==g_patch.count;
@@ -492,7 +617,7 @@ bool Evaluate(uint8_t* desc,uint8_t* bones,uint32_t count,uint64_t rig,
         {
             g_commitRejected.fetch_add(1,std::memory_order_relaxed);
             if(committed.error==mm::bodyhelpercommit::Error::TranslationJump)g_jumpRejected.fetch_add(1,std::memory_order_relaxed);
-            if(zeroRoute&&route==ha::Route::ZeroReference)
+            if(zeroRoute&&!zeroMesh&&route==ha::Route::ZeroReference)
             {
                 // the fade frame shows the engine's values: its live deviation is the shown offset, the fade ends
                 std::copy_n(g_carry.live.begin(),g_patch.count,g_carry.offset.begin());
@@ -505,9 +630,18 @@ bool Evaluate(uint8_t* desc,uint8_t* bones,uint32_t count,uint64_t rig,
         Tally(record,zeroRoute?zeroOutcome:Outcome::Committed);
         if(!zeroRoute)
         {
+            NoteCommitted(slot,now);
             if(g_zeroOn.load(std::memory_order_relaxed))CarryNoteGraphShown(active,slot,g_patch.count,now);
         }
-        else if(route==ha::Route::ZeroWritten)
+        else if(zeroMesh&&!zeroCarried)
+        {
+            if(carry.held) // the plain graph is shown: the next call carries, or fades from, the identity
+            {
+                g_carry.active=active;g_carry.slot=slot;g_carry.count=g_patch.count;g_carry.updated=now;g_carry.lastWritten=now;
+                g_carry.valid=true;g_carry.offsetIdentity=true;g_carry.carriedIdentity=true;
+            }
+        }
+        else if(zeroMesh||route==ha::Route::ZeroWritten)
         {
             if(!g_carry.offsetIdentity)std::copy_n(g_carry.offset.begin(),g_patch.count,g_carry.carried.begin());
             g_carry.carriedIdentity=g_carry.offsetIdentity;g_carry.lastWritten=now;g_carry.updated=now;
@@ -524,8 +658,35 @@ bool Evaluate(uint8_t* desc,uint8_t* bones,uint32_t count,uint64_t rig,
     return true;
 }
 
+MeshLengths QueryMeshLengths(const mm::integ::PoseSnapshot& pose,int64_t now) noexcept
+{
+    namespace ha=mm::helperadmission;
+    if(!ApplyEnabled()||g_hot.fault.load(std::memory_order_acquire))return MeshLengths::Off;
+    const Active* active=g_active.load(std::memory_order_acquire);
+    if(!active||!g_hot.armed.load(std::memory_order_acquire)||pose.rig!=active->rig)return MeshLengths::NotArmed;
+    const Slot* slot=nullptr;
+    for(uint32_t i=0;i<active->slotCount&&!slot;++i)if(active->slots[i].lengthsReady)slot=&active->slots[i];
+    if(!slot)return MeshLengths::NoBundle;
+    if(ragdoll::GameOwned())return MeshLengths::Ragdoll;
+    if(!ha::BodyMatches(slot->bundle->approved,slot->bundle->body,pose.bodyType))return MeshLengths::Body;
+    const int64_t maxAge=g_hot.perspectiveWriteMaxAge.load(std::memory_order_relaxed);
+    if(!g_hot.mmActive.load(std::memory_order_acquire)||!(pose.weight>0.0f)||!mm::TicksFresh(now,pose.publishTicks,maxAge))return MeshLengths::Motion;
+    if(!g_hot.perspectiveWrite.Allows(now,maxAge))return MeshLengths::Perspective;
+    if(g_committedSlot.load(std::memory_order_acquire)!=slot||!mm::TicksFresh(now,g_committedAt.load(std::memory_order_relaxed),maxAge))
+        return MeshLengths::HelpersNotWritten;
+    return MeshLengths::Ready;
+}
+
+bool MeshLengthsArmed() noexcept
+{
+    const Active* active=ApplyEnabled()?g_active.load(std::memory_order_acquire):nullptr;
+    if(active)for(uint32_t i=0;i<active->slotCount;++i)if(active->slots[i].lengthsReady)return true;
+    return false;
+}
+
 void NoteNotEvaluated(uint32_t aRecord) noexcept
 {
+    g_committedSlot.store(nullptr,std::memory_order_relaxed);
     if(Enabled())Tally(aRecord,Outcome::NotEvaluated);
 }
 
