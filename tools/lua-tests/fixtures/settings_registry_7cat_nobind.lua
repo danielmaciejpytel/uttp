@@ -148,7 +148,7 @@ return {
     ["mm.loadPose"] = "true",
     ["mm.minAnalogWalkSpeed"] = "0.81999999999999995",
     ["mm.motionDriver"] = "true",
-    ["mm.naturalStance"] = "false",
+    ["mm.naturalStance"] = "true",
     ["mm.neutralAim"] = "true",
     ["mm.orientWarp"] = "true",
     ["mm.overlayInertialSwitch"] = "true",
@@ -368,7 +368,7 @@ return {
     "native UTPPSetMMSteadyAirPicks(true)",
     "native UTPPSetMMKeepStanceOnDraw(true)",
     "native UTPPSetMMUprightPosture(true)",
-    "native UTPPSetMMNaturalStance(false)",
+    "native UTPPSetMMNaturalStance(true)",
     "apply mm.strideWarp(true,\"ok\")",
     "apply mm.firmFeet(true,\"ok\")",
     "apply mm.footYawLock(true,\"ok\")",
@@ -390,7 +390,7 @@ return {
     "apply mm.steadyAirPicks(true,\"ok\")",
     "apply mm.keepStanceOnDraw(true,\"ok\")",
     "apply mm.uprightPosture(true,\"ok\")",
-    "apply mm.naturalStance(false,\"ok\")",
+    "apply mm.naturalStance(true,\"ok\")",
     "apply traversal.jumpStartGround(true,\"ok\")",
     "apply traversal.rejectedFallback(true,\"ok\")",
     "apply traversal.finishClip(true,\"ok\")",
@@ -632,7 +632,7 @@ return {
     "apply mm.steadyAirPicks(true,\"ok\")",
     "apply mm.keepStanceOnDraw(true,\"ok\")",
     "apply mm.uprightPosture(true,\"ok\")",
-    "apply mm.naturalStance(false,\"ok\")",
+    "apply mm.naturalStance(true,\"ok\")",
     "apply traversal.jumpStartGround(true,\"ok\")",
     "apply traversal.rejectedFallback(true,\"ok\")",
     "apply traversal.finishClip(true,\"ok\")",
@@ -2066,7 +2066,7 @@ return {
       ["type"] = "bool"
     },
     ["mm.naturalStance"] = {
-      ["default"] = "false",
+      ["default"] = "true",
       ["hasApply"] = true,
       ["hold"] = false,
       ["onOff"] = false,
@@ -2868,7 +2868,7 @@ return {
     ["mm.loadPose"] = "true",
     ["mm.minAnalogWalkSpeed"] = "0.81999999999999995",
     ["mm.motionDriver"] = "true",
-    ["mm.naturalStance"] = "false",
+    ["mm.naturalStance"] = "true",
     ["mm.neutralAim"] = "true",
     ["mm.orientWarp"] = "true",
     ["mm.overlayInertialSwitch"] = "true",
@@ -3519,7 +3519,7 @@ return {
     "apply mm.steadyAirPicks(true,\"ok\")",
     "apply mm.keepStanceOnDraw(true,\"ok\")",
     "apply mm.uprightPosture(true,\"ok\")",
-    "apply mm.naturalStance(false,\"ok\")",
+    "apply mm.naturalStance(true,\"ok\")",
     "apply traversal.jumpStartGround(true,\"ok\")",
     "apply traversal.rejectedFallback(true,\"ok\")",
     "apply traversal.finishClip(true,\"ok\")",
@@ -3642,7 +3642,7 @@ return {
     "apply vehicle.jumpOutSidePush(true,\"ok\")"
   },
   ["resetFile"] = "# UTPP settings (utpp_core 0.5.5): key=value, delete a line to restore its default\r\
-core.defaultsRevision=13\r\
+core.defaultsRevision=14\r\
 core.settingsReset=2\r\
 core.log=true\r\
 core.diagnosticLogs=off\r\
@@ -3744,7 +3744,7 @@ mm.fastTurnExit=true\r\
 mm.steadyAirPicks=true\r\
 mm.keepStanceOnDraw=true\r\
 mm.uprightPosture=true\r\
-mm.naturalStance=false\r\
+mm.naturalStance=true\r\
 traversal.jumpStartGround=true\r\
 traversal.rejectedFallback=true\r\
 traversal.finishClip=true\r\
@@ -4287,7 +4287,7 @@ vehicle.jumpOutSidePush=true\r\
     ["mm.loadPose"] = "true",
     ["mm.minAnalogWalkSpeed"] = "0.81999999999999995",
     ["mm.motionDriver"] = "false",
-    ["mm.naturalStance"] = "false",
+    ["mm.naturalStance"] = "true",
     ["mm.neutralAim"] = "true",
     ["mm.orientWarp"] = "true",
     ["mm.overlayInertialSwitch"] = "true",
@@ -4365,7 +4365,7 @@ vehicle.jumpOutSidePush=true\r\
     ["vehicle.safeTeleportExit"] = "true"
   },
   ["storedFile"] = "# UTPP settings (utpp_core 0.5.5): key=value, delete a line to restore its default\r\
-core.defaultsRevision=13\r\
+core.defaultsRevision=14\r\
 core.settingsReset=2\r\
 core.log=false\r\
 core.diagnosticLogs=off\r\
@@ -4467,7 +4467,7 @@ mm.fastTurnExit=true\r\
 mm.steadyAirPicks=true\r\
 mm.keepStanceOnDraw=true\r\
 mm.uprightPosture=true\r\
-mm.naturalStance=false\r\
+mm.naturalStance=true\r\
 traversal.jumpStartGround=true\r\
 traversal.rejectedFallback=true\r\
 traversal.finishClip=true\r\

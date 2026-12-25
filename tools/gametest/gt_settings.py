@@ -51,7 +51,7 @@ LOCO_VALUES = (('mm.walkToggleSpeed', 1.9), ('mm.minAnalogWalkSpeed', 0.82), ('m
                ('mm.bodyHeightSmooth', True),
                ('mm.neutralAim', True), ('mm.aimWorldSmooth', True), ('bodyturn.aimJog', True),
                ('bodyturn.aimJogSpeed', 3.85), ('bodyturn.aimSmooth', True), ('bodyturn.shooterMode', False),
-               ('mm.overlayInertialSwitch', True), ('mm.keepStanceOnDraw', True), ('mm.uprightPosture', True), ('mm.naturalStance', False), ('body.heightMale', 0), ('body.heightFemale', 0), ('mm.kneeOverFoot', True), ('body.kneeGuard', True),
+               ('mm.overlayInertialSwitch', True), ('mm.keepStanceOnDraw', True), ('mm.uprightPosture', True), ('mm.naturalStance', True), ('body.heightMale', 0), ('body.heightFemale', 0), ('mm.kneeOverFoot', True), ('body.kneeGuard', True),
                ('melee.guardFullBody', True))
 LOCO_KEYS = tuple(k for k, _ in LOCO_VALUES)
 # Baseline pins: options that change what the scenario baselines recorded before them measured are set to these values in both modes

@@ -145,7 +145,7 @@ int main(int argc, char** argv)
     Check(IndexOf(off.last, st::Stage::GripIK) > IndexOf(off.last, st::Stage::AimOffset), "off: the grip IK runs after the aim offset");
     Check(count(off, st::Stage::GameUpper) == 0, "off: no hand-back to the game");
     Check(count(off, st::Stage::Upright) == 0, "off: no upright posture pass (mm.uprightPosture is off by default)");
-    Check(count(off, st::Stage::Standing) == 0, "off: no standing posture pass (mm.naturalStance is off by default)");
+    Check(count(off, st::Stage::Standing) == 0, "off: no standing posture pass (mm.naturalStance is off in the library until the setting is sent)");
     const float yawOff = AoYaw();
     const motiondriver::BarrelProbe bp = motiondriver::TestBarrelProbe();
     std::printf("  off: aoYaw %.2f applied weight %.3f barrel loop %d measured %d error before %.2f after %.2f deg\n", yawOff,

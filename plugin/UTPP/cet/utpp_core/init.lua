@@ -348,7 +348,7 @@ M.MIGRATED_KEYS = MIGRATED_KEYS
 -- default (it cannot be told from a value nobody chose); any other stored value is a choice and stays. Save writes the
 -- current revision, so the replacement happens once.
 M.DEFAULTS_REVISION_KEY = "core.defaultsRevision"
-M.DEFAULTS_REVISION = 13
+M.DEFAULTS_REVISION = 14
 M.DEFAULT_CHANGES = {
   { rev = 1, key = "melee.guard", from = false, to = true },
   { rev = 2, key = "body.shadowProxy", from = true, to = false },
@@ -374,6 +374,7 @@ M.DEFAULT_CHANGES = {
   { rev = 12, key = "mm.idleBreaksWeapon", from = "unarmed", to = "always" },
   { rev = 13, key = "mm.walkByDefault", from = false, to = true },
   { rev = 13, key = "mm.uprightPosture", from = false, to = true },
+  { rev = 14, key = "mm.naturalStance", from = false, to = true },
 }
 S.fileRevision = nil
 
@@ -611,7 +612,7 @@ local LAYOUT = {
   -- "Steadier jump and landing animations" (mm.steadyAirPicks, utpp_motion, default on), then "Keep leg stance when drawing a gun"
   -- (mm.keepStanceOnDraw, utpp_motion: the feet stay put when a handgun or a rifle is drawn, raised, aimed or lowered standing still, default on),
   -- then "Straighter posture with a gun" (mm.uprightPosture, utpp_motion: a straighter back and neck with a gun ready or aimed, default on),
-  -- then "Natural standing posture" (mm.naturalStance, utpp_motion: V stands with a straight back and set-back shoulders, default off)
+  -- then "Natural standing posture" (mm.naturalStance, utpp_motion: V stands with a straight back and set-back shoulders, default on)
   --   Advanced camera options: "Camera rise over obstacles (m)" (camera.vaultRise, utpp_camera, default 0.6; 0 = off), after
   -- "Camera collision" the option "Camera moves toward the centre near walls" (camera.sideRelief, default on). The
   -- advanced interaction options end with "Climbing straight after a jump" and "Try other climb animations"

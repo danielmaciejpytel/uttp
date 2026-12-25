@@ -374,8 +374,8 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.category.order", "2")
   @runtimeProperty("ModSettings.order", "30")
   @runtimeProperty("ModSettings.displayName", "Natural standing posture")
-  @runtimeProperty("ModSettings.description", "V stands up straight, with or without a gun: back not bent, shoulders set back, arms resting at her sides. Feet, look and aim stay as they are. Off (default) = V's old posture. No effect with the Game Animations pack.")
-  public let mm_naturalStance: Bool = false;
+  @runtimeProperty("ModSettings.description", "V stands up straight, with or without a gun: back not bent, shoulders set back, arms resting at her sides. Feet, look and aim stay as they are. On by default; off = V's old posture. No effect with the Game Animations pack.")
+  public let mm_naturalStance: Bool = true;
 
   // body.heightMale
   @runtimeProperty("ModSettings.mod", "Ultimate Third Person")
