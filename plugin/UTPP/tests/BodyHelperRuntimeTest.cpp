@@ -23,6 +23,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <initializer_list>
 #include <map>
 #include <sstream>
@@ -34,6 +35,16 @@ namespace utpp
 HotState g_hot;
 mm::integ::SeqlockBuffer<mm::integ::PoseSnapshot> g_mmPose;
 }
+// The performance counter of this program tells the test of each reading: the commit reads it when it asks for its permission, after the helpers
+// were computed. The definition of the import slot takes the place of the system's.
+static std::function<void()> g_atClock;
+static BOOL WINAPI ReadCounter(LARGE_INTEGER* aOut)
+{
+    static const auto system=reinterpret_cast<BOOL(WINAPI*)(LARGE_INTEGER*)>(GetProcAddress(GetModuleHandleW(L"kernel32.dll"),"QueryPerformanceCounter"));
+    if(g_atClock)g_atClock();
+    return system(aOut);
+}
+extern "C" decltype(&ReadCounter) __imp_QueryPerformanceCounter=&ReadCounter;
 using namespace utpp;
 namespace fs=std::filesystem;
 namespace br=utpp::bodyhelperruntime;
@@ -1111,6 +1122,22 @@ void MeshLengths(Body& man,Body& R,const std::string& meshDir,const fs::path& wo
         check(br::QueryDrawnLengths(R.rig,body,true,true,t)==Q::Body,L+"drawn lengths: a body without the bundle");
     }
     mm::integ::SetKnownBody(R.bodyType);
+    // the body changes after the helpers were computed, before the commit
+    for(const auto& c:{std::pair<uint32_t,bool>{own,false},{own,true},{0u,true}})
+        for(const int body:{int(kBodyMan),-1})
+        {
+            fresh();check(zcall(rest,own,.1),L+"writes");const auto refused=br::ReadCounters().commitRejected;int readings=0;
+            g_atClock=[&]
+            {
+                ++readings;
+                if(c.second)PublishAt(R,true,body,1.f,t-1,t);else mm::integ::SetKnownBody(body);
+            };
+            const bool wrote=zcall(rest,c.first,.1,{.published=c.second});g_atClock=nullptr;
+            char what[200];std::snprintf(what,sizeof what,"%sthe body changes to %d between the solve and the commit (%s%s): the commit is refused, nothing written",L.c_str(),body,
+                                         c.second?"published pose":"the game's own pose",c.first?", with the mark":"");
+            check(readings==1&&br::ReadCounters().commitRejected==refused+1&&!wrote&&bones==rest&&drawn()==Q::HelpersNotWritten,what);
+            mm::integ::SetKnownBody(R.bodyType);check(zcall(rest,c.first,.1,{.published=c.second})&&bones!=rest,L+"and with her body again: writes");
+        }
     {
         fresh();check(zcall(rest,own,.1),L+"writes");
         check(!zcall(rest,own,.1,{.rig=R.rig+1})&&bones==rest&&drawn()==Q::Ready,L+"a call for another rig: nothing written, nothing changed");

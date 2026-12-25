@@ -1894,7 +1894,8 @@ static void ObstacleContactAtBodyHeights()
 
 // The hands of the obstacle contact (contact::Apply) on a made-up body that stands before a ledge with the root raised by 8 cm: the weight
 // stays on a hand that is already where it is held, a hand that a weapon takes away in the middle leaves the ledge without a jump, a hand
-// that a weapon has starts no contact, and a hand that is given back in the middle comes in without a jump.
+// that a weapon has starts no contact, a hand that is given back in the middle comes in without a jump, and at 25, 60 and 144 frames a second
+// the weight keeps to its rate whenever the weapon comes.
 static void ObstacleContactHands()
 {
     namespace tc = utpp::mm::traversal::contact;
@@ -1934,14 +1935,15 @@ static void ObstacleContactHands()
         leg.assign(kFrames + 1, V3{});
     const tc::Space space;
     const um::Vec3 wrist0 = at[18]; // of the left hand before the root is raised
+    double fps = 60.0;
     const auto play = [&](const um::Vec3& aFromClip, auto aAllowed, auto aEach) {
         track.hand[0] = tc::HandPlant{true, 10, 50, 30, V3{wrist0.x + aFromClip.x, wrist0.y + aFromClip.y, wrist0.z + lift + aFromClip.z}, true, 0};
         tc::HandState hands;
-        for (int i = 0; i <= 2 * kFrames; ++i)
+        for (int i = 0; i <= 2 * fps; ++i)
         {
             pose = clip;
             const bool allow[2] = {aAllowed(i), false};
-            const tc::Applied a = tc::Apply(track, rig, pose.data(), space, i / 60.0, allow, hands, 1.0 / 60.0);
+            const tc::Applied a = tc::Apply(track, rig, pose.data(), space, i / fps, allow, hands, 1.0 / fps);
             const um::Vec3 w = tc::ModelOf(rig, pose.data(), 18).p;
             aEach(i, a.arm[0].weight, 100.0 * utpp::mm::legik::Len(w - (wrist0 + um::Vec3{0, 0, static_cast<float>(lift)})), w);
         }
@@ -1976,6 +1978,30 @@ static void ObstacleContactHands()
         Check(step < 2.6 && rise <= 0 && (taken > 120 || (at0 > 5 && free < 0.05)),
               "contact hands: a hand that a weapon takes leaves the ledge in 0.13 s, without a jump");
     }
+    // The weapon comes at any moment, also while the hand is still on its way onto the ledge or already leaves it.
+    for (const double rate : {25.0, 60.0, 144.0})
+    {
+        fps = rate;
+        const double most = tc::kHandWeightRatePerS / fps, far = 2.6 * 60.0 / fps; // cm, the speed of the check above
+        double change = 0, rise = 0, step = 0;
+        for (int taken = 1; taken <= 2 * fps; ++taken)
+        {
+            double before = 0;
+            um::Vec3 last{};
+            play(onto, [&](int i) { return i < taken; }, [&](int i, double w, double, const um::Vec3& p) {
+                change = std::max(change, std::fabs(w - before));
+                rise = i >= taken ? std::max(rise, w - before) : rise;
+                step = i > 0 ? std::max(step, 100.0 * utpp::mm::legik::Len(p - last)) : step;
+                before = w;
+                last = p;
+            });
+        }
+        std::printf("contact hand taken at any moment, %.0f fps: the weight changes by at most %.3f a picture (its rate %.3f), the hand moves by at most %.2f cm\n",
+                    fps, change, most, step);
+        Check(change < most + 1e-6 && step < far, "contact hands: the weight keeps to its rate, and the hand goes without a jump");
+        Check(rise <= 0, "contact hands: the weight never grows once a weapon has the hand");
+    }
+    fps = 60.0;
     double most = 0, away0 = 0;
     for (const int taken : {0, 5, 12}) // the hand comes onto the ledge from picture 12 on
         play(onto, [&](int i) { return i < taken; }, [&](int, double w, double away, const um::Vec3&) { most = std::max(most, w), away0 = std::max(away0, away); });

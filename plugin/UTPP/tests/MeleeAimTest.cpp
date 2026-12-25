@@ -6,7 +6,8 @@
 // bitwise identity, distribution 25/30/30/15 %, composition = Q at the neck, 85 % below Spine3, joint positions and bone lengths
 // kept, untouched bones outside the chain, per-joint cap, fail closed), the smoothing (time constant, cap, invalid -> 0) and the
 // weight (melee fade x game share of the upper body). Round 3: the target sources (melee target, crosshair hit within reach,
-// camera ray with the neutral framing pitch removed). The runtime (src/mm/MeleeAim.cpp) on picture times given by the test.
+// camera ray with the neutral framing pitch removed). The runtime (src/mm/MeleeAim.cpp) on picture times given by the test, with two animation
+// jobs in one picture as well.
 #include <Windows.h>
 
 #include <cmath>
@@ -14,6 +15,7 @@
 #include <cstdio>
 #include <cstring>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "../src/mm/HookClock.hpp"
@@ -647,6 +649,16 @@ static void TestHysteresisAndDeadZone()
                kCamYawDeadDeg == 5.0f);
 }
 
+static HANDLE g_inside = nullptr, g_goOn = nullptr;
+static LONG CALLBACK WaitAtRecords(EXCEPTION_POINTERS* aInfo)
+{
+    if (aInfo->ExceptionRecord->ExceptionCode != STATUS_GUARD_PAGE_VIOLATION)
+        return EXCEPTION_CONTINUE_SEARCH;
+    SetEvent(g_inside);
+    WaitForSingleObject(g_goOn, 10000);
+    return EXCEPTION_CONTINUE_EXECUTION;
+}
+
 // One long picture keeps the tilt of a strike (the ages run on the hook clock, see src/mm/HookClock.hpp); what really stops ends.
 static void TestRuntimeLongPicture()
 {
@@ -668,11 +680,16 @@ static void TestRuntimeLongPicture()
     enum Scripts { None, Before, After }; // when the target of a picture comes: never, before or after the pose
     bool lock = false;
     float tilt = 0.0f; // of the chest (deg) in the last picture that went through the layer
+    const auto scripts = [&] {
+        glue::SetTarget(!lock, !lock, ahead);
+        glue::SetLockTarget(lock, enemy);
+    };
+    const auto tiltOf = [&](const Pose& aPose) {
+        aim::Xf m[kN];
+        Model(aPose, m);
+        return QuatAngleDeg(m[kSpine3].q, at[kSpine3].q);
+    };
     const auto picture = [&](double aMs, Scripts aScripts, bool aLayer = true) {
-        const auto scripts = [&] {
-            glue::SetTarget(!lock, !lock, ahead);
-            glue::SetLockTarget(lock, enemy);
-        };
         now.QuadPart += static_cast<int64_t>(aMs * 1e-3 * static_cast<double>(freq.QuadPart));
         if (aScripts == Before)
             scripts();
@@ -681,9 +698,7 @@ static void TestRuntimeLongPicture()
         {
             Pose p = base;
             glue::Apply(p.bytes.data(), kN, &rig, 1.0f, 0.0f, 1.0f, now.QuadPart);
-            aim::Xf m[kN];
-            Model(p, m);
-            tilt = QuatAngleDeg(m[kSpine3].q, at[kSpine3].q);
+            tilt = tiltOf(p);
         }
         if (aScripts == After)
             scripts();
@@ -706,6 +721,52 @@ static void TestRuntimeLongPicture()
             Expect(name.c_str(), held > 12.0f && worst < 0.1f, Fmt("%.2f deg, at most %.3f deg off", held, worst));
         }
     const float held = tilt;
+    // Two animation jobs of one picture: the first is inside the layer (it waits at its first read of the records, a guarded page) when the
+    // second comes. The second draws the tilt of the last call, after a long picture as after a short one, and none after a real pause.
+    g_inside = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    g_goOn = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    void* handler = AddVectoredExceptionHandler(1, WaitAtRecords);
+    uint8_t* page = static_cast<uint8_t*>(VirtualAlloc(nullptr, base.bytes.size(), MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
+    const auto twoJobs = [&](double aMs, int aLeftOut, float& aFirst, float& aSecond) {
+        for (int i = 0; i < aLeftOut; ++i)
+            picture(16, Before, false);
+        now.QuadPart += static_cast<int64_t>(aMs * 1e-3 * static_cast<double>(freq.QuadPart));
+        scripts();
+        hookclock::NoteCall(now.QuadPart);
+        ResetEvent(g_inside);
+        ResetEvent(g_goOn);
+        DWORD old = 0;
+        std::memcpy(page, base.bytes.data(), base.bytes.size());
+        VirtualProtect(page, base.bytes.size(), PAGE_READWRITE | PAGE_GUARD, &old);
+        std::thread job([&] { glue::Apply(page, kN, &rig, 1.0f, 0.0f, 1.0f, now.QuadPart); });
+        const bool met = WaitForSingleObject(g_inside, 10000) == WAIT_OBJECT_0;
+        Pose p = base;
+        glue::Apply(p.bytes.data(), kN, &rig, 1.0f, 0.0f, 1.0f, now.QuadPart);
+        aSecond = tiltOf(p);
+        SetEvent(g_goOn);
+        job.join();
+        std::memcpy(p.bytes.data(), page, base.bytes.size());
+        aFirst = tiltOf(p);
+        return met;
+    };
+    for (const double ms : {16.0, 240.0, 300.0, 1200.0})
+    {
+        float first = 0.0f, second = 0.0f;
+        const bool met = twoJobs(ms, 0, first, second);
+        Expect("runtime: the second job of a picture draws the tilt of the last call, a long picture too",
+               met && std::fabs(second - held) < 0.1f && std::fabs(first - held) < 0.1f, Fmt("%.0f ms: %.2f deg, the first %.2f, held %.2f", ms, second, first, held));
+    }
+    {
+        float first = 0.0f, second = 0.0f;
+        const bool met = twoJobs(16.0, 20, first, second);
+        Expect("runtime: the second job draws no tilt when the layer was left out for 0.3 s", met && second < 0.05f && first < 0.05f, Fmt("%.2f deg, the first %.2f, before %.2f", second, first, held));
+    }
+    RemoveVectoredExceptionHandler(handler);
+    VirtualFree(page, 0, MEM_RELEASE);
+    CloseHandle(g_inside);
+    CloseHandle(g_goOn);
+    for (int i = 0; i < 120; ++i)
+        picture(16, Before);
     for (int i = 0; i < 20; ++i)
         picture(16, Before, false);
     picture(16, Before);

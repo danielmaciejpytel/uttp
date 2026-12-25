@@ -8,3 +8,12 @@ endif()
 include(${CMAKE_CURRENT_SOURCE_DIR}/tests/body_lengths.cmake OPTIONAL)
 include(${CMAKE_CURRENT_SOURCE_DIR}/tests/clavicle_angle.cmake OPTIONAL)
 include(${CMAKE_CURRENT_SOURCE_DIR}/tests/standing_legs.cmake OPTIONAL)
+# ---- The arms when something else takes them over (tests/ArmHandOverTest.cpp): the elbow under a long gun during a reload, in the real evaluator,
+# and the weight of a hand on an obstacle at a hand-over to the other driver, on the real host and driver.
+utpp_test_exe(utpp_body_arm_hand_over_test tests/ArmHandOverTest.cpp src/mm/ClavicleAngle.hpp src/mm/MotionPose.hpp)
+add_test(NAME utpp_body_arm_hand_over_test COMMAND utpp_body_arm_hand_over_test ${UTPP_POSEV2_TEST_ARGS})
+utpp_test_exe(utpp_body_arm_hand_over_host_test tests/ArmHandOverTest.cpp ${UTPP_MOTION_TRAV_OBJS}
+  DEFS WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE UTPP_MOTION_DRIVER_TEST_TRAV LIBS bcrypt)
+foreach(_body woman man)
+  add_test(NAME utpp_body_arm_hand_over_host_${_body} COMMAND utpp_body_arm_hand_over_host_test "${_utpp_mdmotion_data_native}" "${UTPP_MMDB_TEST_FILE}" ${_body})
+endforeach()
