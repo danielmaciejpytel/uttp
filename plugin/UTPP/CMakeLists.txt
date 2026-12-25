@@ -328,7 +328,7 @@ add_custom_target(utpp_package ALL
   # Phase 5N step 3b: body visibility (TPPRepresentation + generated FPP/TPP part table)
   COMMAND ${CMAKE_COMMAND} -E make_directory "${UTPP_PACKAGE_DIR}/bin/x64/plugins/cyber_engine_tweaks/mods/utpp_body"
   COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/cet/utpp_body/init.lua"
-          "${CMAKE_CURRENT_SOURCE_DIR}/cet/utpp_body/body_parts.lua"
+          "${CMAKE_CURRENT_SOURCE_DIR}/cet/utpp_body/body_parts.lua" "${CMAKE_CURRENT_SOURCE_DIR}/cet/utpp_body/shoe_soles.lua"
           "${UTPP_PACKAGE_DIR}/bin/x64/plugins/cyber_engine_tweaks/mods/utpp_body/"
   COMMAND ${CMAKE_COMMAND} -E make_directory "${UTPP_PACKAGE_DIR}/red4ext/plugins/UTPP/data"
   ${UTPP_PACKAGE_DB_COMMANDS}
@@ -341,6 +341,7 @@ add_custom_target(utpp_package ALL
           "${CMAKE_CURRENT_SOURCE_DIR}/cet/utpp_vehiclecam/init.lua"
           "${CMAKE_CURRENT_SOURCE_DIR}/cet/utpp_core/init.lua" "${CMAKE_CURRENT_SOURCE_DIR}/cet/utpp_perspective/init.lua"
           "${CMAKE_CURRENT_SOURCE_DIR}/cet/utpp_body/init.lua" "${CMAKE_CURRENT_SOURCE_DIR}/cet/utpp_body/body_parts.lua"
+          "${CMAKE_CURRENT_SOURCE_DIR}/cet/utpp_body/shoe_soles.lua"
           "${UTPP_PACKAGE_DB}"
   VERBATIM)
 
@@ -1294,6 +1295,8 @@ add_test(NAME utpp_sdk_hashes_listed COMMAND "${UTPP_PYTHON}" -I -B "${CMAKE_CUR
          --list "${CMAKE_CURRENT_SOURCE_DIR}/src/SdkPreflight.hpp")
 
 include(${CMAKE_CURRENT_SOURCE_DIR}/tests/body_figure.cmake) # body figure: shares and sliders, bone lengths, clavicle angle
+target_sources(UTPP PRIVATE src/SoleTurnRuntime.cpp src/SoleTurnRuntime.hpp src/SoleTurnNatives.cpp src/SoleTurnNatives.hpp src/mm/SoleTurn.hpp)
+include(${CMAKE_CURRENT_SOURCE_DIR}/tests/sole_turn.cmake) # soles of the drawn body on the ground
 
 # ---- ctest labels (area / mutation / base / slow); keep this LAST so every test above is labelled ----
 include(${CMAKE_CURRENT_SOURCE_DIR}/tests/labels.cmake)

@@ -1,0 +1,67 @@
+body,path_hash,eye_deg,max_deg,angle_deg,cut_by,tip_before_cm,tip_after_cm,middle_after_cm,ball_after_cm,id,mesh_path
+man,2647250151020282378,0.00,0.00,0.00,,,,,,man_s1_001_shoe__swim_fins,base\characters\garment\player_equipment\feet\s1_001_shoe__swim_fins\s1_001_pma_shoe__swim_fins.mesh
+man,6567641325584162233,0.00,0.00,0.00,,,,,,man_s1_004_shoe__hospital_socks_ep1,ep1\characters\garment\player_equipment\feet\s1_004_shoe__hospital_socks\s1_004_pma_shoe__hospital_socks.mesh
+man,12014553494740915568,10.50,10.50,10.50,,1.16,0.14,-0.13,-0.27,man_s1_004_shoe__sneakers_high,base\characters\garment\player_equipment\feet\s1_004_shoe__sneakers_high\s1_004_pma_shoe__sneakers_high.mesh
+man,10746886870219233874,9.25,9.25,9.25,,0.80,0.13,-0.02,0.01,man_s1_005_shoe__sport_high,base\characters\garment\player_equipment\feet\s1_005_shoe__sport_high\s1_005_pma_shoe__sport_high.mesh
+man,17923313006320215944,11.00,11.00,11.00,,1.25,0.10,-0.04,-0.02,man_s1_010_shoe__elegant,base\characters\garment\player_equipment\feet\s1_010_shoe__elegant\s1_010_pma_shoe__elegant.mesh
+man,8138377040675744890,15.00,15.00,15.00,,2.46,1.10,1.06,1.06,man_s1_013_boot__snow_shoes,base\characters\garment\player_equipment\feet\s1_013_boot__snow_shoes\s1_013_pma_boot__snow_shoes.mesh
+man,17502572749442170762,10.00,10.00,4.25,depth rule,0.87,0.46,-0.15,-0.41,man_s1_026_boot__heavy,base\characters\garment\player_equipment\feet\s1_026_boot__heavy\s1_026_pma_boot__heavy.mesh
+man,6349380282192889188,15.00,15.00,4.00,depth rule,1.20,0.76,-0.76,-1.17,man_s1_039_boot__knee_high,base\characters\garment\player_equipment\feet\s1_039_boot__knee_high\s1_039_pma_boot__knee_high.mesh
+man,11139606787218961098,15.00,15.00,15.00,,1.68,0.12,-0.07,-0.04,man_s1_052_boot__cowboy,base\characters\garment\player_equipment\feet\s1_052_boot__cowboy\s1_052_pma_boot__cowboy.mesh
+man,16557606633333678166,15.50,12.00,12.00,,2.12,0.59,0.16,-0.02,man_s1_053_boot__military,base\characters\garment\player_equipment\feet\s1_053_boot__military\s1_053_pma_boot__military.mesh
+man,6432505443445988078,14.00,14.00,14.00,,1.95,0.18,0.04,-0.11,man_s1_055_shoe__converse,base\characters\garment\player_equipment\feet\s1_055_shoe__converse\s1_055_pma_shoe__converse.mesh
+man,3519322968575132444,11.25,11.25,7.00,depth rule,1.22,0.43,-0.14,-0.13,man_s1_056_boot__biker,base\characters\garment\player_equipment\feet\s1_056_boot__biker\s1_056_pma_boot__biker.mesh
+man,780416972164466134,9.00,9.00,9.00,,0.88,0.09,-0.02,0.02,man_s1_057_shoe__racing,base\characters\garment\player_equipment\feet\s1_057_shoe__racing\s1_057_pma_shoe__racing.mesh
+man,2938521292020519334,11.00,11.00,3.25,depth rule,0.12,-0.13,-0.58,-0.85,man_s1_061_shoe__clair,base\characters\garment\player_equipment\feet\s1_061_shoe__clair\s1_061_pma_shoe__clair.mesh
+man,10809540207726259302,16.25,15.00,15.00,,1.90,0.31,0.08,0.16,man_s1_063_shoe__mexican,base\characters\garment\player_equipment\feet\s1_063_shoe__mexican\s1_063_pma_shoe__mexican.mesh
+man,950324077180826250,15.00,15.00,15.00,,1.44,0.10,-0.05,-0.06,man_s1_065_shoe__ankle,base\characters\garment\player_equipment\feet\s1_065_shoe__ankle\s1_065_pma_shoe__ankle.mesh
+man,14798203297538870626,18.00,17.00,17.00,,2.23,0.28,-0.11,-0.08,man_s1_066_boot__bovver,base\characters\garment\player_equipment\feet\s1_066_boot__bovver\s1_066_pma_boot__bovver.mesh
+man,9097178222866033456,15.25,15.25,15.25,,1.43,0.13,0.02,-0.13,man_s1_067_shoe__river,base\characters\garment\player_equipment\feet\s1_067_shoe__river\s1_067_pma_shoe__river.mesh
+man,14737672776573047330,13.00,10.00,10.00,,1.21,0.43,-0.12,-0.16,man_s1_068_shoe__sneakers,base\characters\garment\player_equipment\feet\s1_068_shoe__sneakers\s1_068_pma_shoe__sneakers.mesh
+man,18154881747529157026,7.75,7.75,6.75,depth rule,0.81,0.13,-0.14,-0.10,man_s1_075_shoe__yorinobu,base\characters\garment\player_equipment\feet\s1_075_shoe__yorinobu\s1_075_pma_shoe__yorinobu.mesh
+man,14847007030441365770,20.00,20.00,20.00,,2.46,0.23,0.01,0.12,man_s1_077_boot__blackwater,base\characters\garment\player_equipment\feet\s1_077_boot__blackwater\s1_077_pma_boot__blackwater.mesh
+man,4772606566487490230,9.75,9.75,4.25,depth rule,0.99,0.63,-0.18,-0.44,man_s1_078_boot__wilson,base\characters\garment\player_equipment\feet\s1_078_boot__wilson\s1_078_pma_boot__wilson.mesh
+man,2398299889670690572,10.00,10.00,4.75,depth rule,1.82,1.30,-0.15,-0.16,man_s1_084_boot__thrusters,base\characters\garment\player_equipment\feet\s1_084_boot__thrusters\s1_084_pma_boot__thrusters.mesh
+man,11594799380510567162,8.00,8.00,4.00,depth rule,0.49,0.07,-0.54,-0.76,man_s1_088_boot__military,base\characters\garment\player_equipment\feet\s1_088_boot__military\s1_088_pma_boot__military.mesh
+man,6764976884764013953,8.00,8.00,4.00,depth rule,0.49,0.07,-0.54,-0.76,man_s1_088_boot__military_ep1,ep1\characters\garment\player_equipment\feet\s1_088_boot__military\s1_088_pma_boot__military.mesh
+man,14543895846164100902,0.00,0.00,0.00,,,,,,man_s1_201_shoes__maxiwear_tech,base\characters\garment\player_equipment\feet\s1_201_shoes__maxiwear_tech\s1_201_pma_shoes__maxiwear_tech.mesh
+man,8934866388338008896,11.25,11.25,11.25,,0.90,0.19,0.14,0.12,man_s1_202_boot__jinguji,base\characters\garment\player_equipment\feet\s1_202_boot__jinguji\s1_202_pma_boot__jinguji.mesh
+man,18134991725553795310,2.00,2.00,2.00,,0.05,-0.13,-0.30,-0.39,man_s1_203_boot__netwatch,base\characters\garment\player_equipment\feet\s1_203_boot__netwatch\s1_203_pma_boot__netwatch.mesh
+man,14010426553714605582,9.00,9.00,9.00,,0.80,0.09,-0.14,-0.14,man_s1_204_shoes__iconamerica,base\characters\garment\player_equipment\feet\s1_204_shoes__iconamerica\s1_204_pma_shoes__iconamerica.mesh
+man,3781668235714414901,0.00,0.00,0.00,,,,,,man_t0_000_base__full,base\characters\common\player_base_bodies\player_man_average\t0_000_pma_base__full.mesh
+man,9814499682071013447,12.00,12.00,6.75,depth rule,0.97,0.44,-0.14,-0.32,man_t2_031_full__hazmat_no_hood,base\characters\garment\player_equipment\torso\t2_031_full__hazmat_no_hood\t2_031_pma_full__hazmat_no_hood.mesh
+man,14169107284004601551,5.00,5.00,4.25,depth rule,0.38,-0.13,-0.78,-0.88,man_t2_123_full__space_suit,base\characters\garment\player_equipment\torso\t2_123_full__space_suit\t2_123_pma_full__space_suit.mesh
+woman,4386203188796562796,10.50,10.50,10.50,,1.89,1.06,1.07,0.87,woman_l0_000_base__cs_flat,base\characters\common\player_base_bodies\player_female_average\l0_000_pwa_base__cs_flat.mesh
+woman,3212238094674362016,0.00,0.00,0.00,,,,,,woman_s1_001_shoe__swim_fins,base\characters\garment\player_equipment\feet\s1_001_shoe__swim_fins\s1_001_pwa_shoe__swim_fins.mesh
+woman,8892197266933065735,11.25,11.25,11.25,,1.80,0.87,0.84,0.74,woman_s1_004_shoe__hospital_socks_ep1,ep1\characters\garment\player_equipment\feet\s1_004_shoe__hospital_socks\s1_004_pwa_shoe__hospital_socks.mesh
+woman,16946717615784387136,0.00,0.00,0.00,,,,,,woman_s1_011_boot__heel_sneakers,base\characters\garment\player_equipment\feet\s1_011_boot__heel_sneakers\s1_011_pwa_boot__heel_sneakers.mesh
+woman,3192011023414544032,11.00,11.00,5.00,depth rule,1.31,0.64,-0.29,-0.47,woman_s1_013_boot__snow_shoes,base\characters\garment\player_equipment\feet\s1_013_boot__snow_shoes\s1_013_pwa_boot__snow_shoes.mesh
+woman,13750009896754202232,9.00,9.00,4.25,depth rule,0.75,0.33,-0.23,-0.27,woman_s1_026_boot__heavy,base\characters\garment\player_equipment\feet\s1_026_boot__heavy\s1_026_pwa_boot__heavy.mesh
+woman,1551750105923970326,0.00,0.00,0.00,,,,,,woman_s1_027_shoe__heel_pointy,base\characters\garment\player_equipment\feet\s1_027_shoe__heel_pointy\s1_027_pwa_shoe__heel_pointy.mesh
+woman,14698165155966666528,5.75,5.75,5.75,,1.12,0.30,0.11,0.26,woman_s1_051_shoe__latino,base\characters\garment\player_equipment\feet\s1_051_shoe__latino\s1_051_pwa_shoe__latino.mesh
+woman,5356723732711848380,5.25,5.25,5.25,,0.86,0.34,-0.07,-0.02,woman_s1_052_boot__cowboy,base\characters\garment\player_equipment\feet\s1_052_boot__cowboy\s1_052_pwa_boot__cowboy.mesh
+woman,11438591100648740736,9.00,7.75,7.75,,1.47,0.56,-0.12,-0.03,woman_s1_053_boot__military,base\characters\garment\player_equipment\feet\s1_053_boot__military\s1_053_pwa_boot__military.mesh
+woman,14924741232470569068,8.00,8.00,8.00,,0.78,-0.00,-0.14,-0.10,woman_s1_055_shoe__converse,base\characters\garment\player_equipment\feet\s1_055_shoe__converse\s1_055_pwa_shoe__converse.mesh
+woman,11181295036977941090,0.00,0.00,0.00,,,,,,woman_s1_056_boot__biker,base\characters\garment\player_equipment\feet\s1_056_boot__biker\s1_056_pwa_boot__biker.mesh
+woman,928735947636712292,7.25,7.25,7.25,,1.12,0.25,0.07,0.20,woman_s1_057_shoe__racing,base\characters\garment\player_equipment\feet\s1_057_shoe__racing\s1_057_pwa_shoe__racing.mesh
+woman,10571175055679891936,6.25,6.25,6.25,,0.56,0.04,-0.14,-0.14,woman_s1_059_shoe__judy,base\characters\garment\player_equipment\feet\s1_059_shoe__judy\s1_059_pwa_shoe__judy.mesh
+woman,4642277341612830808,5.00,5.00,5.00,,0.78,0.30,0.16,0.21,woman_s1_061_shoe__clair,base\characters\garment\player_equipment\feet\s1_061_shoe__clair\s1_061_pwa_shoe__clair.mesh
+woman,15255383516403011808,2.00,2.00,2.00,,0.28,0.07,-0.21,-0.14,woman_s1_063_shoe__mexican,base\characters\garment\player_equipment\feet\s1_063_shoe__mexican\s1_063_pwa_shoe__mexican.mesh
+woman,3731870734117455344,5.75,5.75,4.25,depth rule,0.90,0.40,-0.19,-0.17,woman_s1_065_shoe__ankle,base\characters\garment\player_equipment\feet\s1_065_shoe__ankle\s1_065_pwa_shoe__ankle.mesh
+woman,2467069546976729644,7.00,7.00,4.00,depth rule,1.60,1.03,-0.51,-0.46,woman_s1_066_boot__bovver,base\characters\garment\player_equipment\feet\s1_066_boot__bovver\s1_066_pwa_boot__bovver.mesh
+woman,9411064421751804592,4.50,4.50,4.00,depth rule,1.02,0.50,-0.30,-0.28,woman_s1_068_shoe__sneakers,base\characters\garment\player_equipment\feet\s1_068_shoe__sneakers\s1_068_pwa_shoe__sneakers.mesh
+woman,17905281903616958432,0.00,0.00,0.00,,,,,,woman_s1_073_shoe__high_heels,base\characters\garment\player_equipment\feet\s1_073_shoe__high_heels\s1_073_pwa_shoe__high_heels.mesh
+woman,6658761761830588208,5.50,5.50,4.50,depth rule,0.56,0.17,-0.29,-0.30,woman_s1_076_boot__misty,base\characters\garment\player_equipment\feet\s1_076_boot__misty\s1_076_pwa_boot__misty.mesh
+woman,16893882115771408976,5.25,5.25,3.75,depth rule,0.81,0.33,-0.39,-0.41,woman_s1_077_boot__blackwater,base\characters\garment\player_equipment\feet\s1_077_boot__blackwater\s1_077_pwa_boot__blackwater.mesh
+woman,7455635546669885532,8.25,8.25,6.50,depth rule,1.27,0.50,-0.15,-0.13,woman_s1_078_boot__wilson,base\characters\garment\player_equipment\feet\s1_078_boot__wilson\s1_078_pwa_boot__wilson.mesh
+woman,17250379739507007132,0.00,0.00,0.00,,,,,,woman_s1_079_shoe__hanako,base\characters\garment\player_equipment\feet\s1_079_shoe__hanako\s1_079_pwa_shoe__hanako.mesh
+woman,16916290103266951202,8.00,4.00,4.00,,1.43,0.89,-0.10,-0.10,woman_s1_084_boot__thrusters,base\characters\garment\player_equipment\feet\s1_084_boot__thrusters\s1_084_pwa_boot__thrusters.mesh
+woman,15106068613677873124,12.50,10.75,10.75,,1.58,0.29,-0.00,0.10,woman_s1_088_boot__military,base\characters\garment\player_equipment\feet\s1_088_boot__military\s1_088_pwa_boot__military.mesh
+woman,6836361309722015623,12.50,10.75,10.75,,1.58,0.29,-0.00,0.10,woman_s1_088_boot__military_ep1,ep1\characters\garment\player_equipment\feet\s1_088_boot__military\s1_088_pwa_boot__military.mesh
+woman,10935426461793041004,0.00,0.00,0.00,,,,,,woman_s1_201_shoes__maxiwear_tech,base\characters\garment\player_equipment\feet\s1_201_shoes__maxiwear_tech\s1_201_pwa_shoes__maxiwear_tech.mesh
+woman,12165766339230364706,7.25,7.25,6.75,depth rule,0.77,0.15,-0.15,-0.08,woman_s1_202_boot__jinguji,base\characters\garment\player_equipment\feet\s1_202_boot__jinguji\s1_202_pwa_boot__jinguji.mesh
+woman,5908754648562363012,1.50,1.50,1.50,,0.15,-0.04,-0.39,-0.36,woman_s1_203_boot__netwatch,base\characters\garment\player_equipment\feet\s1_203_boot__netwatch\s1_203_pwa_boot__netwatch.mesh
+woman,6305377852413331336,7.00,7.00,4.00,depth rule,0.67,0.27,-0.17,-0.19,woman_s1_204_shoes__iconamerica,base\characters\garment\player_equipment\feet\s1_204_shoes__iconamerica\s1_204_pwa_shoes__iconamerica.mesh
+woman,10998646327038800579,0.00,0.00,0.00,,,,,,woman_t0_000_base__full,base\characters\common\player_base_bodies\player_female_average\t0_000_pwa_base__full.morphtarget
+woman,15668222202863406705,7.00,7.00,4.75,depth rule,0.73,0.28,-0.17,-0.24,woman_t2_031_full__hazmat_no_hood,base\characters\garment\player_equipment\torso\t2_031_full__hazmat_no_hood\t2_031_pwa_full__hazmat_no_hood.mesh
+woman,5820649078386480877,7.00,5.50,5.50,,1.02,0.30,-0.05,-0.03,woman_t2_123_full__space_suit,base\characters\garment\player_equipment\torso\t2_123_full__space_suit\t2_123_pwa_full__space_suit.mesh

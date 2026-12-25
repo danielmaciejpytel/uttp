@@ -13,6 +13,8 @@
 --   L3  garments outside the representation slots (default Legs, Feet): item appearance "&FPP" -> "&TPP" (also ArchiveXL
 --       dynamic "camera=fpp" -> "camera=tpp"), restored in FPP; optional ArchiveXL garment offsets off in TPP.
 --   L4  mesh chunk masks: documented only, not implemented.
+-- Besides the layers: the worn footwear is recognised by the mesh it draws and the angle that lays its sole on the ground
+-- (generated table shoe_soles.lua) is handed to UTPP.dll, see "soles of the footwear".
 -- Standalone: data from vanilla, API from the vanilla scripts + Codeware.
 --
 -- Public API (camera module):  local body = GetMod("utpp_body")
@@ -298,6 +300,8 @@ function Body:ResetEntity()
   self.meleeSent, self.meleeNext, self.meleeRetry = nil, 0, false
   self.repByUtpp = false    -- the TPP representation in force was requested by UTPP (event / toggle / head item)
   self.cc = nil             -- character customization (mirror) hand-over, see Body:CustomizationStart
+  self.comps, self.compsAt = nil, nil -- component list of the last part check and its time (M.StepSoles)
+  self.sole = { missed = 0 } -- footwear of this entity: body, angle = last sent (nil = nothing sent yet), see M.StepSoles
 end
 
 -- sets the wrapper variable utpp_melee_tpp, the gate of the UTPP melee clips (archive\utpp_melee_tpp.archive.xl): 1 while V is
@@ -493,6 +497,7 @@ function Body:ApplyL2(cfg)
     self:LogOnce("comps", "L2 skipped: component list unavailable (" .. tostring(comps) .. ")")
     return
   end
+  self.comps, self.compsAt = comps, self.now or 0
   local planes = nil -- native plane registry, read once per scan when the first unknown part is logged
   for _, c in ipairs(comps) do
     local cls = M.Classify(gender, c.name, c.hash, c.path)
@@ -2173,6 +2178,197 @@ function M.SetHairShadowProxyOff(v)
   return M.hairShadow.off
 end
 
+-- ================================================================ soles of the footwear
+-- Many shoe meshes are modelled with a raised tip. UTPP.dll turns the toes of V down by one angle per shoe; the angle comes
+-- from shoe_soles.lua (made by the offline generator gen_shoe_soles.py), keyed by the path hash of the drawn mesh. Item records
+-- and slots do not tell which shoe is drawn (wardrobe sets, transmog), the mesh does.
+-- The angle is sent once per change (another shoe, another body, a new player entity), never per frame.
+M.SOLE_RANK = { outfit = 3, shoe = 2, foot = 1 } -- a suit with its own boots before shoes before bare feet
+M.SOLE_OPT = {
+  every = 0.5,       -- s between two looks
+  listAge = 0.6,     -- s: the component list of the part check is used while it is younger
+  asleep = 0.1,      -- s between two questions whether V is in third person again
+  keepScans = 2,     -- looks without footwear that keep the last angle (the game swaps garments in two steps)
+  keepEntity = 10.0, -- s without any mesh part at all that keep it after a new player entity (the body is still being loaded)
+  tries = 5,         -- failed calls of UTPP.dll in a row until this entity is left alone
+}
+-- mesh of a bare foot -> number of its part (chunk) that holds the foot. The game and other mods hide the foot under footwear by
+-- the part mask of the component, the component itself stays enabled.
+M.FOOT_CHUNK = { ["4386203188796562796"] = 2, ["10998646327038800579"] = 7, ["3781668235714414901"] = 7 }
+-- a part with one of these words in its name (or in the file name of its mesh) is footwear, whatever else its name says
+M.FOOTWEAR_WORDS = { "shoe", "boot", "heel", "sneaker", "sandal", "slipper", "stiletto", "feet" }
+M.soles = nil -- gender -> path hash -> { angle, kind }
+
+function M.LoadSoles(tbl)
+  if type(tbl) ~= "table" or type(tbl.soles) ~= "table" then return false, "no soles table" end
+  local out = { female = {}, male = {} }
+  for hash, row in pairs(tbl.soles) do
+    if type(row) ~= "table" or out[row.body] == nil or type(row.angle) ~= "number" or M.SOLE_RANK[row.kind] == nil then
+      return false, "bad row " .. tostring(hash)
+    end
+    out[row.body][hash] = { angle = row.angle, kind = row.kind }
+  end
+  M.soles = out
+  return true
+end
+
+-- the table lies next to init.lua like body_parts.lua; tests may set UTPP_BODY_SOLES_PATH
+do
+  local loaded, err = false, "not found"
+  local candidates = {}
+  if type(UTPP_BODY_SOLES_PATH) == "string" then candidates[#candidates + 1] = UTPP_BODY_SOLES_PATH end
+  candidates[#candidates + 1] = "shoe_soles.lua"
+  for _, p in ipairs(candidates) do
+    local ok, tbl = pcall(dofile, p)
+    if ok and type(tbl) == "table" then loaded, err = M.LoadSoles(tbl); if loaded then break end end
+  end
+  if not loaded then
+    local ok, tbl = pcall(require, "shoe_soles")
+    if ok and type(tbl) == "table" then loaded, err = M.LoadSoles(tbl) end
+  end
+  M.solesError = (not loaded) and tostring(err) or nil
+end
+
+local function saysFootwear(text)
+  for _, w in ipairs(M.FOOTWEAR_WORDS) do if string.find(text, w, 1, true) then return true end end
+  return false
+end
+
+-- bit k (0..14) of a part mask (64 bits: a number, or the decimal text of one, "...ULL" allowed) -> true | false | nil = not a
+-- number. The last k + 1 decimal digits decide bit k, so no 64-bit arithmetic is needed.
+function M.MaskBit(mask, k)
+  local digits = type(mask) == "number" and string.format("%.0f", mask) or string.match(tostring(mask), "^%s*(%d+)")
+  if digits == nil then return nil end
+  return tonumber(string.sub(digits, -(k + 1))) % 2 ^ (k + 1) >= 2 ^ k
+end
+
+-- comps: component list of the adapter -> { name, angle, kind } of the footwear drawn on this body | nil, and the enabled footwear
+-- the table does not hold for it. Two rows of one kind: the larger angle. A bare foot counts only when it is drawn (foot(c, hash)
+-- ~= false) and is not the foot a body mod draws inside shoes ("..._flat_shoes").
+function M.PickSole(gender, comps, foot)
+  local known, best, unknown = (M.soles or {})[gender] or {}, nil, {}
+  for _, c in ipairs(comps) do
+    if c.enabled == true then
+      local hash, name = M.NormHash(c.hash), type(c.name) == "string" and string.lower(c.name) or ""
+      local row = hash and known[hash]
+      if row then
+        local more = best == nil and 1 or M.SOLE_RANK[row.kind] - M.SOLE_RANK[best.kind]
+        if (more > 0 or (more == 0 and row.angle > best.angle))
+            and (row.kind ~= "foot" or not (saysFootwear(name) or (foot and foot(c, hash) == false))) then
+          best = { name = tostring(c.name), angle = row.angle, kind = row.kind }
+        end
+      else
+        local prefix, file = string.sub(name, 1, 3), type(c.path) == "string" and string.lower(string.match(c.path, "[^\\/]*$")) or ""
+        if prefix == "s1_" or (prefix ~= "l0_" and prefix ~= "t0_" and (saysFootwear(name) or saysFootwear(file))
+            and M.Classify(gender, c.name, c.hash, c.path) == "unknown") then -- the player entity has parts of its own named so
+          unknown[#unknown + 1] = { name = tostring(c.name), hash = hash or "-" }
+        end
+      end
+    end
+  end
+  return best, unknown
+end
+
+-- one line per mesh and session; the shadow stand-in of a shoe is named only when no other part of it is there
+local function logUnknownShoe(b, unknown)
+  local shadowOnly = true
+  for _, u in ipairs(unknown) do if not string.find(u.name, "_shadow", 1, true) then shadowOnly = false end end
+  for _, u in ipairs(unknown) do
+    if shadowOnly or not string.find(u.name, "_shadow", 1, true) then
+      b:LogOnce("sole|" .. u.name .. "|" .. u.hash, string.format("sole: unknown shoe %s hash=%s, no turn", u.name, u.hash))
+    end
+  end
+end
+
+-- is the foot of a bare-foot mesh drawn? No answer from the game counts as hidden: a bare foot stays as modelled then, while the
+-- angle of a bare foot under unknown footwear would press its tip into the ground.
+local function footDrawn(b, api)
+  return function(c, hash)
+    local chunk = M.FOOT_CHUNK[hash]
+    if chunk == nil or api.chunkMask == nil then return true end
+    local ok, mask = pcall(api.chunkMask, c)
+    local on = nil
+    if ok then on = M.MaskBit(mask, chunk) end
+    if on == nil then b:LogOnce("solemask", "sole: part mask of " .. tostring(c.name) .. " unreadable (" .. tostring(mask) .. "), bare feet stay as modelled") end
+    return on == true
+  end
+end
+
+-- the camera reports third person on foot only; V is drawn from outside in a vehicle's third-person view as well
+local function seenInVehicle(api)
+  if api.gameOwnedReason == nil then return false end
+  local ok, reason = pcall(api.gameOwnedReason)
+  return ok and reason == "vehicleTPP"
+end
+
+-- called every frame after Body:Step. The component list of the part check is used when there is a recent one; an own read only
+-- while V is drawn in third person. No list (first person, no player, photo mode, customization) = the last angle stays.
+function M.StepSoles(now)
+  local b, api = M.body, M.api
+  if b == nil or api == nil or api.soleAngle == nil or M.soleOff or b.frozen ~= nil or b.cc ~= nil then return end
+  if M.soles == nil then
+    b:LogOnce("soletable", "sole: shoe_soles.lua not loaded (" .. tostring(M.solesError) .. "), shoes stay as modelled")
+    return
+  end
+  local s, opt = b.sole, M.SOLE_OPT
+  if s.nextAt ~= nil and now < s.nextAt then return end
+  if (s.failed or 0) >= opt.tries then return end
+  local comps = b.comps
+  local own = comps == nil or now - b.compsAt >= opt.listAge
+  if own then b.comps = nil end -- too old to be used: do not keep the components of the game alive
+  if own and not M.ThirdPersonWanted() and not seenInVehicle(api) then s.nextAt = now + opt.asleep; return end
+  s.nextAt = now + opt.every
+  if own then
+    local okC, list = pcall(api.components)
+    if not okC or type(list) ~= "table" then
+      b:LogOnce("solecomps", "sole: component list unavailable (" .. tostring(list) .. ")")
+      return
+    end
+    comps = list
+  end
+  local okG, gender = pcall(api.gender)
+  if not okG or (gender ~= "female" and gender ~= "male") then return end
+  s.since = s.since or now -- first look at this entity
+
+  local best, unknown = M.PickSole(gender, comps, footDrawn(b, api))
+  local shod, item = best ~= nil and best.kind ~= "foot", nil
+  if not shod and #unknown > 0 then best, shod = nil, true else unknown = {} end
+  if not shod and best ~= nil and best.angle > 0 and api.feetItem ~= nil then
+    -- a bare foot is drawn: something visible in a feet slot means footwear whose part does not name itself
+    local okI, worn = pcall(api.feetItem)
+    if okI and worn ~= nil then best, item = nil, tostring(worn) end
+  end
+  if not shod and (best == nil or s.shod) then
+    -- nothing found, or only the bare foot of the body mesh (it is always there) where a shoe was drawn a moment ago
+    s.missed = s.missed + 1
+    if s.missed <= opt.keepScans or (#comps == 0 and now - s.since < opt.keepEntity) then return end
+  else
+    s.missed = 0
+  end
+  s.shod = shod or item ~= nil
+  logUnknownShoe(b, unknown)
+
+  local index, angle = gender == "male" and 1 or 0, best and best.angle or 0
+  local label = best and string.format("%s angle %.2f (%s)", best.name, angle, best.kind)
+    or (shod and "unknown shoe") or (item and "no known footwear for " .. item .. ", angle 0.00") or "no footwear found, angle 0.00"
+  if s.label ~= label and label ~= "unknown shoe" then b:Log("sole: " .. label) end
+  s.label = label
+  if s.body == index and s.angle == angle then return end
+  local ok, taken = pcall(api.soleAngle, index, angle)
+  if not ok then
+    if string.find(tostring(taken), "nil value", 1, true) then
+      M.soleOff = true -- an older UTPP.dll without the function: no further tries
+      b:Log("sole: the angle cannot be sent (" .. tostring(taken) .. "), shoes stay as modelled")
+    else -- the function is there, this call failed: again at the next looks, and with the next player entity
+      s.failed = (s.failed or 0) + 1
+      b:LogOnce("solefailed", "sole: sending the angle failed, trying again (" .. tostring(taken) .. ")")
+    end
+    return
+  end
+  s.body, s.angle, s.failed = index, angle, nil
+  if taken == false then b:LogOnce("solerefused|" .. label, "sole: angle refused by UTPP.dll: " .. label) end
+end
+
 -- ================================================================ in-game adapter (skipped by the offline tests)
 M.wiring = { hashMethod = nil, pathMethod = nil, compsMethod = nil, errors = 0 }
 local W = M.wiring
@@ -2695,6 +2891,26 @@ function M.GameApi()
     return out
   end
   api.setEnabled = function(comp, on) comp.ref:Toggle(on and true or false); return true end
+  -- body 0 = woman, 1 = man; degrees, tip of the shoe down (M.StepSoles)
+  api.soleAngle = function(body, angle) return Game.UTPPSetSoleAngle(body, angle) end
+  -- drawn parts of a component as a 64-bit mask, bit = number of the part
+  api.chunkMask = function(c) return c.ref.chunkMask end
+  -- record of the item in a feet slot (the second one exists only with an outfit manager), nil = empty or its look is switched off
+  api.feetItem = function()
+    local ts, p = Game.GetTransactionSystem(), player()
+    for _, slot in ipairs({ "AttachmentSlots.Feet", "OutfitSlots.Feet" }) do
+      local ok, worn = pcall(function()
+        local item = ts:GetItemInSlot(p, TweakDBID.new(slot))
+        if item == nil then return nil end
+        local id = item:GetItemID()
+        local look = nameStr(ts:GetItemAppearance(p, id))
+        if look == nil or look == "" or look == "None" or string.find(look, "empty_appearance", 1, true) == 1 then return nil end
+        return tdbStr(ItemID.GetTDBID(id)) or slot
+      end)
+      if ok and worn ~= nil then return worn end
+    end
+    return nil
+  end
   -- native render-plane registry (utpp.reds UTPPItemPlaneDump); callers guard it (M.ReadPlaneDump)
   api.planeDump = function(max) return Game.UTPPItemPlaneDump(max) end
   -- C3 (read-only, console diagnostics only): worn items of every occupied slot for M.PlaneDump's W lines. Slots =
@@ -2860,6 +3076,11 @@ if type(registerForEvent) == "function" then
     if not okHS then
       W.errors = W.errors + 1
       if W.errors <= 3 then M.LogLine("[utpp_body] hair shadow proxy error: " .. tostring(errHS)) end
+    end
+    local okSo, errSo = pcall(M.StepSoles, clock)
+    if not okSo then
+      W.errors = W.errors + 1
+      if W.errors <= 3 then M.LogLine("[utpp_body] sole error: " .. tostring(errSo)) end
     end
     -- optional utpp_vehiclecam perspective hook, found at run time (GetMod exists only after load)
     if M.vcamHook.state == "pending" and type(GetMod) == "function" then

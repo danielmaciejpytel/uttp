@@ -34,6 +34,52 @@ inline constexpr double kSameFrameSeconds = 0.0005;
 inline constexpr double kSampleMaxAge = 0.25;         // s, older traces are not used
 inline constexpr float kProbeFloorRise = 0.06f;      // m/s, largest rise of the probe's floor estimate
 
+// The ground under the balls as the traces found it, for a stage that needs the ground itself (the planting planes above are smoothed and
+// follow a slope or a step behind the foot): model frame of the capsule the pose is drawn with, metres of the unscaled body. Written with
+// every stage update; ticks: clock of that update (0 = none), its age tells whether it still counts.
+struct Underfoot
+{
+    struct Foot
+    {
+        uint32_t known = 0; // 1 = traced
+        float x = 0.0f, y = 0.0f, h = 0.0f;
+        float nx = 0.0f, ny = 0.0f, nz = 1.0f;
+    };
+    Foot foot[2];
+    int64_t ticks = 0;
+};
+static_assert(std::is_trivially_copyable_v<Underfoot> && sizeof(Underfoot) % 4 == 0);
+inline integ::SeqlockBuffer<Underfoot> g_underfoot;
+inline constexpr double kUnderfootMaxAge = 0.1;    // s, older traces are of another place
+inline constexpr float kUnderfootMaxHeight = 0.6f; // m, a hit further from the level of the capsule is not the ground of this foot
+inline constexpr float kUnderfootMaxStep = 0.5f;   // m, a longer way of the capsule since the trace is a teleport
+
+// aDrawn: the world position the pose is drawn at. The capsule went on since the traces: their points move back by that way.
+inline Underfoot UnderfootOf(const Samples& aSamples, const float (&aDrawn)[3], bool aHaveXY, float aBias, float aScale, int64_t aNow)
+{
+    Underfoot u;
+    u.ticks = aNow;
+    float stepX = 0.0f, stepY = 0.0f;
+    if (aHaveXY)
+        math::Rot2(-aSamples.yaw, aDrawn[0] - aSamples.capX, aDrawn[1] - aSamples.capY, stepX, stepY);
+    if (!(stepX * stepX + stepY * stepY < kUnderfootMaxStep * kUnderfootMaxStep) || !(aScale > 0.0f))
+        return u;
+    const float k = 1.0f / aScale;
+    for (int s = 0; s < 2; ++s)
+    {
+        const FootSample& f = aSamples.foot[s];
+        const float h = f.z - aBias - aDrawn[2], length = std::sqrt(f.nx * f.nx + f.ny * f.ny + f.nz * f.nz);
+        if (f.hit == 0 || !std::isfinite(f.x) || !std::isfinite(f.y) || !(std::fabs(h) < kUnderfootMaxHeight))
+            continue;
+        Underfoot::Foot& o = u.foot[s];
+        o.known = 1;
+        o.x = k * (f.x - stepX), o.y = k * (f.y - stepY), o.h = k * h;
+        if (length > 0.1f && std::isfinite(length) && f.nz > 0.5f * length) // steeper: the edge of a step, the height counts, the tilt does not
+            o.nx = f.nx / length, o.ny = f.ny / length, o.nz = f.nz / length;
+    }
+    return u;
+}
+
 struct Stepper
 {
     Stage stage;
@@ -280,6 +326,8 @@ inline void PublishSamples(const bool (&aHit)[2], const float (&aPos)[2][3], con
     Samples s;
     s.serial = g_gate.load(std::memory_order_relaxed) >> 8;
     s.yaw = aYaw;
+    s.capX = aCapX;
+    s.capY = aCapY;
     s.capZ = aCapZ;
     s.ticks = aTicks;
     for (int k = 0; k < 2; ++k)
@@ -303,8 +351,6 @@ inline void PublishSamples(const bool (&aHit)[2], const float (&aPos)[2][3], con
         const bool heelHit[2] = {g_heelTraces.set && g_heelTraces.hit[0], g_heelTraces.set && g_heelTraces.hit[1]};
         stairsteps::rt::AddTraces(aHit, aPos, heelHit, g_heelTraces.pos); // the stair profile of mm.stairSteps (StairSteps.hpp)
         s.stair = stairsteps::rt::CurrentFlight(); // the swing of a foot over the flight (GroundFeet Stage)
-        s.capX = aCapX;
-        s.capY = aCapY;
     }
     g_heelTraces = HeelTraces{};
     g_samples.Publish(s);
@@ -355,6 +401,7 @@ inline bool StepAndApply(integ::PoseSnapshot& aSnap, int64_t aNow, int64_t aTick
             s.stage.Reset();
             s.lastTicks = 0;
             g_plan.Publish(Plan{});
+            g_underfoot.Publish(Underfoot{});
         }
         else if (s.lastTicks == 0 || dt >= kSameFrameSeconds)
         {
@@ -381,6 +428,10 @@ inline bool StepAndApply(integ::PoseSnapshot& aSnap, int64_t aNow, int64_t aTick
             s.lastTicks = aNow;
             g_steps.fetch_add(1, std::memory_order_relaxed);
             g_plan.Publish(plan);
+            Underfoot none;
+            none.ticks = aNow;
+            const bool traced = have && (gate & 3u) == 1u && double(aNow - smp.ticks) / double(aTicksPerSecond) <= kUnderfootMaxAge;
+            g_underfoot.Publish(traced ? UnderfootOf(smp, aDrawn, aHaveXY, bias, scale, aNow) : none);
             havePlan = true;
             for (int k = 0; k < 2; ++k)
             {

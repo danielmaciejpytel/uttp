@@ -106,6 +106,7 @@ REGISTRY = {
     'analysis/test_traversal_coverage.py': {'note': 'traversal plan log coverage on synthetic log files'},
     'analysis/test_start_stop_recorded.py': {
         'markers': {'needs-args'}, 'reason': 'analysis CLI: positional baseline candidate feed output'},
+    'bodyparts/test_gen_shoe_soles.py': {'note': 'table of the toe angles against its CSV; the depth rule on a made-up shoe'},
     'gametest/test_bike_cases_nav.py': {},
     'gametest/test_bt_gate.py': {},
     'gametest/test_car_cases_nav.py': {},

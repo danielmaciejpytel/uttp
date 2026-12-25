@@ -1033,6 +1033,7 @@ int main(int argc, char** argv)
             }
             // the permission of the camera is gone before the feed says so: nothing is drawn, and the lengths are back at once
             {
+                WaitMs(270); // a seat of the owner before is over
                 FrameSpec f; f.firstPerson = true;
                 const FrameOut out = RunFrame(f);
                 check((out.record & kBit) && !(out.record & cw::kZeroWindow), L + "first person: her call is marked all the same, without the window");
@@ -1116,9 +1117,12 @@ int main(int argc, char** argv)
                 vt::SetVehicleCapture(true, rig); vt::SetMountTpp(true);
                 RunFrame(f);
                 vt::SetVehicleCapture(false, 0); vt::SetMountTpp(false);
+                WaitMs(150);
+                RunFrame(f);
+                check(armsAre(g_atFk, bl::kWoman), L + "... at a low frame rate too, where three frames pass between the two");
                 WaitMs(130);
                 RunFrame(f);
-                check(armsAre(g_atFk, bl::kRig), L + "... for 0.1 s at most");
+                check(armsAre(g_atFk, bl::kRig), L + "... for 0.25 s at most");
             }
             // other bodies: the man without a slider and an unknown body do nothing; a body the helpers do not know gets no length
             check(arm(owner), L + "other bodies: armed");

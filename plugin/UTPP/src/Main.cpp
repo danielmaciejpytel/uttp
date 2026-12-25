@@ -37,6 +37,8 @@
 #include "FaultReport.hpp"
 #include "BodyShapeRuntime.hpp"
 #include "BodyLengthsRuntime.hpp"
+#include "SoleTurnRuntime.hpp"
+#include "SoleTurnNatives.hpp"
 #include "mm/BodyFigure.hpp"
 #include "MotionHost.hpp"
 #include "MotionDriver.hpp" // UTPP-MOTION SEAM
@@ -701,6 +703,7 @@ void DisarmLocked()
     utpp::headlook::OnDisarmed(); // head look layer
     utpp::bodyshaperuntime::OnDisarmed(); // body shape: no bones to write
     utpp::bodylengthsruntime::OnDisarmed(); // body figure: no bone lengths to write
+    utpp::soleturnruntime::OnDisarmed(); // soles on the ground: no toes to turn
     utpp::bodyhelperruntime::OnDisarmed(); // skin helpers: the data for the drawn lengths counts as not ready
     utpp::mm::riglength::rt::OnDisarmed(); // rig length guard: forgets the rig and its learned lengths
 }
@@ -820,6 +823,16 @@ int32_t ArmLocked(bool aLogAlways)
                 LogInfo("UTPP body lengths arm: %s", lengths);
             else
                 LogWarn("UTPP body lengths arm: %s - natural body proportions and shoulder width keep the bone lengths of this rig", lengths);
+        }
+        // soles on the ground: the toes and the bones above them, by name (fail closed)
+        {
+            const bool solesReady = utpp::soleturnruntime::OnArmed(reinterpret_cast<uint64_t>(info.metaRig), hashes, parents);
+            char soles[320] = {};
+            utpp::soleturnruntime::Describe(soles, sizeof(soles));
+            if (solesReady)
+                LogInfo("UTPP sole turn arm: %s", soles);
+            else
+                LogWarn("UTPP sole turn arm: %s - the shoes of this rig keep their raised tips", soles);
         }
         g_hot.armed.store(true, std::memory_order_release);
         utpp::mm::bodyscale::SetArmed(!g_hot.fault.load(std::memory_order_acquire));
@@ -1044,6 +1057,7 @@ void LogPendingFault()
     faultreport::PrintPending([](const char* aLine) { LogError("%s", aLine); });
     faultreport::PrintPending([](const char* aLine) { LogError("%s", aLine); }, faultreport::g_bodyShapeSlot, "the body shape stage is");
     faultreport::PrintPending([](const char* aLine) { LogError("%s", aLine); }, faultreport::g_bodyLengthsSlot, "the body lengths stage is");
+    faultreport::PrintPending([](const char* aLine) { LogError("%s", aLine); }, faultreport::g_soleTurnSlot, "the sole turn stage is");
 }
 
 // RED4ext Running-state update: at most once per second, re-arm if not armed or the player changed.
@@ -4233,6 +4247,7 @@ void PostRegisterTypes()
     }
 
     utpp::tpprepguard::RegisterNatives(); // vehicle exit guard of the TPP representation (world/TppRepGuard.cpp)
+    utpp::soleturnnatives::RegisterNatives(); // soles on the ground (SoleTurnRuntime.cpp)
     utpp::ragdollslot::RegisterNatives(); // ragdoll R1f probe: read-only pose slot dump (ragdoll/RagdollSlotProbe.cpp)
 
     // 0.6.5 game look write

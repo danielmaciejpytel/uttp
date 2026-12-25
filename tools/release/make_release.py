@@ -258,7 +258,7 @@ CODE = [
 ] + [
     (P_CET + m + "/" + f, "cet/" + m + "/" + f, "core")
     for m, f in [("utpp_core", "init.lua"), ("utpp_core", "utpp_manifest.lua"), ("utpp_camera", "init.lua"), ("utpp_camera", "camera_math.lua"),
-                 ("utpp_body", "init.lua"), ("utpp_body", "body_parts.lua"), ("utpp_bodyturn", "init.lua"),
+                 ("utpp_body", "init.lua"), ("utpp_body", "body_parts.lua"), ("utpp_body", "shoe_soles.lua"), ("utpp_bodyturn", "init.lua"),
                  ("utpp_perspective", "init.lua"), ("utpp_motion", "init.lua"), ("utpp_vehiclecam", "init.lua"),
                  ("utpp_loothead", "init.lua")]
 ] + [
@@ -584,11 +584,11 @@ the third-person interaction range / interaction descriptor changes).
 
 Animation pack: Mod Settings > Ultimate Third Person > General > Animation pack. "Ultimate Third Person Project" (default) = the
 animations of this mod. "Game Animations" = the animations of the game itself on the third-person body: the camera, the full body,
-the head, the crosshair and the shoulder key stay; V has the height and figure of the game; the mod's movement, weapon poses, recoil,
-hand grip, shoulder and lean corrections, traversal, the authored reload, the melee clips, the vehicle entry and exit clips and Shooter
-mode are off, and the options that depend on them have no effect. V turns with the camera, as in the game. Arm and shoulder
-deformations of the game's first-person animations can come back with this pack. The change works at once while V stands
-idle; melee, vehicle and reload animations change at the next weapon draw, vehicle entry or reload, and a change waits while V
+the head, the crosshair, the shoulder key and the shoe soles that lie flat on the ground stay; V has the height and figure of the game;
+the mod's movement, weapon poses, recoil, hand grip, shoulder and lean corrections, traversal, the authored reload, the melee clips, the
+vehicle entry and exit clips and Shooter mode are off, and the options that depend on them have no effect. V turns with the camera, as in
+the game. Arm and shoulder deformations of the game's first-person animations can come back with this pack. The change works at once while
+V stands idle; melee, vehicle and reload animations change at the next weapon draw, vehicle entry or reload, and a change waits while V
 reloads, aims, fights, climbs, drives or is in a scene.
 Your other settings are kept. The archives of the mod stay installed and replace some game resources also with this pack; their UTPP
 entries are inactive then.
@@ -1346,6 +1346,20 @@ def check_manifest_parts(rel_to_text, dll_bytes, F, gen, want):
         F.add("FAIL", "manifest", DLL_REL, "the DLL does not carry manifest id %s (built from other sources: rebuild it)" % want)
 
 
+def check_shoe_soles(rel_to_text, F, code_tree):
+    """The shipped table of the shoe soles is the one that the CSV of the code tree gives."""
+    rel, tools = P_CET + "utpp_body/shoe_soles.lua", Path(code_tree) / "tools" / "bodyparts"
+    spec = importlib.util.spec_from_file_location("utpp_gen_shoe_soles", tools / "gen_shoe_soles.py")
+    gen = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(gen)
+    rows = gen.read_rows(tools / "shoe_sole_angles.csv")
+    for line in gen.problems(rows):
+        F.add("FAIL", "shoe-soles", "shoe_sole_angles.csv", line)
+        return
+    if (rel_to_text.get(rel) or "").replace("\r\n", "\n") != gen.render(rows):
+        F.add("FAIL", "shoe-soles", rel, "is not the table of shoe_sole_angles.csv (run tools/bodyparts/gen_shoe_soles.py)")
+
+
 def dll_sources(plugin):
     """The files UTPP.dll is built from: the src files that CMakeLists.txt adds to the target UTPP and every file they include."""
     src = plugin / "src"
@@ -1811,6 +1825,10 @@ def main():
         check_manifest_parts(texts, dll_e.data if dll_e else None, F, manifest_gen, manifest_gen.compute())
     except (Exception, SystemExit) as ex:
         F.add("FAIL", "manifest", str(tree_root), "the manifest id of the code tree cannot be computed: %s" % ex)
+    try:
+        check_shoe_soles(texts, F, tree_root)
+    except (Exception, SystemExit) as ex:
+        F.add("FAIL", "shoe-soles", str(tree_root), "the table of the shoe soles cannot be checked: %s" % ex)
     check_skin_helpers({e.rel: e.sha for e in entries}, mode_e.data if mode_e else None, approved, approved_err,
                        dll_e.data if dll_e else None, F)
     check_forbidden_names([e.rel for e in entries], args.nue, F)

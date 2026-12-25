@@ -19,6 +19,7 @@ utpp_perspective_mod = stage / "plugin" / "UTPP" / "cet" / "utpp_perspective" / 
 utpp_body_mod = stage / "plugin" / "UTPP" / "cet" / "utpp_body" / "init.lua"
 utpp_loothead_mod = stage / "plugin" / "UTPP" / "cet" / "utpp_loothead" / "init.lua"
 utpp_body_data = stage / "plugin" / "UTPP" / "cet" / "utpp_body" / "body_parts.lua"
+utpp_body_soles = stage / "plugin" / "UTPP" / "cet" / "utpp_body" / "shoe_soles.lua"
 utpp_reload_probe_mod = stage / "plugin" / "UTPP" / "cet" / "utpp_reload_probe" / "init.lua"
 utpp_probe_mod = stage / "plugin" / "UTPP" / "cet" / "utpp_probe" / "init.lua"
 utpp_camera_dir = stage / "plugin" / "UTPP" / "cet" / "utpp_camera"
@@ -54,6 +55,8 @@ try:
     lua.lua_setfield(state, -10002, b"UTPP_BODY_PATH")
     lua.lua_pushstring(state, str(utpp_body_data).encode("utf-8"))
     lua.lua_setfield(state, -10002, b"UTPP_BODY_DATA_PATH")
+    lua.lua_pushstring(state, str(utpp_body_soles).encode("utf-8"))
+    lua.lua_setfield(state, -10002, b"UTPP_BODY_SOLES_PATH")
     lua.lua_pushstring(state, str(utpp_loothead_mod).encode("utf-8"))
     lua.lua_setfield(state, -10002, b"UTPP_LOOTHEAD_PATH")
     lua.lua_pushstring(state, str(utpp_reload_probe_mod).encode("utf-8"))
@@ -83,6 +86,7 @@ try:
                           (utpp_body_mod, False),
                           (Path(__file__).with_name("test_utpp_body.lua"), True),
                           (Path(__file__).with_name("test_utpp_body_cet_load.lua"), True),
+                          (Path(__file__).with_name("test_utpp_shoe_soles.lua"), True),
                           (utpp_loothead_mod, False),
                           (Path(__file__).with_name("test_utpp_loothead.lua"), True),
                           (Path(__file__).with_name("test_utpp_user_defaults.lua"), True),
@@ -153,6 +157,7 @@ standalone_globals = {
     "UTPP_PERSPECTIVE_PATH": utpp_perspective_mod,
     "UTPP_BODY_PATH": utpp_body_mod,
     "UTPP_BODY_DATA_PATH": utpp_body_data,
+    "UTPP_BODY_SOLES_PATH": utpp_body_soles,
     "UTPP_LOOTHEAD_PATH": utpp_loothead_mod,
 }
 for name in ("test_utpp_reload_gate.lua", "test_utpp_reload_gate_adapter.lua", "test_utpp_deform_probe.lua",

@@ -348,6 +348,25 @@ class ParriedGraph(unittest.TestCase):
         self.assertEqual([i for i in F.items if i["level"] in ("FAIL", "WARN")], [])
 
 
+class ShoeSoles(unittest.TestCase):
+    """The packer refuses a package whose table of the shoe soles is not the one of the CSV in the code tree."""
+    TREE = HERE.parents[1]
+    REL = mr.P_CET + "utpp_body/shoe_soles.lua"
+
+    def findings(self, texts):
+        F = mr.Findings()
+        mr.check_shoe_soles(texts, F, self.TREE)
+        return F.items
+
+    def test_committed_table_passes(self):
+        text = (self.TREE / "plugin" / "UTPP" / "cet" / "utpp_body" / "shoe_soles.lua").read_text(encoding="ascii")
+        self.assertEqual(self.findings({self.REL: text}), [])
+        self.assertEqual(self.findings({self.REL: text.replace("\n", "\r\n")}), [])
+        for texts in ({}, {self.REL: text.replace("angle = 14.00", "angle = 13.75")}):
+            found = self.findings(texts)
+            self.assertEqual([(i["level"], i["check"]) for i in found], [("FAIL", "shoe-soles")], found)
+
+
 class ManifestParts(unittest.TestCase):
     """The packer refuses a package whose DLL, redscript file and CET file do not carry the code tree's manifest id."""
     TREE = HERE.parents[1]

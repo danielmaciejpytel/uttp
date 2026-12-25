@@ -45,6 +45,7 @@
 #include "mm/CoreWriteRecord.hpp"
 #include "BodyHelperRuntime.hpp"
 #include "BodyLengthsRuntime.hpp"
+#include "SoleTurnRuntime.hpp"
 #include "BodyShapeRuntime.hpp"
 #include "mm/NativeReloadContactsRuntime.hpp"
 #include "mm/ReloadTraceRing.hpp"
@@ -740,12 +741,17 @@ void ApplyUnguarded(uint8_t* aDesc, void* aRig, int64_t aNow)
         const bool helperCaptured = mm::bodytrace::g_capture.Begin(helperFrame, helperBones, count,
             reinterpret_cast<uint64_t>(aRig), reinterpret_cast<uint64_t>(aDesc), aNow, GetCurrentThreadId());
         ApplyMotionMatching(aDesc, aRig, count, aNow);
+        soleturnruntime::Stage(aDesc, aRig, aNow); // the recording holds the pose as it is drawn
         faultreport::Enter(faultreport::Layer::BodyTrace);
         if (helperCaptured)
             mm::bodytrace::g_capture.End(helperFrame, helperBones, count,
                 reinterpret_cast<uint64_t>(aRig), reinterpret_cast<uint64_t>(aDesc));
     }
-    else ApplyMotionMatching(aDesc, aRig, count, aNow);
+    else
+    {
+        ApplyMotionMatching(aDesc, aRig, count, aNow);
+        soleturnruntime::Stage(aDesc, aRig, aNow); // soles on the ground, whoever owns the pose
+    }
 
     faultreport::Enter(faultreport::Layer::TestRotation);
     if (earlyruntime::CurrentOwner() != earlyruntime::Owner::FK || !g_hot.enabled.load(std::memory_order_relaxed) ||

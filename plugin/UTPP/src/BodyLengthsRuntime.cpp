@@ -53,7 +53,7 @@ struct State
 State g_state;
 std::atomic_flag g_busy = ATOMIC_FLAG_INIT;
 constexpr double kNewViewSeconds = 0.25;  // without a call for this long the next one starts a view
-constexpr double kDismountSeconds = 0.10; // the camera's permission comes this much after the vehicle's at the latest
+constexpr double kDismountSeconds = 0.25; // the camera's permission comes three frames after the vehicle's end: enough down to 15 fps
 constexpr int32_t kReloadAction = 2;      // of the published pose: the game's reload has the arms
 
 struct Status
