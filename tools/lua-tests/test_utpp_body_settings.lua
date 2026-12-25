@@ -25,10 +25,13 @@ end
 local ROOT = string.gsub(UTPP_CORE_PATH, "[/\\]plugin[/\\]UTPP[/\\]cet[/\\]utpp_core[/\\]init%.lua$", "")
 local SRC = { core = readFile(UTPP_CORE_PATH), motion = readFile(UTPP_MOTION_PATH), pins = readFile(ROOT .. "/tools/gametest/gt_settings.py"),
               reds = readFile(ROOT .. "/plugin/UTPP/scripts/utpp.reds"), glue = readFile(ROOT .. "/plugin/UTPP/scripts/utpp_motion.reds"),
-              dll = readFile(ROOT .. "/plugin/UTPP/src/Main.cpp") }
+              dll = readFile(ROOT .. "/plugin/UTPP/src/Main.cpp"), scale = readFile(ROOT .. "/plugin/UTPP/src/mm/BodyScale.hpp") }
 
 -- the native side: the values the DLL holds, by setting key ("narrow" = the older shoulder narrowing), and the calls it got
 local GIRTH = { "width", "depth", "waist", "length" }
+-- what the DLL holds at 0 of a slider: the height counts from 7.5 / 10 cm above the game's
+local ZERO = { ["body.statureFemale"] = 7.5, ["body.statureMale"] = 10 }
+local function drawn(key, v) return type(v) == "number" and (ZERO[key] or 0) + v or v end
 local function newDll()
   local dll = { refuse = false, calls = 0, log = {}, held = { ["body.ownProportions"] = false, ["mm.feminineFigure"] = true, narrow = 2.5 } }
   local function take(name, keys)
@@ -43,7 +46,7 @@ local function newDll()
   local girth = {}
   for _, body in ipairs({ "Female", "Male" }) do for _, row in ipairs(GIRTH) do girth[#girth + 1] = "body." .. row .. body end end
   local figure = { "body.shoulderWidthFemale", "body.shoulderWidthMale", "body.armDistanceFemale", "body.armDistanceMale" }
-  local height = { "body.heightFemale", "body.heightMale" }
+  local height = { "body.statureFemale", "body.statureMale" }
   for _, list in ipairs({ girth, figure, height }) do for _, key in ipairs(list) do dll.held[key] = 0 end end
   dll.natives = { setBodyHeight = take("height", height), setBodyGirth = take("girth", girth), setBodyFigure = take("figure", figure),
                   setOwnProportions = take("own", { "body.ownProportions" }), setFeminineFigure = take("feminine", { "mm.feminineFigure" }),
@@ -110,11 +113,11 @@ local function walk(src)
         local a, b, off = true, false, false
         if def.type == "float" then a, b, off = def.max, def.min, 0 end
         local s = boot({ key .. "=" .. tostring(a) }, src, true)
-        if s.dll.held[key] == a or s.sync() ~= "enabled" or s.dll.held[key] ~= a then note(key, "not sent when motion comes on") end
+        if s.dll.held[key] == drawn(key, a) or s.sync() ~= "enabled" or s.dll.held[key] ~= drawn(key, a) then note(key, "not sent when motion comes on") end
         s.dll.refuse = true
         s.core.Set(key, b)
         s.dll.refuse = false
-        if s.dll.held[key] ~= a or s.sync() ~= "same" or s.dll.held[key] ~= b then note(key, "a refused call is not sent again while motion is on") end
+        if s.dll.held[key] ~= drawn(key, a) or s.sync() ~= "same" or s.dll.held[key] ~= drawn(key, b) then note(key, "a refused call is not sent again while motion is on") end
         s.core.Set(key, a)
         s.motion.SetEnabled(false)
         if s.sync() ~= "disabled" or s.dll.held[key] ~= off then note(key, "motion off does not send the game's body") end
@@ -144,7 +147,7 @@ do
     { "no body call when motion comes on", "motion", "    M.ApplyFeminineFigure(api)\n    M.ApplyBodySettings(api)\n", "    M.ApplyFeminineFigure(api)\n",
       "body.widthMale: not sent when motion comes on" },
     { "no body call while motion is on", "motion", "  M.ApplyBodySettings(api)\n  M.ApplyWalkSpeed(api)\n", "  M.ApplyWalkSpeed(api)\n",
-      "body.heightFemale: a refused call is not sent again while motion is on" },
+      "body.statureFemale: a refused call is not sent again while motion is on" },
     { "no body call with motion off", "motion", "    M.ApplyBodySettings(api) -- the game's height and body\n", "",
       "body.ownProportions: motion off does not send the game's body" },
     { "an option without a harness pin", "pins", "('body.widthMale', 0), ", "", "body.widthMale: no harness pin ('body.widthMale', 0)" },
@@ -182,7 +185,7 @@ do
     check(name .. " is declared as it is called", table.concat(names, ",") == params, decl)
   end
   check("values reach their parameter: shape, figure, height, natural proportions", sent.UTPPSetBodyGirth == "0.5,1,1.5,2,3.5,4,4.5,5"
-    and sent.UTPPSetBodyFigure == "2.5,5.5,3,6" and sent.UTPPSetBodyHeight == "1,2" and sent.UTPPSetOwnProportions == "true",
+    and sent.UTPPSetBodyFigure == "2.5,5.5,3,6" and sent.UTPPSetBodyHeight == "8.5,12" and sent.UTPPSetOwnProportions == "true",
     table.concat({ tostring(sent.UTPPSetBodyGirth), tostring(sent.UTPPSetBodyFigure), tostring(sent.UTPPSetBodyHeight), tostring(sent.UTPPSetOwnProportions) }, " | "))
 end
 
@@ -190,11 +193,11 @@ end
 -- its values are: the DLL may hold those of an earlier start of the scripts
 do
   local s = boot()
-  check("defaults: motion on sends the natural proportions and each group once", s.sync() == "enabled" and #s.dll.log == 3 and s.dll.calls == 3
+  check("defaults: motion on sends the natural proportions and each group once", s.sync() == "enabled" and #s.dll.log == 4 and s.dll.calls == 4
     and string.find(table.concat(s.dll.log, ","), "own", 1, true) and string.find(table.concat(s.dll.log, ","), "girth", 1, true)
     and string.find(table.concat(s.dll.log, ","), "figure", 1, true) and s.dll.held["body.ownProportions"] == true
     and s.dll.held["body.widthFemale"] == 0 and s.dll.held["body.armDistanceMale"] == 0, table.concat(s.dll.log, ","))
-  check("a second sync sends nothing", s.sync() == "same" and s.sync() == "same" and s.dll.calls == 3)
+  check("a second sync sends nothing", s.sync() == "same" and s.sync() == "same" and s.dll.calls == 4)
   local off = boot({ "mm.motionDriver=false", "body.widthFemale=-3" })
   off.core.Set("mm.motionDriver", false)
   check("motion never on: no call", off.sync() == "off" and off.sync() == "off" and off.dll.calls == 0, table.concat(off.dll.log, ","))
@@ -210,7 +213,7 @@ do
   s.core.Set("body.widthFemale", -3)
   s.core.Set("body.waistMale", 2)
   s.core.Set("body.armDistanceMale", 1.5)
-  s.core.Set("body.heightMale", 4)
+  s.core.Set("body.statureMale", 4)
   s.core.Set("body.shoulderWidthMale", -2)
   check("one call per changed slider, the other values of the group unchanged", table.concat(s.dll.log, ",") == "girth,girth,figure,height,figure"
     and s.dll.held["body.widthFemale"] == -3 and s.dll.held["body.waistMale"] == 2 and s.dll.held["body.armDistanceMale"] == 1.5
@@ -224,7 +227,7 @@ do
   check("the same value again and another sync send nothing", s.sync() == "same" and #s.dll.log == 0, table.concat(s.dll.log, ","))
   s.core.Set("mm.motionDriver", false)
   check("motion off: one call per group with 0 / off", s.sync() == "disabled" and s.dll.held["body.widthFemale"] == 0 and s.dll.held["body.waistMale"] == 0
-    and s.dll.held["body.armDistanceMale"] == 0 and s.dll.held["body.heightMale"] == 0 and s.dll.held["body.ownProportions"] == false
+    and s.dll.held["body.armDistanceMale"] == 0 and s.dll.held["body.statureMale"] == 0 and s.dll.held["body.ownProportions"] == false
     and #s.dll.log == 4, table.concat(s.dll.log, ","))
   s.dll.log = {}
   check("motion still off: nothing more", s.sync() == "off" and #s.dll.log == 0)
@@ -248,19 +251,74 @@ do
     { "mm.shoulderNarrow=1.5\nmm.shoulderWidth=-4", 0 }, { "mm.shoulderWidth=abc\nmm.shoulderNarrow=1.5", 2 },
     { "body.shoulderWidthFemale=-2\nmm.shoulderWidth=3\nmm.shoulderNarrow=0", -2 }, { "mm.shoulderWidth=3\nbody.shoulderWidthFemale=0", 0 },
   }) do
-    local s = boot({ c[1], "body.heightMale=10", "body.heightFemale=7.5", "mm.feminineFigure=false" })
+    local s = boot({ c[1], "body.statureMale=10", "body.statureFemale=7.5", "mm.feminineFigure=false" })
     local got = s.core.Get("body.shoulderWidthFemale")
     s.core.Save()
     local text = readFile(settingsFile)
     check("stored " .. string.gsub(c[1], "\n", " + ") .. " -> " .. c[2] .. ", old keys gone, the other body options as stored", got == c[2]
       and not string.find(text, "mm.shoulder", 1, true) and tonumber(string.match(text, "\nbody%.shoulderWidthFemale=([^\r\n]*)")) == c[2]
-      and s.core.Get("body.heightMale") == 10 and s.core.Get("body.heightFemale") == 7.5 and s.core.Get("mm.feminineFigure") == false, got)
+      and s.core.Get("body.statureMale") == 10 and s.core.Get("body.statureFemale") == 7.5 and s.core.Get("mm.feminineFigure") == false, got)
   end
+end
+
+-- the height against the game's height (body.heightFemale / body.heightMale) becomes the height against the zero of the sliders: the same
+-- height on the screen, limited to the range; 0 stays 0; whatever revision the file has, as often as it is read
+do
+  local function pair(s) return s.core.Get("body.statureFemale"), s.core.Get("body.statureMale") end
+  for _, c in ipairs({
+    { "7.5", "10", 0, 0 }, { "0", "0", 0, 0 }, { "-0", "0.000", 0, 0 }, { "10", "7.5", 2.5, -2.5 }, { "3", "3", -4.5, -7 }, { "0.5", "0.5", -7, -9.5 },
+    { "-2.5", "-0.5", -10, -10 }, { "-10", "-10", -10, -10 }, { "99", "99", 2.5, 0 }, { "abc", "nan", 0, 0 },
+  }) do
+    for _, revision in ipairs({ "", "core.defaultsRevision=12\n", "core.defaultsRevision=13\n", "core.defaultsRevision=99\n" }) do
+      local s = boot({ revision .. "body.heightMale=" .. c[2], "body.heightFemale=" .. c[1] })
+      s.sync()
+      local f, m = pair(s)
+      local label = "stored height " .. c[1] .. " / " .. c[2] .. " " .. string.gsub(revision, "%c", "")
+      check(label .. " -> " .. c[3] .. " / " .. c[4], f == c[3] and m == c[4] and s.dll.held["body.statureFemale"] == 7.5 + c[3]
+        and s.dll.held["body.statureMale"] == 10 + c[4], tostring(f) .. " / " .. tostring(m))
+      s.core.Load(settingsFile)
+      s.core.Save()
+      local text = readFile(settingsFile)
+      local lines = {}
+      for line in string.gmatch(text, "body%.stature[^\r\n]*") do lines[#lines + 1] = line end
+      local again = boot(lines)
+      f, m = pair(again)
+      check(label .. ": read twice, saved and read again: unchanged, old keys gone", f == c[3] and m == c[4] and #lines == 2
+        and not string.find(text, "body.height", 1, true), text)
+    end
+  end
+  local both = boot({ "body.heightFemale=7.5", "body.statureFemale=3", "body.statureMale=-1", "body.heightMale=10" })
+  local f, m = pair(both)
+  check("old and new height keys in one file: the new ones win", f == 3 and m == -1, tostring(f) .. " / " .. tostring(m))
+end
+
+-- the DLL limits the height silently: both ends of both sliders on their zero have to lie within its range
+do
+  local function range(src)
+    local s = boot(nil, src)
+    local limit = tonumber(string.match(src.scale, "constexpr float kMaxCm = ([%d%.]+)f;"))
+    local problems = {}
+    for _, body in ipairs({ "Female", "Male" }) do
+      local def = s.core.settings.defs["body.stature" .. body]
+      for _, v in ipairs({ def.min, def.max }) do
+        s.core.Set("body.stature" .. body, v)
+        s.motion.Sync(s.motion.api)
+        local sent = s.dll.held["body.stature" .. body]
+        if sent ~= ZERO["body.stature" .. body] + v or limit == nil or math.abs(sent) > limit then
+          problems[#problems + 1] = body .. " " .. v .. ": " .. tostring(sent) .. " cm sent, limit " .. tostring(limit)
+        end
+      end
+    end
+    return table.concat(problems, "; ")
+  end
+  check("every height of the sliders is within the range of the DLL", range(SRC) == "", range(SRC))
+  local list = range(changed("scale", "constexpr float kMaxCm = 20.0f;", "constexpr float kMaxCm = 10.0f;"))
+  check("mutation [the DLL accepts 10 cm] is caught", list == "Female 10: 17.5 cm sent, limit 10; Male 10: 20 cm sent, limit 10", list)
 end
 
 -- the reset switch of one body
 do
-  local ROWS = { height = 4, length = 1, shoulderWidth = 1.5, width = 2, depth = -2, waist = -1, armDistance = 3 }
+  local ROWS = { stature = 4, length = 1, shoulderWidth = 1.5, width = 2, depth = -2, waist = -1, armDistance = 3 }
   local function start()
     local lines = { "body.ownProportions=false", "mm.feminineFigure=false" }
     for row, v in pairs(ROWS) do for _, body in ipairs({ "Female", "Male" }) do lines[#lines + 1] = "body." .. row .. body .. "=" .. v end end
@@ -274,7 +332,7 @@ do
   local function page(s, body, zero)
     for row, v in pairs(ROWS) do
       local want = zero and 0 or v
-      if s.core.Get("body." .. row .. body) ~= want or s.dll.held["body." .. row .. body] ~= want then return false, row end
+      if s.core.Get("body." .. row .. body) ~= want or s.dll.held["body." .. row .. body] ~= drawn("body." .. row .. body, want) then return false, row end
     end
     return s.core.Get("body.reset" .. body) == false and s.core.Get("body.ownProportions") == false and s.core.Get("mm.feminineFigure") == false
   end
@@ -303,13 +361,13 @@ do
     if string.find(key, "^body%.") then fields[core.ModSettingsField(key)] = core.ModSettingsEncode(def, core.Get(key)) end
   end
   core.ModSettingsSync(fields, "test")
-  fields.body_resetFemale, fields.body_heightFemale = "true", "8.000000"
+  fields.body_resetFemale, fields.body_statureFemale = "true", "8.000000"
   local imported, toPush = core.ModSettingsSync(fields, "test")
   check("Mod Settings: switch and slider changed together -> the page is reset, saved once, 8 rows to write back",
     page(s, "Female", true) and page(s, "Male", false) and imported == 2 and toPush == 8 and s.saves == 1, tostring(imported) .. " " .. tostring(toPush) .. " " .. s.saves)
   fields.body_widthFemale = "5.000000"
   core.ModSettingsSync(fields, "test")
-  check("Mod Settings: a slider moved while the switch still shows on is kept", core.Get("body.widthFemale") == 5 and core.Get("body.heightFemale") == 0
+  check("Mod Settings: a slider moved while the switch still shows on is kept", core.Get("body.widthFemale") == 5 and core.Get("body.statureFemale") == 0
     and core.Get("body.resetFemale") == false, core.Get("body.widthFemale"))
   for key in pairs(core.msync.dirty) do fields[core.ModSettingsField(key)] = core.ModSettingsEncode(core.settings.defs[key], core.Get(key)) end
   core.ModSettingsSync(fields, "test")

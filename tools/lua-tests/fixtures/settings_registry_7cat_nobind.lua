@@ -9,8 +9,6 @@ return {
     ["body.garmentOffsets"] = "false",
     ["body.garments"] = "true",
     ["body.headGuard"] = "true",
-    ["body.heightFemale"] = "0",
-    ["body.heightMale"] = "0",
     ["body.hideFpp"] = "true",
     ["body.impl"] = "true",
     ["body.kneeGuard"] = "true",
@@ -25,6 +23,8 @@ return {
     ["body.shoulderWidthFemale"] = "0",
     ["body.shoulderWidthMale"] = "0",
     ["body.showTpp"] = "true",
+    ["body.statureFemale"] = "0",
+    ["body.statureMale"] = "0",
     ["body.waistFemale"] = "0",
     ["body.waistMale"] = "0",
     ["body.widthFemale"] = "0",
@@ -327,7 +327,8 @@ return {
     "apply mm.orientWarp(true,\"ok\")",
     "native UTPPSetOwnProportions(true)",
     "apply body.ownProportions(true,\"ok\")",
-    "apply body.heightFemale(0,\"ok\")",
+    "native UTPPSetBodyHeight(7.5,10)",
+    "apply body.statureFemale(0,\"ok\")",
     "native UTPPSetBodyGirth(0,0,0,0,0,0,0,0)",
     "apply body.lengthFemale(0,\"ok\")",
     "native UTPPSetBodyFigure(0,0,0,0)",
@@ -338,7 +339,7 @@ return {
     "apply body.armDistanceFemale(0,\"ok\")",
     "apply mm.feminineFigure(true,\"ok\")",
     "apply body.resetFemale(false,\"ok\")",
-    "apply body.heightMale(0,\"ok\")",
+    "apply body.statureMale(0,\"ok\")",
     "apply body.lengthMale(0,\"ok\")",
     "apply body.shoulderWidthMale(0,\"ok\")",
     "apply body.widthMale(0,\"ok\")",
@@ -633,7 +634,7 @@ return {
     "apply mm.slide(true,\"ok\")",
     "apply mm.orientWarp(true,\"ok\")",
     "apply body.ownProportions(true,\"ok\")",
-    "apply body.heightFemale(0,\"ok\")",
+    "apply body.statureFemale(0,\"ok\")",
     "apply body.lengthFemale(0,\"ok\")",
     "apply body.shoulderWidthFemale(0,\"ok\")",
     "apply body.widthFemale(0,\"ok\")",
@@ -642,7 +643,7 @@ return {
     "apply body.armDistanceFemale(0,\"ok\")",
     "apply mm.feminineFigure(true,\"ok\")",
     "apply body.resetFemale(false,\"ok\")",
-    "apply body.heightMale(0,\"ok\")",
+    "apply body.statureMale(0,\"ok\")",
     "apply body.lengthMale(0,\"ok\")",
     "apply body.shoulderWidthMale(0,\"ok\")",
     "apply body.widthMale(0,\"ok\")",
@@ -887,28 +888,6 @@ return {
       ["section"] = "body",
       ["type"] = "bool"
     },
-    ["body.heightFemale"] = {
-      ["default"] = "0",
-      ["hasApply"] = true,
-      ["hold"] = false,
-      ["max"] = 10,
-      ["min"] = -10,
-      ["onOff"] = false,
-      ["section"] = "animation",
-      ["step"] = 0.5,
-      ["type"] = "float"
-    },
-    ["body.heightMale"] = {
-      ["default"] = "0",
-      ["hasApply"] = true,
-      ["hold"] = false,
-      ["max"] = 10,
-      ["min"] = -10,
-      ["onOff"] = false,
-      ["section"] = "animation",
-      ["step"] = 0.5,
-      ["type"] = "float"
-    },
     ["body.hideFpp"] = {
       ["default"] = "true",
       ["hasApply"] = false,
@@ -1032,6 +1011,28 @@ return {
       ["onOff"] = false,
       ["section"] = "body",
       ["type"] = "bool"
+    },
+    ["body.statureFemale"] = {
+      ["default"] = "0",
+      ["hasApply"] = true,
+      ["hold"] = false,
+      ["max"] = 10,
+      ["min"] = -10,
+      ["onOff"] = false,
+      ["section"] = "animation",
+      ["step"] = 0.5,
+      ["type"] = "float"
+    },
+    ["body.statureMale"] = {
+      ["default"] = "0",
+      ["hasApply"] = true,
+      ["hold"] = false,
+      ["max"] = 10,
+      ["min"] = -10,
+      ["onOff"] = false,
+      ["section"] = "animation",
+      ["step"] = 0.5,
+      ["type"] = "float"
     },
     ["body.waistFemale"] = {
       ["default"] = "0",
@@ -2919,8 +2920,6 @@ return {
     ["body.garmentOffsets"] = "false",
     ["body.garments"] = "true",
     ["body.headGuard"] = "true",
-    ["body.heightFemale"] = "0",
-    ["body.heightMale"] = "0",
     ["body.hideFpp"] = "true",
     ["body.impl"] = "true",
     ["body.kneeGuard"] = "true",
@@ -2935,6 +2934,8 @@ return {
     ["body.shoulderWidthFemale"] = "0",
     ["body.shoulderWidthMale"] = "0",
     ["body.showTpp"] = "true",
+    ["body.statureFemale"] = "0",
+    ["body.statureMale"] = "0",
     ["body.waistFemale"] = "0",
     ["body.waistMale"] = "0",
     ["body.widthFemale"] = "0",
@@ -3257,7 +3258,7 @@ return {
     "mm.slide",
     "mm.orientWarp",
     "body.ownProportions",
-    "body.heightFemale",
+    "body.statureFemale",
     "body.lengthFemale",
     "body.shoulderWidthFemale",
     "body.widthFemale",
@@ -3266,7 +3267,7 @@ return {
     "body.armDistanceFemale",
     "mm.feminineFigure",
     "body.resetFemale",
-    "body.heightMale",
+    "body.statureMale",
     "body.lengthMale",
     "body.shoulderWidthMale",
     "body.widthMale",
@@ -3496,7 +3497,7 @@ return {
     "mm.slide",
     "mm.orientWarp",
     "body.ownProportions",
-    "body.heightFemale",
+    "body.statureFemale",
     "body.lengthFemale",
     "body.shoulderWidthFemale",
     "body.widthFemale",
@@ -3505,7 +3506,7 @@ return {
     "body.armDistanceFemale",
     "mm.feminineFigure",
     "body.resetFemale",
-    "body.heightMale",
+    "body.statureMale",
     "body.lengthMale",
     "body.shoulderWidthMale",
     "body.widthMale",
@@ -3725,7 +3726,7 @@ return {
     "apply mm.slide(true,\"ok\")",
     "apply mm.orientWarp(true,\"ok\")",
     "apply body.ownProportions(true,\"ok\")",
-    "apply body.heightFemale(0,\"ok\")",
+    "apply body.statureFemale(0,\"ok\")",
     "apply body.lengthFemale(0,\"ok\")",
     "apply body.shoulderWidthFemale(0,\"ok\")",
     "apply body.widthFemale(0,\"ok\")",
@@ -3734,7 +3735,7 @@ return {
     "apply body.armDistanceFemale(0,\"ok\")",
     "apply mm.feminineFigure(true,\"ok\")",
     "apply body.resetFemale(false,\"ok\")",
-    "apply body.heightMale(0,\"ok\")",
+    "apply body.statureMale(0,\"ok\")",
     "apply body.lengthMale(0,\"ok\")",
     "apply body.shoulderWidthMale(0,\"ok\")",
     "apply body.widthMale(0,\"ok\")",
@@ -3964,7 +3965,7 @@ mm.aimGameUpper=false\r\
 mm.slide=true\r\
 mm.orientWarp=true\r\
 body.ownProportions=true\r\
-body.heightFemale=0\r\
+body.statureFemale=0\r\
 body.lengthFemale=0\r\
 body.shoulderWidthFemale=0\r\
 body.widthFemale=0\r\
@@ -3973,7 +3974,7 @@ body.waistFemale=0\r\
 body.armDistanceFemale=0\r\
 mm.feminineFigure=true\r\
 body.resetFemale=false\r\
-body.heightMale=0\r\
+body.statureMale=0\r\
 body.lengthMale=0\r\
 body.shoulderWidthMale=0\r\
 body.widthMale=0\r\
@@ -4159,7 +4160,7 @@ vehicle.jumpOutSidePush=true\r\
       "mm.database",
       "mm.orientWarp",
       "body.ownProportions",
-      "body.heightFemale",
+      "body.statureFemale",
       "body.lengthFemale",
       "body.shoulderWidthFemale",
       "body.widthFemale",
@@ -4168,7 +4169,7 @@ vehicle.jumpOutSidePush=true\r\
       "body.armDistanceFemale",
       "mm.feminineFigure",
       "body.resetFemale",
-      "body.heightMale",
+      "body.statureMale",
       "body.lengthMale",
       "body.shoulderWidthMale",
       "body.widthMale",
@@ -4422,8 +4423,6 @@ vehicle.jumpOutSidePush=true\r\
     ["body.garmentOffsets"] = "false",
     ["body.garments"] = "true",
     ["body.headGuard"] = "true",
-    ["body.heightFemale"] = "0",
-    ["body.heightMale"] = "0",
     ["body.hideFpp"] = "true",
     ["body.impl"] = "true",
     ["body.kneeGuard"] = "true",
@@ -4438,6 +4437,8 @@ vehicle.jumpOutSidePush=true\r\
     ["body.shoulderWidthFemale"] = "0",
     ["body.shoulderWidthMale"] = "0",
     ["body.showTpp"] = "true",
+    ["body.statureFemale"] = "0",
+    ["body.statureMale"] = "0",
     ["body.waistFemale"] = "0",
     ["body.waistMale"] = "0",
     ["body.widthFemale"] = "0",
@@ -4729,7 +4730,7 @@ mm.aimGameUpper=false\r\
 mm.slide=true\r\
 mm.orientWarp=true\r\
 body.ownProportions=true\r\
-body.heightFemale=0\r\
+body.statureFemale=0\r\
 body.lengthFemale=0\r\
 body.shoulderWidthFemale=0\r\
 body.widthFemale=0\r\
@@ -4738,7 +4739,7 @@ body.waistFemale=0\r\
 body.armDistanceFemale=0\r\
 mm.feminineFigure=true\r\
 body.resetFemale=false\r\
-body.heightMale=0\r\
+body.statureMale=0\r\
 body.lengthMale=0\r\
 body.shoulderWidthMale=0\r\
 body.widthMale=0\r\
@@ -4941,7 +4942,7 @@ other.module=42\r\
     "/utpp/animation|selector|mm.database",
     "/utpp/animation|switch|mm.orientWarp",
     "/utpp/animation|switch|body.ownProportions",
-    "/utpp/animation|float|body.heightFemale",
+    "/utpp/animation|float|body.statureFemale",
     "/utpp/animation|float|body.lengthFemale",
     "/utpp/animation|float|body.shoulderWidthFemale",
     "/utpp/animation|float|body.widthFemale",
@@ -4950,7 +4951,7 @@ other.module=42\r\
     "/utpp/animation|float|body.armDistanceFemale",
     "/utpp/animation|switch|mm.feminineFigure",
     "/utpp/animation|switch|body.resetFemale",
-    "/utpp/animation|float|body.heightMale",
+    "/utpp/animation|float|body.statureMale",
     "/utpp/animation|float|body.lengthMale",
     "/utpp/animation|float|body.shoulderWidthMale",
     "/utpp/animation|float|body.widthMale",

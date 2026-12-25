@@ -461,6 +461,34 @@ local ok, err = pcall(function()
   check("T16b baseline: new key synced, old key dropped", b16b:find("mm.walkToggleSpeed=2.3", 1, true) ~= nil
     and b16b:find("mm.walkSpeed", 1, true) == nil, b16b)
 
+  -- T16c the height with a new zero (MIGRATED_KEYS: body.heightFemale -> body.statureFemale, body.heightMale -> body.statureMale): Mod Settings
+  -- still stores the old fields, which no option reads any more, and shows the new ones at 0. A change made there before the first session wins;
+  -- a build before the change that ran in between writes its keys next to the new ones, which stay
+  local function heights(file, base, page)
+    local f = SAVED.open(settingsFile, "w"); f:write("# UTPP settings\n" .. LEVEL_LINE .. file .. "t.steps=3\n"); f:close()
+    f = SAVED.open(baseFile, "w"); f:write("# UTPP\n" .. base .. "t.steps=3\n"); f:close()
+    local c = newCore()
+    for _, k in ipairs({ "body.statureFemale", "body.statureMale" }) do
+      c.Register({ key = k, section = "animation", type = "float", default = 0, min = -10, max = 10, step = 0.5, label = k })
+    end
+    local m = mockMS(defaultsPage())
+    m.fields.body_statureFemale, m.fields.body_statureMale = page[1], page[2]
+    c.msync.api = m.api
+    tick(c, 1)
+    return c, m, c.Get("body.statureFemale") .. " / " .. c.Get("body.statureMale")
+  end
+  local OLD, OLD_BASE = "body.heightMale=10\nbody.heightFemale=7.5\n", "body.heightFemale=7.5\nbody.heightMale=10\n"
+  local c16c, m16c, got = heights(OLD, OLD_BASE, { "0.000000", "0.000000" })
+  check("T16c height 7.5 / 10 -> 0 / 0, nothing to push, the baseline holds the new keys only", got == "0 / 0" and #m16c.pushes == 0
+    and (readFile(baseFile) or ""):find("body.statureMale=0", 1, true) ~= nil and (readFile(baseFile) or ""):find("body.height", 1, true) == nil, got)
+  c16c, m16c, got = heights("body.heightMale=4\nbody.heightFemale=3\n", OLD_BASE, { "0.000000", "0.000000" })
+  check("T16c height 3 / 4 -> -4.5 / -6, pushed once", got == "-4.5 / -6" and #m16c.pushes == 1 and tonumber(m16c.fields.body_statureFemale) == -4.5
+    and tonumber(m16c.fields.body_statureMale) == -6, got)
+  c16c, m16c, got = heights(OLD, OLD_BASE, { "2.000000", "0.000000" })
+  check("T16c moved in the main menu before the first session: that choice is taken", got == "2 / 0" and #m16c.pushes == 0, got)
+  c16c, m16c, got = heights(OLD .. "body.statureFemale=1\nbody.statureMale=0\n", OLD_BASE .. "body.statureFemale=1\nbody.statureMale=0\n", { "1.000000", "0.000000" })
+  check("T16c old keys written again by an earlier build: the new values stay", got == "1 / 0" and #m16c.pushes == 0, got)
+
   -- ---------------------------------------------------------------- T17 hidden options (registry flag hidden = true, 2026-11-12)
   -- the six head look options are hidden in 0.1.0: no class field, never in the snapshot. Their CET value, default and settings
   -- file stay as they are; nothing is pushed, imported or kept in the baseline for them. A shown switch syncs both ways; a baseline of false must not read as "no baseline" (ModSettingsSync).

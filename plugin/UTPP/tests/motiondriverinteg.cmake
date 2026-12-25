@@ -111,7 +111,8 @@ foreach(_m "YAW_AHEAD;applied first: the derived turn stays 0" "ROOT_AHEAD;game 
     add_test(NAME utpp_bodyturn_ahead_host_mut_${_tag} COMMAND utpp_bodyturn_ahead_host_mut_${_tag} "${_utpp_mdmotion_data_native}" "${UTPP_MMDB_TEST_FILE}")
     set_tests_properties(utpp_bodyturn_ahead_host_mut_${_tag} PROPERTIES PASS_REGULAR_EXPRESSION "FAIL ${_what}")
 endforeach()
-# Body height at -10 / 0 / +10 cm on the real host and driver (tests/BodyHeightHostTest.cpp): planted feet of a steady walk, jog and strafe.
+# Body height at -10 / 0 / +10 cm and at the ends of its slider on the real host and driver (tests/BodyHeightHostTest.cpp): planted feet of a steady
+# walk, jog and strafe, a height changed while walking, climbs and vaults.
 utpp_test_exe(utpp_body_height_host_test tests/BodyHeightHostTest.cpp ${UTPP_MOTION_TRAV_OBJS}
     DEFS WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE UTPP_MOTION_DRIVER_TEST_TRAV LIBS bcrypt)
 foreach(_body woman man)

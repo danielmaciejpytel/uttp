@@ -248,7 +248,8 @@ inline WayOut Clearance(const Box& aB, const V3& aP, double aR)
     return w;
 }
 
-// Body points tested against the box: the position is a + (b - a) * u; lever = share of an ankle displacement that moves it.
+// Body points tested against the box: the position is a + (b - a) * u, the radius is of the game's body size (x Space::scale when
+// tested); lever = share of an ankle displacement that moves it.
 struct BodyPoint
 {
     const char* name;
@@ -609,7 +610,7 @@ inline Track Build(const v2::Plan& aPlan, const v2::GameObstacle& aO, double aFe
             if (bp.group != 0)
                 continue;
             const V3 w = PointWorld(aRig, models, s, bp);
-            const WayOut c = Clearance(t.box, w, bp.radius);
+            const WayOut c = Clearance(t.box, w, bp.radius * s.scale);
             if (c.back >= 0 && c.back < c.up)
                 out[i] = std::max(out[i], std::min(c.back, kRootBackMaxM));
             else
@@ -748,7 +749,7 @@ inline Track Build(const v2::Plan& aPlan, const v2::GameObstacle& aO, double aFe
                 {
                     if (bp.group != side + 1)
                         continue;
-                    const WayOut c = Clearance(t.box, PointWorld(aRig, models, s, bp), bp.radius);
+                    const WayOut c = Clearance(t.box, PointWorld(aRig, models, s, bp), bp.radius * s.scale);
                     if (c.up <= 0)
                         continue;
                     needUp = std::max(needUp, c.up / bp.lever);

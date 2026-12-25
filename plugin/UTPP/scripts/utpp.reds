@@ -29,8 +29,8 @@ public native func UTPPSetHelperZeroWeightWriters(on: Bool) -> Bool
 // Rig length guard: the spine, neck, head, legs, feet, forearms and hands keep V's own bone lengths (within a band) when a game animation
 // pulls the joints apart (a released vault or slide, a heavy landing). Off by default. Always returns true.
 public native func UTPPSetRigLengthGuard(on: Bool) -> Bool
-// Body height of the third-person V in centimetres against the game's height, -10 .. 10 (CET settings body.heightFemale /
-// body.heightMale; 0 = the game's height, the default). Returns false for a broken value.
+// Body height of the third-person V in centimetres against the game's height, -20 .. 20, 0 = the game's height. The CET settings
+// body.statureFemale / body.statureMale (-10 .. 10) count from 7.5 / 10 above it. Returns false for a broken value.
 public native func UTPPSetBodyHeight(femaleCm: Float, maleCm: Float) -> Bool
 // Body shape of the third-person V (F = female, M = male) in per cent points of the game's body, counted from the mod's own slimmer figure
 // (width -6, depth -6, waist -8). Width -4 .. 12, depth -6 .. 12, waist -4 .. 14, body length -3 .. 3 (taller or shorter without getting wider).

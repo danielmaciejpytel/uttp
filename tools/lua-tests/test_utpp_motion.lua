@@ -78,6 +78,7 @@ local function mock()
     end,
     setOwnProportions = function(on) t.own = t.own or {}; t.own[#t.own + 1] = on return true end,
     setBodyGirth = function() return true end,
+    setBodyHeight = function() return true end,
     setBodyFigure = function() return true end,
     setPelvisYawTrim = function(deg)
       t.trim[#t.trim + 1] = deg
@@ -865,26 +866,28 @@ do
     #t.travHood == 2 and t.travHood[2] == false and v.Sync(t.api) == "same" and #t.travHood == 2 and #t.travNoClip == 1)
 end
 
--- body.heightMale / body.heightFemale: one native call with both values, only when the pair changes; motion off = the game's height
+-- body.statureMale / body.statureFemale: one native call with both values, only when the pair changes. The DLL gets centimetres against the
+-- game's height, the sliders count from 7.5 (female) and 10 cm (male) above it; motion off = the game's height
 do
   local v, t = fresh(), mock()
   local sent = {}
   t.api.setBodyHeight = function(f, m) sent[#sent + 1] = { f, m } return true end
   v.SetEnabled(true)
-  check("body height starts at the game's height: nothing is sent", v.Sync(t.api) == "enabled" and #sent == 0)
+  check("body height at 0 of the sliders: 7.5 / 10 cm above the game's height, sent once", v.Sync(t.api) == "enabled" and #sent == 1
+    and sent[1][1] == 7.5 and sent[1][2] == 10 and v.Sync(t.api) == "same" and #sent == 1)
   v.SetBodyHeight("male", 10, t.api)
-  check("male height is sent with the female one unchanged", #sent == 1 and sent[1][1] == 0 and sent[1][2] == 10)
+  check("male height is sent with the female one unchanged", #sent == 2 and sent[2][1] == 7.5 and sent[2][2] == 20)
   v.SetBodyHeight("female", -10, t.api)
-  check("female height keeps the male one", #sent == 2 and sent[2][1] == -10 and sent[2][2] == 10)
-  check("a steady height is not sent again", v.Sync(t.api) == "same" and #sent == 2)
+  check("female height keeps the male one", #sent == 3 and sent[3][1] == -2.5 and sent[3][2] == 20)
+  check("a steady height is not sent again", v.Sync(t.api) == "same" and #sent == 3)
   v.SetEnabled(false)
-  check("motion off sends the game's height", v.Sync(t.api) == "disabled" and #sent == 3 and sent[3][1] == 0 and sent[3][2] == 0)
+  check("motion off sends the game's height", v.Sync(t.api) == "disabled" and #sent == 4 and sent[4][1] == 0 and sent[4][2] == 0)
   v.SetEnabled(true)
-  check("motion on sends the wanted height again", v.Sync(t.api) == "enabled" and #sent == 4 and sent[4][1] == -10 and sent[4][2] == 10)
+  check("motion on sends the wanted height again", v.Sync(t.api) == "enabled" and #sent == 5 and sent[5][1] == -2.5 and sent[5][2] == 20)
   check("height is clamped to 10 cm, broken values are 0", v.SetBodyHeight("male", 99, t.api) == 10 and v.SetBodyHeight("male", -99, t.api) == -10
     and v.SetBodyHeight("male", 0 / 0, t.api) == 0 and v.SetBodyHeight("male", "abc", t.api) == 0)
   t.api.setBodyHeight = function() return false end
-  check("a refused call is not recorded", (function() v.SetBodyHeight("male", 5, t.api) return v.rt.heightMaleApplied ~= 5 end)())
+  check("a refused call is not recorded", (function() v.SetBodyHeight("male", 5, t.api) return v.rt.heightMaleApplied ~= 15 end)())
 end
 
 -- mm.uprightPosture (M.OPTIONS, default on): sent when motion comes on, a change is sent once

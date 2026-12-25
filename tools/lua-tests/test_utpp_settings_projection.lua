@@ -666,7 +666,7 @@ if not WRITE then
     -- the body pages: the same rows for both bodies, female V also her feminine figure, the reset switch last
     for _, page in ipairs({ { "Female", "bodyf" }, { "Male", "bodym" } }) do
       local want, got = {}, {}
-      for i, row in ipairs({ "height", "length", "shoulderWidth", "width", "depth", "waist", "armDistance" }) do
+      for i, row in ipairs({ "stature", "length", "shoulderWidth", "width", "depth", "waist", "armDistance" }) do
         want[i] = "body." .. row .. page[1] .. "=player/" .. page[2] .. "/" .. (i * 10)
       end
       if page[1] == "Female" then want[#want + 1] = "mm.feminineFigure=player/bodyf/" .. (#want + 1) * 10 end

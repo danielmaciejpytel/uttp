@@ -22,6 +22,7 @@
 #include "TestFailFast.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
@@ -639,7 +640,7 @@ void GunChecks(Body& aB)
         const float rise = ((p1->p[aB.b.head].z - p1->p[rig.weaponRight].z) - (p0->p[aB.b.head].z - p0->p[rig.weaponRight].z)) * 100.0f;
         Check(ok && std::fabs(rise) <= 1.5f, F("%s %s: the head stays at its height over the gun (%+.2f cm)", t, o == O::Rifle ? "Rifle" : "Pistol2H", rise));
     }
-    const float scale = aB.man ? 1.056f : 1.044f; // 10 cm and 7.5 cm taller
+    for (const float scale : aB.man ? std::array{1.0f, 1.056f, 1.111f} : std::array{0.986f, 1.044f, 1.097f}) // the height slider at -10, 0 and 10
     for (const State& s : {State{}, State{O::Pistol2H, false, false, true, true}, State{O::Rifle, false, false, true, true}, State{O::Rifle, false, false, true}})
     {
         const bool ok = Settle(aB, s, false, *p0, i0, nullptr, 1.0f, false, scale) && Settle(aB, s, true, *p1, i1, nullptr, 1.0f, false, scale);
@@ -648,9 +649,10 @@ void GunChecks(Body& aB)
             ankle = std::max(ankle, gik::Len(p1->p[aB.b.leg[e][2]] - p0->p[aB.b.leg[e][2]]) * 100.0f);
         if (s.overlay != O::Default)
             grip = std::fabs(gik::Len(p1->p[rig.left.hand] - p1->p[rig.weaponRight]) - gik::Len(p0->p[rig.left.hand] - p0->p[rig.weaponRight])) * 100.0f;
-        Check(ok && ankle < 0.1f && grip < 0.5f && ShouldersAhead(aB, *p1) < ShouldersAhead(aB, *p0) - 1.5f,
-              F("%s, %.0f %% taller, overlay %d: ankles %.2f cm, support hand %.2f cm, shoulders %.1f -> %.1f cm", t, (scale - 1.0f) * 100.0f, static_cast<int>(s.overlay),
-                ankle, grip, ShouldersAhead(aB, *p0), ShouldersAhead(aB, *p1)));
+        const bool fuller = scale == 1.0f && i0.supportGripWeight < 0.98f && i1.supportGripWeight > 0.99f && grip < 1.5f; // as in PostureChecks
+        Check(ok && ankle < 0.1f && (grip < 0.5f || fuller) && ShouldersAhead(aB, *p1) < ShouldersAhead(aB, *p0) - 1.5f,
+              F("%s, %.1f %% taller, overlay %d: ankles %.2f cm, support hand %.2f cm (weight %.2f -> %.2f), shoulders %.1f -> %.1f cm", t, (scale - 1.0f) * 100.0f,
+                static_cast<int>(s.overlay), ankle, grip, i0.supportGripWeight, i1.supportGripWeight, ShouldersAhead(aB, *p0), ShouldersAhead(aB, *p1)));
     }
 }
 

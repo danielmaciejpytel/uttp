@@ -1480,6 +1480,46 @@ int main(int argc, char** argv)
             check(!sh::Active() && scale(g_atFk, chest, 2) == 1.f && scale(g_atFk, FindIn(g_fx, "Hips"), 2) == 1.f, L + "base figure in first person: the game's body");
             step(1.f, {});
         }
+        // the crown of the drawn body at -10, 0 and 10 of the height slider: a point on the head bone at the game's crown height, taken through
+        // the kinematics with the Root record they receive (position, rotation and scale of every parent)
+        {
+            namespace math = mm::math;
+            const auto headOf = [](const std::vector<float>& b) {
+                math::Vec3 p{0, 0, 0}, k{1, 1, 1};
+                math::Quat q{0, 0, 0, 1};
+                std::vector<int32_t> chain;
+                for (int32_t i = FindIn(g_fx, "Head"); i >= 0; i = g_fx.parents[size_t(i)]) chain.insert(chain.begin(), i);
+                for (const int32_t i : chain)
+                {
+                    const float* r = &b[size_t(i) * 12];
+                    p = p + math::QuatRotate(q, {r[0] * k.x, r[1] * k.y, r[2] * k.z});
+                    q = math::QuatNormalize(math::QuatMul(q, {r[4], r[5], r[6], r[7]}));
+                    k = {k.x * r[8], k.y * r[9], k.z * r[10]};
+                }
+                return std::tuple{p, q, k};
+            };
+            const float game = bs::kStandingCm[g_body] / 100.f;
+            step(1.f, {});
+            RunFrame({});
+            const auto [p0, q0, k0] = headOf(g_atFk);
+            const math::Vec3 crown = math::QuatRotate(math::QuatInv(q0), math::Vec3{0, 0, game - p0.z}); // in the head's own frame, size 1
+            const float sent[2][3] = {{-2.5f, 7.5f, 17.5f}, {0.f, 10.f, 20.f}}; // cm against the game's height, as utpp_motion sends them
+            for (int at = 0; at < 3; ++at)
+            {
+                bs::SetHeights(g_body == 0 ? sent[0][at] : 0.f, g_body == 1 ? sent[1][at] : 0.f);
+                step(bs::SizeOf(g_body), {});
+                RunFrame({});
+                const auto [p, q, s] = headOf(g_atFk);
+                const float drawn = (p + math::QuatRotate(q, {crown.x * s.x, crown.y * s.y, crown.z * s.z})).z * 100.f;
+                char d[160];
+                std::snprintf(d, sizeof d, "height slider at %d: the drawn crown at %.2f cm, %+.2f against the game's (wanted %+.1f)", (at - 1) * 10, drawn, drawn - 100.f * game,
+                              sent[g_body][at]);
+                std::printf("INFO %s\n", d);
+                check(std::fabs(drawn - 100.f * game - sent[g_body][at]) < 0.05f, d);
+            }
+            bs::SetHeights(0.f, 0.f);
+            step(1.f, {});
+        }
         // cost of the whole stage (state and table read, the shape, the second shadow copy), asleep, at the base figure and with every slider
         // moved; printed only
         for (const auto& [what, base, sliders] : {std::tuple{"asleep", false, mm::bodyshape::Sliders{}}, {"base figure", true, mm::bodyshape::Sliders{}},

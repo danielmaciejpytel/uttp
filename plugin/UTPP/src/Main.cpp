@@ -60,7 +60,7 @@
 #include "mm/MeleeBaseRuntime.hpp" // melee chest base correction (2026-11-13)
 #include "mm/MeleePoseRuntime.hpp" // melee full pose
 #include "mm/HeadLookRuntime.hpp" // head look layer
-#include "mm/BodyScale.hpp"      // body height (body.heightMale / body.heightFemale)
+#include "mm/BodyScale.hpp"      // body height (body.statureMale / body.statureFemale)
 #include "mm/RigLengthGuard.hpp" // rig length guard (body.rigLengthGuard)
 #include "mm/VaultShoulder.hpp" // vault shoulder limiter (2026-11-15)
 #include "mm/VaultTorso.hpp" // vault torso limiter (2026-11-10)
@@ -2650,8 +2650,8 @@ void Native_SetHelperZeroWeightWriters(RED4ext::IScriptable*, RED4ext::CStackFra
         *aOut = true;
 }
 
-// ---- body height of the third-person player (mm/BodyScale.hpp; CET settings body.heightFemale / body.heightMale): centimetres against
-// the game's height, +-10, 0 = the game's height (default)
+// ---- body height of the third-person player (mm/BodyScale.hpp; CET settings body.statureFemale / body.statureMale): centimetres against
+// the game's height, +-20 (the settings count from 7.5 / 10 above it), 0 = the game's height (before the first call)
 void Native_SetBodyHeight(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, bool* aOut, int64_t)
 {
     float female = 0.0f, male = 0.0f;

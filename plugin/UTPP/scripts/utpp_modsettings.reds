@@ -147,17 +147,17 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.description", "Female V gets the bone lengths of her own body, both bodies get their shoulders in the right place and a slimmer figure. On (default); off = earlier versions: longer arms, wider shoulders and the game's body width. No effect with the Game Animations pack.")
   public let body_ownProportions: Bool = true;
 
-  // body.heightFemale
+  // body.statureFemale
   @runtimeProperty("ModSettings.mod", "Ultimate Third Person")
   @runtimeProperty("ModSettings.category", "Body: female V")
   @runtimeProperty("ModSettings.category.order", "2")
   @runtimeProperty("ModSettings.order", "8")
   @runtimeProperty("ModSettings.displayName", "Female V: height (cm)")
-  @runtimeProperty("ModSettings.description", "Makes female V taller or shorter in third person; the width grows with it. 0 = the game's height, also used in vehicles. For taller but not wider use body length. Shows when you are back in the game. No effect with the Game Animations pack.")
+  @runtimeProperty("ModSettings.description", "Height in third person. 0 = about 186.5 cm (default), -7.5 = about 179 cm, the game's height, always used in vehicles. Taller also means wider; for taller only, use body length. Shows when you are back in the game. No effect with the Game Animations pack.")
   @runtimeProperty("ModSettings.min", "-10.0")
   @runtimeProperty("ModSettings.max", "10.0")
   @runtimeProperty("ModSettings.step", "0.5")
-  public let body_heightFemale: Float = 0.0;
+  public let body_statureFemale: Float = 0.0;
 
   // body.lengthFemale
   @runtimeProperty("ModSettings.mod", "Ultimate Third Person")
@@ -249,17 +249,17 @@ public class UTPPModSettings extends IScriptable {
   @runtimeProperty("ModSettings.description", "Switch this on and go back to the game: all female V sliders above return to 0 and this switch turns itself off. The other V and all other settings stay as they are.")
   public let body_resetFemale: Bool = false;
 
-  // body.heightMale
+  // body.statureMale
   @runtimeProperty("ModSettings.mod", "Ultimate Third Person")
   @runtimeProperty("ModSettings.category", "Body: male V")
   @runtimeProperty("ModSettings.category.order", "3")
   @runtimeProperty("ModSettings.order", "17")
   @runtimeProperty("ModSettings.displayName", "Male V: height (cm)")
-  @runtimeProperty("ModSettings.description", "Makes male V taller or shorter in third person; the width grows with it. 0 = the game's height, also used in vehicles. For taller but not wider use body length. Shows when you are back in the game. No effect with the Game Animations pack.")
+  @runtimeProperty("ModSettings.description", "Height in third person. 0 = about 190 cm (default), -10 = about 180 cm, the game's height, always used in vehicles. Taller also means wider; for taller only, use body length. Shows when you are back in the game. No effect with the Game Animations pack.")
   @runtimeProperty("ModSettings.min", "-10.0")
   @runtimeProperty("ModSettings.max", "10.0")
   @runtimeProperty("ModSettings.step", "0.5")
-  public let body_heightMale: Float = 0.0;
+  public let body_statureMale: Float = 0.0;
 
   // body.lengthMale
   @runtimeProperty("ModSettings.mod", "Ultimate Third Person")
@@ -1280,7 +1280,7 @@ public class UTPPModSettings extends IScriptable {
     s += "mm_neutralAim=" + UTPPMSBool(this.mm_neutralAim) + "\n";
     s += "core_diagnosticLogs=" + IntToString(EnumInt(this.core_diagnosticLogs)) + "\n";
     s += "body_ownProportions=" + UTPPMSBool(this.body_ownProportions) + "\n";
-    s += "body_heightFemale=" + UTPPMSFloat(this.body_heightFemale) + "\n";
+    s += "body_statureFemale=" + UTPPMSFloat(this.body_statureFemale) + "\n";
     s += "body_lengthFemale=" + UTPPMSFloat(this.body_lengthFemale) + "\n";
     s += "body_shoulderWidthFemale=" + UTPPMSFloat(this.body_shoulderWidthFemale) + "\n";
     s += "body_widthFemale=" + UTPPMSFloat(this.body_widthFemale) + "\n";
@@ -1289,7 +1289,7 @@ public class UTPPModSettings extends IScriptable {
     s += "body_armDistanceFemale=" + UTPPMSFloat(this.body_armDistanceFemale) + "\n";
     s += "mm_feminineFigure=" + UTPPMSBool(this.mm_feminineFigure) + "\n";
     s += "body_resetFemale=" + UTPPMSBool(this.body_resetFemale) + "\n";
-    s += "body_heightMale=" + UTPPMSFloat(this.body_heightMale) + "\n";
+    s += "body_statureMale=" + UTPPMSFloat(this.body_statureMale) + "\n";
     s += "body_lengthMale=" + UTPPMSFloat(this.body_lengthMale) + "\n";
     s += "body_shoulderWidthMale=" + UTPPMSFloat(this.body_shoulderWidthMale) + "\n";
     s += "body_widthMale=" + UTPPMSFloat(this.body_widthMale) + "\n";

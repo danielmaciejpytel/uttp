@@ -108,8 +108,8 @@ for _, k in ipairs({ "mm.pelvisYawTrim", "mm.walkByDefault", "mm.walkToggleSpeed
   "traversal.rejectedFallback", "traversal.finishClip", "traversal.obstacleContact", "traversal.obstacleReach", "traversal.dropVault",
   "traversal.trueDepthVault", "traversal.dropVaultFinish", "traversal.keepFacing", "traversal.exitKeepPace",
   "traversal.slideSide", "traversal.noClipVault", "traversal.hoodSlide", "mm.steadyAirPicks", "mm.keepStanceOnDraw", "mm.uprightPosture", "mm.naturalStance",
-  "body.ownProportions", "body.heightFemale", "body.lengthFemale", "body.shoulderWidthFemale", "body.widthFemale", "body.depthFemale",
-  "body.waistFemale", "body.armDistanceFemale", "body.heightMale", "body.lengthMale", "body.shoulderWidthMale", "body.widthMale",
+  "body.ownProportions", "body.statureFemale", "body.lengthFemale", "body.shoulderWidthFemale", "body.widthFemale", "body.depthFemale",
+  "body.waistFemale", "body.armDistanceFemale", "body.statureMale", "body.lengthMale", "body.shoulderWidthMale", "body.widthMale",
   "body.depthMale", "body.waistMale", "body.armDistanceMale", "body.rigLengthGuard", "mm.loadPose", "mm.kneeOverFoot", "body.kneeGuard", "mm.idleBreaks", "mm.idleBreaksWeapon" }) do
   M.PACK_DEPENDENT[k] = true
 end
@@ -329,6 +329,9 @@ local RETIRED_KEYS = { ["perspective.enforceWithRef"] = true,
 -- on her own shoulders she would get too narrow).
 -- mm.shoulderNarrow (its predecessor, cm per side 0 .. 4, default 2.5) -> the same key: width = 5 - 2 * narrow (2.5 -> 0, 2 -> 1,
 -- 0 -> 5), then the same rule. older = true: it counts only when the file has no usable mm.shoulderWidth either.
+-- body.heightFemale / body.heightMale (cm against the game's height) -> body.statureFemale / body.statureMale (cm against the height V has
+-- at 0, 7.5 cm above the game's for her and 10 cm for him): the same height on the screen, limited to the range -10 .. 10; a stored 0, the
+-- old default, stays 0. The two numbers belong to the old values and do not follow a later change of the zero.
 -- mm.walkSpeed -> mm.walkToggleSpeed and mm.minWalkSpeed -> mm.minAnalogWalkSpeed: renamed (the walk toggle speed and the
 -- minimum walk speed of a small stick tilt), the same value. The changed default of mm.walkSpeed (M.DEFAULT_CHANGES, revision 5)
 -- applies to the converted value.
@@ -338,6 +341,13 @@ local function sameNumber(v)
   return n
 end
 local function ownShoulderWidth(cm) return clamp(cm, 0, 5) end
+local function fromGameHeight(zero)
+  return function(v)
+    local n = sameNumber(v)
+    if n == nil or n == 0 then return n and 0 end
+    return clamp(clamp(n, -10, 10) - zero, -10, 10)
+  end
+end
 local MIGRATED_KEYS = {
   ["mm.shoulderWidth"] = { key = "body.shoulderWidthFemale", convert = function(v)
     local n = sameNumber(v)
@@ -349,6 +359,8 @@ local MIGRATED_KEYS = {
   end },
   ["mm.walkSpeed"] = { key = "mm.walkToggleSpeed", convert = sameNumber },
   ["mm.minWalkSpeed"] = { key = "mm.minAnalogWalkSpeed", convert = sameNumber },
+  ["body.heightFemale"] = { key = "body.statureFemale", convert = fromGameHeight(7.5) },
+  ["body.heightMale"] = { key = "body.statureMale", convert = fromGameHeight(10) },
 }
 M.MIGRATED_KEYS = MIGRATED_KEYS
 
@@ -611,9 +623,9 @@ local LAYOUT = {
   --   Body: female V / Body: male V: the same rows for both (utpp_motion, default 0): height and body length, then shoulder width,
   -- body width, body depth and waist, then arm distance; female V also "feminine figure" (mm.feminineFigure, acts while "Natural body
   -- proportions" is off); the switch that puts the rows of its body back to 0 last
-  { "player", "bodyf", { "body.heightFemale", "body.lengthFemale", "body.shoulderWidthFemale", "body.widthFemale", "body.depthFemale",
+  { "player", "bodyf", { "body.statureFemale", "body.lengthFemale", "body.shoulderWidthFemale", "body.widthFemale", "body.depthFemale",
                          "body.waistFemale", "body.armDistanceFemale", "mm.feminineFigure", "body.resetFemale" } },
-  { "player", "bodym", { "body.heightMale", "body.lengthMale", "body.shoulderWidthMale", "body.widthMale", "body.depthMale",
+  { "player", "bodym", { "body.statureMale", "body.lengthMale", "body.shoulderWidthMale", "body.widthMale", "body.depthMale",
                          "body.waistMale", "body.armDistanceMale", "body.resetMale" } },
   --   Camera: one fixed camera profile, no "Active profile" selector; utpp_camera's framing views
   -- (distance, shoulder offset, FOV, height: ranks 1-4) come first, then these

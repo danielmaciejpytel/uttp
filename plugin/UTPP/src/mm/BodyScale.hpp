@@ -1,8 +1,9 @@
-// Body height of the third-person player (settings body.heightMale / body.heightFemale, centimetres against the game's height): one uniform
-// factor in the scale field of the Root bone, written right before the game's forward kinematics and taken back right after it. The
-// kinematics multiply a bone's scale down the hierarchy, so the body, the clothes, the head and the hair grow or shrink about the floor
-// point under V and every joint keeps its angle. Nothing of it stays in the pose buffer: the buffer is reused by the next frame, and all
-// layers before the kinematics work on the unscaled body ("body metres"; drawn = factor x body).
+// Body height of the third-person player in centimetres against the game's height: one uniform factor in the scale field of the Root bone,
+// written right before the game's forward kinematics and taken back right after it. The settings (body.statureMale / body.statureFemale)
+// count from a height above the game's; utpp_motion adds that zero, everything here is against the game's height. The kinematics multiply a
+// bone's scale down the hierarchy, so the body, the clothes, the head and the hair grow or shrink about the floor point under V and every
+// joint keeps its angle. Nothing of it stays in the pose buffer: the buffer is reused by the next frame, and all layers before the
+// kinematics work on the unscaled body ("body metres"; drawn = factor x body).
 //
 // One factor per frame. The game thread steps it at the start of a locomotion feed (Step); the kinematics hook, the camera and every
 // conversion between the world and the body read the same published value (Applied). The capsule, its speed, obstacles, weapons and other
@@ -19,7 +20,7 @@
 // body shape stage divides the width and the depth of the body by the same number in the same frame. 0 % leaves the height factor as it is.
 //
 // The game's size (factor 1) is used in vehicles and while the engine or the get-up owns the body (faded), in first person (at once, the
-// body is not seen) and while the body is unknown. Factor 1 (the default) = no write at all.
+// body is not seen) and while the body is unknown. Factor 1 = no write at all.
 #pragma once
 
 #include <algorithm>
@@ -30,7 +31,7 @@
 
 namespace utpp::mm::bodyscale
 {
-inline constexpr float kMaxCm = 10.0f;            // setting range, both directions
+inline constexpr float kMaxCm = 20.0f;            // accepted range, both directions (the sliders reach -2.5 .. 17.5 female, 0 .. 20 male)
 inline constexpr float kStandingCm[2] = {180.0f, 180.8f}; // crown height of the rest pose, 0 female / 1 male (integ::KnownBody)
 inline constexpr float kRestSeconds = 0.4f;       // to the game's size (vehicle) and back to V's own
 inline constexpr float kQuickRestSeconds = 0.033f; // ... when the engine takes the body (a ragdoll takes it 47 ms after the request at the earliest)

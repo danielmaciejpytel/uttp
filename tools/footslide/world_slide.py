@@ -10,7 +10,8 @@
 What is measured
   The toe (LeftToeBase / RightToeBase, the lock point of the mod's foot locker) of the final recorded pose is put into the world with the
   capsule of the same frame:  world = capsule position + Rz(actor yaw) * model-space toe  (model +Y = forward, +Z = up; feed dump capX/Y/Z
-  and yawDeg). Its horizontal speed is taken on every pair of consecutive frames while the foot is in contact; the distance of a pair is
+  and yawDeg). A recording holds the pose before the body height is put on it, so the toe is multiplied by the drawn size first: the
+  UTPPSetBodyHeight / UTPPSetBodyGirth lines of the log give it (BodyScale.hpp), without them it is 1. Its horizontal speed is taken on every pair of consecutive frames while the foot is in contact; the distance of a pair is
   divided by the game step (feed dt) of the feed row the later frame is drawn at.
   contact = the contact the mod's foot locker receives. The 'UTPP MOTION' lines of the log (written on every change of the trace key and
             every 0.5 s of feed time, MotionDriver kTracePeriod) give the selected clip and clip time; between two lines the clip time
@@ -88,6 +89,8 @@ OLDER_CLOCK = 1.1           # MotionBlendStack::Step: the clock of layer i >= 1 
 REPLACE_S = 0.03            # a pick while the head is younger than this replaces the head (no new layer)
 STACK_LAYERS = 6            # MotionBlendStack kCapacity
 DT_MATCH_S = 0.003          # pose frame step vs feed step of the same frame; feed clock step vs feed dt of a row
+STANDING_CM = dict(woman=180.0, man=180.8)     # BodyScale kStandingCm: the height a change in centimetres is counted against
+SIZE_PER_S = 0.15           # BodyScale kSizePerSecond: a changed height grows at this rate
 TELEPORT_M_S = 15.0         # capsule step speed above which a frame pair is a placement by the game (vehicle exit, teleport), not a step
 ALIGNED_MIN = 0.9           # share of aligned frames below which a window is rejected
 KNOWN_MIN = 0.8             # share of frames with a known contact below which a window is rejected
@@ -275,6 +278,50 @@ def read_motion_log(path):
     import pose_metrics as pm
     with pm.open_log_parts(path) as f:
         return parse_motion_lines(f)
+
+
+HEIGHT_RE = re.compile(r'UTPPSetBodyHeight\((-?[\d.]+), (-?[\d.]+)\) -> 1')
+LENGTH_RE = re.compile(r'UTPPSetBodyGirth\(female .*?length (-?[\d.]+), male .*?length (-?[\d.]+)\) -> 1')
+
+
+def parse_size_lines(lines, body):
+    """Accepted body height and body length calls -> [(wall, size)] of the body ('woman' / 'man'): the factor it is drawn with."""
+    side = 1 if body == 'man' else 0
+    cm, length, out = 0.0, 0.0, []
+    for ln in lines:
+        if 'UTPPSetBody' not in ln:
+            continue
+        h, g, w = HEIGHT_RE.search(ln), LENGTH_RE.search(ln), WALL_RE.match(ln)
+        if not w or not (h or g):
+            continue
+        if h:
+            cm = float(h.group(1 + side))
+        else:
+            length = float(g.group(1 + side))
+        out.append((_wall(w), (1.0 + cm / STANDING_CM['man' if side else 'woman']) * (1.0 + length / 100.0)))
+    return out
+
+
+def read_size_log(path, body):
+    import pose_metrics as pm
+    with pm.open_log_parts(path) as f:
+        return parse_size_lines(f, body)
+
+
+def size_track(calls, fsec, sec_of):
+    """Drawn size of every frame: 1 before the first call, the size of the calls made before the recording from its first frame on, a later
+    one grows in at SIZE_PER_S."""
+    fsec = np.asarray(fsec, dtype=np.float64)
+    out = np.ones(len(fsec))
+    if not calls or not len(fsec):
+        return out
+    at = np.array([sec_of(w) for w, _ in calls])
+    want = np.concatenate([[1.0], [s for _, s in calls]])[np.searchsorted(at, fsec, side='right')]
+    out[0] = want[0]
+    for k in range(1, len(fsec)):
+        step = SIZE_PER_S * max(fsec[k] - fsec[k - 1], 0.0)
+        out[k] = min(max(want[k], out[k - 1] - step), out[k - 1] + step)
+    return out
 
 
 # ------------------------------------------------------------------------------------------------------------------------ contact track
@@ -476,10 +523,11 @@ class Session:
     """Per-frame inputs of one recording: frame times, model-space toe positions [2][N, 3], feed rows, capsule / yaw, contact of the
     gates (cont = runtime; cont_pose / cont_cut default to it)."""
 
-    def __init__(self, fsec, toe, feed, rows, cont, state, clip_of, clip_names, heel=None, cont_pose=None, cont_cut=None):
+    def __init__(self, fsec, toe, feed, rows, cont, state, clip_of, clip_names, heel=None, cont_pose=None, cont_cut=None, size=None):
         self.fsec = np.asarray(fsec, dtype=np.float64)
         self.toe = toe
         self.heel = heel
+        self.size = np.ones(len(self.fsec)) if size is None else np.asarray(size, dtype=np.float64)   # factor the body is drawn with
         self.feed = feed
         self.rows = rows
         self.cont = cont
@@ -540,7 +588,7 @@ class Session:
         r = self.rows + shift
         ok = (self.rows >= 0) & (r >= 0) & (r < len(self.feed['dt']))
         cap = np.stack([self.feed['capX'][r[ok]], self.feed['capY'][r[ok]]], axis=1)
-        out[ok] = world_xy(self.toe[side][ok], cap, self.feed['yawDeg'][r[ok]])
+        out[ok] = world_xy(self.toe[side][ok] * self.size[ok, None], cap, self.feed['yawDeg'][r[ok]])
         return out
 
     def step_dt(self, shift):
@@ -841,10 +889,11 @@ def build_session(pose_files, log_path, feed_path, body=None, db_path=None, tz_h
     tr = contact_track(db, events, sec, sec_of)
     toe = [pts[TOE[0]], pts[TOE[1]]]
     heel = [pts[h] for h in HEEL] if all(h in pts for h in HEEL) else None
-    ses = Session(sec, toe, feed, rows, tr.cont, tr.state, tr.clip_of, db.names, heel, cont_pose=tr.cont_pose, cont_cut=tr.cont_cut)
+    size = size_track(read_size_log(log_path, body), sec, sec_of)
+    ses = Session(sec, toe, feed, rows, tr.cont, tr.state, tr.clip_of, db.names, heel, cont_pose=tr.cont_pose, cont_cut=tr.cont_cut, size=size)
     ses.choose_shift(FEED_SHIFT if shift is None else shift)
     nrow = len(feed['dt'])
-    info = dict(body=body, frames=int(len(sec)), parts=parts, feed_alignment=ainfo, db=os.path.basename(db.path), contact=tr.notes,
+    info = dict(body=body, frames=int(len(sec)), size=[round(float(size.min()), 4), round(float(size.max()), 4)], parts=parts, feed_alignment=ainfo, db=os.path.basename(db.path), contact=tr.notes,
                 shift=ses.shift, shift_scores=ses.shift_scores, shift_flag=ses.shift_flag,
                 aligned_share=round(float(np.mean(ses.aligned)), 3), teleport_pairs=int(ses.teleport.sum()),
                 feed_gap_rows=int(ses.row_bad_cum[-1] - 1) if nrow > 1 else 0)

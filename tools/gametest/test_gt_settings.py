@@ -467,8 +467,8 @@ class SessionSettingsTests(unittest.TestCase):
               'mm.firmFeet': False, 'mm.footYawLock': False, 'mm.turnFootPin': True, 'mm.aimRootAccumulate': True, 'mm.bodyHeightSmooth': False, 'mm.neutralAim': False, 'mm.aimWorldSmooth': False, 'bodyturn.aimJog': False,
               'bodyturn.aimJogSpeed': 3.8, 'bodyturn.aimSmooth': False, 'bodyturn.shooterMode': True, 'mm.overlayInertialSwitch': False,
               'mm.keepStanceOnDraw': False, 'mm.uprightPosture': False, 'mm.naturalStance': False, 'body.ownProportions': False,
-              'body.heightFemale': -4, 'body.lengthFemale': 1.5, 'body.shoulderWidthFemale': 2, 'body.widthFemale': -3,
-              'body.depthFemale': 4, 'body.waistFemale': -3, 'body.armDistanceFemale': 6, 'body.heightMale': 6,
+              'body.statureFemale': -4, 'body.lengthFemale': 1.5, 'body.shoulderWidthFemale': 2, 'body.widthFemale': -3,
+              'body.depthFemale': 4, 'body.waistFemale': -3, 'body.armDistanceFemale': 6, 'body.statureMale': 6,
               'body.lengthMale': -2, 'body.shoulderWidthMale': -3, 'body.widthMale': 5, 'body.depthMale': -1,
               'body.waistMale': 2.5, 'body.armDistanceMale': -1.5,
               'mm.kneeOverFoot': False, 'body.kneeGuard': False, 'melee.guardFullBody': False, 'mm.idleBreaks': 'relaxed'}
@@ -477,15 +477,15 @@ class SessionSettingsTests(unittest.TestCase):
             'mm.footReplant': 'crouch', 'mm.firmFeet': True, 'mm.footYawLock': True, 'mm.turnFootPin': True, 'mm.aimRootAccumulate': True, 'mm.bodyHeightSmooth': True, 'mm.neutralAim': True, 'mm.aimWorldSmooth': True,
             'bodyturn.aimJog': True, 'bodyturn.aimJogSpeed': 3.85, 'bodyturn.aimSmooth': True, 'bodyturn.shooterMode': False,
             'mm.overlayInertialSwitch': True, 'mm.keepStanceOnDraw': True, 'mm.uprightPosture': True, 'mm.naturalStance': True, 'body.ownProportions': True,
-            'body.heightFemale': 0, 'body.lengthFemale': 0, 'body.shoulderWidthFemale': 0, 'body.widthFemale': 0,
-            'body.depthFemale': 0, 'body.waistFemale': 0, 'body.armDistanceFemale': 0, 'body.heightMale': 0,
+            'body.statureFemale': 0, 'body.lengthFemale': 0, 'body.shoulderWidthFemale': 0, 'body.widthFemale': 0,
+            'body.depthFemale': 0, 'body.waistFemale': 0, 'body.armDistanceFemale': 0, 'body.statureMale': 0,
             'body.lengthMale': 0, 'body.shoulderWidthMale': 0, 'body.widthMale': 0, 'body.depthMale': 0,
             'body.waistMale': 0, 'body.armDistanceMale': 0,
             'mm.kneeOverFoot': True, 'body.kneeGuard': True,
             'melee.guardFullBody': True}
     LOCO_TEXT = ('locomotion walkToggleSpeed=1.9 minAnalogWalkSpeed=0.82 stickSpeed=fixed lean=true leanHead=true leanScale=0.2 leanHeadScale=0.2 leanCoverage=standard orientWarp=true '
                  'strideWarp=true footReplant=crouch firmFeet=true footYawLock=true turnFootPin=true aimRootAccumulate=true bodyHeightSmooth=true neutralAim=true aimWorldSmooth=true aimJog=true aimJogSpeed=3.85 aimSmooth=true shooterMode=false overlayInertialSwitch=true keepStanceOnDraw=true uprightPosture=true naturalStance=true ownProportions=true '
-                 'heightFemale=0 lengthFemale=0 shoulderWidthFemale=0 widthFemale=0 depthFemale=0 waistFemale=0 armDistanceFemale=0 heightMale=0 lengthMale=0 shoulderWidthMale=0 widthMale=0 depthMale=0 waistMale=0 armDistanceMale=0 kneeOverFoot=true kneeGuard=true guardFullBody=true')
+                 'statureFemale=0 lengthFemale=0 shoulderWidthFemale=0 widthFemale=0 depthFemale=0 waistFemale=0 armDistanceFemale=0 statureMale=0 lengthMale=0 shoulderWidthMale=0 widthMale=0 depthMale=0 waistMale=0 armDistanceMale=0 kneeOverFoot=true kneeGuard=true guardFullBody=true')
 
     def test_plans(self):
         self.assertEqual(dict(gs.session_plan('author')),

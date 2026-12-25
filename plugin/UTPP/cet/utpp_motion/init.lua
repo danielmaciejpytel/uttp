@@ -114,8 +114,8 @@
 --                  wider shoulders of earlier versions (native UTPPSetOwnProportions).
 --   The rows of "Body: female V" and "Body: male V" (Mod Settings): float, step 0.5, default 0, per body (...Female / ...Male). Motion off:
 --                  0 is sent, V has the game's body.
---     body.height       -10 .. 10 cm against the game's height, the whole body larger or smaller about the floor point; in vehicles and
---                       during a ragdoll the game's height (native UTPPSetBodyHeight)
+--     body.stature      -10 .. 10 cm, the whole body larger or smaller about the floor point; 0 = 7.5 cm (female) / 10 cm (male) above the
+--                       game's height (M.HEIGHT_ZERO_CM); in vehicles and during a ragdoll the game's height (native UTPPSetBodyHeight)
 --     body.length       -3 .. 3 % taller or shorter without getting wider  (body.length, width, depth and waist: native UTPPSetBodyGirth)
 --     body.width        -4 .. 12 % seen from the front; 0 = the slimmer base figure of the DLL, 6 = the game's width
 --     body.depth        -6 .. 12 % seen from the side; 6 = the game's depth
@@ -720,10 +720,12 @@ function M.SetShoulderNarrow(v, api)
   M.ApplyShoulderNarrow(api)
   return M.want.shoulderNarrow
 end
--- Body height (body.heightFemale / body.heightMale): centimetres against the game's height, both bodies in one call (the DLL knows which
--- one V is). A process-lifetime DLL value, default 0 / 0: nothing is called while it holds the wanted pair. With motion off the game's
--- height is sent. nil / non-numeric / NaN -> 0; clamped to -10 .. 10 and snapped to 0.001 cm.
+-- Body height (body.statureFemale / body.statureMale): both bodies in one call (the DLL knows which one V is). The sliders count from
+-- M.HEIGHT_ZERO_CM, the DLL gets centimetres against the game's height. A process-lifetime DLL value, 0 / 0 at the start: nothing is called
+-- while it holds the wanted pair. With motion off the game's height is sent, 0 / 0.
+-- nil / non-numeric / NaN -> 0; the slider value is clamped to -10 .. 10 and snapped to 0.001 cm.
 M.HEIGHT_MAX_CM = 10
+M.HEIGHT_ZERO_CM = { female = 7.5, male = 10 } -- the height at 0 of the sliders, cm against the game's height
 local function heightCm(v)
   local x = tonumber(v)
   if x == nil or x ~= x then return 0 end
@@ -734,7 +736,8 @@ local function heightCm(v)
 end
 function M.ApplyBodyHeight(api)
   local on = M.want.enabled == true
-  local f, m = on and M.want.heightFemale or 0, on and M.want.heightMale or 0
+  local f = on and M.HEIGHT_ZERO_CM.female + M.want.heightFemale or 0
+  local m = on and M.HEIGHT_ZERO_CM.male + M.want.heightMale or 0
   if M.rt.heightFemaleApplied == f and M.rt.heightMaleApplied == m then return true end
   api = api or M.api
   local ok, accepted
@@ -873,7 +876,7 @@ function M.SetBodyValue(field, v, api)
 end
 -- "Reset body" of one body ("Female" / "Male"): its sliders go back to 0 and the switch turns itself off. The call that switched it on
 -- writes the settings file once, afterwards.
-M.BODY_SLIDERS = { "height", "length", "shoulderWidth", "width", "depth", "waist", "armDistance" }
+M.BODY_SLIDERS = { "stature", "length", "shoulderWidth", "width", "depth", "waist", "armDistance" }
 function M.ResetBody(core, body)
   for _, name in ipairs(M.BODY_SLIDERS) do core.Set("body." .. name .. body, 0, { noSave = true }) end
   core.Set("body.reset" .. body, false, { noSave = true })
@@ -1302,10 +1305,10 @@ function M.RegisterSettings(core)
       .. "slimmer figure. On (default); off = earlier versions: longer arms, wider shoulders and the game's body "
       .. "width.",
     apply = function(v) M.SetOwnProportions(v) end })
-  core.Register({ key = "body.heightFemale", section = "animation", type = "float", default = 0, min = -10, max = 10, step = 0.5,
+  core.Register({ key = "body.statureFemale", section = "animation", type = "float", default = 0, min = -10, max = 10, step = 0.5,
     label = "Female V: height (cm)",
-    desc = "Makes female V taller or shorter in third person; the width grows with it. 0 = the game's height, also used "
-      .. "in vehicles. For taller but not wider use body length. Shows when you are back in the game.",
+    desc = "Height in third person. 0 = about 186.5 cm (default), -7.5 = about 179 cm, the game's height, always used "
+      .. "in vehicles. Taller also means wider; for taller only, use body length. Shows when you are back in the game.",
     apply = function(v) M.SetBodyHeight("female", v) end })
   core.Register({ key = "body.lengthFemale", section = "animation", type = "float", default = 0, min = -3, max = 3, step = 0.5,
     label = "Female V: body length (%)",
@@ -1348,10 +1351,10 @@ function M.RegisterSettings(core)
     desc = "Switch this on and go back to the game: all female V sliders above return to 0 and this switch turns itself "
       .. "off. The other V and all other settings stay as they are.",
     apply = function(v) if v == true then M.ResetBody(core, "Female") end end })
-  core.Register({ key = "body.heightMale", section = "animation", type = "float", default = 0, min = -10, max = 10, step = 0.5,
+  core.Register({ key = "body.statureMale", section = "animation", type = "float", default = 0, min = -10, max = 10, step = 0.5,
     label = "Male V: height (cm)",
-    desc = "Makes male V taller or shorter in third person; the width grows with it. 0 = the game's height, also used in "
-      .. "vehicles. For taller but not wider use body length. Shows when you are back in the game.",
+    desc = "Height in third person. 0 = about 190 cm (default), -10 = about 180 cm, the game's height, always used in "
+      .. "vehicles. Taller also means wider; for taller only, use body length. Shows when you are back in the game.",
     apply = function(v) M.SetBodyHeight("male", v) end })
   core.Register({ key = "body.lengthMale", section = "animation", type = "float", default = 0, min = -3, max = 3, step = 0.5,
     label = "Male V: body length (%)",

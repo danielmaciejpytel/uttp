@@ -16,7 +16,8 @@ import world_slide as ws  # noqa: E402
 DT = 1.0 / 60.0
 
 
-def planted_session(slip_cm_s=0.0, n=240, teleport_at=None, contact=None, clip='Walk_Loop', feed_dt_scale=1.0):
+def planted_session(slip_cm_s=0.0, n=240, teleport_at=None, contact=None, clip='Walk_Loop', feed_dt_scale=1.0, drawn=1.0,
+                    size=None):
     """V walks forward at 1.5 m/s while turning 45 deg/s; the left toe is planted in the world at (2, 3) and slides along +x
     at slip_cm_s. The pose of frame f is drawn at the capsule of feed row f (rows[f] = f - 1, FEED_SHIFT 1)."""
     fsec = 100.0 + np.arange(n) * DT
@@ -32,6 +33,7 @@ def planted_session(slip_cm_s=0.0, n=240, teleport_at=None, contact=None, clip='
     dx, dy = world[:, 0] - capx, world[:, 1] - capy
     toe_l = np.stack([np.cos(a) * dx + np.sin(a) * dy, -np.sin(a) * dx + np.cos(a) * dy, np.zeros(n)], axis=1)
     toe_r = toe_l + np.array([0.3, 0.0, 0.0])          # the right foot is in the air (contact 0)
+    toe_l, toe_r = toe_l / drawn, toe_r / drawn         # the recording holds the pose before the body height is put on it
     fdt = DT * feed_dt_scale
     feed = dict(dt=np.full(n + 1, fdt), capX=np.concatenate([capx, [capx[-1]]]), capY=np.concatenate([capy, [capy[-1]]]),
                 yawDeg=np.concatenate([yaw, [yaw[-1]]]), t=np.arange(n + 1) * fdt)
@@ -40,7 +42,7 @@ def planted_session(slip_cm_s=0.0, n=240, teleport_at=None, contact=None, clip='
     cont[:, 0] = 1.0 if contact is None else contact
     state = np.full(n, ws.ST_OK, dtype=np.int8)
     clip_of = np.zeros(n, dtype=np.int64)
-    ses = ws.Session(fsec, [toe_l, toe_r], feed, rows, cont, state, clip_of, [clip])
+    ses = ws.Session(fsec, [toe_l, toe_r], feed, rows, cont, state, clip_of, [clip], size=size)
     ses.choose_shift(ws.FEED_SHIFT)
     return ses
 
@@ -54,6 +56,32 @@ class WorldSlideTests(unittest.TestCase):
         self.assertEqual(len(locks), 1)
         self.assertLess(locks[0]['cm'], 0.01)
         self.assertTrue(set(smp['side'].tolist()) == {0})   # the airborne foot gives no sample
+
+    def test_a_plant_of_a_taller_body_is_read_at_its_drawn_size(self):
+        size = 1.0 + 20.0 / 180.8
+        plain = planted_session(0.0, drawn=size)
+        self.assertGreater(float(np.median(plain.samples()[0]['speed'])), 10.0)      # read at the game's size the plant looks like a slide
+        ses = planted_session(0.0, drawn=size, size=np.full(240, size))
+        self.assertLess(float(np.max(ses.samples()[0]['speed'])), 0.01)
+
+    def test_the_drawn_size_comes_from_the_log(self):
+        def line(sec, text):
+            return '[2026-12-25 06:00:%06.3f] [info    ] [  2140] [UTPP] %s' % (sec, text)
+        girth = ('UTPPSetBodyGirth(female width 0.0 depth 0.0 waist 0.0 length %.1f, male width 0.0 depth 0.0 waist 0.0 length %.1f) -> 1; '
+                 'status=off; before: active 0, poses 0, refused 0')
+        lines = [line(1, 'UTPPSetBodyHeight(7.5, 10.0) -> 1; before: factor 1.0000, Root writes 0, refused 0'), line(2, girth % (0.0, 3.0)),
+                 line(3, 'UTPPSetBodyHeight(0.0, 0.0) -> 0; before: factor 1.0000, Root writes 0, refused 0'),
+                 line(20, 'UTPPSetBodyHeight(-2.5, 20.0) -> 1; before: factor 1.0417, Root writes 9, refused 0')]
+        woman, man = ws.parse_size_lines(lines, 'woman'), ws.parse_size_lines(lines, 'man')
+        self.assertEqual([round(s, 4) for _, s in woman], [1.0417, 1.0417, 0.9861])    # a refused call changes nothing
+        self.assertEqual([round(s, 4) for _, s in man], [1.0553, 1.0870, 1.1439])
+        day = datetime.datetime(2026, 12, 25, 6, 0, 0)
+        fsec = np.arange(10.0, 30.0, DT)
+        track = ws.size_track(woman, fsec, lambda w: (w - day).total_seconds())
+        self.assertAlmostEqual(track[0], 1.0 + 7.5 / 180.0)
+        self.assertAlmostEqual(track[-1], 1.0 - 2.5 / 180.0)
+        self.assertLessEqual(float(np.max(np.abs(np.diff(track)))), ws.SIZE_PER_S * DT + 1e-9)
+        self.assertTrue((ws.size_track([], fsec, None) == 1.0).all())
 
     def test_a_known_slip_is_recovered(self):
         ses = planted_session(20.0)

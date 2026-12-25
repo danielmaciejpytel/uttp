@@ -6,7 +6,8 @@
 //      Copperhead, Hercules; without an aim point and with one at pitch -40 / 0 / +40, yaw at its clamp): LeftHand on the game grip of the
 //      weapon (position <= 0.5 cm, rotation <= 3 deg) with the arm inside the soft reach band and bent; stock contact on the shoulder pocket
 //      (|gap| <= 0.5 cm); support-hand twist within the 85 deg limit; (2b) every family; (2c) the stock gap of every stock-pass weapon,
-//      also on the shoulder as the body shape stage draws it (base figure, both slider ends);
+//      also on the shoulder as the body shape stage draws it (base figure, both slider ends); (2f) the same bounds and the barrel's aim in
+//      world centimetres at the body heights of the sliders;
 //  (3) unchanged: the Pistol2H overlay with an entry, and the Rifle overlay after its entry went away and the route faded out, are bit for
 //      bit the evaluator that never had an input;
 //  (4) continuity at 30 Hz over relaxed -> ready -> aim -> walk -> run -> sprint -> stop, hand-back, a weapon / overlay switch while the
@@ -17,6 +18,8 @@
 #include "../src/mm/BodyShape.hpp"
 #include "../src/mm/MotionPose.hpp"
 #include "../src/mm/RecoilProfiles.hpp"
+#include "../src/mm/VisualRootFrame.hpp"
+#include <array>
 #include <cstdio>
 #include <fstream>
 #include <sstream>
@@ -327,6 +330,40 @@ bool RunSteady(const Data& aD, float aFem, const sgrip::Entry& aE, const motionp
         aS.minElbowR = std::min(aS.minElbowR, RightElbowDeg(*ev, out));
     }
     return true;
+}
+// Largest angle (deg) between the barrel and the way from the muzzle to a world point, after the loop has settled; V drawn at aSize. The
+// evaluator gets the point in body metres and gives the pose in body metres, the gun keeps its own size.
+float BarrelErrDeg(const Data& aD, ov::PoseOverlay aOverlay, const math::Vec3& aPoint, float aSize)
+{
+    std::string error;
+    auto ev = std::make_unique<motionpose::PoseEvaluator>();
+    if (!ev->Init(aD.db.get(), aD.ov.get(), &aD.style, 2, error))
+        return 999.0f;
+    const math::Vec3 point = aPoint * (1.0f / aSize);
+    motionpose::OverlayFrameInputs in = Inputs(aD, aOverlay, true, true, sgrip::Of(14));
+    visualroot::Aim target;
+    in.haveAim = visualroot::ComputeAim(visualroot::Frame{}, point, target);
+    in.aimYawDeg = target.yawDeg;
+    in.aimPitchDeg = target.pitchDeg;
+    in.haveActorAimPoint = in.barrelLoop = in.haveAimPointVisual = true;
+    in.actorAimPoint = in.aimPointVisual = point;
+    in.bodyScale = aSize;
+    motion::MatchResult match;
+    match.clip = aD.idle;
+    match.clipTime = 0.5f;
+    std::vector<BoneTransform> out(aD.db->NumBones());
+    for (int k = 0; k < 300; ++k)
+        if (!ev->Evaluate(1.0f / 60.0f, match, in, out.data(), static_cast<uint32_t>(out.size())))
+            return 999.0f;
+    static ov::Pose p;
+    ev->ToOv(out.data(), p);
+    math::Quat rw;
+    math::Vec3 pw;
+    gik::ModelOf(ev->Skel(), p, ev->GripRig().weaponRight, rw, pw);
+    const math::Vec3 barrel = math::QuatRotate(rw, math::Vec3{0.0f, 1.0f, 0.0f});
+    math::Vec3 want;
+    gik::Norm(aPoint - (pw * aSize + barrel * in.barrelMuzzle), want);
+    return std::acos(std::clamp(math::Dot(barrel, want), -1.0f, 1.0f)) * 57.29578f;
 }
 } // namespace
 
@@ -658,6 +695,58 @@ int main(int argc, char** argv)
                 }
             }
     }
+
+    // (2f) the body heights of the sliders (mm/BodyScale.hpp): -10, 0, 10 of the height and the top with the longest body. The evaluator works
+    //      in body metres (pose, reach, limits), the gun and the point aimed at keep their size: every distance is drawn centimetres.
+    for (Data& d : body)
+        for (const float size : d.woman ? std::array{0.9861f, 1.0417f, 1.0972f, 1.1301f} : std::array{1.0f, 1.0553f, 1.1106f, 1.1439f})
+        {
+            for (int fam : families)
+                for (int aimState = 0; aimState < 2; ++aimState)
+                    for (const AimVar& av : kAimVars)
+                    {
+                        if (Pitched(av))
+                            continue;
+                        const sgrip::Entry* e = sgrip::Of(fam);
+                        sgrip::Entry drawn = *e; // the gun as the pose sees it
+                        drawn.t = drawn.t * (1.0f / size);
+                        drawn.stockY /= size;
+                        motionpose::OverlayFrameInputs in = Inputs(d, ov::PoseOverlay::Rifle, aimState == 0, aimState == 1, e);
+                        SetAim(in, av);
+                        in.bodyScale = size;
+                        Steady st;
+                        if (!RunSteady(d, -1.0f, drawn, in, 30, st))
+                            return 2;
+                        std::printf("%s x %.4f %-10s %-5s aim yaw %+.0f: grip %.2f cm %.1f deg, weight min %.3f, reach max %.3f, elbow min %.1f deg, |stock gap| max %.2f cm "
+                                    "(min %.3f), pocket off axis %.2f cm, reach shift %.2f cm (needed %.2f)\n",
+                                    d.woman ? "woman" : "man", size, e->family, aimState ? "aim" : "ready", av.yawDeg, st.maxErr * size, st.maxRot, st.minW, st.maxReach,
+                                    st.minElbow, st.maxGap * size, st.minGap * size, st.maxOff * size, st.maxShift * 100.0f, st.maxNeed * 100.0f);
+                        Check(st.ok && st.maxErr * size <= 0.5f && st.maxRot <= 3.0f && st.minW >= 0.9f, Lbl("body height: left hand on the game grip of the weapon (<= 0.5 cm, 3 deg)", av));
+                        Check(st.maxReach <= 0.951f && st.minElbow >= 20.0f, Lbl("body height: left arm inside the soft reach band and bent (>= 20 deg)", av));
+                        // The bound is the one of the game's height: a taller body only brings the butt closer. Below that height the gun is long for
+                        // the arm and the butt goes further back (printed above; the woman at 0.9861: 4.604 cm), so it is not asked for there.
+                        if (size >= 1.0f && aimState == 1 && e->stockY < 0.0f && e->handFirst)
+                            Check(st.minGap * size >= (d.woman ? -4.6f : -6.5f), Lbl("body height, hand priority aim: butt behind the shoulder point within the option A bound", av));
+                        if (aimState == 1 && e->stockY < 0.0f && !e->handFirst)
+                            Check(st.maxGap * size <= 0.5f && st.maxOff * size <= 5.0f, Lbl("body height, aim: stock on the shoulder pocket (<= 0.5 cm along the barrel, 5 cm off its line)", av));
+                    }
+            for (const ov::PoseOverlay o : {ov::PoseOverlay::Pistol2H, ov::PoseOverlay::Rifle})
+            {
+                float worst = 0.0f, rise = -1e9f;
+                for (const float pitch : {0.0f, 30.0f, -30.0f})
+                    for (const float dist : {50.0f, 5.0f, 3.0f, 2.5f})
+                    {
+                        const float a = pitch / 57.29578f;
+                        const math::Vec3 point{0.0f, dist * std::cos(a), 1.45f + dist * std::sin(a)};
+                        const float err = BarrelErrDeg(d, o, point, size);
+                        worst = std::max(worst, err);
+                        rise = std::max(rise, err - BarrelErrDeg(d, o, point, 1.0f));
+                    }
+                std::printf("%s x %.4f %s: barrel off the line to the point %.2f deg at most, %+.2f against the game's height at one point\n", d.woman ? "woman" : "man", size,
+                            o == ov::PoseOverlay::Rifle ? "Rifle" : "Pistol2H", worst, rise);
+                Check(rise <= 0.25f, "body height: the barrel keeps its aim (<= 0.25 deg against the game's height)");
+            }
+        }
 
     // (2d) round 6: the grip weight degrades monotonically with the aim pitch. Every family, both bodies, default width, steady Aim at
     //      pitch 0, +-10, +-20, +-30, +-40: the route weight never rises as |pitch| grows on either side (resolution of the reach / twist

@@ -2768,7 +2768,7 @@ function CM.solve(S, inp)
   local oyaw = CM.wrapDeg(inp.bodyYaw + CM.wrapDeg(yaw - inp.bodyYaw) * ew)
   local opitch = fppPitch + (pitch - fppPitch) * ew
   local aw = clamp(inp.aimW or (inp.aim and 1 or 0), 0, 1)
-  S.pivot.bodyScale = inp.bodyScale -- V's drawn size of this frame (settings body.heightMale / body.heightFemale); nil = the game's
+  S.pivot.bodyScale = inp.bodyScale -- V's drawn size of this frame (settings body.statureMale / body.statureFemale); nil = the game's
   local pivot = CM.pivotStep(S.pivot, cfg, dt, inp.playerPos, inp.eyeZ, inp.crouch, inp.slide, aw, inp.stanceFast, inp.air,
     ragPhase == "on", -- (pinned during a ragdoll episode)
     (inp.jumpOut ~= nil or S.pivot.joOn) and ragPhase ~= "on" and { on = inp.jumpOut == true, ray = inp.raycast } or nil, -- jump-out landing mode

@@ -7,6 +7,7 @@
 
 #include <cstdio>
 #include <cstring>
+#include <iterator>
 #include <limits>
 #include <string>
 #include <string_view>
@@ -57,6 +58,15 @@ static void Centimetres()
     Check(FactorOf(0, 0.0f) == 1.0f && FactorOf(-1, 10.0f) == 1.0f && FactorOf(2, 10.0f) == 1.0f && FactorOf(1, nan) == 1.0f,
           "0 cm, an unknown body and a broken value are the game's size");
     Check(FactorOf(1, 50.0f) == FactorOf(1, kMaxCm), "the range is bounded");
+    // cm against the game's height at -10, 0 and 10 of the sliders, female and male
+    const float sent[2][3] = {{-2.5f, 7.5f, 17.5f}, {0.0f, 10.0f, 20.0f}};
+    for (int k = 0; k < 3; ++k)
+    {
+        const bool taken = SetHeights(sent[0][k], sent[1][k]);
+        const float f = (SizeOf(0) - 1.0f) * kStandingCm[0], m = (SizeOf(1) - 1.0f) * kStandingCm[1];
+        std::printf("  slider %d: %+.2f / %+.2f cm, factors %.4f / %.4f\n", (k - 1) * 10, f, m, SizeOf(0), SizeOf(1));
+        Check(taken && std::fabs(f - sent[0][k]) < 1e-3f && std::fabs(m - sent[1][k]) < 1e-3f, "the sliders reach their height on both bodies, nothing is cut off");
+    }
     Check(SetHeights(-10.0f, 10.0f) && SizeOf(0) < 1.0f && SizeOf(1) > 1.0f && SizeOf(-1) == 1.0f, "each body has its own height");
     Check(!SetHeights(nan, 0.0f) && SizeOf(0) < 1.0f, "a broken pair is refused and changes nothing");
     SetHeights(0.0f, 0.0f);
@@ -99,9 +109,9 @@ static void Length()
     Check(d.Weight() == 0.0f && !d.Shown(), "first person: weight 0 at once");
 }
 
-static void Ways()
+// 10 and 20 cm above the game's height, 20 cm with the longest body
+static void Ways(const float size)
 {
-    const float size = 1.055f;
     for (const int fps : {30, 60, 144})
     {
         const float dt = 1.0f / static_cast<float>(fps);
@@ -184,11 +194,13 @@ static void GroundFeet()
     const auto step = [](float x, float) { return x > 0.0f ? 0.12f : 0.0f; };
     for (int ground = 0; ground < 2; ++ground)
     {
-        float gap[3][2] = {};
+        constexpr float kSizes[] = {1.0f, 0.944f, 1.056f, 1.111f, 1.144f}; // the last two: the upper ends of the sliders, with the longest body
+        constexpr int kCount = int(std::size(kSizes));
+        float gap[kCount][2] = {};
         bool probes = true;
-        for (int k = 0; k < 3; ++k)
+        for (int k = 0; k < kCount; ++k)
         {
-            const float s = k == 0 ? 0.944f : k == 1 ? 1.0f : 1.056f;
+            const float s = kSizes[k];
             g_applied.store(s);
             SetArmed(true);
             bodyheight::rt::PublishRig(rig);
@@ -232,12 +244,16 @@ static void GroundFeet()
             }
             gf::rt::SetEnabled(false);
         }
-        std::printf("  %s: drawn ball above the ground, L / R (cm): %.2f %.2f | %.2f %.2f | %.2f %.2f\n", ground == 0 ? "slope" : "step",
-                    gap[0][0] * 100, gap[0][1] * 100, gap[1][0] * 100, gap[1][1] * 100, gap[2][0] * 100, gap[2][1] * 100);
-        Check(probes, "the trace points lie under the drawn feet");
+        std::printf("  %s: drawn ball above the ground, L / R (cm):", ground == 0 ? "slope" : "step");
         bool same = true;
-        for (int side = 0; side < 2; ++side)
-            same = same && std::fabs(gap[0][side] - gap[1][side]) < 0.004f && std::fabs(gap[2][side] - gap[1][side]) < 0.004f;
+        for (int k = 0; k < kCount; ++k)
+        {
+            std::printf(" %.3f: %.2f %.2f", kSizes[k], gap[k][0] * 100, gap[k][1] * 100);
+            for (int side = 0; side < 2; ++side)
+                same = same && std::fabs(gap[k][side] - gap[0][side]) < 0.004f;
+        }
+        std::printf("\n");
+        Check(probes, "the trace points lie under the drawn feet");
         Check(same, ground == 0 ? "slope: the drawn feet stand on the ground at every height" : "step: the drawn feet stand on the ground at every height");
     }
     SetArmed(false);
@@ -249,7 +265,8 @@ int main()
     RootRecord();
     Centimetres();
     Length();
-    Ways();
+    for (const float size : {1.055f, 1.1106f, 1.1439f})
+        Ways(size);
     GroundFeet();
     std::printf("body scale: %d failures\n", g_fail);
     return g_fail ? 1 : 0;

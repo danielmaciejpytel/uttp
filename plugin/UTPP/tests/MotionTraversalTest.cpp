@@ -1673,22 +1673,25 @@ static void Mutations(const DecisionTable& aT, const TraversalFile& aF)
     }
 }
 
-// Body height (mm/BodyScale.hpp, Config::bodyScale): the same obstacles with V drawn 10 cm shorter and taller. The hand drawn at
-// root + factor x the clip's hand offset lies on the ledge, the game's destination and the gate limits stay those of the game's size, and
-// about as many plans start. Factor 1 = the plan of a config without the field, bit for bit.
+// Body height (mm/BodyScale.hpp, Config::bodyScale): the same obstacles with V drawn at the sizes of the height sliders (both ends, the
+// default, the upper end with the longest body) and 10 cm shorter and taller than the game's body. The hand drawn at root + factor x the
+// clip's hand offset lies on the ledge, the game's destination and the gate limits stay those of the game's size, and about as many plans
+// start. Factor 1 = the plan of a config without the field, bit for bit.
 static void BodyHeights(const DecisionTable& aT, const TraversalFile& aF, const char* aRig)
 {
     auto cases = ClimbCases();
     const auto vs = VaultCases();
     cases.insert(cases.end(), vs.begin(), vs.end());
-    int started[3] = {0, 0, 0};
-    double worst[3] = {0, 0, 0}, unscaled = 0;
+    constexpr double kSizes[] = {1.0, 0.9444, 0.9861, 1.0417, 1.0553, 1.0556, 1.0972, 1.1106, 1.1301, 1.1439};
+    constexpr int kCount = static_cast<int>(std::size(kSizes));
+    int started[kCount] = {};
+    double worst[kCount] = {}, unscaled = 0;
     bool dest = true, limits = true;
     for (const Case& c : cases)
-        for (int k = 0; k < 3; ++k)
+        for (int k = 0; k < kCount; ++k)
         {
             Config cfg = g_baseCfg;
-            cfg.bodyScale = k == 0 ? 0.9444 : k == 1 ? 1.0 : 1.0556;
+            cfg.bodyScale = kSizes[k];
             const Plan p = PlanTraversal(aT, aF, c.o, c.c, GameTweaks{}, cfg);
             if (p.result != StartResult::Ok)
                 continue;
@@ -1715,18 +1718,24 @@ static void BodyHeights(const DecisionTable& aT, const TraversalFile& aF, const 
                 if (w.ignoreZ)
                     e.z = e1.z = 0;
                 worst[k] = std::max(worst[k], Len(e));
-                if (k == 2)
+                if (kSizes[k] == 1.0556)
                     unscaled = std::max(unscaled, Len(e1));
             }
         }
-    std::printf("%s body height -10 / 0 / +10 cm: %d / %d / %d of %d plans start, drawn hand off the ledge max %.3f / %.3f / %.3f m (without the "
-                "factor %.3f)\n",
-                aRig, started[0], started[1], started[2], static_cast<int>(cases.size()), worst[0], worst[1], worst[2], unscaled);
     const std::string tag = std::string(aRig) + " body height: ";
-    Check(worst[0] <= kContactMax && worst[2] <= kContactMax, tag + "the drawn hand lies on the ledge at both ends");
+    bool onLedge = true, start = true;
+    for (int k = 0; k < kCount; ++k)
+    {
+        std::printf("%sfactor %.4f: %d of %d plans start, drawn hand off the ledge max %.3f m\n", tag.c_str(), kSizes[k], started[k],
+                    static_cast<int>(cases.size()), worst[k]);
+        onLedge = onLedge && worst[k] <= kContactMax;
+        start = start && started[k] * 10 >= started[0] * 9;
+    }
+    std::printf("%swithout the factor the hand is off by %.3f m\n", tag.c_str(), unscaled);
+    Check(onLedge, tag + "the drawn hand lies on the ledge at every size");
     Check(unscaled > kContactMax, tag + "control: the unscaled offset misses the ledge");
     Check(dest && limits, tag + "the game's destination and the step limits hold");
-    Check(started[0] * 10 >= started[1] * 9 && started[2] * 10 >= started[1] * 9, tag + "at most a tenth fewer plans start");
+    Check(start, tag + "at most a tenth fewer plans start");
 }
 
 // Obstacle contact (TraversalContact.hpp) on synthetic input: the box model, the way out of it, the curve smoothing and the
@@ -1814,6 +1823,73 @@ static void ObstacleContactRules()
         Check(lengths && (!r.applied || r.swingDeg <= 63.5) && inner(pose) >= std::min(inner(base), 30.0) - 1.5,
               "contact solve: segment swing and inner angle stay within the limits, bone lengths unchanged");
     }
+}
+
+// The flesh about the joints grows with the drawn body (contact::Space::scale). A made-up body whose joints stand at the same world points at
+// every size: only the radii differ, so the drawn pelvis sinks into the top by 11 cm x (size - 1) and the ankle by 4 cm x (size - 1) when
+// the contact works with the game's radii.
+static void ObstacleContactAtBodyHeights()
+{
+    namespace tc = utpp::mm::traversal::contact;
+    namespace um = utpp::mm::math;
+    // Root, Trajectory, then the bones of the contact in their own order
+    const int32_t parents[] = {-1, 0, 1, 2, 3, 4, 2, 6, 7, 8, 8, 2, 11, 12, 13, 13, 4, 16, 17, 18, 4, 20, 21, 22};
+    constexpr int kBones = static_cast<int>(std::size(parents));
+    const tc::Rig rig = tc::FindRig(kBones, parents, 2, [](int b) { return std::string_view(b < 2 ? "" : tc::kBoneNames[b - 2]); });
+    GameObstacle o;
+    o.action = GameAction::Climb;
+    o.topPoint = {0, 1, 0.9};
+    o.collisionNormal = {0, -1, 0};
+    o.topExtent = 2.0;
+    TravMontage m;
+    m.name = "made-up";
+    m.fps = 30;
+    m.frames = 40;
+    for (const bool torso : {true, false})
+        for (const double size : {0.9861, 1.0, 1.0417, 1.0553, 1.0972, 1.1106, 1.1301, 1.1439})
+        {
+            const float top = 0.9f, hips = top + (torso ? 0.06f : 0.80f), foot = torso ? top + 0.3f : top + 0.02f;
+            // world points: the pelvis just over the top with the legs drawn up, or standing with both ankles too low
+            um::Vec3 at[kBones] = {{0, 0, 0}, {0, 0, 0}, {0, 2.0f, hips}, {0, 2.0f, hips + 0.2f}, {0, 2.0f, hips + 0.4f}, {0, 2.0f, hips + 0.6f}};
+            for (int side = 0; side < 2; ++side)
+            {
+                const float x = side ? 0.1f : -0.1f;
+                const int leg = side ? 11 : 6, arm = side ? 20 : 16;
+                at[leg] = {x, 2.0f, hips};
+                at[leg + 1] = {x, 2.22f, 0.5f * (hips + foot) + 0.05f};
+                at[leg + 2] = {x, 2.0f, foot};
+                at[leg + 3] = {x, 2.15f, foot + 0.02f};
+                at[leg + 4] = {x, 1.95f, foot + 0.02f};
+                at[arm] = {2 * x, 2.0f, hips + 0.45f};
+                at[arm + 1] = {2 * x, 2.2f, hips + 0.65f};
+                at[arm + 2] = {2 * x, 2.1f, hips + 0.85f};
+                at[arm + 3] = {2 * x, 2.1f, hips + 0.95f};
+            }
+            std::vector<utpp::mm::BoneTransform> clip(kBones), pose;
+            for (int b = 0; b < kBones; ++b)
+                clip[static_cast<size_t>(b)] = {(b < 3 ? at[b] : at[b] - at[parents[b]]) * static_cast<float>(1.0 / size), um::Quat{0, 0, 0, 1}};
+            Plan plan;
+            plan.result = StartResult::Ok;
+            plan.montage = &m;
+            plan.bodyScale = size;
+            plan.warped.assign(40, utpp::mm::traversal::RootKey{});
+            plan.startFrame = 0;
+            plan.endFrame = 39;
+            pose = clip;
+            const tc::Track track = tc::Build(plan, o, 0.0, rig, pose.data(), [&](int, utpp::mm::BoneTransform* to) { std::copy(clip.begin(), clip.end(), to); });
+            pose = clip;
+            tc::HandState hands;
+            const tc::Space space{{0, 0, 0}, 0.0, size};
+            tc::Apply(track, rig, pose.data(), space, 20.0 / 30.0, {false, false}, hands, 1.0 / 30.0);
+            double before = 0, after = 0;
+            for (const tc::BodyPoint& bp : tc::kBodyPoints)
+            {
+                before = std::max(before, tc::Penetration(track.box, tc::PointWorld(rig, clip.data(), space, bp), bp.radius * size));
+                after = std::max(after, tc::Penetration(track.box, tc::PointWorld(rig, pose.data(), space, bp), bp.radius * size));
+            }
+            std::printf("contact at body size %.4f, %s: %.1f mm deep, after the contact %.2f mm\n", size, torso ? "torso" : "legs", before * 1000.0, after * 1000.0);
+            Check(rig.ok && track.valid && before > 0.015 && after < 0.001, std::string("contact at the drawn size: the ") + (torso ? "torso comes" : "legs come") + " to rest on the top (< 1 mm)");
+        }
 }
 
 // Hood slide (Config::vehicleHoodSlide, menu option traversal.hoodSlide): a vault over a parked car. Synthetic car: its forward axis
@@ -2209,6 +2285,7 @@ int main(int argc, char** argv)
                     rigs[i], tc.noHands, tc.lateral, tv.noHands, tv.lateral, tv.landErr);
     }
     ObstacleContactRules();
+    ObstacleContactAtBodyHeights();
     Mutations(table, files[0]);
     // M6: gate off -> the criteria above must catch the plans the gate rejects (the gate is load-bearing)
     {

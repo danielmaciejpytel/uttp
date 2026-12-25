@@ -1,7 +1,9 @@
 // Body height (src/mm/BodyScale.hpp) through the real host and motion driver: V walks, jogs, sprints and strafes (aiming) on a steady stick at
-// -10, 0 and +10 cm. The drawn planted foot (factor x published pose) must hold its place in the world at both ends about as well as at the
-// game's height; at 0 cm the published poses are the ones of a run without the feature, bit for bit. Control: with the conversions off (the
-// body drawn larger, the host told nothing) the same measure finds the slide. Vehicle and ragdoll feeds lead to the game's size.
+// -10, 0 and +10 cm against the game's height and at the heights of the slider at -10, 0 and 10 (kSliderCm). The drawn planted foot (factor x
+// published pose) must hold its place in the world at each about as well as at the game's height; at the game's height the published poses
+// are the ones of a run without the feature, bit for bit. Control: with the conversions off (the body drawn larger, the host told nothing) the
+// same measure finds the slide. A height changed during a walk grows into the pose without a jump, climbs and vaults keep their contact with
+// the obstacle. Vehicle and ragdoll feeds lead to the game's size.
 #define main UnusedIntegrationMain
 #include "MotionDriverIntegrationTest.cpp"
 #undef main
@@ -9,6 +11,7 @@
 #include "../src/mm/BodyScale.hpp"
 #include "../src/mm/GroundFeetRuntime.hpp"
 #include "../src/mm/SupportGrip.hpp"
+#include "../src/mm/TraversalContact.hpp"
 namespace utpp::motionhost { void SetGroundFeet(bool aOn); }
 namespace bs = utpp::mm::bodyscale;
 namespace
@@ -28,9 +31,12 @@ struct Out
     int planted = 0;
     float stride = 0; // steps per second
     double rate = 0;  // mean play rate
+    double factorStep = 0, boneStepCm = 0; // largest change of the factor and largest way of a drawn joint about V in one frame
     uint64_t hash = 1469598103934665603ull;
 };
 constexpr float kDt = 1.0f / 60.0f;
+// Centimetres against the game's height at -10, 0 and 10 of the height slider, female / male (HEIGHT_ZERO_CM of utpp_motion).
+constexpr float kSliderCm[2][3] = {{-2.5f, 7.5f, 17.5f}, {0.0f, 10.0f, 20.0f}};
 // The menu defaults of the release that act on the legs.
 void DriverOptionShipped()
 {
@@ -49,7 +55,9 @@ void DriverOptionShipped()
     motionhost::SetFootYawLock(true);
 }
 
-Out Run(const Rig& aRig, const mm::motion::MotionDatabase& aDb, const int (&aToe)[2], const Case& c, int aBody, float aCm, float aDrawn)
+// aFeature false = the kinematics never draw a height; aMoveTo = the height set halfway through the steady part.
+Out Run(const Rig& aRig, const mm::motion::MotionDatabase& aDb, const int (&aToe)[2], const Case& c, int aBody, float aCm, float aDrawn,
+        bool aFeature = true, const float* aMoveTo = nullptr)
 {
     Out out;
     if (!ResetBase(aRig))
@@ -58,8 +66,13 @@ Out Run(const Rig& aRig, const mm::motion::MotionDatabase& aDb, const int (&aToe
     motionhost::SetHoldPose(true);
     DriverOptionShipped();
     motiondriver::SetEnabled(true);
-    bs::SetArmed(true);
+    bs::SetArmed(aFeature);
     bs::SetHeights(aBody == 0 ? aCm : 0.0f, aBody == 1 ? aCm : 0.0f);
+    std::vector<std::array<float, 3>> joints(aRig.parents.size());
+    std::vector<bool> body(aRig.parents.size(), false); // the hips and everything on them (parents come first)
+    for (size_t b = 0; b < body.size(); ++b)
+        body[b] = aDb.BoneName(static_cast<uint32_t>(b)) == "Hips" || (aRig.parents[b] >= 0 && body[static_cast<size_t>(aRig.parents[b])]);
+    float drawnAt = 0.0f; // factor of the joints above, 0 = none yet
     motionhost::FeedInput f;
     f.tppActive = true;
     f.locoState = mm::integ::kLocoStand;
@@ -83,6 +96,8 @@ Out Run(const Rig& aRig, const mm::motion::MotionDatabase& aDb, const int (&aToe
         f.targetYawDeg = 0;
         const float ahead[3] = {0.0f, 60.0f, 1.4f};
         motiondriver::SetCameraTarget(c.aim, c.aim, c.aim ? ahead : nullptr);
+        if (aMoveTo && i == 480)
+            bs::SetHeights(aBody == 0 ? *aMoveTo : 0.0f, aBody == 1 ? *aMoveTo : 0.0f);
         motiondriver::FeedAirFromInput(f);
         g_log = {};
         motionhost::Feed(f);
@@ -91,6 +106,7 @@ Out Run(const Rig& aRig, const mm::motion::MotionDatabase& aDb, const int (&aToe
         if (!ReadPublished() || !g_log.stepResult)
         {
             was[0] = was[1] = false;
+            drawnAt = 0.0f;
             continue;
         }
         out.hash = (out.hash ^ SnapHash(g_read)) * 1099511628211ull;
@@ -99,6 +115,19 @@ Out Run(const Rig& aRig, const mm::motion::MotionDatabase& aDb, const int (&aToe
         ++frames;
         out.travelM += v * kDt;
         const float s = aDrawn > 0.0f ? aDrawn : bs::Applied();
+        for (size_t b = 0; b < joints.size(); ++b)
+        {
+            float m[3];
+            if (!body[b] || !ModelPos(g_read, aRig, static_cast<int>(b), m))
+                continue;
+            const std::array<float, 3> at{s * m[0], s * m[1], s * m[2]}, last = joints[b];
+            joints[b] = at;
+            if (drawnAt > 0.0f)
+                out.boneStepCm = std::max(out.boneStepCm, 100.0 * std::hypot(at[0] - last[0], at[1] - last[1], at[2] - last[2]));
+        }
+        if (drawnAt > 0.0f)
+            out.factorStep = std::max(out.factorStep, std::fabs(double(s) - drawnAt));
+        drawnAt = s;
         const std::string pk = StatusField(motiondriver::Status(), "pick=clip:");
         const size_t at = pk.find('@'), sl = pk.find("/db");
         const int clip = at == std::string::npos ? -1 : std::atoi(pk.substr(0, at).c_str());
@@ -123,6 +152,97 @@ Out Run(const Rig& aRig, const mm::motion::MotionDatabase& aDb, const int (&aToe
     out.stride = frames ? static_cast<float>(steps) / (static_cast<float>(frames) * kDt) : 0.0f;
     out.rate /= std::max(frames, 1);
     out.ok = out.planted > 60;
+    return out;
+}
+
+// Climbs and vaults of the real clips past a box at one size: how deep the drawn body (points and flesh radii x the size) stays in the box
+// after the obstacle contact, and how far a held hand is off its point.
+struct AtObstacle
+{
+    int plans = 0, frames = 0, held = 0;
+    double depthCm = 0, worstCm = 0, handCm = 0; // all points of a frame together (mean over the frames), one point at most, held hands at most
+};
+AtObstacle Obstacles(const Rig& aRig, const mm::motion::MotionDatabase& aDb, const mm::traversal::TraversalFile& aFile,
+                     const mm::traversal::DecisionTable& aTable, double aSize)
+{
+    namespace tr = mm::traversal;
+    namespace tc = tr::contact;
+    AtObstacle out;
+    const int n = static_cast<int>(aDb.NumBones());
+    const std::vector<int32_t> parents(aRig.parents.begin(), aRig.parents.end());
+    const tc::Rig rig = tc::FindRig(n, parents.data(), 2, [&](int b) { return aDb.BoneName(static_cast<uint32_t>(b)); });
+    std::vector<size_t> from(static_cast<size_t>(n), 0);
+    for (int b = 0; b < n; ++b)
+        for (size_t k = 0; k < aFile.poseBones.size(); ++k)
+            if (aFile.poseBones[k] == aDb.BoneName(static_cast<uint32_t>(b)))
+                from[static_cast<size_t>(b)] = k;
+    if (!rig.ok)
+        return out;
+    std::vector<BoneTransform> scratch(static_cast<size_t>(n)), pose(static_cast<size_t>(n));
+    double sum = 0;
+    for (const bool climb : {false, true})
+        for (const double h : {0.6, 0.8, 0.95, 1.1, 1.3, 1.6, 2.0, 2.4})
+            for (const double depth : {0.1, 0.3, 0.55})
+                for (const double speed : {0.0, 3.5, 6.5})
+                    for (const double dist : {0.5, 0.8, 1.1})
+                    {
+                        if (climb ? depth != 0.3 : h > 1.2)
+                            continue;
+                        tr::v2::GameObstacle o;
+                        o.action = climb ? tr::v2::GameAction::Climb : tr::v2::GameAction::Vault;
+                        o.topExtent = climb ? 1.5 : depth;
+                        o.topPoint = {0.0, dist, h};
+                        o.collisionNormal = {0, -1, 0};
+                        o.obstacleEnd = {0.0, dist + o.topExtent, h};
+                        o.behindPoint = {0.0, dist + o.topExtent + 0.3, climb ? h : 0.0};
+                        o.inputDirection = {0, 1, 0};
+                        o.hasHands = climb;
+                        o.leftHand = {-0.22, dist, h};
+                        o.rightHand = {0.22, dist, h};
+                        tr::v2::CapsuleState c;
+                        c.speed = speed;
+                        tr::v2::Config cfg;
+                        cfg.bodyScale = aSize;
+                        const tr::v2::Plan plan = tr::v2::PlanTraversal(aTable, aFile, o, c, tr::v2::GameTweaks{}, cfg);
+                        if (plan.result != tr::v2::StartResult::Ok || !plan.montage->HasPose())
+                            continue;
+                        const tr::TravMontage& m = *plan.montage;
+                        const auto clip = [&](int f, BoneTransform* to) {
+                            for (int b = 0; b < n; ++b)
+                            {
+                                const float* x = &m.pose[(static_cast<size_t>(f) * aFile.poseBones.size() + from[static_cast<size_t>(b)]) * 7];
+                                to[b].p = {x[0], x[1], x[2]};
+                                to[b].q = {x[3], x[4], x[5], x[6]};
+                            }
+                        };
+                        const tc::Track track = tc::Build(plan, o, 0.0, rig, scratch.data(), clip);
+                        if (!track.valid)
+                            continue;
+                        ++out.plans;
+                        tc::HandState hands;
+                        for (int f = track.first; f <= track.last; ++f, ++out.frames)
+                        {
+                            const tr::RootKey& r = plan.warped[static_cast<size_t>(f)];
+                            const tc::Space space{r.pos, r.yaw, aSize};
+                            clip(f, pose.data());
+                            const tc::Applied a = tc::Apply(track, rig, pose.data(), space, f / m.fps, {true, true}, hands, 1.0 / m.fps);
+                            for (const tc::BodyPoint& bp : tc::kBodyPoints)
+                            {
+                                const double d = 100.0 * tc::Penetration(track.box, tc::PointWorld(rig, pose.data(), space, bp), bp.radius * aSize);
+                                sum += d;
+                                out.worstCm = std::max(out.worstCm, d);
+                            }
+                            for (int side = 0; side < 2; ++side)
+                                if (a.arm[side].weight > 0.999)
+                                {
+                                    const tr::V3 at = tc::ToWorld(space, track.hand[side].atWrist ? tc::ModelOf(rig, pose.data(), rig.id[side ? tc::kRHand : tc::kLHand]).p
+                                                                                                  : tc::detail::Palm(rig, pose.data(), side));
+                                    out.handCm = std::max(out.handCm, 100.0 * tr::Len(at - track.hand[side].target));
+                                    ++out.held;
+                                }
+                        }
+                    }
+    out.depthCm = sum / std::max(out.frames, 1);
     return out;
 }
 } // namespace
@@ -163,6 +283,7 @@ int main(int argc, char** argv)
         const Out base = Run(rig, *db, toe, c, body, 0.0f, 0.0f);
         bs::SetArmed(false);
         const Out again = Run(rig, *db, toe, c, body, 0.0f, 0.0f);
+        const Out without = Run(rig, *db, toe, c, body, 0.0f, 0.0f, false);
         const Out tall = Run(rig, *db, toe, c, body, 10.0f, 0.0f);
         const float sTall = bs::Applied();
         const Out small = Run(rig, *db, toe, c, body, -10.0f, 0.0f);
@@ -175,11 +296,62 @@ int main(int argc, char** argv)
         const std::string n = std::string(c.name) + ": ";
         std::printf("INFO %s %s%s\n", bodyName.c_str(), n.c_str(), d);
         std::printf("INFO   pick %s\n", StatusField(motiondriver::Status(), "pick=clip:").c_str());
+        std::printf("INFO   poses at the game's height: %016llx\n", static_cast<unsigned long long>(base.hash));
         Check(base.ok && tall.ok && small.ok && control.ok, n + "fixture: planted feet measured", d);
         Check(base.hash == again.hash, n + "0 cm publishes the same poses every time");
+        Check(base.hash == without.hash, n + "the game's height publishes the poses of a run without the feature");
         Check(std::fabs(sTall - bs::FactorOf(body, 10.0f)) < 1e-6f && std::fabs(sSmall - bs::FactorOf(body, -10.0f)) < 1e-6f, n + "the factor is the slider's", d);
         Check(per(tall) <= per(base) + 0.5 && per(small) <= per(base) + 0.5, n + "the drawn planted foot holds at both ends", d);
         Check(per(control) >= per(tall) + 0.3, n + "control: without the conversions the same measure finds the slide", d);
+        for (int k = 0; k < 3; ++k)
+        {
+            const float cm = kSliderCm[body][k];
+            const Out at = Run(rig, *db, toe, c, body, cm, 0.0f);
+            std::snprintf(d, sizeof d, "slider %+d (%+.1f cm): slide cm per m %.2f (game's height %.2f), play rate %.3f, factor %.4f", 10 * (k - 1), cm, per(at), per(base),
+                          at.rate, bs::Applied());
+            std::printf("INFO %s %s%s\n", bodyName.c_str(), n.c_str(), d);
+            Check(at.ok && std::fabs(bs::Applied() - (1.0f + cm / (body ? 180.8f : 180.0f))) < 1e-6f, n + "the slider's height is the drawn one", d);
+            Check(per(at) <= per(base) + 0.5, n + "the drawn planted foot holds at the slider's height", d);
+        }
+    }
+    // the slider moved during a walk: from its zero to the top, and from the top all the way down
+    for (const auto& [from, to] : {std::pair{1, 2}, {2, 0}})
+    {
+        const float a = kSliderCm[body][from], b = kSliderCm[body][to];
+        const Out before = Run(rig, *db, toe, cases[0], body, a, 0.0f), after = Run(rig, *db, toe, cases[0], body, b, 0.0f);
+        const Out moved = Run(rig, *db, toe, cases[0], body, a, 0.0f, true, &b);
+        const auto per = [](const Out& o) { return o.travelM > 0 ? o.slideCm / o.travelM : 1e9; };
+        const double still = std::max(before.boneStepCm, after.boneStepCm), grows = 100.0 * bs::kSizePerSecond * kDt * 2.0; // of a point 2 m up
+        char d[240];
+        std::snprintf(d, sizeof d, "%+.1f -> %+.1f cm: factor %.4f, at most %.5f a frame; a joint moves %.2f cm a frame at most (steady heights %.2f); slide cm per m %.2f (%.2f, %.2f)",
+                      a, b, bs::Applied(), moved.factorStep, moved.boneStepCm, still, per(moved), per(before), per(after));
+        std::printf("INFO %s height changed while walking, %s\n", bodyName.c_str(), d);
+        Check(moved.ok && std::fabs(bs::Applied() - bs::FactorOf(body, b)) < 1e-6f && moved.factorStep > 0.0, "a height changed while walking is reached", d);
+        Check(moved.factorStep <= bs::kSizePerSecond * kDt + 1e-6 && moved.boneStepCm <= still + grows, "a height changed while walking: no jump of the size or of a joint", d);
+        Check(per(moved) <= std::max(per(before), per(after)) + 0.5, "a height changed while walking: the drawn planted foot holds", d);
+    }
+    {
+        std::string json, err;
+        mm::traversal::DecisionTable table;
+        mm::traversal::TraversalFile file;
+        std::ifstream in(DataPaths(argv[1], bodyName.c_str()).traversalTable, std::ios::binary);
+        json.assign(std::istreambuf_iterator<char>(in), {});
+        Check(table.Load(json, err) && mm::traversal::LoadTraversalFile(DataPaths(argv[1], bodyName.c_str()).traversal, file, err), "fixture: traversal clips", err);
+        const AtObstacle game = Obstacles(rig, *db, file, table, 1.0);
+        for (const float cm : kSliderCm[body])
+        {
+            const double size = bs::FactorOf(body, cm);
+            const AtObstacle at = Obstacles(rig, *db, file, table, size);
+            char d[240];
+            std::snprintf(d, sizeof d, "%+.1f cm: %d plans, depth in the obstacle %.2f cm a frame (game's height %.2f), one point %.1f (%.1f); held hands %.2f cm off at most (%.2f)", cm,
+                          at.plans, at.depthCm, game.depthCm, at.worstCm, game.worstCm, at.handCm, game.handCm);
+            std::printf("INFO %s climbs and vaults at %s\n", bodyName.c_str(), d);
+            Check(at.plans == game.plans && at.plans > 100 && at.held > 100, "climbs and vaults: every plan of the game's height starts at the slider's", d);
+            Check(at.depthCm <= game.depthCm, "climbs and vaults: the drawn body is no deeper in the obstacle", d);
+            // From about 1.10 on the running climb over a low edge goes past the planner's step limit (Config::maxStepRunM) and the walking clip
+            // takes over; that clip holds its hands off the edge at the game's height too.
+            Check(at.handCm <= 5.0 || size > 1.10, "climbs and vaults: the held hands are on the edge (<= 5 cm)", d);
+        }
     }
     // states with the game's size
     {
@@ -201,6 +373,21 @@ int main(int argc, char** argv)
             prev = bs::Applied();
         }
         Check(before > 1.05f && prev == 1.0f && jump < 0.005f, "a vehicle leads to the game's size without a jump");
+        // from the top of the slider: the same time and the same eased way
+        f.psmBlock &= ~uint32_t(mm::integ::kPsmVehicle);
+        bs::SetHeights(kSliderCm[0][2], kSliderCm[1][2]);
+        for (int i = 0; i < 120; ++i)
+            motionhost::Feed(f);
+        const float top = prev = bs::Applied();
+        f.psmBlock |= mm::integ::kPsmVehicle;
+        jump = 0;
+        for (int i = 0; i < 40; ++i)
+        {
+            motionhost::Feed(f);
+            jump = std::fmax(jump, std::fabs(bs::Applied() - prev));
+            prev = bs::Applied();
+        }
+        Check(top > 1.09f && prev == 1.0f && jump <= 1.5f * (top - 1.0f) * kDt / bs::kRestSeconds + 1e-5f, "... from the top of the slider too", std::to_string(jump));
         f.psmBlock &= ~uint32_t(mm::integ::kPsmVehicle);
         f.tppActive = false;
         motionhost::Feed(f);
