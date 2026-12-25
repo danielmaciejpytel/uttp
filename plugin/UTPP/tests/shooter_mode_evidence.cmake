@@ -22,8 +22,8 @@ if(DEFINED _utpp_mdmotion_data_native AND UTPP_MMDB_TEST_FILE)
     file(READ "${CMAKE_CURRENT_SOURCE_DIR}/src/mm/MotionAdapter.hpp" _utpp_fe_drmotion)
     string(FIND "${_utpp_fe_drmotion}" "bodyTurnSwitchedOff" _utpp_fe_has_h2)
     if(NOT _utpp_fe_has_h2 EQUAL -1)
-        utpp_test_exe(utpp_motion_driver_h2session_test tests/H2SessionGateTest.cpp ${UTPP_MOTION_TRAV_OBJS}
-            DEFS WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE UTPP_MOTION_DRIVER_TEST_TRAV LIBS bcrypt)
+        utpp_test_exe(utpp_motion_driver_h2session_test tests/H2SessionGateTest.cpp ${UTPP_MOTION_TRAV_FAULTS_OBJS}
+            DEFS WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE UTPP_MOTION_DRIVER_TEST_TRAV UTPP_MOTION_DRIVER_TEST_FAULTS LIBS bcrypt)
         set(_utpp_fe_logs "${_utpp_mdmotion_data}/../Research/logs/game")
         # <session label> <feed file>: 12:13 = the current mode (hip fire, ADS); 01:16 = body turn on, weapon turn on, melee + free look + stagger;
         # 10-15 02:28 / 00:09 = recordings with melee combat in motion (the arm cause and the melee exclusion matter there)

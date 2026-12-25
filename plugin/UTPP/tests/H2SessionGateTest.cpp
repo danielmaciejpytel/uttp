@@ -385,6 +385,8 @@ std::vector<Pick> RunFull(const Rig& aRig, const std::vector<Row>& rows, const S
     motiondriver::SetEnabled(false);
     motiondriver::SetEnabled(true);
     RestoreDefaults(aGuard);
+    // Both runs get the same feed time: a time budget pause in only one of them (busy machine) would read as a difference of the guard.
+    motiondriver::TestSetFeedTimesUs(100.0f, 100.0f);
     motiondriver::SetLocomotionReasonsProbe(&ReasonsProbe);
     const std::vector<Win> empty;
     const auto a8 = sc.act.find(8), a2 = sc.act.find(2);
@@ -423,6 +425,7 @@ std::vector<Pick> RunFull(const Rig& aRig, const std::vector<Row>& rows, const S
         out.push_back(p);
     }
     motiondriver::SetLocomotionReasonsProbe(nullptr);
+    motiondriver::TestSetFeedTimesUs(-1.0f, -1.0f);
     RestoreDefaults(true);
     return out;
 }
