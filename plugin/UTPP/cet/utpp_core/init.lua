@@ -2415,10 +2415,9 @@ end
 M.Register({ key = M.DIAG_KEY, section = "general", type = "choice", default = "off",
   choices = { { "off", "Off" }, { "timed", "On for 5 minutes" }, { "until", "On until switched off" } },
   label = "Diagnostic logs",
-  desc = "For reporting a problem. 'On for 5 minutes' switches every UTPP diagnostic log on for 5 minutes of gameplay, then "
-    .. "off by itself: switch it on, repeat the problem in the game, then switch it off or wait. A file named "
-    .. "utpp-report-(date).txt in red4ext\\logs then lists the files to zip and send to the mod author. 'On until switched off' "
-    .. "keeps the logs on, also after a game restart; use it only for long test sessions.",
+  desc = "For reporting a problem. 'On for 5 minutes' logs 5 minutes of gameplay: repeat the problem, then zip files "
+    .. "listed in red4ext\\logs\\utpp-report-(date).txt for the mod author. 'On until switched off' stays on also "
+    .. "after a game restart: long tests only.",
   apply = function(v) M.ApplyDiagnosticLogs(v, "setting") end })
 
 -- ================================================================ animation pack (animation.pack)
@@ -2580,11 +2579,9 @@ end
 M.Register({ key = M.PACK_KEY, section = "general", type = "choice", default = "utpp",
   choices = { { "utpp", "Ultimate Third Person Project" }, { "game", "Game Animations" } },
   label = "Animation pack",
-  desc = "Chooses the animations that V uses in third person. Ultimate Third Person Project: the animations of this mod "
-    .. "(movement, aiming, reload, melee, vehicles). Game Animations: the animations of the game itself, with the third-person "
-    .. "camera, body and crosshair kept; arm and shoulder deformations of the game animations can come back. The change works "
-    .. "at once while V stands idle; melee, vehicle and reload animations change at the next weapon draw, vehicle entry or "
-    .. "reload. During an action the change waits until it ends.",
+  desc = "V's animations: this mod's or the game's (camera, body and crosshair stay; arm and shoulder deformations "
+    .. "can return). It works at once while V stands idle, else after the action; some only at the next weapon "
+    .. "draw, vehicle entry or reload.",
   apply = function(v) M.RequestAnimationPack(v, "setting") end })
 
 -- Head look: the main switch and "Look at the camera" are in the menu. The four tuning
@@ -2671,9 +2668,9 @@ end
 M.Register({ key = "crosshair.color", section = "crosshair", type = "choice", default = "standard",
   choices = { { "standard", "Standard" }, { "white", "White" }, { "red", "Red" }, { "green", "Green" }, { "black", "Black" } },
   label = "Crosshair colour",
-  desc = "Colour of the UTPP crosshair's dot and ring. Standard (default): the game's crosshair colour, which also changes "
-    .. "over enemies and friends like the game's own crosshair. White, Red, Green, Black: a fixed colour. With Black the "
-    .. "shadow and the hit / kill marker turn white so they stay visible.",
+  desc = "Colour of the UTPP crosshair dot and ring. Standard (default): the game's crosshair colour, also changing "
+    .. "over enemies and friends. White, Red, Green, Black: fixed. With Black, the shadow and hit or kill marker "
+    .. "are white.",
   apply = applyCrosshairColor })
 -- Ragdoll after a car hit (utpp_ragdoll.reds, needs the ragdoll files of the mod; without them the vanilla knockdown plays):
 -- ragdoll.enabled (default ON; the vanilla knockdown plays when the ragdoll files are missing or the option is off) and three developer tunables, pushed together as Game.UTPPRagdollSetConfig(enabled, impulseScale,
@@ -2707,9 +2704,9 @@ local function applyRagdoll()
   M.Log("UTPP ragdoll config -> " .. sig)
 end
 M.Register({ key = "ragdoll.enabled", section = "ragdoll", type = "bool", default = true, label = "Ragdoll when hit by a vehicle",
-  desc = "When a car or bike hits V, V is thrown as a physics ragdoll and then gets up with a UTPP animation. Needs the ragdoll files "
-    .. "of the mod; when they are missing, or this option is off, the game's own knockdown animation plays instead. "
-    .. "Turning it off during a fall lets that fall finish and applies from the next hit.",
+  desc = "When a car or bike hits V, V flies as a physics ragdoll and gets up with a UTPP animation. If the mod's "
+    .. "ragdoll files are missing, or when off, the game's knockdown plays. Switching off mid-fall applies from the "
+    .. "next hit.",
   apply = function() applyRagdoll() end })
 M.Register({ key = "ragdoll.impulseScale", section = "ragdoll", type = "float", default = 1.0, min = 0.25, max = 2.0, step = 0.05,
   label = "Ragdoll hit strength", desc = "Scales how hard the car throws V (1 = tuned for the car speed).",
@@ -3252,15 +3249,13 @@ function M.SetupMMSettings(setEnabled, setTrace, api)
     apply = applyWeaponUpper })
   M.Register({ key = "melee.fullBody", section = "animation", type = "bool", default = true,
     label = "Melee full body",
-    desc = "Fists only: standing punches, holds and blocks use the whole melee animation, legs included (not arm cyberware). "
-      .. "Throws, other melee weapons and arm cyberware keep the game's animation and the locomotion legs. Moving, crouching "
-      .. "or in the air the legs keep the locomotion. Off: the legs always keep the locomotion during melee.",
+    desc = "Fists only: standing punches, holds and blocks move the legs too. Moving, crouched or in the air, legs move "
+      .. "as usual. Throws, other weapons and arm cyberware keep the game's animation. Off: legs never join melee.",
     apply = applyMeleeFullBody })
   M.Register({ key = "melee.aimTilt", section = "animation", type = "bool", default = true,
     label = "Melee aim tilt",
-    desc = "Melee attacks and blocks (fists and the other melee weapons) lean V's upper body toward where you aim (up to 20 "
-      .. "degrees up, 35 down, within natural limits), like the body and rifle while aiming a gun. Off: the melee animations "
-      .. "play unchanged.",
+    desc = "Melee attacks and blocks (fists and other weapons) lean V's upper body toward your aim (up to 20 degrees "
+      .. "up, 35 down, within natural limits), like aiming a gun. Off: animations unchanged.",
     apply = applyMeleeAimTilt })
   M.Register({ key = "melee.guard", section = "animation", type = "bool", default = true,
     label = "Melee guard (experimental)",
@@ -3270,9 +3265,8 @@ function M.SetupMMSettings(setEnabled, setTrace, api)
     apply = applyMeleeGuard })
   M.Register({ key = "melee.guardFullBody", section = "animation", type = "bool", default = true,
     label = "Melee guard stance",
-    desc = "Fists and Gorilla Arms, with Melee full body on: standing in the guard, the legs take the fighting stance too, and "
-      .. "standing strikes start and end in it without extra steps. V steps into the stance when the guard begins and back out "
-      .. "of it when walking off. Moving keeps the locomotion legs. Off: the legs keep the standing pose while guarding.",
+    desc = "Fists and Gorilla Arms, with Melee full body on: standing guard and strikes use a fighting leg stance, no "
+      .. "extra steps. V steps in as the guard begins, out when walking off. Off: standing legs.",
     apply = applyMeleeGuardFullBody })
   M.Register({ key = "melee.guardAimTilt", section = "animation", type = "bool", default = false,
     label = "Melee guard: aim tilt",

@@ -818,18 +818,16 @@ function M.RegisterSettings(core)
     apply = function(v) M.SetStrikeTurn(v == true) end })
   core.Register({ key = "bodyturn.meleeFreeStrike", section = "bodyturn", type = "bool", default = true,
     label = "Fists: punch in your own direction",
-    desc = "With no enemy within about 3 m in view, punching does not turn V toward the camera: she keeps facing where she faces "
-      .. "or runs. Near an enemy she turns toward them. Holding block works as before. The game's hit still goes where the camera "
-      .. "looks. Fists and Gorilla Arms only. Off = every punch turns V toward the camera.",
+    desc = "With no enemy within about 3 m, punching does not turn V to the camera: she keeps her direction. Near an "
+      .. "enemy she turns to them. Hits still go where the camera looks; blocking is unchanged. Fists and Gorilla "
+      .. "Arms only. Off = always turn.",
     apply = function(v) M.SetFreeStrike(v == true) end })
   -- registered LAST (the apply of the stored value runs at once and sends UTPPSetMotionShooterMode(v), even false: the DLL state is
   -- unknown after a CET reload and the native is idempotent)
   core.Register({ key = "bodyturn.shooterMode", section = "bodyturn", type = "bool", default = false, label = "Shooter mode",
-    desc = "Third-person-shooter style movement relative to the camera. Standing still: V does not turn when you turn the camera "
-      .. "(you orbit around her). When V moves, aims or shoots she turns with the start / turn / pivot animations (one smooth "
-      .. "turn, no spin) until she faces where the camera looks; she then runs forward, side-steps (70 % of the run speed) or "
-      .. "backpedals (60 %) with the strafe animations. Sprint works only roughly forward. "
-      .. "Off = V turns toward the movement direction (body turn).",
+    desc = "Movement relative to the camera. Standing, V does not turn with it; moving or aiming, she faces where it "
+      .. "looks, side-steps (70 % speed) or backs up (60 %). Sprint only roughly forward. Off = she faces her "
+      .. "movement.",
     apply = function(v) M.SetShooterMode(v == true) end })
 end
 

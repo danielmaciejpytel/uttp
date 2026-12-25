@@ -119,6 +119,21 @@ if gen.OUT.read_bytes() != text.encode("ascii"):
     raise RuntimeError(f"{gen.OUT.name} differs from the settings registry: run tools/settings/gen_modsettings.py")
 print(f"PASS: {gen.OUT.name} matches the settings registry ({count} options)")
 
+# the page cuts a long description, so the generator refuses one
+registry = gen.dump_registry()
+entry = next(s for s in registry["settings"] if s["key"] == "animation.pack")
+entry["desc"] = "x" * gen.MAX_DESCRIPTION
+gen.render(registry)
+entry["desc"] += "x"
+try:
+    gen.render(registry)
+except SystemExit as error:
+    if "animation.pack" not in str(error) or str(gen.MAX_DESCRIPTION + 1) not in str(error):
+        raise RuntimeError(f"description limit: the message lacks the key or the length: {error}")
+else:
+    raise RuntimeError("description limit: the generator accepted a description over the limit")
+print(f"PASS: {gen.OUT.name} description limit ({gen.MAX_DESCRIPTION} accepted, {gen.MAX_DESCRIPTION + 1} refused)")
+
 
 # Suites that assign engine globals (registerForEvent, Game, ObserveAfter, ...) without restoring them: every suite runs in its
 # own fresh Lua state so that it cannot disturb the shared-state suites above.

@@ -2293,16 +2293,15 @@ function M.RegisterSettings(core)
     apply = function(v) M.cfg.collision = v end })
   R({ key = "camera.sideRelief", section = "camera", type = "bool", default = true,
     label = "Camera moves toward the centre near walls",
-    desc = "When a wall or a pillar on the shoulder side would push the camera against V, the camera first moves from her shoulder "
-      .. "toward the centre and comes closer only if that is not enough. It goes back once there is room again. Not while aiming "
-      .. "or in vehicles. Off: the camera only comes closer.",
+    desc = "When a wall or pillar on the shoulder side would push the camera into V, it first moves toward the centre "
+      .. "and only then closer; it goes back when there is room. Not while aiming or in vehicles. Off: it only comes "
+      .. "closer.",
     apply = function(v) M.cfg.sideRelief = v end })
   R({ key = "camera.vaultRise", section = "camera", type = "float", default = 0.6, min = 0, max = 1.2, step = 0.1,
     label = "Camera rise over obstacles (m)", format = "%.1f",
-    desc = "While V jumps over an obstacle at a run or a walk, the camera rises by about this much and keeps looking at her, so the "
-      .. "obstacle hides less of her (a vault into a drop: about twice as much); it comes back down shortly after "
-      .. "she lands. Walls and ceilings still stop it. "
-      .. "0.6 is the default; 0 = the camera does not move up.",
+    desc = "As V jumps an obstacle at a walk or run, the camera rises about this far (twice that for a vault into a "
+      .. "drop) to keep her in view, then comes down after landing. Walls and ceilings stop it. 0.6 = default; 0 = no "
+      .. "rise.",
     apply = function(v) M.cfg.vaultRise = v end })
   R({ key = "camera.enterTime", section = "camera", type = "float", default = 0.45, min = 0, max = 2, step = 0.05,
     label = "Enter time (s)", apply = function(v) M.cfg.enterTime = v end })

@@ -988,9 +988,9 @@ M.SETTINGS = {
     end, legacy = "perspective.weapon" },
   { key = "perspective.aimingScoped", cfg = "aimingScoped", type = "choice", default = "tpp",
     label = "Perspective while aiming with a scope",
-    desc = "Applies to ranged weapons with a long scope installed and to sniper rifles, instead of 'Perspective while aiming' "
-      .. "(short scopes: only with 'Short scopes count as scoped (FPP)'). First person: the scope view cannot be shown over the "
-      .. "shoulder. Third person: the scope picture is not rendered. Default: third person.",
+    desc = "For long scopes and sniper rifles, instead of 'Perspective while aiming' (short scopes: see 'Short scopes "
+      .. "count as scoped (FPP)'). First person: the scope view cannot go over the shoulder. Third person (default): "
+      .. "no scope picture.",
     choices = { { "fpp", "First person" }, { "tpp", "Third person" } } },
   { key = "perspective.shortScopeFpp", cfg = "shortScopeFpp", type = "bool", default = false,
     label = "Short scopes count as scoped (FPP)",

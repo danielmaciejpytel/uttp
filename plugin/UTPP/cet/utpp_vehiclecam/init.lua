@@ -3385,9 +3385,8 @@ if type(registerForEvent) == "function" then
           apply = function(v) if v ~= ctrl.cfg.forceTppOnEnter then M.SetForceTppOnEnter(v, true) end end })
         core.Register({ key = "vehicle.approachWalk", section = "vehicle", type = "bool", default = true,
           initial = ctrl.cfg.approachWalk, label = "Walk to the car door before getting in",
-          desc = "When you enter a car, the character first walks to the spot where the enter animation starts, instead of "
-          .. "being pulled there in a fraction of a second. Pressing the interact key again, moving the stick against the "
-          .. "walk, taking damage or a moving car cancels it. Off = the game's own quick slide.",
+          desc = "V first walks to where the car entry animation starts instead of being pulled there. Pressing interact "
+            .. "again, the stick against the walk, damage or a moving car cancels it. Off = the game's quick slide.",
           apply = function(v) if v ~= ctrl.cfg.approachWalk or M.approach.state == "pending" then
             M.SetApproachWalk(v) end end })
         core.Register({ key = "vehicle.jumpOutSidePush", section = "vehicle", type = "bool", default = true,

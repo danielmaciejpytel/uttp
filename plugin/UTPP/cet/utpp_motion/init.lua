@@ -1198,54 +1198,46 @@ function M.RegisterSettings(core)
   -- category after the other body options (utpp_core LAYOUT)
   core.Register({ key = "mm.shoulderWidth", section = "animation", type = "float", default = 0, min = -5, max = 5, step = 0.5,
     label = "Shoulder width (female V, cm)",
-    desc = "Width of female V's shoulders (both together) against the default look. 0 (default) = the default look, below 0 = "
-      .. "narrower (down to -5), above 0 = wider (+5 = the body's own width). Her hands and weapon stay where the animation puts "
-      .. "them; narrower shoulders bend the elbows a little more. No effect on male V.",
+    desc = "Female V's total shoulder width. 0 (default) = the default look; down to -5 narrower, up to +5 wider (the "
+      .. "body's own width). Hands and weapon stay put; narrower bends the elbows more. No effect on male V.",
     apply = function(v) M.SetShoulderWidth(v) end })
   core.Register({ key = "mm.feminineFigure", section = "animation", type = "bool", default = true,
     label = "Feminine figure (female V)",
-    desc = "Female V stands and moves with sloping, set-back shoulders, her arms closer to the body and her head a little lower. "
-      .. "With a weapon her hands stay where the animation puts them. Off = the figure of the earlier versions. No effect on male V.",
+    desc = "Female V has sloping, set-back shoulders, arms closer to the body and her head a little lower; her hands "
+      .. "stay on the weapon. Off = the figure of earlier versions. No effect on male V.",
     apply = function(v) M.SetFeminineFigure(v) end })
   core.Register({ key = "body.heightMale", section = "animation", type = "float", default = 0, min = -10, max = 10, step = 0.5,
     label = "Height of male V (cm)",
-    desc = "Makes male V taller or shorter in the third-person view, in centimetres. 0 (default) = the game's height. Steps, hands, aim "
-      .. "and camera follow the new height. In vehicles V returns to the game's height, so the head stays under the roof. Doors, "
-      .. "cover and hitting enemies work as before. No effect on female V or in first person.",
+    desc = "Male V's height in third person, in centimetres; 0 (default) = the game's. Steps, aim, camera follow. "
+      .. "Vehicles use the game's, under the roof. Doors, cover, hits unchanged. No effect on female V or first "
+      .. "person.",
     apply = function(v) M.SetBodyHeight("male", v) end })
   core.Register({ key = "body.heightFemale", section = "animation", type = "float", default = 0, min = -10, max = 10, step = 0.5,
     label = "Height of female V (cm)",
-    desc = "Makes female V taller or shorter in the third-person view, in centimetres. 0 (default) = the game's height. Steps, hands, "
-      .. "aim and camera follow the new height. In vehicles V returns to the game's height, so the head stays under the roof. Doors, "
-      .. "cover and hitting enemies work as before. No effect on male V or in first person.",
+    desc = "Female V's height in third person, in centimetres; 0 (default) = the game's. Steps, aim, camera follow. "
+      .. "Vehicles use the game's, under the roof. Doors, cover, hits unchanged. No effect on male V or first person.",
     apply = function(v) M.SetBodyHeight("female", v) end })
   core.Register({ key = "body.rigLengthGuard", section = "animation", type = "bool", default = true,
     label = "Keep V's body proportions",
-    desc = "When a game animation pulls V's joints apart (for example a slide or vault the game plays itself), V's waist, neck, "
-      .. "legs and arms keep their own length instead of stretching (default). The lengths are taken from V's own animations "
-      .. "after loading. Off = the game's animation is shown as it is.",
+    desc = "If a game animation, such as its own slide or vault, pulls V's joints apart, her waist, neck, legs and arms "
+      .. "keep their length instead of stretching. On (default); off = the animation as it is.",
     -- not an M.OPTIONS entry: the guard acts on every pose owner, so it is sent whether or not the motion driver is on
     apply = function(v) pcall(function() return Game.UTPPSetRigLengthGuard(v ~= false) end) end })
   core.Register({ key = "mm.loadPose", section = "animation", type = "bool", default = true,
     label = "Keep V posed while loading",
-    desc = "Right after a save loads, V stands in a relaxed idle pose until the game starts moving her, instead of the empty pose "
-      .. "with spread arms the game shows there. When the game adds parts to V's body just after loading, her pose continues "
-      .. "without a short drop (default). Off = as in earlier versions.",
+    desc = "Right after a save loads, V stands relaxed, not with spread arms, until the game moves her; her pose also "
+      .. "does not drop briefly as body parts load in. On (default); off = as before.",
     -- not an M.OPTIONS entry: the load pose is v1 host state (it also covers the time before the motion driver runs)
     apply = function(v) pcall(function() return Game.UTPPSetMMLoadPose(v ~= false) end) end })
   core.Register({ key = "mm.kneeOverFoot", section = "animation", type = "bool", default = true,
     label = "Knees over planted feet",
-    desc = "While a foot stands on the ground, V's knee stays over that foot as in the animation instead of turning inwards, so "
-      .. "the knees do not wobble when she stops or stands. When a stop animation turns a planted foot on the ground, the foot "
-      .. "follows that turn (held at most 6 degrees away) instead of dragging the ankle; in idle and other moves the foot keeps "
-      .. "its direction as set by \"Planted feet keep their direction\". On (default); off = the knee direction and stops of the "
-      .. "earlier versions.",
+    desc = "Keeps V's knee over a planted foot, so knees do not wobble when she stops or stands. A foot turned by a "
+      .. "stop animation follows it (to within 6 degrees) without dragging the ankle. On (default); off = as before.",
     apply = function(v) pcall(function() return Game.UTPPSetMMKneeOverFoot(v ~= false) end) end })
   core.Register({ key = "body.kneeGuard", section = "animation", type = "bool", default = true,
     label = "Keep V's knees natural",
-    desc = "A safeguard for V's legs: whatever the foot and ground adjustments of the mod do, her knees turn only a little "
-      .. "beyond the animation and never jump from one frame to the next. Her feet stay where they are placed. On (default); "
-      .. "off = no safeguard.",
+    desc = "A safeguard: whatever the mod's foot and ground adjustments do, V's knees turn only a little past the "
+      .. "animation and never jump between frames. Feet stay put. On (default); off = no safeguard.",
     apply = function(v) pcall(function() return Game.UTPPSetKneeGuard(v ~= false) end) end })
   core.Register({ key = "mm.pelvisYawTrim", section = "animation", type = "float", default = 2, min = -10, max = 10, step = 0.5,
     label = "Run pelvis yaw trim (deg)",
@@ -1255,15 +1247,13 @@ function M.RegisterSettings(core)
     apply = function(v) M.SetPelvisYawTrim(v) end })
   core.Register({ key = "mm.walkByDefault", section = "animation", type = "bool", default = true,
     label = "Walk by default (keyboard)",
-    desc = "V walks by default. Hold the sprint key to run; press it twice and hold to sprint; release it to walk again. The walk "
-      .. "key (G) switches between walking and running by default. The same applies while aiming. "
-      .. "On by default; off = the game's own keys. Keyboard only, on foot in third person; the gamepad and first person are unchanged.",
+    desc = "V walks; hold the sprint key to run, press it twice and hold to sprint. The walk key (G) swaps walk and run. "
+      .. "Third person on foot, also aiming; not on a gamepad. On (default); off = the game's keys.",
     apply = function(v) M.SetWalkByDefault(v ~= false) end })
   core.Register({ key = "mm.walkToggleSpeed", section = "animation", type = "float", default = 1.9, min = 0, max = 3.5, step = 0.1,
     label = "Walk speed (m/s)",
-    desc = "Speed of V's walk with the walk toggle (G) or Walk by default, the stick fully pushed (default 1.9). The game's own walk "
-      .. "toggle is about 2.7 m/s. 0 = the game's own speed. Only on foot in third person; sprinting, aiming, crouching and "
-      .. "jumping are unchanged.",
+    desc = "Walk speed with the walk key (G) or Walk by default, stick fully pushed (default 1.9; the game's is about "
+      .. "2.7 m/s; 0 = the game's). Third person on foot; not sprinting, aiming, crouching or jumping.",
     apply = function(v) M.SetWalkSpeed(v) end })
   core.Register({ key = "mm.minAnalogWalkSpeed", section = "animation", type = "float", default = 0.82, min = 0, max = 1.6, step = 0.01,
     label = "Minimum walk speed (m/s)",
@@ -1273,41 +1263,35 @@ function M.RegisterSettings(core)
     apply = function(v) M.SetMinAnalogWalk(v) end })
   core.Register({ key = "mm.strideWarp", section = "animation", type = "bool", default = true,
     label = "Stride matching",
-    desc = "Shortens V's steps to her movement speed while she walks, runs or moves crouched, so her feet slide less over the "
-      .. "ground. Off = the steps of the animations as they are. Starts, stops, turns, jumps and slides are unchanged.",
+    desc = "Shortens V's steps to match her speed when walking, running or moving crouched, so her feet slide less. "
+      .. "Starts, stops, turns, jumps and slides are unchanged. Off = the steps as animated.",
     apply = function(v) M.SetOption("strideWarp", v == true) end })
   core.Register({ key = "mm.firmFeet", section = "animation", type = "bool", default = true,
     label = "Firm feet in turns and stops",
-    desc = "Keeps V's planted feet fixed on the ground while she turns at walking pace, turns on the spot or stops, so they slide "
-      .. "less. Her legs stretch or bend a little more to reach the planted feet (never beyond what the leg can reach). On "
-      .. "(default); off = the feet may slip a little to follow the animations.",
+    desc = "Holds V's planted feet in walking turns, turns on the spot and stops, so they slide less; her legs stretch "
+      .. "or bend a bit more, within reach. On (default); off = feet may slip a little with the animation.",
     apply = function(v) M.SetOption("firmFeet", v == true) end })
   core.Register({ key = "mm.footYawLock", section = "animation", type = "bool", default = true,
     label = "Planted feet keep their direction",
-    desc = "Keeps the direction a planted foot points in while V turns her body over it, so the foot does not twist on the "
-      .. "ground; after a large turn it follows the animation again and plants anew. On (default); off = planted feet turn "
-      .. "with the animations.",
+    desc = "A planted foot keeps its direction while V turns over it, so it does not twist on the ground; after a large "
+      .. "turn it plants anew. On (default); off = planted feet turn with the animations.",
     apply = function(v) M.SetOption("footYawLock", v == true) end })
   core.Register({ key = "mm.turnFootPin", section = "animation", type = "bool", default = true,
     label = "Firm pivot foot in turns on the spot",
-    desc = "While V turns on the spot, the foot she pivots on stays fixed on the ground instead of sliding with the animation; "
-      .. "her knee may bend a little more to keep it there. Needs Firm feet in turns and stops on. On (default); off = the "
-      .. "pivot foot may slide a few centimetres with the animation.",
+    desc = "When V turns on the spot, her pivot foot stays fixed instead of sliding; the knee may bend a bit more. "
+      .. "Needs Firm feet in turns and stops. On (default); off = it may slide a few centimetres.",
     apply = function(v) M.SetOption("turnFootPin", v == true) end })
   core.Register({ key = "mm.aimRootAccumulate", section = "animation", type = "bool", default = true,
     label = "Natural body turn while aiming on the move",
-    desc = "While V aims and moves, she first turns to the crosshair as before; then her legs and hips keep their own direction "
-      .. "and turn with her steps instead of being turned with the camera at once. Her upper body and the weapon still follow the "
-      .. "crosshair, and her hips stay within the turn her upper body can twist; after a very fast camera turn they catch up "
-      .. "smoothly. On (default); off = the body turns with the camera at once.",
+    desc = "Aiming on the move, V's legs and hips turn with her steps, not at once with the camera; her upper body and "
+      .. "weapon follow the crosshair. After very fast turns the hips catch up. On (default); off = turns at once.",
     apply = function(v) M.SetOption("aimRootAccumulate", v == true) end })
   core.Register({ key = "mm.stickSpeed", section = "animation", type = "choice", default = "fixed",
     choices = { { "fixed", "Walk or run" }, { "analog", "Follows the stick" } },
     label = "Gamepad stick speed",
-    desc = "Walk or run (default): pushing the stick less than about two thirds of the way makes V walk at a steady walking pace, "
-      .. "pushing it further makes her run at full speed, and crouching always uses the full crouch speed, so her feet match the "
-      .. "animations. Follows the stick: her speed changes smoothly with how far the stick is pushed, as in the base game. "
-      .. "Only on foot in third person; sprinting, aiming, the walk toggle and slowed scenes are unchanged.",
+    desc = "Walk or run (default): under about two thirds of the stick V walks steadily, beyond it runs; crouch is "
+      .. "always full speed. Follows the stick: speed varies as in the game. Third person on foot, not sprint, aim or "
+      .. "walk toggle.",
     apply = function(v) M.SetStickSpeed(v) end })
   core.Register({ key = "mm.aimAtCrosshair", section = "animation", type = "bool", default = true,
     label = "Weapon aims at crosshair point",
@@ -1334,14 +1318,13 @@ function M.RegisterSettings(core)
     apply = function(v) M.SetLeanHeadScale(v) end })
   core.Register({ key = "mm.fastTurnExit", section = "animation", type = "bool", default = true,
     label = "Quick straighten after turns",
-    desc = "When you stop turning with the mouse or stick while V runs, she finishes the turn at once and runs straight right "
-      .. "away instead of easing out of the curve. Entering and holding a turn are unchanged (default). Off = she eases out of it.",
+    desc = "When you stop turning the mouse or stick as V runs, she finishes the turn at once and runs straight instead "
+      .. "of easing out. Going into a turn is unchanged. On (default); off = she eases out.",
     apply = function(v) M.SetOption("fastTurnExit", v ~= false) end })
   core.Register({ key = "mm.steadyAirPicks", section = "animation", type = "bool", default = true,
     label = "Steadier jump and landing animations",
-    desc = "V's jump and landing animations change less often: brushing the edge of a ledge plays no landing, a fall does not "
-      .. "start a new jump animation, each landing plays once and the move after a vault or climb is not cut short (default). "
-      .. "Off = the animations are picked as before.",
+    desc = "Fewer jump and landing changes: brushing a ledge plays no landing, a fall starts no new jump, each landing "
+      .. "plays once, vaults and climbs are not cut short. On (default); off = as before.",
     apply = function(v) M.SetOption("steadyAirPicks", v ~= false) end })
   core.Register({ key = "mm.keepStanceOnDraw", section = "animation", type = "bool", default = true,
     label = "Keep leg stance when drawing a gun",
@@ -1350,19 +1333,19 @@ function M.RegisterSettings(core)
     apply = function(v) M.SetOption("keepStanceOnDraw", v ~= false) end })
   core.Register({ key = "mm.uprightPosture", section = "animation", type = "bool", default = true,
     label = "Straighter posture with a gun",
-    desc = "V stands and moves with a straighter back and neck while a two-handed handgun, rifle, shotgun, SMG or other long gun is "
-      .. "ready or aimed, and does not fold over the gun when starting to run. With \"Keep leg stance when drawing a gun\" on, the "
-      .. "feet of a moving V also stay on the ground with any gun in hand. Crouching and reloading stay as they are. On by default; off = the weapon's own posture, leaning into the gun.",
+    desc = "Straighter back and neck with a two-handed gun ready or aimed, and as V starts running. With Keep leg "
+      .. "stance when drawing a gun on, moving feet stay down. Not crouched or reloading. Off = V leans into the "
+      .. "gun.",
     apply = function(v) M.SetOption("uprightPosture", v ~= false) end })
   core.Register({ key = "mm.naturalStance", section = "animation", type = "bool", default = false,
     label = "Natural standing posture",
-    desc = "V stands up straight, with or without a gun: the back is no longer bent, the shoulders are set back instead of hanging "
-      .. "forward and the arms rest at the sides. The feet, the look and the aim stay as they are. Off by default = V's old posture.",
+    desc = "V stands up straight, with or without a gun: back not bent, shoulders set back, arms resting at her sides. "
+      .. "Feet, look and aim stay as they are. Off (default) = V's old posture.",
     apply = function(v) M.SetOption("naturalStance", v == true) end })
   core.Register({ key = "traversal.jumpStartGround", section = "animation", type = "bool", default = true,
     label = "Climbing straight after a jump",
-    desc = "A climb or vault that starts just after a jump uses the same traversal animations as one started from the ground "
-      .. "(default). Off = only the animations made for the air, so the game's own climb may play there more often.",
+    desc = "A climb or vault just after a jump uses the same animations as one from the ground. On (default); off = "
+      .. "only the air animations, so the game's own climb may show more often.",
     apply = function(v) M.SetOption("travJumpStartGround", v ~= false) end })
   core.Register({ key = "traversal.rejectedFallback", section = "animation", type = "bool", default = true,
     label = "Try other climb animations",
@@ -1371,9 +1354,8 @@ function M.RegisterSettings(core)
     apply = function(v) M.SetOption("travRejectedFallback", v ~= false) end })
   core.Register({ key = "traversal.finishClip", section = "animation", type = "bool", default = true,
     label = "Finish vault and climb animations",
-    desc = "The whole vault or climb animation plays until V has landed, also when the game ends the move early; jumping, "
-      .. "turning away or using a weapon still ends it at once (default). A climb straight after a jump starts at the height "
-      .. "V has reached. Off = the animation stops when the game's move ends.",
+    desc = "Vaults and climbs play until V lands, even if the game ends them early; jumping, turning away or using a "
+      .. "weapon still stops them. A climb after a jump starts at V's height. On (default); off = ends with the game.",
     apply = function(v) M.SetOption("travFinishClip", v ~= false) end })
   core.Register({ key = "traversal.obstacleContact", section = "animation", type = "bool", default = true,
     label = "Hands and body stay on obstacles",
@@ -1382,9 +1364,8 @@ function M.RegisterSettings(core)
     apply = function(v) M.SetOption("travObstacleContact", v ~= false) end })
   core.Register({ key = "traversal.keepFacing", section = "animation", type = "bool", default = true,
     label = "Keep facing direction during vaults",
-    desc = "While V vaults or climbs, she keeps facing the way she was running instead of turning toward the camera, for "
-      .. "example when you run toward the camera over a low obstacle (default). Off = the game may turn her toward the camera "
-      .. "during the move.",
+    desc = "While vaulting or climbing, V keeps facing the way she ran instead of turning to the camera, for example "
+      .. "when running toward it. On (default); off = the game may turn her during the move.",
     apply = function(v) M.SetOption("travKeepFacing", v ~= false) end })
   core.Register({ key = "traversal.exitKeepPace", section = "animation", type = "bool", default = true,
     label = "Keep running pace after climbs",
@@ -1394,22 +1375,18 @@ function M.RegisterSettings(core)
   core.Register({ key = "traversal.slideSide", section = "animation", type = "choice", default = "auto",
     choices = { { "game", "Game" }, { "auto", "Auto" } },
     label = "Vault slide side",
-    desc = "Auto (default) = when V slides over an obstacle with the game's own vault, the slide is mirrored if V's legs would "
-      .. "swing into a wall beside the obstacle, and over a car hood the legs swing toward the car's front from either side. Any "
-      .. "item in hand keeps the game's side. Game = the game's slide as it is.",
+    desc = "Auto (default): the game's vault slide is mirrored if V's legs would hit a wall beside it; over a car hood "
+      .. "they swing toward the car's front. With an item in hand, the game's side stays. Game = unchanged.",
     apply = function(v) M.SetOption("travSlideSide", v == "game" and "game" or "auto") end })
   core.Register({ key = "traversal.noClipVault", section = "animation", type = "bool", default = true,
     label = "Climb instead of passing through",
-    desc = "When no smooth vault or slide over an obstacle fits (for example a block too deep to vault), V climbs onto it "
-      .. "instead of the game's own vault, which lets her pass through the obstacle. Cars: see Hood slide by UTPP (off = the "
-      .. "game's slide over the hood). On by default.",
+    desc = "If no smooth vault or slide fits (say, a block too deep), V climbs onto it, not using the game's vault that "
+      .. "passes through it. Cars: see Hood slide by UTPP (off = the game's slide). On by default.",
     apply = function(v) M.SetOption("travNoClipVault", v ~= false) end })
   core.Register({ key = "traversal.hoodSlide", section = "animation", type = "bool", default = true,
     label = "Hood slide by UTPP",
-    desc = "When V vaults over a parked car, the mod decides what she does: its own slide over the hood with the legs toward "
-      .. "the car's front from either side (never toward the windshield), a hurdle when the car is low and narrow enough, or "
-      .. "otherwise a climb onto the car. Where the mod has no slide of its own (male V, or the mod is paused), the game's "
-      .. "slide stays. Off = the game's own slide over the car. On by default.",
+    desc = "Over a parked car the mod picks its hood slide (legs to the front, never the windshield), a hurdle if low "
+      .. "and narrow, or a climb. Male V or paused mod: the game's slide. Off = the game's slide. On by default.",
     apply = function(v) M.SetOption("travHoodSlide", v ~= false) end })
   core.Register({ key = "traversal.obstacleReach", section = "animation", type = "bool", default = true,
     label = "Vault and climb from farther away",
@@ -1422,15 +1399,13 @@ function M.RegisterSettings(core)
     apply = function(v) M.SetOption("travDropVault", v ~= false) end })
   core.Register({ key = "traversal.trueDepthVault", section = "animation", type = "bool", default = true,
     label = "Vault low blocks the game measures as wide",
-    desc = "When V vaults a block that is short in the direction she runs but that the game reports as wide (for example "
-      .. "when running at it at an angle), the mod's hurdle animation plays, legs straight over the block (default). Off = "
-      .. "the game's own sideways slide plays there.",
+    desc = "If a block is short along V's run but the game reports it as wide (say, run at an angle), the mod's hurdle "
+      .. "plays, legs straight over it. On (default); off = the game's sideways slide.",
     apply = function(v) M.SetOption("travTrueDepthVault", v ~= false) end })
   core.Register({ key = "traversal.dropVaultFinish", section = "animation", type = "bool", default = true,
     label = "Finish the vault before a drop",
-    desc = "When V vaults over a low obstacle into a drop, the vault animation plays on until her legs have cleared the "
-      .. "obstacle and the fall follows from the same pose, also when the game ends its vault early (default). Needs Finish "
-      .. "vault and climb animations. Off = the vault animation stops when the game's vault ends.",
+    desc = "Vaulting a low obstacle into a drop, the animation plays until V's legs clear it, then she falls from that "
+      .. "pose. Needs Finish vault and climb animations. On (default); off = ends with the game's vault.",
     apply = function(v) M.SetOption("travDropVaultFinish", v ~= false) end })
   core.Register({ key = "mm.aimWorldSmooth", section = "motion", type = "bool", default = true,
     label = "motion: steady aim while turning",
@@ -1438,8 +1413,8 @@ function M.RegisterSettings(core)
     apply = function(v) M.SetOption("aimWorldSmooth", v == true) end })
   core.Register({ key = "mm.neutralAim", section = "motion", type = "bool", default = true,
     label = "Head follows the camera",
-    desc = "In Shooter mode and while strafing without aiming, V's head and neck turn and tilt towards where the camera looks "
-      .. "(up to 45 degrees to the side); further round, the upper body turns with them. Off = the head stays with the body.",
+    desc = "In Shooter mode and when strafing without aiming, V's head and neck follow where the camera looks (up to 45 "
+      .. "degrees sideways); further round, the upper body turns too. Off = the head stays with the body.",
     apply = function(v) M.SetOption("neutralAim", v == true) end })
   core.Register({ key = "mm.pelvisPlacement", section = "motion", type = "bool", default = false,
     label = "motion: pelvis follows the feet (experimental)",
@@ -1451,14 +1426,13 @@ function M.RegisterSettings(core)
     apply = function(v) M.SetOption("bodyHeightSmooth", v == true) end })
   core.Register({ key = "mm.groundFeet", section = "motion", type = "bool", default = true,
     label = "Feet on uneven ground",
-    desc = "Places V's feet on the ground under them on slopes, steps, stairs and curbs, and bends the legs and lowers the hips to "
-      .. "match; a foot in the air lifts over the step ahead. On (default); off = the feet follow the animations as on flat ground.",
+    desc = "Puts V's feet on slopes, stairs and curbs, bending her legs and lowering her hips to match; a foot in the "
+      .. "air lifts over the step ahead. On (default); off = the feet move as on flat ground.",
     apply = function(v) M.SetOption("groundFeet", v == true) end })
   core.Register({ key = "mm.stairSteps", section = "motion", type = "bool", default = false,
     label = "Fit steps to stairs",
-    desc = "On stairs V takes shorter, quicker steps that fit the stairs, so her feet land on the steps instead of across their "
-      .. "edges; her speed stays the same. At walking and running pace a step still spans two to four stairs. Needs Feet on uneven "
-      .. "ground and Stride matching. Off (default) = the steps of the animations as on flat ground.",
+    desc = "On stairs V takes shorter steps so her feet miss the edges; speed stays the same. Walking or running, a "
+      .. "step spans two to four stairs. Needs Feet on uneven ground and Stride matching. Off (default) = flat steps.",
     apply = function(v) M.SetOption("stairSteps", v == true) end })
   core.Register({ key = "mm.handBackBlend", section = "motion", type = "bool", default = false,
     label = "motion: smooth hand-back (experimental)",
@@ -1492,12 +1466,15 @@ function M.RegisterSettings(core)
   core.Register({ key = "mm.idleBreaks", section = "animation", type = "choice", default = "neutral",
     choices = { { "off", "Off" }, { "neutral", "Neutral" }, { "relaxed", "Relaxed" } },
     label = "Idle animations",
-    desc = "After V has stood or crouched still for 3 seconds, she plays a short random idle animation, such as shifting her weight or looking around. Neutral (default) = the neutral set over the usual standing pose. Relaxed = a more relaxed standing pose with its own set. Off = no idle animations.",
+    desc = "After 3 seconds standing or crouching still, V plays a random idle animation, such as looking around. "
+      .. "Neutral (default) = over the usual standing pose. Relaxed = a looser pose with its own set. Off = none.",
     apply = function(v) M.SetOption("idleBreaks", (v == "relaxed" or v == "off") and v or "neutral") end })
   core.Register({ key = "mm.idleBreaksWeapon", section = "animation", type = "choice", default = "always",
     choices = { { "unarmed", "Only with empty hands" }, { "always", "Also with a weapon drawn" }, { "holster", "Put the weapon away first" } },
     label = "Idle animations with a weapon",
-    desc = "Only with empty hands = the idle animations play only while V holds no weapon and no fists are raised. Also with a weapon drawn (default) = they play with a weapon or fists out as well. Put the weapon away first = after V has stood still for 3 seconds with a weapon or fists out, she puts them away (not in combat, in a vehicle or in a scene), then the idle animations play. V never draws the weapon again by herself.",
+    desc = "Only with empty hands: no weapon or fists out. Also with a weapon drawn (default): armed too. Put the "
+      .. "weapon away first: after 3 seconds still, V holsters it (not in combat, vehicles or scenes) and never "
+      .. "redraws.",
     apply = function(v) M.SetOption("idleBreaksWeapon", (v == "always" or v == "holster") and v or "unarmed") end })
   core.Register({ key = "mm.selectionGuards", section = "motion", type = "bool", default = true,
     label = "motion: clip selection guards",
