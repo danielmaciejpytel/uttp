@@ -119,5 +119,33 @@ class ClosureTest(unittest.TestCase):
             self.assertEqual((refused / 'binding.dat').read_bytes(), (out / 'binding.dat').read_bytes())
 
 
+WOMAN = ROOT / 'Build' / 'test-data' / 'body_helper_woman'
+
+
+@unittest.skipUnless(have_graph('woman') and have_graph('woman_base') and (WOMAN / 'program.ir').exists(), 'female deformer graphs or bundle not available')
+class BaseGraphTest(unittest.TestCase):
+    def export(self, out, owned, *extra):
+        return subprocess.run([sys.executable, '-I', str(HERE / 'export_player_helper_bundle.py'), '--body', 'woman', '--owned', str(owned),
+                               '--merged-rig', str(WOMAN / 'merged_rig.json'), '--out-dir', str(out), *extra], capture_output=True, text=True)
+
+    def test_base_graph_differs_from_the_player_bundle_in_constants_only(self):
+        with tempfile.TemporaryDirectory() as d:
+            out = Path(d) / 'base'
+            r = self.export(out, WOMAN / 'owned.txt', '--graph', 'base', '--same-wiring-as', str(WOMAN / 'program.ir'))
+            self.assertEqual(r.returncode, 0, r.stderr)
+            base, player = (out / 'program.ir').read_text(), (WOMAN / 'program.ir').read_text()
+            self.assertEqual(X.wiring(base), X.wiring(player))
+            self.assertNotEqual(base, player)
+
+    def test_another_wiring_is_refused_and_writes_nothing(self):
+        with tempfile.TemporaryDirectory() as d:
+            owned, out = Path(d) / 'owned.txt', Path(d) / 'refused'
+            owned.write_text('\n'.join(WRIST) + '\n')
+            r = self.export(out, owned, '--graph', 'base', '--same-wiring-as', str(WOMAN / 'program.ir'))
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn('Bundle refused', r.stderr)
+            self.assertFalse(out.exists())
+
+
 if __name__ == '__main__':
     unittest.main()
