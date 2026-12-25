@@ -2737,6 +2737,24 @@ end
 --   foot: CM.sideReliefStep may run), entering (true = this blend goes into third person: cfg clearanceBlend "enter"), doorway (true = V
 --   is on foot and not on a moving platform: CM.doorwayStep may run), rayWalls (the ray of that rule: fixed world geometry; nil = raycast) }
 -- returns { world = pos, q = quat, localPos, localQ, fov, yaw, pitch, arm, full, hits, pivot, flip (event|nil), teleport }
+-- The pivot of a V drawn larger than the game's size (lift = how much higher it stands for that, m) under a low ceiling: the metres it
+-- comes down by, at most lift. A ceiling closer than the pivot's clearance (cfg.radius) gives the pivot of the game's size, one that is
+-- lift further away no change; in between the room above the pivot stays the same. S.lowPivot follows at 1.5 m/s down and 0.5 m/s up, and
+-- takes the first frame of a view at once.
+function CM.lowCeilingStep(S, cfg, dt, pivot, lift, ray)
+  local want = 0
+  if lift > 0 and ray ~= nil then
+    local reach = 2 * lift + (cfg.radius or 0) + 0.01 -- from the pivot of the game's size
+    local d = ray(v3(pivot.x, pivot.y, pivot.z - lift), v3(pivot.x, pivot.y, pivot.z - lift + reach))
+    if d ~= nil then want = clamp(reach - d, 0, lift) end
+  end
+  local low = S.lowPivot
+  if low == nil then low = want
+  elseif want > low then low = math.min(want, low + 1.5 * dt)
+  else low = math.max(want, low - 0.5 * dt) end
+  S.lowPivot = math.min(low, lift)
+  return S.lowPivot
+end
 function CM.newSolver(cfg)
   return { cfg = cfg or CM.config(), look = CM.newLook(), pivot = CM.newPivot(), col = CM.newCollision(), fov = nil }
 end
@@ -2781,6 +2799,13 @@ function CM.solve(S, inp)
   -- ragdoll camera: the pivot follows the world pelvis (phase "on") / crosses over to the capsule pivot (phase "out")
   local ragTarget
   if ragPhase ~= nil then pivot, ragTarget = CM.ragdollPivot(S, cfg, dt, ragPhase, inp.ragdoll, inp.playerPos, inp.playerQ, pivot) end
+  -- a pivot raised with V's size comes down under a low ceiling (not during a ragdoll episode: its pivot follows the body)
+  if teleport then S.lowPivot = nil end
+  if ragPhase ~= nil then S.lowPivot = 0
+  elseif S.pivot.hh ~= nil and (inp.bodyScale or 1) > 1 then
+    local low = CM.lowCeilingStep(S, cfg, dt, pivot, S.pivot.hh * (inp.bodyScale - 1), cfg.collision and inp.raycast or nil)
+    if low > 0 then pivot = v3(pivot.x, pivot.y, pivot.z - low) end
+  end
   local ragW = (S.rag ~= nil and S.rag.bw > 0) and CM.smoothstep(S.rag.bw) or 0
   local dist = clamp(p.distance + (inp.zoom or 0), cfg.distMin, cfg.distMax)
   if ragW > 0 then dist = dist + (cfg.ragDistAdd or 0) * ragW end -- the boom is longer while the body lies (after the clamp: distMax does not eat it)

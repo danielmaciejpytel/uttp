@@ -170,6 +170,7 @@ local function orders(new)
   stores(14, "3", "4"); store = {}; run(); row("the store of Mod Settings is gone", -4.5, -6)
   stores(12); run(); row("a file without the two lines", 0, 0)
   stores(12, "3", "4", 1); run(); row("a file from before the last settings reset", 0, 0)
+  stores(14, "7.5", "10"); write(FILE, read(FILE) .. "body.heightFemale=3\nbody.heightMale=6\n"); run(); row("a height stands twice in the file, the last line counts", -4.5, -4)
 
   -- read twice, closed early, not writable, the page not confirmed
   for _, when in ipairs({ "before", "after" }) do
@@ -214,7 +215,7 @@ end
 
 do
   local bad, n = orders(NOW)
-  check("the height on the screen or the player's last choice in every order of events (" .. n .. " of 63)", #bad == 0 and n == 63,
+  check("the height on the screen or the player's last choice in every order of events (" .. n .. " of 64)", #bad == 0 and n == 64,
     #bad .. " wrong; " .. table.concat(bad, "; "))
 end
 for _, m in ipairs({
@@ -222,6 +223,7 @@ for _, m in ipairs({
   { "his height is not converted", "core", MALE, "", "stored 10 / 7.5, start 1: 2.5 / 0," },
   { "a stored 0 is converted", "core", "if n == nil or n == 0 then return n and 0 end", "if n == nil then return nil end", "stored 0 / 0, start 1: -7.5 / -10," },
   { "the result is not limited", "core", "return clamp(clamp(n, -10, 10) - zero, -10, 10)", "return n - zero", "stored 99 / 99, start 1: 10 / 10," },
+  { "the first of two lines of a key counts", "core", "if migrated[i].from == k then table.remove(migrated, i) end", "", "the last line counts: 0 / 0," },
   { "the sliders count from the game's height", "motion", "{ female = 7.5, male = 10 }", "{ female = 0, male = 0 }", "start 1: 0 / 0, sent 0 / 0," },
 }) do
   local src = { core = NOW.core, motion = NOW.motion }

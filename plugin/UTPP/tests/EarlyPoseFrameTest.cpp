@@ -8,6 +8,7 @@
 //   rifle game clip), a frame whose main job is not admitted, a frame without a main job, and a main job on another worker thread.
 // Last, both hooks get an unreadable output descriptor: the pose latch must close and the first-fault record must be published.
 // usage: EarlyPoseFrameTest <woman helper fixture dir>
+#include "BodyHeightSliders.hpp"
 #include "../src/BodyHelperRuntime.hpp"
 #include "../src/BodyLengthsRuntime.hpp"
 #include "../src/BodyShapeRuntime.hpp"
@@ -1503,7 +1504,7 @@ int main(int argc, char** argv)
             RunFrame({});
             const auto [p0, q0, k0] = headOf(g_atFk);
             const math::Vec3 crown = math::QuatRotate(math::QuatInv(q0), math::Vec3{0, 0, game - p0.z}); // in the head's own frame, size 1
-            const float sent[2][3] = {{-2.5f, 7.5f, 17.5f}, {0.f, 10.f, 20.f}}; // cm against the game's height, as utpp_motion sends them
+            const auto& sent = heightsliders::kSentCm;
             for (int at = 0; at < 3; ++at)
             {
                 bs::SetHeights(g_body == 0 ? sent[0][at] : 0.f, g_body == 1 ? sent[1][at] : 0.f);

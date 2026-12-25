@@ -377,6 +377,69 @@ do
   end
   check("pivot: crouching on the way to the game's size does not jump", jump < 0.06, jump)
 end
+-- the camera of a V drawn larger than the game's size under a low ceiling (CM.lowCeilingStep). ceiling = its height as a function of x.
+do
+  local casts
+  local function view(scale, crouch, ceiling, frames, xOf, dt)
+    local S, zs, r = CM.newSolver(CM.config()), {}, nil
+    local ray = ceiling and function(from, to)
+      casts = casts + 1
+      local len, best = math.sqrt((to.x - from.x) ^ 2 + (to.y - from.y) ^ 2 + (to.z - from.z) ^ 2), nil
+      local zc = ceiling(from.x)
+      if from.z < zc and to.z >= zc then best = (zc - from.z) / (to.z - from.z) * len end
+      if from.z > 0 and to.z <= 0 then best = from.z / (from.z - to.z) * len end
+      return best
+    end or nil
+    casts = 0
+    for i = 1, frames do
+      local pos = V(xOf and xOf(i) or 0, 0, 0)
+      local c = crouch if type(c) == "function" then c = c(i) end
+      local s = scale if type(s) == "function" then s = s(i) end
+      r = CM.solve(S, { dt = dt or 1 / 60, playerPos = pos, playerQ = CM.QID, bodyYaw = 0, fppPitch = -15, dyaw = 0, dpitch = 0, w = 1, side = 1, aimW = 0,
+        lookYaw = 0, moving = false, profile = { distance = 2.75, height = -0.35, side = 0, fov = 55 }, crouch = c, bodyScale = s, raycast = ray })
+      zs[i] = r.pivot.z
+    end
+    return r, zs, casts
+  end
+  local flat = function(z) return function() return z end end
+  local worst, same, off = 1e9, 0, 0
+  for _, c in ipairs({ { true, { 1.10, 1.15, 1.20, 1.25, 1.3, 1.35, 1.4 } }, { false, { 1.60, 1.70, 1.80, 1.85, 1.90, 2.0 } } }) do
+    for _, z in ipairs(c[2]) do
+      local game = view(1, c[1], flat(z), 60)
+      for _, scale in ipairs({ 1.0417, 1.0553, 1.0972, 1.1439 }) do
+        local r = view(scale, c[1], flat(z), 60)
+        worst = math.min(worst, z - r.world.z)
+        local lift = (c[1] and 1.05 or 1.55) * (scale - 1)
+        off = math.max(off, game.pivot.z - r.pivot.z, r.pivot.z - game.pivot.z - lift)
+        if z <= (c[1] and 1.24 or 1.74) then same = math.max(same, math.abs(r.world.z - game.world.z), math.abs(r.arm - game.arm)) end
+      end
+    end
+  end
+  check("low ceiling: the camera of a taller V stays below it", worst > 0, worst)
+  check("low ceiling: just over the pivot the camera stands as at the game's height", same < 1e-6, same)
+  check("low ceiling: the pivot stays between the one of the game's size and the raised one", off < 1e-9, off)
+  local high, open = view(1.0972, false, flat(2.5), 60), view(1.0972, false, nil, 60)
+  check("a normal ceiling or none: the pivot of the drawn size", near(high.pivot.z, 1.55 * 1.0972) and near(open.pivot.z, 1.55 * 1.0972))
+  local _, _, n1 = view(1, true, flat(1.1), 60)
+  local _, _, n2 = view(0.9861, true, flat(1.1), 60)
+  local _, _, n3 = view(1.0972, true, flat(1.1), 60)
+  check("the game's size and a smaller V: no further ray", n1 == n2 and n3 == n1 + 60, n1 .. " " .. n2 .. " " .. n3)
+  -- crouched into a duct and out of it, up to the slowest frame rate; then the way to the game's size under it
+  for _, fps in ipairs({ 30, 60, 144 }) do
+    local dt, down, up, last = 1 / fps, 0, 0, nil
+    local _, zs = view(1.0972, true, function(x) return x > 1 and x < 4 and 1.12 or 3 end, 4 * fps, function(i) return 1.5 * i * dt end, dt)
+    for _, z in ipairs(zs) do
+      if last then down, up = math.max(down, (last - z) / dt), math.max(up, (z - last) / dt) end
+      last = z
+    end
+    check("low ceiling: the pivot comes down and goes up without a jump (" .. fps .. " fps)", near(down, 1.5, 0.01) and near(up, 0.5, 0.01) and near(zs[2 * fps], 1.05)
+      and near(last, 1.05 * 1.0972), down .. " " .. up .. " " .. zs[2 * fps] .. " " .. last)
+  end
+  local _, zs = view(function(i) return i < 30 and 1.0972 or math.max(1, 1.0972 - (i - 30) * 0.0972 / 24) end, false, flat(1.75), 90)
+  local jump = 0
+  for i = 2, #zs do jump = math.max(jump, math.abs(zs[i] - zs[i - 1])) end
+  check("low ceiling: the way to the game's size under it does not jump", jump < 0.01 and near(zs[90], 1.55), jump)
+end
 -- 0.1.3 capsule pivot (user report 6: the camera lowers as if V crouched whenever the game's FPP set plays)
 do
   local cfg = CM.config()

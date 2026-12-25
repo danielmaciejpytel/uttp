@@ -10,6 +10,8 @@
 //                   (numBones x [px py pz qx qy qz qw] each, database local space)
 // --from / --to limit the written records to feed times in [T0, T1]; every feed is still stepped.
 // --settings-log applies the setting calls of a game log of the session (the ones this tool knows, in their order) before the first feed.
+// The body stays at the game's height: a session recorded at another one (UTPPSetBodyHeight in the log, a NOTE line here) is replayed with
+// the game's stride. Record a session for this tool with the height sliders at -7.5 (female) and -10 (male).
 // --ahead recorded passes the recorded turn of the coming tick (next feed's yaw minus this one) as the drawn capsule's turn.
 // --closed-yaw 1 closes the capsule yaw loop: each feed gets the yaw the driver's own body yaw command (motionhost::BodyYawCommand,
 // as the script applies it) gave after the previous feed; where no command applies (pass-through) the recorded turn is kept. The
@@ -384,6 +386,8 @@ bool FirstLoggedIdleBreakSeed(const std::string& aLog, uint64_t& aSeed)
     return false;
 }
 
+float g_loggedHeightCm[2] = {0.0f, 0.0f}; // UTPPSetBodyHeight of the settings log furthest from 0, female / male: not applied
+
 // The setting calls of a game log ("UTPPSet<Name>(<args>) -> 1"), applied in their order through the C++ API; unknown names are counted.
 void ApplyLoggedSettings(const std::string& aLog, int& aApplied, int& aUnknown)
 {
@@ -410,6 +414,10 @@ void ApplyLoggedSettings(const std::string& aLog, int& aApplied, int& aUnknown)
         // a Bool argument as the script logs it ("true" / "false") or as a number
         const auto flag = [&](size_t i) { return i < toks.size() && (toks[i].find("true") != std::string::npos || a[i] != 0.0f); };
         bool known = true;
+        if (name == "BodyHeight")
+            for (int b = 0; b < 2; ++b)
+                if (std::fabs(arg(static_cast<size_t>(b))) > std::fabs(g_loggedHeightCm[b]))
+                    g_loggedHeightCm[b] = arg(static_cast<size_t>(b));
         if (name == "MotionOrientWarp") motiondriver::SetOrientWarp(arg(0) != 0);
         else if (name == "MotionPelvisYawTrim") motiondriver::SetPelvisYawTrim(arg(0));
         else if (name == "MotionBodyYawOffset" || name == "MotionBodyYawOffsets") {} // setting of earlier builds: no option now
@@ -1148,6 +1156,8 @@ int ReplayPoseStagesMain(int argc, char** argv)
     {
         ApplyLogBaseline();
         ApplyLoggedSettings(settingsLog, applied, unknown);
+        if (const float cm = g_loggedHeightCm[man ? 1 : 0]; cm != 0.0f)
+            std::printf("NOTE: the session was recorded with a body %+.1f cm against the game's height; the replay keeps the game's height and stride\n", cm);
     }
     if (capsuleStats && !settingsLog.empty())
         capsuleStatReplay.ReadLog(settingsLog);

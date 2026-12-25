@@ -1412,6 +1412,9 @@ void LogCrouchExclLocked(const std::string& aDb, const char* aWhy)
     g_log(buf);
 }
 
+// A length of the foot lock (body metres) as it is drawn, in centimetres: the unit of the status and the trace.
+double DrawnCm(float aBodyM) { return static_cast<double>(aBodyM * g_bodyScaleNow) * 100.0; }
+
 // loco C0: per-foot fragment of the "MMTRACE feet" line and the status segment:
 // "L=<phase> cL=<contact in> offL=<lock offset>cm corrL=<correction>cm wL=<IK weight> slipsL= driftL= stepsL= R=..."
 // phase: P planted (locked), S replant step this update (loco C1b, also its last update), R releasing (blending out), F free
@@ -1423,11 +1426,11 @@ void FeetFragmentLocked(char* aBuf, size_t aSize)
     std::snprintf(aBuf, aSize,
                   "L=%c cL=%.2f offL=%.1fcm corrL=%.1fcm wL=%.2f slipsL=%llu driftL=%llu stepsL=%llu R=%c cR=%.2f offR=%.1fcm "
                   "corrR=%.1fcm wR=%.2f slipsR=%llu driftR=%llu stepsR=%llu",
-                  phase(0), static_cast<double>(fd.foot[0].contactIn), static_cast<double>(fd.foot[0].offset) * 100.0,
-                  static_cast<double>(fd.foot[0].correction) * 100.0, static_cast<double>(fd.foot[0].weight),
+                  phase(0), static_cast<double>(fd.foot[0].contactIn), DrawnCm(fd.foot[0].offset),
+                  DrawnCm(fd.foot[0].correction), static_cast<double>(fd.foot[0].weight),
                   static_cast<unsigned long long>(fd.footSlips[0]), static_cast<unsigned long long>(fd.footDriftUnlocks[0]),
                   static_cast<unsigned long long>(fd.footSteps[0]), phase(1), static_cast<double>(fd.foot[1].contactIn),
-                  static_cast<double>(fd.foot[1].offset) * 100.0, static_cast<double>(fd.foot[1].correction) * 100.0,
+                  DrawnCm(fd.foot[1].offset), DrawnCm(fd.foot[1].correction),
                   static_cast<double>(fd.foot[1].weight), static_cast<unsigned long long>(fd.footSlips[1]),
                   static_cast<unsigned long long>(fd.footDriftUnlocks[1]), static_cast<unsigned long long>(fd.footSteps[1]));
 }
@@ -1450,8 +1453,7 @@ void TraceFeetLocked()
     // loco C1b: appended only while replant is on for some stance (mask 0 = the loco C1a line)
     if (g_footReplantMask != 0 && n > 0 && static_cast<size_t>(n) < sizeof line)
         std::snprintf(line + n, sizeof line - static_cast<size_t>(n), " replant=%d active=%d liftL=%.1fcm liftR=%.1fcm",
-                      g_footReplantMask, g_footLock.ReplantOn() ? 1 : 0, static_cast<double>(fd.foot[0].lift) * 100.0,
-                      static_cast<double>(fd.foot[1].lift) * 100.0);
+                      g_footReplantMask, g_footLock.ReplantOn() ? 1 : 0, DrawnCm(fd.foot[0].lift), DrawnCm(fd.foot[1].lift));
     g_log(line);
 }
 
@@ -1473,7 +1475,7 @@ void FeetEventsLocked(bool aEmit, int32_t aLoco)
         const std::string_view clip = (d && d->clip >= 0) ? g_db.ClipName(static_cast<uint32_t>(d->clip)) : std::string_view{};
         char line[400];
         std::snprintf(line, sizeof line, "UTPP MMTRACE footstep side=%c reason=%s dist=%.1fcm clip=%.*s f=%d loco=%d |v|=%.2f",
-                      s == 0 ? 'L' : 'R', FootEventReasonName(e.reason), static_cast<double>(e.dist) * 100.0,
+                      s == 0 ? 'L' : 'R', FootEventReasonName(e.reason), DrawnCm(e.dist),
                       static_cast<int>(clip.size()), clip.data(), d ? d->clipFrame : -1, aLoco, static_cast<double>(g_rawSpeed));
         g_log(line);
     }
@@ -2072,7 +2074,12 @@ void ApplyLegPipelineLocked(std::span<const BoneTransform> aPose, const LegConte
         pol.yawLock = g_footYawLockOn && aIn.tppActive; // a yaw built up unseen in first person would show at the switch
         pol.yawStopDrag = g_kneeOverFootOn;
         if (g_firmFeetOn)
-            g_footLock.SetFirmFeetConfig(g_firmFeetCfg);
+        {
+            FirmFeetConfig firm = g_firmFeetCfg; // its limits are world lengths: how far the drawn foot is held off its pose
+            firm.limit = std::fmin(bodyscale::ToBody(firm.limit, g_bodyScaleNow), FirmFeetConfig::kLimitMax);
+            firm.strafeLimit = std::fmin(bodyscale::ToBody(firm.strafeLimit, g_bodyScaleNow), FirmFeetConfig::kLimitMax);
+            g_footLock.SetFirmFeetConfig(firm);
+        }
         ApplyFootFeedPolicy(g_footLock, pol);
         // Pelvis stage (mm/PelvisPlacement.hpp, run by the foot locker after its foot pass): the pelvis moves so that every ankle
         // target is reachable, then both legs are solved again. Only with ground placement allowed (gate open, no hold, grounded,
@@ -6144,8 +6151,8 @@ void Feed(const FeedInput& aRawIn)
                           aIn.tppActive ? 1 : 0, static_cast<unsigned long long>(d.searches),
                           static_cast<unsigned long long>(d.transitions), aIn.move[0], aIn.move[1], aIn.cameraYawDeg, aIn.playerYawDeg,
                           g_footLock.Ready() && g_footLockOn ? 1 : 0, fd.foot[0].locked ? 1 : 0, fd.foot[0].weight,
-                          fd.foot[0].correction * 100.0f, fd.foot[1].locked ? 1 : 0, fd.foot[1].weight,
-                          fd.foot[1].correction * 100.0f, g_lastFootLockUs, g_bodyTurnFed ? 1 : 0, g_latch.latched ? 1 : 0,
+                          DrawnCm(fd.foot[0].correction), fd.foot[1].locked ? 1 : 0, fd.foot[1].weight,
+                          DrawnCm(fd.foot[1].correction), g_lastFootLockUs, g_bodyTurnFed ? 1 : 0, g_latch.latched ? 1 : 0,
                           static_cast<double>(g_targetYaw / kDegToRad),
                           static_cast<double>(WrapPi(g_targetYaw - yaw) / kDegToRad),
                           static_cast<double>(g_bodyCtl.AnimRate() / kDegToRad),
@@ -7657,9 +7664,9 @@ std::string Status()
         static_cast<unsigned long long>(g_hot.mmTornReads.value.load()),
         static_cast<unsigned long long>(g_hot.mmStaleSkips.value.load()),
         static_cast<unsigned long long>(g_hot.mmRigMismatch.value.load()), g_footLockOn ? 1 : 0, g_footLock.Ready() ? 1 : 0,
-        fl.foot[0].locked ? 1 : 0, static_cast<double>(fl.foot[0].weight), static_cast<double>(fl.foot[0].correction) * 100.0,
-        fl.foot[1].locked ? 1 : 0, static_cast<double>(fl.foot[1].weight), static_cast<double>(fl.foot[1].correction) * 100.0,
-        static_cast<double>(fl.maxCorrection) * 100.0, static_cast<unsigned long long>(fl.locks),
+        fl.foot[0].locked ? 1 : 0, static_cast<double>(fl.foot[0].weight), DrawnCm(fl.foot[0].correction),
+        fl.foot[1].locked ? 1 : 0, static_cast<double>(fl.foot[1].weight), DrawnCm(fl.foot[1].correction),
+        DrawnCm(fl.maxCorrection), static_cast<unsigned long long>(fl.locks),
         static_cast<unsigned long long>(fl.relocks), static_cast<unsigned long long>(fl.driftUnlocks),
         static_cast<unsigned long long>(fl.clamps), static_cast<unsigned long long>(fl.nonFiniteResets), g_lastFootLockUs,
         g_bodyTurnOn ? 1 : 0, BodyTurnActiveLocked(Qpc()) ? 1 : 0, g_bodyTurnFed ? 1 : 0, g_haveTarget ? 1 : 0,

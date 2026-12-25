@@ -11,8 +11,9 @@ What is measured
   The toe (LeftToeBase / RightToeBase, the lock point of the mod's foot locker) of the final recorded pose is put into the world with the
   capsule of the same frame:  world = capsule position + Rz(actor yaw) * model-space toe  (model +Y = forward, +Z = up; feed dump capX/Y/Z
   and yawDeg). A recording holds the pose before the body height is put on it, so the toe is multiplied by the drawn size first: the
-  UTPPSetBodyHeight / UTPPSetBodyGirth lines of the log give it (BodyScale.hpp), without them it is 1. Its horizontal speed is taken on every pair of consecutive frames while the foot is in contact; the distance of a pair is
-  divided by the game step (feed dt) of the feed row the later frame is drawn at.
+  UTPPSetBodyHeight / UTPPSetBodyGirth lines of the log give it (BodyScale.hpp), without them it is 1. Its horizontal speed is taken
+  on every pair of consecutive frames while the foot is in contact; the distance of a pair is divided by the game step (feed dt) of the
+  feed row the later frame is drawn at.
   contact = the contact the mod's foot locker receives. The 'UTPP MOTION' lines of the log (written on every change of the trace key and
             every 0.5 s of feed time, MotionDriver kTracePeriod) give the selected clip and clip time; between two lines the clip time
             advances at the rate the two lines give (loops unwrapped). The value is rebuilt from the database contact curves (CONT section

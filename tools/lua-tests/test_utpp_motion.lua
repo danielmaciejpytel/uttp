@@ -872,14 +872,37 @@ do
   local v, t = fresh(), mock()
   local sent = {}
   t.api.setBodyHeight = function(f, m) sent[#sent + 1] = { f, m } return true end
+  local lines = {}
+  v.sink = function(l) if string.find(l, "body height", 1, true) then lines[#lines + 1] = l end end
   v.SetEnabled(true)
   check("body height at 0 of the sliders: 7.5 / 10 cm above the game's height, sent once", v.Sync(t.api) == "enabled" and #sent == 1
     and sent[1][1] == 7.5 and sent[1][2] == 10 and v.Sync(t.api) == "same" and #sent == 1)
+  check("the log line of the height names the reference and the sliders", string.find(lines[#lines] or "",
+    "body height against the game's: female 7.5 cm, male 10 cm (sliders 0 / 0, native call accepted)", 1, true) ~= nil and #lines == 1)
   v.SetBodyHeight("male", 10, t.api)
   check("male height is sent with the female one unchanged", #sent == 2 and sent[2][1] == 7.5 and sent[2][2] == 20)
   v.SetBodyHeight("female", -10, t.api)
   check("female height keeps the male one", #sent == 3 and sent[3][1] == -2.5 and sent[3][2] == 20)
   check("a steady height is not sent again", v.Sync(t.api) == "same" and #sent == 3)
+  -- the native tests run at the heights the sliders send (plugin/UTPP/tests/BodyHeightSliders.hpp)
+  do
+    local path, n = string.gsub(UTPP_MOTION_PATH, "cet[/\\]utpp_motion[/\\]init%.lua$", "tests/BodyHeightSliders.hpp")
+    local file = assert(n == 1 and io.open(path, "rb"), path)
+    local text = file:read("*a")
+    file:close()
+    local got = {}
+    for x in string.gmatch(string.match(text, "kSentCm%[2%]%[3%] = (%b{})") or "", "%-?[%d.]+") do got[#got + 1] = tonumber((string.gsub(x, "%.$", ""))) end
+    local want = {}
+    for _, body in ipairs({ "female", "male" }) do
+      for _, at in ipairs({ -10, 0, 10 }) do
+        v.SetBodyHeight(body, at, t.api)
+        want[#want + 1] = sent[#sent][body == "female" and 1 or 2]
+      end
+    end
+    check("the native tests use the heights the sliders send: " .. table.concat(want, " "), table.concat(got, " ") == table.concat(want, " ") and #got == 6)
+    v.SetBodyHeight("female", -10, t.api)
+    for i = #sent, 4, -1 do sent[i] = nil end
+  end
   v.SetEnabled(false)
   check("motion off sends the game's height", v.Sync(t.api) == "disabled" and #sent == 4 and sent[4][1] == 0 and sent[4][2] == 0)
   v.SetEnabled(true)

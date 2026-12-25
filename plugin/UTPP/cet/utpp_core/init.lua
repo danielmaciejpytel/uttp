@@ -466,6 +466,8 @@ function M.Load(path)
       fileRevision = math.floor(tonumber(v) or 0)
     elseif MIGRATED_KEYS[k] then
       S.stored[k] = nil
+      -- (a key that stands twice: the last line counts, as for every other key)
+      for i = #migrated, 1, -1 do if migrated[i].from == k then table.remove(migrated, i) end end
       migrated[#migrated + 1] = { from = k, raw = v }
     elseif RETIRED_KEYS[k] then
       S.stored[k] = nil

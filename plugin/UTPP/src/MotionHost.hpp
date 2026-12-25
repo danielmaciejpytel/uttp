@@ -464,7 +464,7 @@ bool SetTraversalExitKeepPace(bool aOn);
 bool TraversalExitKeepPace();
 uint64_t TurnExitCount();
 bool FirmFeet();
-// Hold limit (m, 0.01..0.35), hand-back speed (m/s, 0.01..10), knee fold margin (deg above the animated flexion, 0..57), release
+// Hold limit (world m, 0.01..0.35), hand-back speed (m/s, 0.01..10), knee fold margin (deg above the animated flexion, 0..57), release
 // speed (m/s, 0.1..100), latch capsule speed (m/s, 0..100) and the knee fold margin of a latch in a turn-in-place clip (deg, 0..57;
 // at or below the knee fold margin = no turn in place pin); a negative value keeps the current one. False = invalid / NaN, previous
 // kept. C++ API (tools, tests).

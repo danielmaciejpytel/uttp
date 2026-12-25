@@ -564,7 +564,9 @@ Updating from 0.1.x: at the first start the settings of the mod are reset to the
 on the screen says so (a new installation shows no message). Updating from 0.2.0, 0.2.5 or 0.2.51 keeps your settings; coming
 from 0.2.0, the options that were new in 0.2.5 start at their defaults and the ragdoll switch is turned on once even if it
 was saved as off. New defaults since 0.2.51: V walks by default on the keyboard (hold Shift to run, press it twice and hold to
-sprint), stands with a straight back and the shoulders further back, and holds a gun more upright. New defaults since 0.2.0: aiming with a scope in third person, instant perspective switches, idle
+sprint), stands with a straight back and the shoulders further back, and holds a gun more upright. On foot in third person V is
+taller (female V about 186.5 cm, male V about 190 cm) and slimmer: the height sliders count from there (-7.5 and -10 give the
+game's height), and the option "Natural body proportions" switches the slimmer figure off. New defaults since 0.2.0: aiming with a scope in third person, instant perspective switches, idle
 animations also with a weapon drawn, and body lean only without a weapon. They are switched once where your saved value is still the
 old default; any other value you chose stays. The shoulder-switch key and controller button are not changed.
 Logs: red4ext\\logs\\utpp-*.log. The mod always writes a small basic log there; the detailed "Diagnostic logs" are off
@@ -621,6 +623,8 @@ own reload, delete all of these files/folders together. Or choose the Game Anima
 """
 # M.DEFAULTS_REVISION of utpp_core that the "Updating from" paragraph of README_TXT describes: raise it together with that text.
 README_DEFAULTS_REVISION = 14
+# M.HEIGHT_ZERO_CM of utpp_motion (female, male) that the same paragraph describes.
+README_HEIGHT_ZERO_CM = (7.5, 10.0)
 
 NOTICES_HEAD = """\
 UTPP {version} - third-party notices
@@ -1388,6 +1392,13 @@ def check_required(rel_to_text, F, names, dry_run=False):
         if m and int(m.group(1)) != README_DEFAULTS_REVISION:  # the text is written when a version is closed: a dry run only warns
             F.add("WARN" if dry_run else "FAIL", "readme-defaults", README_REL, "the 'Updating from' text describes defaults revision %d, "
                   "utpp_core has %s" % (README_DEFAULTS_REVISION, m.group(1)))
+    motion = rel_to_text.get(P_CET + "utpp_motion/init.lua")
+    if motion is not None:
+        m = re.search(r"M\.HEIGHT_ZERO_CM\s*=\s*\{\s*female\s*=\s*([\d.]+),\s*male\s*=\s*([\d.]+)\s*\}", motion)
+        have = tuple(map(float, m.groups())) if m else None
+        if have != README_HEIGHT_ZERO_CM:
+            F.add("WARN" if dry_run else "FAIL", "readme-defaults", README_REL, "the 'Updating from' text describes a V %s cm (female, male) "
+                  "taller than the game's, utpp_motion has %s" % (README_HEIGHT_ZERO_CM, have))
     for rel in sorted(names):  # the early stage is built into the DLL: an early pose file could only switch it off
         if "early-pose" in rel.lower() or "early_pose" in rel.lower():
             F.add("FAIL", "forbidden-file", rel, "early pose files do not ship (the early pose write stage is built into the DLL)")

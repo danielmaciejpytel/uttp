@@ -1,6 +1,7 @@
 // Body height of the third-person player (src/mm/BodyScale.hpp): the Root record carries the factor only between Begin and End, the
 // centimetres of both bodies, the way to the game's size and back at every frame rate, and the world <-> body conversions of the ground
 // feet stage (the drawn feet stand on the same ground at every height).
+#include "BodyHeightSliders.hpp"
 #include "../src/mm/BodyScale.hpp"
 #include "../src/mm/GroundFeet.hpp"
 #include "../src/mm/GroundFeetRuntime.hpp"
@@ -13,6 +14,7 @@
 #include <string_view>
 #include <vector>
 
+using namespace utpp;
 using namespace utpp::mm;
 using namespace utpp::mm::bodyscale;
 
@@ -58,8 +60,7 @@ static void Centimetres()
     Check(FactorOf(0, 0.0f) == 1.0f && FactorOf(-1, 10.0f) == 1.0f && FactorOf(2, 10.0f) == 1.0f && FactorOf(1, nan) == 1.0f,
           "0 cm, an unknown body and a broken value are the game's size");
     Check(FactorOf(1, 50.0f) == FactorOf(1, kMaxCm), "the range is bounded");
-    // cm against the game's height at -10, 0 and 10 of the sliders, female and male
-    const float sent[2][3] = {{-2.5f, 7.5f, 17.5f}, {0.0f, 10.0f, 20.0f}};
+    const auto& sent = heightsliders::kSentCm;
     for (int k = 0; k < 3; ++k)
     {
         const bool taken = SetHeights(sent[0][k], sent[1][k]);

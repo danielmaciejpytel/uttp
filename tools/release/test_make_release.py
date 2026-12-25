@@ -683,6 +683,26 @@ class ReleaseTexts(unittest.TestCase):
         self.assertEqual(level(mr.README_DEFAULTS_REVISION, False), [])
         self.assertEqual(level(mr.README_DEFAULTS_REVISION + 1, False), ["FAIL"])
         self.assertEqual(level(mr.README_DEFAULTS_REVISION + 1, True), ["WARN"])
+
+    def test_readme_describes_the_height_of_v(self):
+        rel = mr.P_CET + "utpp_motion/init.lua"
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "plugin", "UTPP", "cet", "utpp_motion", "init.lua"),
+                  encoding="utf-8") as f:
+            motion = f.read()
+
+        def level(text, dry_run):
+            F = mr.Findings()
+            mr.check_required({rel: text}, F, set(), dry_run)
+            return [i["level"] for i in F.items if i["check"] == "readme-defaults"]
+        self.assertEqual(level(motion, False), [])
+        self.assertEqual(motion.count("female = 7.5"), 1)
+        self.assertEqual(level(motion.replace("female = 7.5", "female = 5"), False), ["FAIL"])
+        self.assertEqual(level(motion.replace("female = 7.5", "female = 5"), True), ["WARN"])
+        self.assertEqual(level(motion.replace("HEIGHT_ZERO_CM", "HEIGHT_CM"), False), ["FAIL"])
+        female, male = mr.README_HEIGHT_ZERO_CM
+        r = " ".join(mr.gen_readme().decode().split())  # the game's bodies are 179 and 180 cm tall
+        self.assertIn("(female V about %g cm, male V about %g cm)" % (179 + female, 180 + male), r)
+        self.assertIn("(-%g and -%g give the game's height)" % (female, male), r)
         text = (Path(mr.__file__).resolve().parents[2] / "plugin" / "UTPP" / "cet" / "utpp_core" / "init.lua").read_text(encoding="utf-8")
         self.assertRegex(text, r"M\.DEFAULTS_REVISION\s*=\s*\d+")   # the line the check reads
 

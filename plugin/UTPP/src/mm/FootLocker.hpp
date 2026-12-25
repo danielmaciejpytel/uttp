@@ -223,7 +223,8 @@ struct FootPlantReferenceConfig
 #endif
 struct FirmFeetConfig
 {
-    float limit = 0.30f;         // m, largest held offset of a latched foot (<= 0.35)
+    static constexpr float kLimitMax = 0.35f;
+    float limit = 0.30f;         // m, largest held offset of a latched foot (<= kLimitMax); like strafeLimit in the length unit of the pose
     float driftMargin = 0.08f;   // m, drift unlock of a latched foot at max(maxDrift, hold + this)
     float handBackSpeed = 0.03f; // m/s, how fast a latched foot on a standing capsule outside the turn / stop clips lowers its hold
     float kneeMargin = 0.0052360f; // rad, knee fold bound: added flexion above the animated one (stridewarp::kKneeMargin)
@@ -247,10 +248,10 @@ struct FirmFeetConfig
     static bool Valid(const FirmFeetConfig& c)
     {
         auto in = [](float v, float lo, float hi) { return std::isfinite(v) && v >= lo && v <= hi; };
-        return in(c.limit, 0.01f, 0.35f) && in(c.driftMargin, 0.01f, 0.5f) && in(c.handBackSpeed, 0.01f, 10.0f) &&
+        return in(c.limit, 0.01f, kLimitMax) && in(c.driftMargin, 0.01f, 0.5f) && in(c.handBackSpeed, 0.01f, 10.0f) &&
                in(c.kneeMargin, 0.0f, 1.0f) && in(c.kneeFree, 0.0f, 3.1f) && in(c.releaseSpeed, 0.1f, 100.0f) &&
                in(c.latchSpeed, 0.0f, 100.0f) && in(c.turnKneeMargin, 0.0f, 1.0f) && in(c.strafeLatchSpeed, 0.0f, 100.0f) &&
-               in(c.strafeLimit, 0.01f, 0.35f);
+               in(c.strafeLimit, 0.01f, kLimitMax);
     }
 };
 

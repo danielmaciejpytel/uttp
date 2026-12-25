@@ -19,6 +19,7 @@
 // knee goes where the clip has it (6 fails).
 #include "../src/mm/MotionPose.hpp"
 #include "../src/mm/VisualRootFrame.hpp"
+#include "BodyHeightSliders.hpp"
 #include "TestFailFast.hpp"
 
 #include <algorithm>
@@ -640,9 +641,10 @@ void GunChecks(Body& aB)
         const float rise = ((p1->p[aB.b.head].z - p1->p[rig.weaponRight].z) - (p0->p[aB.b.head].z - p0->p[rig.weaponRight].z)) * 100.0f;
         Check(ok && std::fabs(rise) <= 1.5f, F("%s %s: the head stays at its height over the gun (%+.2f cm)", t, o == O::Rifle ? "Rifle" : "Pistol2H", rise));
     }
-    for (const float scale : aB.man ? std::array{1.0f, 1.056f, 1.111f} : std::array{0.986f, 1.044f, 1.097f}) // the height slider at -10, 0 and 10
+    for (const float cm : heightsliders::kSentCm[aB.man ? 1 : 0]) // the height slider at -10, 0 and 10
     for (const State& s : {State{}, State{O::Pistol2H, false, false, true, true}, State{O::Rifle, false, false, true, true}, State{O::Rifle, false, false, true}})
     {
+        const float scale = bodyscale::FactorOf(aB.man ? 1 : 0, cm);
         const bool ok = Settle(aB, s, false, *p0, i0, nullptr, 1.0f, false, scale) && Settle(aB, s, true, *p1, i1, nullptr, 1.0f, false, scale);
         float ankle = 0.0f, grip = 0.0f;
         for (int e = 0; e < 2; ++e)

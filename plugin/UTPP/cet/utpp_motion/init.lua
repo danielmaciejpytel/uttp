@@ -752,7 +752,9 @@ function M.ApplyBodyHeight(api)
     return false
   end
   M.rt.heightFemaleApplied, M.rt.heightMaleApplied = f, m
-  log("body height -> female " .. tostring(f) .. " cm, male " .. tostring(m) .. " cm (native call accepted)")
+  log("body height against the game's: female " .. tostring(f) .. " cm, male " .. tostring(m) .. " cm ("
+    .. (on and "sliders " .. tostring(M.want.heightFemale) .. " / " .. tostring(M.want.heightMale) or "motion matching off")
+    .. ", native call accepted)")
   return true
 end
 function M.SetBodyHeight(body, v, api)

@@ -1036,7 +1036,7 @@ def compute_metrics(lines: list[LogLine], t0: datetime, t1: datetime, saturation
     # report name of the same value: how far the foot locker's IK moved the foot (not the slide that remains visible, which is
     # the world-space planted-toe speed of Source/tools/footslide/world_slide.py); the key above stays for thresholds and history
     m['ik_correction_max_cm'] = m['footlock_corr_max_cm']
-    # the foot correction split: horizontal = the planar lock above (limit 30 cm, footlock_corr_max_cm), vertical = the ground /
+    # the foot correction split (cm as drawn): horizontal = the planar lock above (limit 30 cm, footlock_corr_max_cm), vertical = the ground /
     # terrain stage (limit 20 cm, stairs). The vertical part reads 0 (footlock_corr_v_measured False) until the trace lines carry it
     # (fields vcorrL= / vcorrR=, cm, see vertical_corr); None without trace lines.
     m['footlock_corr_v_measured'] = bool(vcorr)
